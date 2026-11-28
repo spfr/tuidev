@@ -1,11 +1,12 @@
 # docs/assets/clips/install.mp4 (and .gif, captioned by screenshots.sh): the
 # one-line install as the README gives it, `curl -fsSL .../get.sh | bash`, in
 # the demo home (/Users/Shared/NAME, as in sbx.tape). get.sh downloads the
-# release, checks and unpacks it, asks what this machine should get (1,
-# everything for agent work), then asks once more before it changes anything.
-# `p` previews every change (the installer's --dry-run), and the clip ends on
-# that question, asked again after the preview. Nothing is installed: the
-# answer after the last frame, typed hidden, is n.
+# release, checks and unpacks it, shows the interactive preset menu (`1+` picks
+# Full agent workstation and opens the optional add-on picker, where `nvim` is
+# added), then asks once more before it changes anything. `p` previews every
+# change (the installer's --dry-run), and the clip ends on that question, asked
+# again after the preview. Nothing is installed: the answer after the last
+# frame, typed hidden, is n.
 #
 # What stands in for the network: `curl` is docs/assets/tapes/offline/curl,
 # first on PATH. For the one-liner's URL and get.sh's two downloads
@@ -14,15 +15,16 @@
 # commit, into the demo home, and it refuses any other URL. So a render needs
 # no network and shows this checkout's get.sh and installer, not whichever
 # release is the latest. The rest is real: get.sh's checksum and layout
-# checks, the unpack to ~/.local/share/tuidev/versions/X.Y.Z, both questions
-# and the dry run. The dry run is recorded hidden and shown once it has ended:
-# its middle names the renderer's own SwiftBar plugin folder (read with
-# `defaults`), which no shot may show. Render: make screenshots TAPES=clip-install
+# checks, the unpack to ~/.local/share/tuidev/versions/X.Y.Z, the preset menu,
+# optional pack picker, confirmation prompt and dry run. The dry run is
+# recorded hidden and shown once it has ended: its middle names the renderer's
+# own SwiftBar plugin folder (read with `defaults`), which no shot may show.
+# Render: make screenshots TAPES=clip-install
 Source docs/assets/tapes/theme.tape
 Output docs/assets/clips/install.mp4
 Set Width 1200
-Set Height 720
-Set FontSize 15
+Set Height 780
+Set FontSize 14
 Set Framerate 10
 Set TypingSpeed 30ms
 
@@ -47,12 +49,21 @@ Show
 Type "curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/get.sh | bash"
 Sleep 400ms
 Enter
-Sleep 4s
+Wait+Line@20s /Choice \[1\]/
+Sleep 3500ms
 
-# What this machine should get: everything for agent work.
-Type "1"
+# Full agent workstation + customize optional add-on packs (1+).
+Type "1+"
 Sleep 300ms
 Enter
+Wait+Line@10s /Add packs:/
+Sleep 2500ms
+
+# Add Neovim (LazyVim) on top of --profile full.
+Type "nvim"
+Sleep 300ms
+Enter
+Wait+Line@10s /\[n\]o:/
 Sleep 2500ms
 
 # Preview first: the installer's dry run, shown once it has ended.
