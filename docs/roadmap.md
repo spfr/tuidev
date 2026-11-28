@@ -1,6 +1,6 @@
 # Roadmap
 
-*As of 19 November 2026 (3.27.2).*
+*As of 28 November 2026 (3.28.0).*
 
 What already works for running agents anywhere and seeing what they do, what comes next, what tuidev will deliberately not do, and which outside projects it watches. The why behind these choices is in [VISION.md](../VISION.md).
 
@@ -8,7 +8,7 @@ What already works for running agents anywhere and seeing what they do, what com
 
 **Run agents anywhere.**
 
-- One-line install with a preview, a recorded manifest, `tuidev update` with rollback, and `tuidev uninstall` ([updating.md](updating.md)).
+- One-line install with interactive prerequisite bootstrap (Homebrew and Xcode Command Line Tools on macOS), pack customization, dry-run preview, automatic post-install health verification, a recorded manifest, `tuidev update` with rollback, and `tuidev uninstall` ([profiles.md](profiles.md), [updating.md](updating.md)).
 - Profiles for a Mac you sit at, a headless box that stays on and a bare shell ([profiles.md](profiles.md)).
 - Another machine's ports, links and files here, over plain ssh: `agents map`, `agents forward`, and Ctrl-click in a Herdr pane ([remote.md](remote.md#remote-feels-local-ports-links-and-files)).
 - Agents on the phone through Herdr's phone app: `agents hc run`, opt-in hosting of a plain `claude`, and herdr-core kept running on macOS and on an always-on Linux box ([remote.md](remote.md#herdrs-phone-app-agents-hc)).

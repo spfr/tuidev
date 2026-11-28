@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.28.0] - 2026-11-28
+
+### Added
+
+- **Interactive macOS prerequisite bootstrap and upfront checks**: `install.sh` activates on-disk Homebrew (`/opt/homebrew/bin`, `/usr/local/bin`) and `~/.local/bin` automatically, and interactively offers to install missing Homebrew and Xcode Command Line Tools after explicit confirmation so a fresh Mac finishes in one pass. [Profiles](docs/profiles.md) · [Quick start](docs/QUICK_START_GUIDE.md)
+- **Rich interactive installer menu, details view, and pack customization**: `tuidev install` explains what each profile brings, shows active packs on existing installs, adds `?` for full pack details, `1+`–`4+` / `5` to toggle optional add-ons (`nvim`, `vim`, `herdr-core`, `hunk`, `sandbox-container`), `--list-packs`, and a direct-run preview/confirm prompt. [Profiles](docs/profiles.md)
+- **Automatic post-install and post-update health verification**: `tuidev check --brief` runs automatically at the end of `tuidev install` and `tuidev update` (opt out with `--no-check`), and `tuidev update` surfaces newly added profile packs plus a visible `tuidev whatsnew` reminder after upgrades. [Updating](docs/updating.md)
+
+### Changed
+
+- **`--profile full` now includes `remote` (Tailscale, mosh, SSH) and `fnm` (Node)** in addition to desktop, extras, and the agent packs. [Profiles](docs/profiles.md)
+
 ## [3.27.2] - 2026-11-19
 
 ### Changed
