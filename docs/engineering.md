@@ -5,12 +5,14 @@ Read this before you change tuidev: how the installer, the packs and `agents` fi
 ## Architecture
 
 ```
-install.sh ─┬─ validate flags and --pack names, resolve the profile
+install.sh ─┬─ interactive chooser (or CLI flags), validate --pack names, resolve profile
+            ├─ preflight: activate PATH, check & optionally bootstrap Homebrew / Xcode CLT
             ├─ migrations: baseline on a fresh machine, run pending ones on an upgrade
             ├─ packs: core → remote → sandbox → ui → extras → each --pack   (scripts/lib/packs.sh)
             ├─ cross-cutting configs: ~/.zshrc, starship.toml (managed blocks)
-            ├─ git defaults, notify.sh
-            └─ default theme (fresh install), then the profile and env state files
+            ├─ git defaults, notify.sh, tuidev CLI
+            ├─ default theme (fresh install), then the profile and env state files
+            └─ performance brief + post-install verification (health_check.sh --brief)
 
 every mutation → ~/.config/tuidev/manifest   (read by uninstall.sh)
 ```
@@ -139,7 +141,8 @@ Source these instead of reimplementing them. Each lib is idempotent to source, s
 
 | Lib | Provides |
 |-----|----------|
-| `ui.sh` | `print_header/step/success/warning/error/info`, `print_todo` / `print_todos` (a follow-up for the human, listed once at the end of the install), `TUIDEV_WARNINGS`, `print_usage` (a script's header comment as its `--help`), `run_cmd` (dry-run aware), `command_exists`, `is_macos`/`is_linux`, `file_mode`/`file_owner`, `file_sha256`, `die`, `TUIDEV_STATE_DIR`, `TUIDEV_LIB_DIR` |
+| `ui.sh` | `print_header/step/success/warning/error/info`, `print_todo` / `print_todos` (a follow-up for the human, listed once at the end of the install), `TUIDEV_WARNINGS`, `print_usage` (a script's header comment as its `--help`), `run_cmd` (dry-run aware), `command_exists`, `is_macos`/`is_linux`, `tuidev_ensure_path` (adds `~/.local/bin` and, with `--with-brew`, activates on-disk Homebrew), `file_mode`/`file_owner`, `file_sha256`, `die`, `TUIDEV_STATE_DIR`, `TUIDEV_LIB_DIR` |
+| `bootstrap.sh` | Upfront prerequisite detection and interactive macOS bootstrap: `tuidev_has_clt`, `tuidev_bootstrap_clt`, `tuidev_bootstrap_brew`, `tuidev_preflight_prereqs` (never runs silently; honors `DRY_RUN` and non-interactive mode) |
 | `version.sh` | tuidev's own versions and releases: `version_valid` (X.Y.Z), `version_newer A B` (part by part, as numbers), `tuidev_is_release DIR` (a release `get.sh` unpacked), `tuidev_release_home DIR` (the home a `current` or `versions/X.Y.Z` lives in). `get.sh`, `bin/tuidev` and `lib/agents/release.sh` run without libs and keep copies, which `test_contract.sh` runs against these |
 | `pkg.sh` | `pkg_install NAME...`: Homebrew, then `apt-get`, `dnf`, `pacman`, using Homebrew names mapped per distro (macOS-only formulae skipped on Linux). Also `pkg_manager`, `pkg_manual_hint` and `PKG_UNAVAILABLE`, plus the `pkg_native_*` helpers `update.sh --packages` uses to find and upgrade outdated apt/dnf/pacman packages. It fails soft, never prompts for a sudo password, and records what it installs |
 | `gitconfig.sh` | `tuidev_git_defaults`: opinionated global git defaults (histogram, zdiff3, rerere, autoSquash/updateRefs, autoSetupRemote, delta). Sets a key only while it is unset, `[include]`s counted, records each in the manifest; run by install.sh and `update.sh --configs` |
@@ -152,7 +155,7 @@ Source these instead of reimplementing them. Each lib is idempotent to source, s
 | `fnm.sh` | The Node versions fnm manages: `fnm_bin` (before it is on `PATH`), `fnm_installed`, `fnm_default`, `fnm_newest FNM MAJOR`, `fnm_stale` (installed majors behind nodejs.org) and `fnm_superseded`; the fnm pack and `update.sh --packages` share them |
 | `uv.sh` | uv and the Pythons it manages: `uv_install_kind` (brew, standalone, other, none), `uv_self_check`, `uv_python_managed`, `uv_python_stale` (installed minors with a newer patch); `update.sh --packages` uses them |
 | `packs.sh` | `pack_script`, `pack_entrypoint`, `pack_run`, `pack_array NAME formulae\|casks\|jobs`, `pack_binaries`, `pack_check` (the health check's probe), `pack_call NAME FN` (one of the pack's functions, in a subshell: `tuidev check --fix`'s repairs), `TUIDEV_BUILTIN_PACKS` |
-| `profile.sh` | `load_tuidev_profile`, `tuidev_profile_write`, `tuidev_profile_add_pack` / `tuidev_profile_remove_pack`, `tuidev_active_packs`, `tuidev_is_valid_pack`, `TUIDEV_VALID_PACKS` |
+| `profile.sh` | `load_tuidev_profile`, `tuidev_profile_write`, `tuidev_profile_add_pack` / `tuidev_profile_remove_pack`, `tuidev_active_packs`, `tuidev_profile_missing_packs`, `tuidev_pack_summary` / `tuidev_profile_summary`, `tuidev_is_valid_pack`, `TUIDEV_VALID_PACKS`, `TUIDEV_FULL_PACKS` |
 | `config_write.sh` | `install_config DEST SRC --managed-block ID \| --adopt-existing \| --upgrade-shipped HASHFILE \| --overwrite`, `tuidev_is_shipped`, `write_managed_block`, `read_managed_block`, `remove_managed_block`, `tuidev_backup` |
 | `manifest.sh` | `tuidev_manifest_record KIND VALUE`, `tuidev_manifest_has`, `tuidev_manifest_values`, `tuidev_manifest_drop KIND VALUE` (a record whose file is gone: `tuidev check --fix`) |
 | `migrate.sh` | The migration runner, including the baseline and pending lists |

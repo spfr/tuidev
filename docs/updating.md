@@ -39,7 +39,9 @@ One update or install runs at a time: started again from the terminal, the menu 
 
 ## Checking the install: `tuidev check`
 
-`tuidev check` runs `scripts/health_check.sh` against the profile in `~/.config/tuidev/profile` (without one: `desktop` on macOS, `minimal` on Linux; a `custom` profile is checked as `minimal`). `tuidev check --profile P` forces one, and `tuidev check --fix` repairs what it safely can (below). It prints a line per probe and ends with a summary.
+`tuidev check` runs `scripts/health_check.sh` against the profile in `~/.config/tuidev/profile` (without one: `desktop` on macOS, `minimal` on Linux; a `custom` profile is checked as `minimal`). `tuidev check --profile P` forces one, `tuidev check --brief` shows only warnings, failures and the summary (run automatically at the end of `tuidev install` and `tuidev update`, unless `--no-check` is passed), and `tuidev check --fix` repairs what it safely can (below). It prints a line per probe and ends with a summary.
+
+When a newer release adds packs to your recorded profile (for example, `remote` and `fnm` added to `full`), `tuidev update` reports them with the exact `tuidev install --profile ...` command rather than installing brand-new packs behind your back.
 
 A probe is required or optional. A failed required probe counts toward the exit code; a failed optional one prints a warning and changes nothing.
 

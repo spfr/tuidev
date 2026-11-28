@@ -134,6 +134,40 @@ command_exists() { command -v "$1" >/dev/null 2>&1; }
 is_macos() { [[ "$(uname)" == "Darwin" ]]; }
 is_linux() { [[ "$(uname)" == "Linux" ]]; }
 
+# tuidev_ensure_path [--with-brew] — ensure ~/.local/bin is on PATH (appended,
+# so existing PATH precedence is never disturbed). With --with-brew (used by
+# install.sh and bootstrap.sh), also activates an on-disk Homebrew prefix when
+# brew is not yet on PATH (e.g. installed earlier in the same session before
+# restarting zsh). Only probes the OS's own Homebrew prefixes; set
+# TUIDEV_SKIP_BREW_PATH=1 in tests to simulate no brew.
+tuidev_ensure_path() {
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) PATH="$PATH:$HOME/.local/bin" ;;
+    esac
+    if [[ "${1:-}" == "--with-brew" && -z "${TUIDEV_SKIP_BREW_PATH:-}" ]] && ! command_exists brew; then
+        local brew_bin="" candidate
+        if is_macos; then
+            for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+                if [[ -x "$candidate" ]]; then brew_bin="$candidate"; break; fi
+            done
+        elif is_linux; then
+            for candidate in /home/linuxbrew/.linuxbrew/bin/brew "$HOME/.linuxbrew/bin/brew"; do
+                if [[ -x "$candidate" ]]; then brew_bin="$candidate"; break; fi
+            done
+        fi
+        if [[ -n "$brew_bin" ]]; then
+            local env_out
+            if env_out="$("$brew_bin" shellenv 2>/dev/null)" && [[ -n "$env_out" ]]; then
+                eval "$env_out"
+            else
+                PATH="${brew_bin%/*}:$PATH"
+            fi
+        fi
+    fi
+    export PATH
+}
+
 # _stat_fmt GNU_FORMAT BSD_FORMAT PATH — one stat field, portably. GNU first:
 # BSD stat rejects -c outright, whereas GNU `stat -f` means "filesystem
 # status" and would succeed with the wrong answer.

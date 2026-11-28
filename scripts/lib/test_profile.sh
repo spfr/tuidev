@@ -160,7 +160,7 @@ set +e; tuidev_profile_add_pack x "$tmp/missing"; rc=$?; set -e
 [[ $rc == 2 ]] || fail "missing profile should return 2, got $rc"
 pass "tuidev_profile_add_pack / remove_pack are surgical"
 
-# --profile full names packs that exist, once each.
+# --profile full names packs that exist, once each, and includes fnm.
 tuidev_is_valid_profile full || fail "full is not a valid profile"
 seen=" "
 for p in $TUIDEV_FULL_PACKS; do
@@ -168,7 +168,45 @@ for p in $TUIDEV_FULL_PACKS; do
     case "$seen" in *" $p "*) fail "full names $p twice" ;; esac
     seen+="$p "
 done
-pass "--profile full: registered packs, each once"
+case " $TUIDEV_FULL_PACKS " in *" fnm "*) ;; *) fail "full should include fnm" ;; esac
+pass "--profile full: registered packs (including fnm), each once"
+
+# Every profile and pack has a plain-English summary.
+for p in "${TUIDEV_VALID_PROFILES[@]}"; do
+    [[ -n "$(tuidev_profile_summary "$p")" ]] || fail "missing tuidev_profile_summary for profile: $p"
+done
+for p in core remote sandbox ui extras "${TUIDEV_VALID_PACKS[@]}"; do
+    [[ -n "$(tuidev_pack_summary "$p")" ]] || fail "missing tuidev_pack_summary for pack: $p"
+done
+pass "every profile and pack has a summary description"
+
+# tuidev_profile_missing_packs detects packs added to full since an older install.
+cat > "$tmp/old-full" <<'EOF'
+profile=full
+core=true
+remote=false
+sandbox=true
+ui=true
+extras=true
+extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci
+EOF
+load_tuidev_profile "$tmp/old-full"
+missing="$(tuidev_profile_missing_packs | tr '\n' ' ')"
+[[ "$missing" == *"remote"* && "$missing" == *"fnm"* ]] \
+    || fail "expected remote and fnm missing from old full profile, got: '$missing'"
+cat > "$tmp/new-full" <<EOF
+profile=full
+core=true
+remote=true
+sandbox=true
+ui=true
+extras=true
+extra_packs=$TUIDEV_FULL_PACKS
+EOF
+load_tuidev_profile "$tmp/new-full"
+missing="$(tuidev_profile_missing_packs)"
+[[ -z "$missing" ]] || fail "complete full profile should report no missing packs, got: '$missing'"
+pass "tuidev_profile_missing_packs flags packs newly added to full and stays quiet when complete"
 
 echo ""
 echo "All profile-lib tests passed."

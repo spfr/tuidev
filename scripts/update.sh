@@ -68,6 +68,7 @@ print_section() { echo ""; echo -e "${CYAN}▶ $1${NC}"; }
 
 MODE=""              # check|packages|configs|migrations|repo|self|security|perf|all|menu
 NON_INTERACTIVE=false
+NO_CHECK=false
 
 set_mode() {
     if [[ -n "$MODE" && "$MODE" != "$1" ]]; then
@@ -100,6 +101,7 @@ Modes (pick one; default is an interactive menu):
 Options:
   --dry-run           Print commands instead of executing them (honored in every mode)
   --yes, -y           Assume yes to prompts (non-interactive)
+  --no-check          Skip the post-update health check summary
   --help, -h          Show this help
 EOF
 }
@@ -119,6 +121,7 @@ while [[ $# -gt 0 ]]; do
         --all|-a)           set_mode all; NON_INTERACTIVE=true; shift ;;
         --dry-run|-d)       DRY_RUN=true; shift ;;
         --yes|-y)           NON_INTERACTIVE=true; shift ;;
+        --no-check)         NO_CHECK=true; shift ;;
         --help|-h)          usage; exit 0 ;;
         *) print_error "Unknown option: $1"; usage; exit 2 ;;
     esac
@@ -1054,8 +1057,9 @@ _run_release_mode() {
         return 0
     fi
     print_success "tuidev $before → $after (tuidev whatsnew $before lists what changed; tuidev update --rollback goes back)"
+    TUIDEV_UPDATED_FROM="$before"
     [[ ( "$MODE" == all || "$MODE" == self ) && -x "$dir/scripts/update.sh" ]] || return 0
-    TUIDEV_UPDATE_REEXEC=1 exec "$dir/scripts/update.sh" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+    TUIDEV_UPDATE_REEXEC=1 TUIDEV_UPDATED_FROM="$before" exec "$dir/scripts/update.sh" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 }
 
 run_repo_mode() {
@@ -1245,6 +1249,29 @@ take_update_lock() {
     trap tuidev_update_unlock EXIT
 }
 
+# Report packs newly added to the user's profile in a newer release (never
+# installed behind the user's back; prints the exact command to add them).
+check_profile_new_packs() {
+    local missing
+    missing="$(tuidev_profile_missing_packs | tr '\n' ' ')"
+    missing="${missing% }"
+    [[ -n "$missing" ]] || return 0
+    print_section "New packs in profile '${TUIDEV_PROFILE_NAME}'"
+    print_info "Added to '${TUIDEV_PROFILE_NAME}' since your install: $missing"
+    print_info "Add them anytime: tuidev install --profile ${TUIDEV_PROFILE_NAME}"
+}
+
+# Brief post-update health verification for real updates on a valid recorded
+# profile. Non-fatal so optional/runtime warnings never fail `tuidev update`.
+run_post_update_check() {
+    [[ "$DRY_RUN" != true && "$NO_CHECK" != true ]] || return 0
+    [[ "$TUIDEV_PROFILE_FOUND" == true ]] || return 0
+    [[ "$TUIDEV_PROFILE_NAME" == custom ]] || tuidev_is_valid_profile "$TUIDEV_PROFILE_NAME" || return 0
+    [[ -x "$REPO_DIR/scripts/health_check.sh" ]] || return 0
+    print_section "Health check (brief)"
+    "$REPO_DIR/scripts/health_check.sh" --brief || true
+}
+
 run_mode() {
     take_update_lock
     case "$MODE" in
@@ -1254,6 +1281,7 @@ run_mode() {
             run_migrations_mode
             run_configs_mode
             run_repo_mode
+            check_profile_new_packs
             run_perf_mode report
             ;;
         packages)      run_packages_mode ;;
@@ -1264,6 +1292,8 @@ run_mode() {
             run_repo_mode          # first, as in --all
             run_migrations_mode
             run_configs_mode
+            check_profile_new_packs
+            run_post_update_check
             ;;
         security)      run_security_mode ;;
         perf)          run_perf_mode ;;
@@ -1272,7 +1302,9 @@ run_mode() {
             run_packages_mode
             run_migrations_mode
             run_configs_mode
+            check_profile_new_packs
             run_perf_mode report
+            run_post_update_check
             ;;
         *) print_error "Unhandled mode: $MODE"; exit 2 ;;
     esac
@@ -1308,6 +1340,10 @@ case "$MODE" in
 esac
 
 print_header "Update Complete"
+if [[ -n "${TUIDEV_UPDATED_FROM:-}" ]]; then
+    _cur_ver="$(cat "$REPO_DIR/VERSION" 2>/dev/null || true)"
+    echo -e "  ${GREEN}Updated tuidev ${TUIDEV_UPDATED_FROM}${_cur_ver:+ → $_cur_ver}.${NC} See what changed: ${CYAN}tuidev whatsnew ${TUIDEV_UPDATED_FROM}${NC}"
+fi
 if [[ "$MODE" == "check" ]]; then
     echo -e "  Run ${CYAN}tuidev update --all${NC} to apply updates."
 else

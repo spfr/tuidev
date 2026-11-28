@@ -5,12 +5,12 @@
 # Run `make` with no args to see the help.
 
 .PHONY: help \
-        install install-minimal install-desktop install-remote install-dry \
+        install install-minimal install-desktop install-remote install-full install-dry \
         uninstall \
         update update-check update-packages update-configs update-migrations update-all \
         update-security perf perf-fix disk disk-fix disk-agent \
         test test-core test-ui test-all test-lib \
-        check check-minimal check-desktop check-remote \
+        check check-minimal check-desktop check-remote check-full \
         lint validate-configs validate check-links check-paths \
         sbx-test sandbox-up sandbox-down \
         adopt fix-completions clean \
@@ -55,6 +55,9 @@ install-desktop: ## Install the desktop profile (core + ui + sandbox)
 
 install-remote: ## Install the remote profile (core + remote + sandbox + tmux pack)
 	@./install.sh --profile remote
+
+install-full: ## Install the full profile (complete agent workstation)
+	@./install.sh --profile full
 
 install-dry: ## Preview install for a profile (PROFILE=desktop make install-dry)
 	@./install.sh --dry-run --profile $(if $(PROFILE),$(PROFILE),desktop)
@@ -138,6 +141,9 @@ check-desktop: ## Health check against the desktop profile
 
 check-remote: ## Health check against the remote profile
 	@./scripts/health_check.sh --profile remote
+
+check-full: ## Health check against the full profile
+	@./scripts/health_check.sh --profile full
 
 # ----------------------------------------------------------------------------
 # Lint + validate

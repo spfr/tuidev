@@ -48,4 +48,4 @@ We refuse Omarchy as a product (Hyprland, an Arch desktop and a distro installer
 - **In-editor agents (ACP) shipped by default.** You can add them; the repo won't ship them.
 - **A team or deployment secret manager.** `secret` is one person's tokens on one machine ([docs/secrets.md](docs/secrets.md#when-to-use-something-else)).
 - **Non-FOSS defaults.** Docker Desktop and OrbStack are never installed.
-- **Third-party install scripts piped into a shell for you.** When a package manager can't supply a tool, the installer prints the official command. tuidev's own `get.sh` is the one script it asks you to pipe, and it is short enough to read first.
+- **Silent third-party install scripts.** Tools outside the package manager print their official install command. On macOS, the installer may offer to bootstrap Homebrew (and Apple's Xcode Command Line Tools) only after showing the exact official command and getting explicit confirmation. tuidev's own `get.sh` is short enough to read first.

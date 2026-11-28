@@ -40,7 +40,8 @@ Targeted runs: `bash scripts/lib/test_contract.sh` (cross-file names and documen
 The full conventions are in [docs/engineering.md](docs/engineering.md). The rules that matter most:
 
 - **Use the shared libs in `scripts/lib/`, and never reimplement them:**
-  - `ui.sh`: output, `run_cmd`, platform probes, `TUIDEV_STATE_DIR`
+  - `ui.sh`: output, `run_cmd`, platform probes, `tuidev_ensure_path`, `TUIDEV_STATE_DIR`
+  - `bootstrap.sh`: upfront prerequisite checks and interactive macOS Homebrew / Xcode CLT bootstrap
   - `pkg.sh`: `pkg_install` over brew → apt → dnf → pacman
   - `gitconfig.sh`: `tuidev_git_defaults` (unset keys only; install and `update --configs`)
   - `perf.sh`: the performance audit (`perf_collect`, `perf_report`, `perf_apply`)

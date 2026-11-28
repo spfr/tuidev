@@ -13,7 +13,7 @@ curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/get.sh | bash
 tailscale up && tailscale status  # join the tailnet
 ```
 
-The same install is the third choice ("A headless box that stays on") when you run the one-liner without flags. On a Mac you also sit at, add the pieces to what it has: `tuidev install --remote --pack tmux`. Once the box has `tuidev`, `tuidev update` keeps it current.
+The same install is the third choice ("Always-on / headless box") when you run the one-liner without flags. On a Mac you sit at, `--profile full` already includes `remote` and `tmux` (on a smaller profile, add them with `tuidev install --remote --pack tmux`). Once the box has `tuidev`, `tuidev update` keeps it current.
 
 `--profile remote` is core, remote, the sandbox and `--pack tmux`: Tailscale, mosh, SSH and a durable tmux session in one install. `--remote` on its own installs Tailscale (a cask on macOS; on Linux it links to the official installer), mosh, the SSH client config as a managed block, and sshd hardening snippets: key-only auth, no root login, modern ciphers. The snippets are copied into `/etc/ssh/sshd_config.d/` only when that directory is writable; otherwise the installer prints the `sudo cp` commands. On macOS, turn on Remote Login in System Settings → General → Sharing, or run `sudo systemsetup -setremotelogin on`.
 

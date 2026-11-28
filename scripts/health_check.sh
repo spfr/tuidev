@@ -79,14 +79,16 @@ RUN_FAIL=0
 
 PROFILE="auto"
 FIX=false
+BRIEF=false
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--profile minimal|desktop|remote|full|auto] [--fix [--dry-run]]
+Usage: $(basename "$0") [--profile minimal|desktop|remote|full|auto] [--brief] [--fix [--dry-run]]
 
   --profile P   Force a specific profile.
                 Default: 'auto' (reads the tuidev profile, else
                 macOS->desktop, Linux->minimal).
+  --brief, -b   Only show failures, warnings, and the summary (hide passing lines).
   --fix         Repair each runtime failure that has a safe repair (load a
                 job, start a unit, install a tuidev file again, drop
                 manifest records of files that are gone), then probe again.
@@ -102,6 +104,10 @@ EOF
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --brief|-b)
+            BRIEF=true
+            shift
+            ;;
         --fix)
             FIX=true
             shift
@@ -171,7 +177,7 @@ check_required() {
     local name="$1"
     local probe="$2"
     if eval "$probe" >/dev/null 2>&1; then
-        print_success "$name"
+        [[ "${BRIEF:-false}" == true ]] || print_success "$name"
         REQ_PASS=$((REQ_PASS + 1))
         return 0
     else
@@ -187,7 +193,7 @@ check_optional() {
     local name="$1"
     local probe="$2"
     if eval "$probe" >/dev/null 2>&1; then
-        print_success "$name"
+        [[ "${BRIEF:-false}" == true ]] || print_success "$name"
         return 0
     else
         print_warning "$name (optional)"
@@ -227,7 +233,12 @@ core_tool_check_fn() {
 }
 
 check_core() {
-    print_header "Core (required in every profile)"
+    [[ "$BRIEF" == true ]] || print_header "Core (required in every profile)"
+
+    if [[ "$TUIDEV_OS" == "Darwin" ]] && ! have_cmd brew; then
+        print_warning "Homebrew not on PATH (install from https://brew.sh, then re-run tuidev install)"
+        OPT_WARN=$((OPT_WARN + 1))
+    fi
 
     local formula bin
     while IFS= read -r formula; do
@@ -252,7 +263,7 @@ check_core() {
         local hits hit
         hits="$(secret scan 2>/dev/null)" || true
         if [[ -z "$hits" ]]; then
-            print_success "no token-looking exports in shell startup files"
+            [[ "$BRIEF" == true ]] || print_success "no token-looking exports in shell startup files"
         else
             print_warning "token-looking exports in shell startup files (move them: secret import --dry-run --remove FILE)"
             while IFS= read -r hit; do print_info "    $hit"; done <<< "$hits"
@@ -267,13 +278,18 @@ check_core() {
 
 check_remote() {
     local required="$1"   # "required" or "optional"
-    print_header "Remote (Tailscale + mosh)"
+    [[ "$BRIEF" == true ]] || print_header "Remote (Tailscale + mosh)"
 
     local fn="check_optional"
     [[ "$required" == "required" ]] && fn="check_required"
 
-    # Tailscale: CLI must be on PATH (mac app adds a /usr/local symlink).
-    "$fn" "tailscale on PATH" "have_cmd tailscale"
+    # Tailscale: on macOS either the CLI or Tailscale.app counts (the CLI
+    # symlink is created after Tailscale.app is launched once).
+    if [[ "$TUIDEV_OS" == "Darwin" ]]; then
+        "$fn" "Tailscale installed" "have_cmd tailscale || have_app Tailscale"
+    else
+        "$fn" "tailscale on PATH" "have_cmd tailscale"
+    fi
     "$fn" "mosh on PATH" "have_cmd mosh"
 }
 
@@ -283,10 +299,10 @@ check_remote() {
 
 check_sandbox() {
     local required="$1"
-    print_header "Sandbox (Seatbelt)"
+    [[ "${BRIEF:-false}" == true ]] || print_header "Sandbox (Seatbelt)"
 
     if [[ "$TUIDEV_OS" != "Darwin" ]]; then
-        print_info "Seatbelt is macOS-only; skipping sandbox probes."
+        [[ "${BRIEF:-false}" == true ]] || print_info "Seatbelt is macOS-only; skipping sandbox probes."
         return 0
     fi
 
@@ -301,7 +317,7 @@ check_sandbox() {
     local out rc=0
     out="$(sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>&1)" || rc=$?
     if [[ $rc -ne 0 && "$out" == *"sandbox_apply: Operation not permitted"* ]]; then
-        print_info "sandbox-exec works (inline smoke profile): skipped, already inside a sandbox (Seatbelt does not nest)"
+        [[ "${BRIEF:-false}" == true ]] || print_info "sandbox-exec works (inline smoke profile): skipped, already inside a sandbox (Seatbelt does not nest)"
     else
         "$fn" "sandbox-exec works (inline smoke profile)" "[[ $rc -eq 0 ]]"
     fi
@@ -320,10 +336,10 @@ check_sandbox() {
 
 check_ui() {
     local required="$1"
-    print_header "UI (Ghostty + macOS GUI apps)"
+    [[ "$BRIEF" == true ]] || print_header "UI (Ghostty + macOS GUI apps)"
 
     if [[ "$TUIDEV_OS" != "Darwin" ]]; then
-        print_info "GUI apps are macOS-only; skipping UI probes."
+        [[ "$BRIEF" == true ]] || print_info "GUI apps are macOS-only; skipping UI probes."
         return 0
     fi
 
@@ -348,7 +364,7 @@ check_ui() {
 # ---------------------------------------------------------------------------
 
 check_extras() {
-    print_header "Extras (optional quality-of-life tools)"
+    [[ "$BRIEF" == true ]] || print_header "Extras (optional quality-of-life tools)"
 
     local tool
     while IFS= read -r tool; do
@@ -396,13 +412,13 @@ check_zshrc_compinit() {
 # kills the guard: then the Mac never sleeps, lid closed or not.
 check_power() {
     if ! is_macos || ! have_cmd pmset; then return 0; fi
-    print_header "Power (macOS)"
+    [[ "$BRIEF" == true ]] || print_header "Power (macOS)"
     if ! LC_ALL=C pmset -g 2>/dev/null | awk '$1 == "SleepDisabled" && $2 == 1 { f = 1 } END { exit !f }'; then
-        print_success "Sleep is enabled (a closed lid sleeps)"
+        [[ "$BRIEF" == true ]] || print_success "Sleep is enabled (a closed lid sleeps)"
         return 0
     fi
     if lid_guard_running; then
-        print_info "Sleep disabled by 'agents awake lid'; its guard turns it back on"
+        [[ "$BRIEF" == true ]] || print_info "Sleep disabled by 'agents awake lid'; its guard turns it back on"
         return 0
     fi
     print_warning "${RED}Lid sleep is disabled and nothing will restore it${NC} (pmset disablesleep 1, no agents awake lid guard)"
@@ -424,7 +440,7 @@ lid_guard_running() {
 # ---------------------------------------------------------------------------
 
 check_packs() {
-    print_header "Packs (manifest-declared extras)"
+    [[ "$BRIEF" == true ]] || print_header "Packs (manifest-declared extras)"
 
     # The remote profile includes --pack tmux, so checking a node as `remote`
     # checks tmux too, even when the manifest predates that.
@@ -434,7 +450,7 @@ check_packs() {
     done < <(tuidev_extra_packs "$PROFILE")
 
     if [[ ${#packs[@]} -eq 0 ]]; then
-        print_info "No extra_packs declared in manifest (or manifest absent)."
+        [[ "$BRIEF" == true ]] || print_info "No extra_packs declared in manifest (or manifest absent)."
         return 0
     fi
 
@@ -444,6 +460,14 @@ check_packs() {
     for pack in "${packs[@]}"; do
         check_optional "pack: $pack" "pack_check $pack"
     done
+
+    case " ${packs[*]} " in
+        *" cooling "*)
+            if [[ "$TUIDEV_OS" == "Darwin" ]] && ! xcode-select -p >/dev/null 2>&1; then
+                print_warning "Xcode Command Line Tools missing (needed to build cooling fan daemon: xcode-select --install, then tuidev install --pack cooling)"
+                OPT_WARN=$((OPT_WARN + 1))
+            fi ;;
+    esac
 
     # The monitoring pack: agents with its modules, and its SwiftBar plugin
     # (macOS), wherever the manifest put it.
@@ -479,7 +503,7 @@ check_herdr_upgrade() {
     if [[ -z "$status" ]]; then
         :   # nothing to judge by
     elif [[ -z "$outdated" ]]; then
-        print_success "herdr integrations current"
+        [[ "$BRIEF" == true ]] || print_success "herdr integrations current"
     else
         for name in $outdated; do fix="${fix:+$fix; }herdr integration install $name"; done
         print_warning "herdr integrations outdated: ${outdated//$'\n'/ } (run: $fix)"
@@ -582,10 +606,10 @@ report_row() {
     local fix="$P_FIX"
     [[ -z "$P_ACTION" || "$FIX" == true ]] || fix="${fix:+$fix; }tuidev check --fix does it"
     case "$P_STATUS" in
-        ok)   print_success "$P_DETAIL" ;;
+        ok)   [[ "$BRIEF" == true ]] || print_success "$P_DETAIL" ;;
         warn) print_warning "$P_DETAIL${fix:+ (fix: $fix)}"; OPT_WARN=$((OPT_WARN + 1)) ;;
         fail) print_error "$P_DETAIL${fix:+ (fix: $fix)}"; RUN_FAIL=$((RUN_FAIL + 1)) ;;
-        skip) print_info "$P_DETAIL" ;;
+        skip) [[ "$BRIEF" == true ]] || print_info "$P_DETAIL" ;;
     esac
     return 0
 }
@@ -1201,11 +1225,11 @@ check_doctor() {
     fi
     while IFS=$'\t' read -r status name detail fix; do
         case "$status" in
-            ok)     print_success "$name: $detail" ;;
+            ok)     [[ "$BRIEF" == true ]] || print_success "$name: $detail" ;;
             warn)   print_warning "$name: $detail${fix:+ (fix: $fix)}"; OPT_WARN=$((OPT_WARN + 1)) ;;
             fail)   [[ "$FIX" == true || -z "$fix" ]] || fix="$fix; tuidev check --fix does it"
                     print_error "$name: $detail${fix:+ (fix: $fix)}"; RUN_FAIL=$((RUN_FAIL + 1)) ;;
-            skip)   print_info "$name: skipped: $detail" ;;
+            skip)   [[ "$BRIEF" == true ]] || print_info "$name: skipped: $detail" ;;
             did)    print_step "--fix: $detail ($name)" ;;
             would)  echo -e "${YELLOW}[DRY RUN]${NC} $detail ($name)" ;;
             failed) print_warning "--fix: $detail failed ($name)" ;;
@@ -1215,10 +1239,10 @@ check_doctor() {
 
 check_runtime() {
     local p kind name
-    print_header "Runtime (what runs now)"
+    [[ "$BRIEF" == true ]] || print_header "Runtime (what runs now)"
     # What runs is an install's: with none recorded there is nothing to compare.
     if ! $TUIDEV_PROFILE_FOUND; then
-        print_info "runtime: skipped: no install is recorded here ($TUIDEV_PROFILE_FILE_DEFAULT)"
+        [[ "$BRIEF" == true ]] || print_info "runtime: skipped: no install is recorded here ($TUIDEV_PROFILE_FILE_DEFAULT)"
         return 0
     fi
     # The packs the install recorded (the profile file), never a forced
@@ -1254,6 +1278,7 @@ fix_begin() {
 # ---------------------------------------------------------------------------
 
 show_profile_banner() {
+    [[ "$BRIEF" == true ]] && return 0
     print_header "Health check — profile: $PROFILE"
     print_info "Platform: $(uname -s) $(uname -r)"
     if $TUIDEV_PROFILE_FOUND; then
@@ -1299,7 +1324,7 @@ run_checks() {
 }
 
 print_summary() {
-    print_header "Summary"
+    [[ "$BRIEF" == true ]] || print_header "Summary"
     printf '  Required passed:   %b%d%b\n' "$GREEN"  "$REQ_PASS" "$NC"
     printf '  Required failed:   %b%d%b\n' "$RED"    "$REQ_FAIL" "$NC"
     printf '  Runtime failed:    %b%d%b\n' "$RED"    "$RUN_FAIL" "$NC"

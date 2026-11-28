@@ -6,13 +6,13 @@ Keys and commands, one line each. Run `tuidev` for the searchable palette and `<
 
 ```bash
 tuidev                             # the palette: everything here, searchable (Herdr: prefix+a)
-tuidev install --pack NAME         # add a pack; --dry-run previews
+tuidev install [--list-packs | --pack NAME]  # interactive menu, pack catalog, or add a pack (--dry-run previews)
 tuidev update                      # the latest release, its migrations and configs (Herdr: prefix+u asks first)
 tuidev update --check | --packages | --all | --rollback
 tuidev latest [on|off]             # the latest release known; the daily check on or off
 tuidev whatsnew [FROM]             # this release's changelog, or all since FROM
 tuidev md [FILE]                   # read Markdown in the pager (rendered with glow from --extras)
-tuidev check | perf | disk         # health check and the two audits
+tuidev check [--brief] | perf | disk  # health check (--brief hides passing lines) and the two audits
 tuidev check --fix [--dry-run]     # repair what runs (jobs, tuidev's files, the manifest), then check again
 tuidev theme [NAME]                # list themes, or apply one
 tuidev uninstall                   # remove what the manifest records

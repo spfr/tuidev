@@ -57,11 +57,75 @@ TUIDEV_ENV_FILE_DEFAULT="$TUIDEV_STATE_DIR/env"
 
 # Valid profile names — shared across install/update/health/test. One place.
 TUIDEV_VALID_PROFILES=(minimal desktop remote full)
-# The optional packs --profile full adds to desktop + extras.
-TUIDEV_FULL_PACKS="ai-clis orchestration monitoring cooling herdr tmux release-age ci"
+# The optional packs --profile full adds to desktop + remote + extras.
+TUIDEV_FULL_PACKS="ai-clis orchestration monitoring cooling herdr tmux fnm release-age ci"
 
 # Valid pack names (non-profile packs exposed via --pack NAME).
 TUIDEV_VALID_PACKS=(ai-clis orchestration nvim vim tmux herdr herdr-core sandbox-container fnm hunk monitoring cooling release-age ci)
+
+# Plain-English one-line description for every built-in and optional pack.
+# Shared by install.sh's chooser, --list-packs, and docs/tests.
+tuidev_pack_summary() {
+    case "$1" in
+        core)              echo "zsh, Starship prompt, modern CLI tools (rg, fd, fzf, bat, eza, delta, gh, jq, yq, zoxide), Ghostty (macOS), secret" ;;
+        ui)                echo "Ghostty config and Rectangle window manager (macOS only)" ;;
+        sandbox)           echo "Seatbelt profiles and the sbx wrapper to keep commands away from your keys (macOS only)" ;;
+        remote)            echo "Tailscale, mosh, SSH client config, and sshd hardening snippets" ;;
+        extras)            echo "Quality-of-life CLIs: lazygit, uv, atuin, glow, dust, broot, hyperfine, procs, tealdeer, tokei, xh" ;;
+        ai-clis)           echo "Claude Code and Codex sandbox settings + git/gh write prompts (configures CLIs, does not install them)" ;;
+        orchestration)     echo "Multi-agent orchestration policy, tiered subagents, and delegation skill for Claude Code and Codex" ;;
+        monitoring)        echo "agents CLI/board/reports, memory guard, sampler, link watcher, bottom, SwiftBar menu bar & clickable alerts (macOS)" ;;
+        cooling)           echo "Apple Silicon fan daemon built with swiftc; keeps MacBooks cool under agent load (asks for sudo once)" ;;
+        herdr)             echo "Herdr agent-aware terminal multiplexer + tuidev.link plugin (cross-machine sidebar, popups, Ctrl-click links)" ;;
+        herdr-core)        echo "Reach your agents from Herdr's iOS/Android phone app (keeps herdr-core running at login)" ;;
+        tmux)              echo "tmux + TPM (tmux-resurrect, tmux-continuum) for durable terminal sessions" ;;
+        fnm)               echo "Fast Node Manager (fnm) + latest LTS Node, auto-switching on cd" ;;
+        nvim)              echo "Neovim + tuidev's LazyVim terminal editor config" ;;
+        vim)               echo "Plain Vim with a lightweight zero-plugin vimrc (alternative to nvim for servers)" ;;
+        hunk)              echo "Review-first terminal diff viewer for agent-written changesets (Homebrew)" ;;
+        ci)                echo "Pre-commit workflow & secret scanners: actionlint, zizmor, betterleaks" ;;
+        release-age)       echo "3-day minimum release age for npm, bun and uv to block freshly hijacked packages" ;;
+        sandbox-container) echo "Tier 2 container sandbox (uses Apple container, Podman, or Docker)" ;;
+        *)                 echo "" ;;
+    esac
+}
+
+# Plain-English one-line description for each profile.
+tuidev_profile_summary() {
+    case "$1" in
+        full)    echo "Complete agent workstation: core, ui, sandbox, remote, extras + 9 agent/dev packs" ;;
+        desktop) echo "macOS desktop baseline: core, ui (Ghostty, Rectangle), sandbox (sbx)" ;;
+        remote)  echo "Always-on / headless box: core, remote (Tailscale, mosh, SSH), sandbox (macOS), tmux" ;;
+        minimal) echo "Terminal layer only: core (zsh, Starship, CLI tools, secret)" ;;
+        *)       echo "" ;;
+    esac
+}
+
+# tuidev_profile_missing_packs — print packs that the loaded profile now
+# includes by default (e.g. a new pack added to --profile full in a newer
+# release) that are not yet recorded in the user's profile manifest.
+tuidev_profile_missing_packs() {
+    $TUIDEV_PROFILE_FOUND || return 0
+    local active p
+    active=" $(tuidev_active_packs | tr '\n' ' ') "
+    case "$TUIDEV_PROFILE_NAME" in
+        full)
+            for p in core remote sandbox ui extras $TUIDEV_FULL_PACKS; do
+                # ui/sandbox/cooling are macOS-only; don't nag Linux users for ui/sandbox
+                if ! is_macos; then
+                    case "$p" in ui|sandbox) continue ;; esac
+                fi
+                case "$active" in *" $p "*) ;; *) printf '%s\n' "$p" ;; esac
+            done
+            ;;
+        remote)
+            for p in core remote tmux; do
+                case "$active" in *" $p "*) ;; *) printf '%s\n' "$p" ;; esac
+            done
+            ;;
+    esac
+    return 0
+}
 
 load_tuidev_profile() {
     local file="${1:-$TUIDEV_PROFILE_FILE_DEFAULT}"

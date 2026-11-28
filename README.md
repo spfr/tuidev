@@ -77,18 +77,19 @@ On top, tuidev adds the process verdicts and reports, the sandbox settings and c
 
 ## Install and profiles
 
-Pick what this machine gets, or skip the question by ending the install line with flags:
+Pick what this machine gets (type `?` for details or `1+` / `5` to toggle optional packs), or skip the question by ending the install line with flags:
 
 | You pick | You get | Flags after `bash -s --` |
 |----------|---------|--------------------------|
-| Everything for agent work | Sandboxed agents, `agents` and the menu bar, Herdr, tiered subagents, the shell, and fan control on Apple Silicon, on a Mac | `--profile full` |
-| Shell and sandboxed agents | The shell and Ghostty, with Claude Code and Codex sandboxed | `--profile desktop --pack ai-clis` |
-| A headless box that stays on | The shell, tmux, Tailscale and mosh, with sandboxed agents | `--profile remote --pack ai-clis` |
-| Just the shell | zsh, the prompt and the CLI tools | `--profile minimal` |
+| Full agent workstation | The complete Mac setup: shell + Ghostty + extras, Tailscale/mosh/SSH, tmux, fnm (Node), sandboxed agents, `agents` + menu bar, Herdr, tiered subagents, CI checks, release-age, and Apple Silicon fan control | `--profile full` |
+| Desktop shell + sandboxed agents | The shell, Ghostty, Rectangle, `sbx`, and Claude Code / Codex sandboxed | `--profile desktop --pack ai-clis` |
+| Always-on / headless box | The shell, tmux, Tailscale and mosh, with sandboxed agents | `--profile remote --pack ai-clis` |
+| Minimal shell only | zsh, the prompt, core CLI tools and `secret` | `--profile minimal` |
+| Custom | Any base profile plus optional add-ons (`nvim`, `vim`, `herdr-core`, `hunk`, `sandbox-container`) | `--profile ... --pack ...` |
 
-macOS needs [Homebrew](https://brew.sh). Afterwards, restart your shell with `exec zsh -l`. In CI or a container build there is nobody to ask, so name the flags and add `--yes`. No git and no clone: `get.sh` downloads the latest release and checks it against the release's sha256. Rather read it first? Download it with `curl -fsSLO https://github.com/spfr/tuidev/releases/latest/download/get.sh`, read it (about 230 lines), then `bash get.sh`. Or clone the repo and run `./install.sh` with the same flags.
+On a fresh Mac, the installer checks for Homebrew and Xcode Command Line Tools upfront and offers to install them interactively after asking, then finishes the full install and runs a brief `tuidev check` in one pass. Afterwards, restart your shell with `exec zsh -l`. In CI or a container build there is nobody to ask, so name the flags and add `--yes`. No git and no clone: `get.sh` downloads the latest release and checks it against the release's sha256. Rather read it first? Download it with `curl -fsSLO https://github.com/spfr/tuidev/releases/latest/download/get.sh`, read it (about 230 lines), then `bash get.sh`. Or clone the repo and run `./install.sh` with the same flags.
 
-Add packs later with `tuidev install --pack NAME` (`--dry-run` previews). `tuidev` alone opens a searchable list of everything you can do. What each profile and pack installs is in [Profiles and packs](docs/profiles.md); the first ten minutes, from install to a waiting agent, are in the [Quick start](docs/QUICK_START_GUIDE.md).
+Add or inspect packs later with `tuidev install` (interactive), `tuidev install --list-packs`, or `tuidev install --pack NAME` (`--dry-run` previews). `tuidev` alone opens a searchable list of everything you can do. What each profile and pack installs is in [Profiles and packs](docs/profiles.md); the first ten minutes, from install to a waiting agent, are in the [Quick start](docs/QUICK_START_GUIDE.md).
 
 <details>
 <summary>Or hand it to your agent</summary>

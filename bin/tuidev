@@ -2,7 +2,7 @@
 # tuidev: one command for the install on this machine.
 #
 #   tuidev [palette]           the palette: everything you can do, searchable
-#   tuidev install [FLAGS]     add a profile or packs (install.sh's flags; --dry-run previews)
+#   tuidev install [FLAGS]     interactive menu, --list-packs, or add a profile/packs (--dry-run previews)
 #   tuidev update              update tuidev itself: the latest release, migrations, configs
 #   tuidev update --check      preview: packages, migrations, config drift, performance
 #   tuidev update --ask        say what is installed and what is out, then ask
@@ -424,10 +424,10 @@ _tuidev_rollback() {
 cmd_update() {
     local repo reply a what=self
     _tuidev_repo || return 1; repo="$REPLY"
-    # --yes and --dry-run say how, not what: alone they still mean tuidev
-    # itself (update.sh without a what would open its menu).
+    # --yes, --dry-run and --no-check say how, not what: alone they still mean
+    # tuidev itself (update.sh without a what would open its menu).
     for a in "$@"; do
-        case "$a" in --yes|-y|--dry-run) ;; *) what="" ;; esac
+        case "$a" in --yes|-y|--dry-run|--no-check) ;; *) what="" ;; esac
     done
     [[ -z "$what" ]] || exec "$repo/scripts/update.sh" --self "$@"
     case "${1:-}" in
@@ -551,7 +551,8 @@ _tuidev_palette_rows() {
     done
     _tuidev_row "Preview an update" "packages, migrations, config drift; changes nothing" 1 "tuidev update --check"
     _tuidev_row "What's new" "this release's changelog" 1 "tuidev whatsnew | tuidev md"
-    _tuidev_row "Add a pack" "preview what a pack would install" 1 "tuidev install --help"
+    _tuidev_row "Add or manage packs" "interactive profile & optional pack installer" 0 "tuidev install"
+    _tuidev_row "List profiles and packs" "what every profile and optional pack installs" 1 "tuidev install --list-packs"
     printf -v cmd 'tuidev md %q' "$repo/docs/CHEATSHEET.md"
     _tuidev_row "Cheatsheet" "every key and command" 0 "$cmd"
 }

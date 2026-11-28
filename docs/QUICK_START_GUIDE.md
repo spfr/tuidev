@@ -4,15 +4,15 @@ One path, about ten minutes, from install to a waiting agent: install, run two a
 
 ## 1. Install
 
-tuidev configures Claude Code and Codex but doesn't install them, since they update themselves. Install whichever you use first, with its official instructions: [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://github.com/openai/codex). You need `curl` and `tar`, and on macOS [Homebrew](https://brew.sh). You don't need git.
+tuidev configures Claude Code and Codex but doesn't install them, since they update themselves. Install whichever you use with its official instructions: [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://github.com/openai/codex). You need `curl` and `tar`; you don't need git. On a fresh Mac without Homebrew or Xcode Command Line Tools, the installer detects what's missing and offers to bootstrap them interactively after asking, then continues in one pass.
 
 ```bash
 curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/get.sh | bash
 ```
 
-It downloads the latest release, checks its sha256 and asks what this machine should get. On a Mac, pick the first choice, "Everything for agent work" (`--profile full`). It is the installer's default and the only one that includes what this guide uses: `agents`, the menu bar, Herdr and the sandbox settings. On a headless box pick the third, "A headless box that stays on" (`--profile remote --pack ai-clis`). [profiles.md](profiles.md) lists what every profile and pack adds, and you can add packs later with `tuidev install --pack NAME`.
+It downloads the latest release, checks its sha256 and shows an interactive menu explaining what each preset brings (type `?` for full pack details, or `1+` / `5` to toggle optional add-ons like `nvim`, `herdr-core`, `hunk`, or `sandbox-container`). On a Mac, pick the first choice, "Full agent workstation" (`--profile full`). It is the installer's default and installs everything this guide uses: the shell, extras, Tailscale/mosh, tmux, fnm (Node), `agents`, the menu bar, Herdr, cooling, CI checks, and the sandbox settings. On a headless box pick the third, "Always-on / headless box" (`--profile remote --pack ai-clis`). [profiles.md](profiles.md) lists what every profile and pack adds, and you can inspect or add packs anytime with `tuidev install --list-packs` or `tuidev install`.
 
-It then asks once more before it changes anything. Answer `p` to preview every change first. Nothing is written until you say yes, and `tuidev uninstall` removes what was installed.
+It then asks once more before it changes anything. Answer `p` to preview every change first. Nothing is written until you say yes, a brief `tuidev check` runs automatically at the end to verify the install, and `tuidev uninstall` removes what was installed.
 
 ## 2. Open a new shell
 

@@ -53,12 +53,37 @@ check '2'    "--profile desktop --pack ai-clis"   # an answer with no newline at
 pass "--choose: 1-4 print their flags alone on stdout, the menu is on stderr, Enter takes the OS default ($DEF)"
 
 # --- 2. no answer is a refusal -----------------------------------------------------
-for input in $'q\n' $'Q\n' '' $'5\n' $'0\n' $'full\n' $'--profile full\n' $'$(id)\n' $'1;2\n'; do
+for input in $'q\n' $'Q\n' '' $'9\n' $'0\n' $'full\n' $'--profile full\n' $'$(id)\n' $'1;2\n'; do
     choose "$input"
     [[ "$RC" == 1 && -z "$OUT" ]] || fail "answer '$input': exit $RC, stdout '$OUT' (want exit 1 and nothing on stdout)"
     [[ "$ERR" == *"What should this machine get?"* ]] || fail "answer '$input': no menu"
 done
-pass "--choose: q, EOF and anything else exit 1 with nothing on stdout"
+pass "--choose: q, EOF and invalid answers exit 1 with nothing on stdout"
+
+# --- 2b. details (?), customization (1+, 5), existing install (6), --list-packs ---
+check $'?\n1\n' "--profile full"
+[[ "$ERR" == *"Built-in packs"* && "$ERR" == *"Optional packs"* ]] || fail "? did not show pack catalog: $ERR"
+
+choose $'1+\nnvim hunk\n'
+[[ "$RC" == 0 && "$OUT" == "--profile full --pack nvim --pack hunk" ]] \
+    || fail "1+ with pack names: rc=$RC out='$OUT'"
+
+choose $'5\n2\n1\n'
+[[ "$RC" == 0 && "$OUT" == "--profile desktop --pack ai-clis --pack "* ]] \
+    || fail "5 (custom) with base 2 and pick 1: rc=$RC out='$OUT'"
+
+# Existing install shows current profile and enables option 6 (add packs only).
+mkdir -p "$HOME/.config/tuidev"
+printf 'profile=full\ncore=true\nremote=true\nsandbox=true\nui=true\nextras=true\nextra_packs=ai-clis orchestration monitoring cooling herdr tmux fnm release-age ci\n' > "$HOME/.config/tuidev/profile"
+choose $'6\nnvim\n'
+[[ "$RC" == 0 && "$OUT" == "--pack nvim" && "$ERR" == *"Already installed here:"* && "$ERR" == *"6) Add optional packs"* ]] \
+    || fail "option 6 on existing install: rc=$RC out='$OUT' err='$ERR'"
+rm -rf "$HOME/.config/tuidev"
+
+list_out="$("$SH" "$INSTALL" --list-packs)" || fail "--list-packs exited non-zero"
+[[ "$list_out" == *"Profiles"* && "$list_out" == *"--core"* && "$list_out" == *"ai-clis"* && "$list_out" == *"herdr-core"* ]] \
+    || fail "--list-packs output incomplete: $list_out"
+pass "--choose: ? shows catalog, 1+/5 customize packs, 6 adds to existing install, --list-packs works"
 
 # --- 3. --choose installs nothing ---------------------------------------------------
 choose $'1\n'
@@ -130,10 +155,11 @@ $(plan "$tmp/flag.out")"
     rc=0; TTY_INPUT=$'q\n' with_tty "$SH" "$INSTALL" --dry-run > "$tmp/tty.out" 2>&1 || rc=$?
     [[ "$rc" == 0 ]] || fail "q on a terminal: exit $rc"
     grep -q "nothing installed" "$tmp/tty.out" && ! grep -q "dry-run:" "$tmp/tty.out" || fail "q on a terminal went on: $(cat "$tmp/tty.out")"
-    # Garbage quits too.
-    rc=0; TTY_INPUT=$'what\n' with_tty "$SH" "$INSTALL" --dry-run > "$tmp/tty.out" 2>&1 || rc=$?
-    [[ "$rc" == 0 ]] && grep -q "nothing installed" "$tmp/tty.out" && ! grep -q "dry-run:" "$tmp/tty.out" || fail "garbage on a terminal went on: $(cat "$tmp/tty.out")"
-    pass "on a terminal, q or anything else installs nothing"
+    # Invalid input re-prompts on a terminal, then q quits with nothing planned.
+    rc=0; TTY_INPUT=$'what\nq\n' with_tty "$SH" "$INSTALL" --dry-run > "$tmp/tty.out" 2>&1 || rc=$?
+    [[ "$rc" == 0 ]] && grep -q "Invalid choice" "$tmp/tty.out" && grep -q "nothing installed" "$tmp/tty.out" && ! grep -q "dry-run:" "$tmp/tty.out" \
+        || fail "invalid then q on a terminal: rc=$rc $(cat "$tmp/tty.out")"
+    pass "on a terminal, invalid input re-prompts and q installs nothing"
 
     # Flags that name what to install are never second-guessed, terminal or not.
     for flags in "--core" "--profile minimal" "--pack tmux" "--extras"; do
