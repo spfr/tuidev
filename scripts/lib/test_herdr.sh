@@ -148,6 +148,33 @@ release_install herdrdev/herdr v0.9.6 herdr-macos-aarch64 "$DEST" >/dev/null || 
 grep -q 'releases/tags/v0.9.6' "$log" || fail "a pinned tag should ask for that tag"
 pass "no digest or a foreign URL refused; a pinned tag asks for that release"
 
+# GH_TOKEN is passed as Bearer auth; HTTP 403 prints rate-limit guidance.
+# shellcheck disable=SC2016
+stub curl 'echo "args:$*" >> "'"$tmp"'/fix/curl_headers"
+if [[ -n "${STUB_CURL_403:-}" ]]; then echo "curl: (22) The requested URL returned error: 403" >&2; exit 22; fi
+out="" url=""
+while [[ $# -gt 0 ]]; do case "$1" in -o) out="$2"; shift 2 ;; https://*) url="$1"; shift ;; *) shift ;; esac; done
+case "$url" in
+    https://api.github.com/*) cat "'"$tmp"'/fix/release.json" ;;
+    https://github.com/*) cp "'"$tmp"'/fix/asset" "$out" ;;
+esac'
+: > "$tmp/fix/curl_headers"
+GH_TOKEN="tok_test_123" release_json herdrdev/herdr latest >/dev/null || fail "GH_TOKEN release_json"
+grep -q 'Authorization: Bearer tok_test_123' "$tmp/fix/curl_headers" || fail "GH_TOKEN not passed to curl"
+out="$(STUB_CURL_403=1 release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" 2>&1 || true)"
+[[ "$out" == *"HTTP 403"* && "$out" == *"gh auth login"* ]] || fail "403 rate-limit guidance missing: $out"
+# Restore default curl stub for remaining tests.
+# shellcheck disable=SC2016
+stub curl 'out="" url=""
+while [[ $# -gt 0 ]]; do case "$1" in -o) out="$2"; shift 2 ;; https://*) url="$1"; shift ;; *) shift ;; esac; done
+case "$url" in
+    https://api.github.com/*) cat "'"$tmp"'/fix/release.json" ;;
+    https://github.com/*) cp "'"$tmp"'/fix/asset" "$out"
+        if [[ -n "${STUB_CURL_INT:-}" ]]; then kill -INT "$PPID"; exit 130; fi ;;
+    *) exit 22 ;;
+esac'
+pass "release_json uses GH_TOKEN when present and release_install prints HTTP 403 guidance"
+
 # Ctrl-C mid-download: the temp file goes, DEST stays, and the shell still
 # dies of the signal (no trap of its own) or runs its own trap (one set).
 # A job started with SIGINT ignored (a CI or fleet runner) can't trap or

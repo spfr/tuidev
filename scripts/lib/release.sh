@@ -35,10 +35,20 @@ _TUIDEV_RELEASE_LOADED=1
 RELEASE_TAG=""
 
 release_json() {
-    local url="https://api.github.com/repos/$1/releases/latest"
+    local url="https://api.github.com/repos/$1/releases/latest" token=""
     [[ "$2" == latest ]] || url="https://api.github.com/repos/$1/releases/tags/$2"
-    curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 \
-        -H 'Accept: application/vnd.github+json' "$url"
+    token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+    if [[ -z "$token" ]] && command_exists gh; then
+        token="$(gh auth token 2>/dev/null || true)"
+    fi
+    if [[ -n "$token" ]]; then
+        curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 \
+            -H 'Accept: application/vnd.github+json' \
+            -H "Authorization: Bearer $token" "$url"
+    else
+        curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 \
+            -H 'Accept: application/vnd.github+json' "$url"
+    fi
 }
 
 release_asset_field() {
@@ -152,10 +162,19 @@ release_install() {
         print_warning "$dest links to a directory; not replacing it"
         return 1
     fi
-    json="$(release_json "$repo" "$tag")" || {
-        print_warning "could not read release $tag of $repo from the GitHub API"
+    local api_err="" errf
+    errf="$(mktemp "${TMPDIR:-/tmp}/tuidev-rel-err.XXXXXX")"
+    if ! json="$(release_json "$repo" "$tag" 2> "$errf")"; then
+        api_err="$(cat "$errf" 2>/dev/null || true)"
+        rm -f "$errf"
+        if [[ "$api_err" == *"403"* ]]; then
+            print_warning "GitHub API rate limit (HTTP 403) reading $repo $tag — run 'gh auth login' or retry later"
+        else
+            print_warning "could not read release $tag of $repo from the GitHub API${api_err:+ (${api_err%%$'\n'*})}"
+        fi
         return 1
-    }
+    fi
+    rm -f "$errf"
     want="$(release_asset_field "$json" "$asset" digest)"
     want="$(printf '%s' "${want#sha256:}" | tr 'A-F' 'a-f')"
     if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then

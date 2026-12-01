@@ -101,12 +101,13 @@ _herdr_install_plugin() {
     # Linked again so Herdr reads a changed manifest; a link that was there
     # and can't be made again is put back as it was (the files are the new
     # ones either way), and without one the keys are not written.
-    local had=false
+    local had=false link_err=""
     ! "$herdr" plugin list 2>/dev/null | grep -q 'tuidev\.link' || had=true
     "$herdr" plugin unlink tuidev.link >/dev/null 2>&1 || true
-    if ! "$herdr" plugin link "$dest" >/dev/null 2>&1; then
+    if ! link_err="$("$herdr" plugin link "$dest" 2>&1)"; then
         [[ "$had" == false ]] || "$herdr" plugin link "$dest" >/dev/null 2>&1 || true
         print_warning "could not link the tuidev.link plugin: herdr plugin link $dest (continuing)"
+        [[ -z "$link_err" ]] || print_info "  reason: $(printf '%s\n' "$link_err" | head -n 2 | tr '\n' ' ')"
         print_todo "Link the tuidev.link plugin: herdr plugin link $dest"
         return 0
     fi
@@ -137,6 +138,11 @@ herdr_install() {
         print_info "  check it against the sha256 the release lists, put it at $(herdr_direct_path), then re-run this pack."
         print_todo "Install herdr from https://github.com/herdrdev/herdr/releases (check its sha256) at $(herdr_direct_path), then: tuidev install --pack herdr"
         return 0
+    fi
+    if [[ "${HERDR_INSTALLED_NOW:-false}" == true ]]; then
+        tuidev_record_outcome pkg_installed herdr
+    else
+        tuidev_record_outcome pkg_existing herdr
     fi
 
     _herdr_install_config

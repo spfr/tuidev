@@ -494,7 +494,23 @@ check_packs() {
 check_herdr_upgrade() {
     local status outdated fix="" name kind hint pid why
     # A wedged server is what this looks for: never wait on it for long.
-    herdr_bounded() { if command -v timeout >/dev/null 2>&1; then timeout 5 herdr "$@"; else herdr "$@"; fi; }
+    herdr_bounded() {
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 5 herdr "$@"
+        elif command -v gtimeout >/dev/null 2>&1; then
+            gtimeout 5 herdr "$@"
+        else
+            local pid wd rc=0
+            herdr "$@" &
+            pid=$!
+            ( sleep 5 && kill -TERM "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+            wd=$!
+            wait "$pid" 2>/dev/null || rc=$?
+            kill "$wd" 2>/dev/null || true
+            wait "$wd" 2>/dev/null || true
+            return "$rc"
+        fi
+    }
     # Captured first: under pipefail, a reader that stops early would fail
     # the pipe. An integration's name is its first word ("letta (experimental)"),
     # kept only when it is a plain name (it goes into a command to run).
