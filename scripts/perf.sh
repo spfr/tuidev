@@ -9,10 +9,25 @@
 #
 # Usage:
 #   ./scripts/perf.sh              # report
-#   ./scripts/perf.sh --fix        # report, Tier 1 safe fixes (no root), then offer Tier 2
-#   ./scripts/perf.sh --fix --all  # include Tier 2 (sudo / config refresh / snapshots) in the plan
-#   ./scripts/perf.sh --fix --yes  # apply without asking (required without a terminal)
+#   ./scripts/perf.sh --fix        # report, tier 1 fixes (no root), then, at a terminal, offer tier 2
+#   ./scripts/perf.sh --fix --all  # tier 1 and tier 2 together, one question each
+#   ./scripts/perf.sh --fix --yes  # answer yes for you (needed without a terminal); see below for what it never runs
 #   ./scripts/perf.sh --dry-run    # with --fix: print the commands and log lines instead
+#
+# Tier 1: git config --global (core.untrackedCache, core.fsmonitor) and
+# tmutil addexclusion of the package stores. Tier 2: sudo pmset -c
+# lowpowermode 0 (macOS), the inotify sysctl drop-in with sudo (Linux),
+# tuidev update --configs (only when ~/.zshrc has tuidev's block), and
+# tmutil thinlocalsnapshots / 10000000000 4.
+#
+# --yes answers yes to tier 1, and with --all to sudo pmset and the inotify
+# drop-in. It never answers for thinning local snapshots (thinned snapshots
+# cannot be restored, and may hold the only copy of files changed since the
+# last backup) or for tuidev update --configs (it runs migrations that ask
+# their own questions): those run only after a yes typed at a terminal; with
+# --yes, or without a terminal, each is skipped with one line saying so: run
+# 'tuidev perf --fix --all' in a terminal, without --yes. Without a terminal
+# and without --yes nothing runs. An empty answer, or end of input, is No.
 #
 # Each change is logged with its undo in ~/.config/tuidev/disk.log.
 # Exit 0 always: a finding is advice, not a failure. See docs/performance.md.
@@ -41,14 +56,17 @@ while [[ $# -gt 0 ]]; do
         --all|--heavy) HEAVY=true; FIX=true; shift ;;
         --yes|-y)     ASSUME_YES=true; shift ;;
         --dry-run|-d) export DRY_RUN=true; shift ;;
-        --help|-h)    sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help|-h)    sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) print_error "Unknown option: $1"; exit 2 ;;
     esac
 done
 # shellcheck disable=SC2034  # read by scripts/lib/perf.sh
 $HEAVY && PERF_INCLUDE_HEAVY=true
+# True only at a terminal without --yes: when a fix that needs a typed yes may run.
 # shellcheck disable=SC2034  # read by scripts/lib/perf.sh
 ! $ASSUME_YES && [[ -t 0 ]] && PERF_INTERACTIVE_TIER2=true
+# shellcheck disable=SC2034  # read by scripts/lib/perf.sh (why such a fix is skipped)
+PERF_ASSUME_YES=$ASSUME_YES
 
 # Yes only for y or yes typed, then Enter; anything else is no. What was
 # typed while the audit ran is thrown away first, so a stray key never answers.

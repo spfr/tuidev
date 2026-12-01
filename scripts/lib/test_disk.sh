@@ -38,15 +38,16 @@ DISK_FD="" audit
     || fail "a verdict group is missing: $out"
 [[ "$out" == *"400 MB  Go build cache   ~/Library/Caches/go-build"*"what: Compiled Go packages"*"why:  a cache go owns and rebuilds; nothing in it written to in 3 months"*"cost: the next build recompiles"*"run (--fix offers this): go clean -cache"* ]] \
     || fail "the Go build cache is not explained with its command: $out"
-[[ "$out" == *"Go module cache"*"toolchains"*"by hand (--fix never runs this): go clean -modcache"* ]] || fail "the Go module cache is not report-only: $out"
+[[ "$out" == *"Go module cache"*"toolchains"*"tier 2 (--fix --all or --pick offers this): go clean -modcache"* ]] || fail "the Go module cache is not tier 2: $out"
 [[ "$out" == *"bun cache   ~/.bun/install/cache"*"bun is not installed any more"*"by hand (--fix never runs this): rm -rf ~/.bun/install/cache"* ]] \
     || fail "a cache whose tool is gone is not stale and report-only: $out"
 [[ "$out" == *"3.0 GB  pnpm store   ~/Library/pnpm/store"*"run (--fix offers this): pnpm store prune"* ]] || fail "pnpm's default store not found: $out"
-[[ "$out" == *"Homebrew downloads"*"removed from Homebrew's prefix (outside your home)"*"by hand (--fix never runs this): HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all"* ]] \
-    || fail "Homebrew is not report-only with its exact cost: $out"
-[[ "$out" == *"Simulators"*"its tool: xcrun simctl delete unavailable"* ]] || fail "CoreSimulator not managed: $out"
-[[ "$out" == *"Podman storage"*"1.1 GB of the images and containers in it is reclaimable"*"its tool: podman image prune -a"* ]] \
-    || fail "podman's reclaimable size not read: $out"
+[[ "$out" == *"Homebrew downloads"*"removed from Homebrew's prefix (outside your home)"*"tier 2 (--fix --all or --pick offers this): env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all"* ]] \
+    || fail "Homebrew is not tier 2 with its exact cost and command: $out"
+[[ "$out" == *"Simulators"*"tier 2 (--fix --all or --pick offers this, at a terminal only): xcrun simctl delete unavailable"* ]] || fail "CoreSimulator not tier 2 at a terminal only: $out"
+[[ "$out" == *"Podman storage"*"1.1 GB of the images and containers in it is reclaimable"*"removes dangling images only"*"local builds you never pushed included, stay"*"at a terminal only): podman image prune -f"* ]] \
+    || fail "podman's reclaimable size not read, or its prune not dangling-only: $out"
+[[ "$out" != *"prune -a"* ]] || fail "an image prune of every unused image is offered: $out"
 [[ "$out" == *"Docker storage"*"954 MB of it is reclaimable"* ]] || fail "docker system df not read: $out"
 [[ "$out" == *"Claude Code transcripts"*"2 of them"*"4.0 KB is in files older than 90 days"* ]] || fail "transcripts: $out"
 [[ "$out" != *"Codex sessions"* && "$out" != *"tuidev backups"* ]] || fail "a small 'yours' item was listed: $out"
@@ -65,35 +66,36 @@ pass "regenerable, stale, managed and yours each say what, why, the cost and the
 [[ "$out" != *"cpython-3.15.0a1"* && "$out" != *"Python cpython-3.14.10"* ]] || fail "a current Python was listed: $out"
 pass "runtimes: read from fnm's folders; superseded patches are stale; global npm packages block fnm uninstall"
 
-# 4. Repos: an untouched repo's untracked build output is stale and report
-#    only; tracked dist is not output; a repo in use is counted once, though
-#    its folder is reachable twice; depth is bounded; node_modules is never
-#    searched; a symlinked code folder is followed.
-[[ "$out" == *"old app/node_modules   ~/workspace/old app/node_modules"*"by hand (--fix never runs this): rm -rf ~/workspace/old\\ app/node_modules"* ]] \
+# 4. Repos: an untouched repo's ignored, untracked build output is stale and
+#    tier 2, at a terminal only, but never its .venv (report-only); tracked
+#    dist is not output; a repo in use is counted once, though its folder is
+#    reachable twice; depth is bounded; node_modules is never searched; a
+#    symlinked code folder is followed.
+[[ "$out" == *"old app/node_modules   ~/workspace/old app/node_modules"*"git ignores node_modules"*"tier 2 (--fix --all or --pick offers this, at a terminal only): rm -rf ~/workspace/old\\ app/node_modules"* ]] \
     || fail "stale build output: $out"
-[[ "$out" == *"old app/.venv"* && "$out" != *"old app/dist"* ]] || fail "tracked dist or untracked .venv wrong: $out"
+[[ "$out" == *"old app/.venv"*"by hand (--fix never runs this): rm -rf ~/workspace/old\\ app/.venv"* && "$out" != *"old app/dist"* ]] || fail "tracked dist or ignored .venv wrong: $out"
 [[ "$out" != *"fresh/node_modules"* && "$out" == *"In use: 800 MB of build output and worktrees in 1 repo(s)"* ]] \
     || fail "a repo in use was listed, or counted twice: $out"
 [[ "$(grep -c "fresh worktree wip" <<< "$out")" == 1 ]] || fail "the same repo was scanned twice: $out"
 [[ "$out" != *"deep"* && "$out" != *"dep/"* ]] || fail "the repo search went too deep or into node_modules: $out"
 [[ "$out" == *"~/code-link/fresh"* ]] || fail "find did not follow the symlinked code folder: $out"
-pass "repos: build output of an untouched repo is report-only; one repo is scanned once"
+pass "repos: ignored build output of an untouched repo is tier 2, its .venv report-only; one repo is scanned once"
 
-# 5. Worktrees are report-only, with the command git itself refuses untracked
-#    files with. The verdict is still right: only build folders may be
+# 5. Worktrees are offered only by tier 2, with the command git itself refuses untracked
+#    files with, tier 2 at a terminal only. The verdict is still right: only build folders may be
 #    ignored in one (the last path component, compared literally: not "old
 #    dist", not "*"), nothing untracked, nothing changed, and a detached HEAD
 #    must be on some ref. A folder git does not list is compared by inode,
 #    and one with its own .git is yours.
 all="$(DISK_MIN_KB=0 DISK_YOURS_MIN_KB=0 disk_report)"
-[[ "$out" == *"fresh worktree done"*"cost: the folder goes, with its build folders"*"and everything inside them"*"branch done stays in the repo with all its commits"*"by hand (--fix never runs this): git -c status.showUntrackedFiles=all -C ~/code-link/fresh worktree remove ~/my\\ code/fresh/.claude/worktrees/done"* ]] \
-    || fail "a clean merged worktree not report-only with its exact cost: $out"
+[[ "$out" == *"fresh worktree done"*"cost: the folder goes, with its build folders"*"and everything inside them"*"branch done stays in the repo with all its commits"*"tier 2 (--fix --all or --pick offers this, at a terminal only): git -c status.showUntrackedFiles=all -C ~/code-link/fresh worktree remove ~/my\\ code/fresh/.claude/worktrees/done"* ]] \
+    || fail "a clean merged worktree not tier 2 with its exact cost: $out"
 [[ "$out" == *"fresh worktree wip"*"untracked files git worktree remove would delete: notes.txt"* ]] || fail "an untracked file hidden by showUntrackedFiles=no: $out"
 [[ "$out" == *"fresh worktree dbwt"*"ignored files that are not build output"*"naïve.db"* ]] || fail "an ignored non-ASCII file not protected: $out"
 [[ "$out" == *"fresh worktree odd"*"ignored files that are not build output"*"old dist/"* ]] || fail "'old dist/' counted as build output: $out"
 [[ "$out" == *"fresh worktree star"*"ignored files that are not build output"*"*/"* ]] || fail "a folder named * counted as build output: $out"
 [[ "$all" == *"fresh worktree lost"*"a detached HEAD with commits no branch, tag or remote contains"* ]] || fail "an unreachable detached HEAD not protected"
-[[ "$out" == *"fresh worktree atmain"*"its commit stays reachable from "*"by hand (--fix never runs this)"* ]] || fail "a reachable detached worktree: $out"
+[[ "$out" == *"fresh worktree atmain"*"its commit stays reachable from "*"tier 2 (--fix --all or --pick offers this, at a terminal only)"* ]] || fail "a reachable detached worktree: $out"
 [[ "$out" != *"worktree busy"* ]] || fail "a busy worktree was listed: $out"
 [[ "$out" != *"leftover wip"* && "$out" != *"leftover done"* && "$out" != *"leftover busy"* ]] || fail "a live worktree reported as leftover: $out"
 [[ "$out" == *"fresh leftover ghost"*"by hand (--fix never runs this): rm -rf"* ]] || fail "a leftover folder: $out"
@@ -101,7 +103,7 @@ all="$(DISK_MIN_KB=0 DISK_YOURS_MIN_KB=0 disk_report)"
 before="$(_disk_mtime "$repo/.git/worktrees/wip/index")"
 audit
 [[ "$(_disk_mtime "$repo/.git/worktrees/wip/index")" == "$before" ]] || fail "looking rewrote a worktree's index"
-pass "worktrees: report-only; only clean ones on a ref are stale; 'old dist', '*' and non-ASCII names classify right"
+pass "worktrees: tier 2 only; only clean ones on a ref are stale; 'old dist', '*' and non-ASCII names classify right"
 
 # 6. fd and find find the same repos.
 if [[ -n "$real_fd" ]]; then
@@ -211,12 +213,15 @@ unset PLAYWRIGHT_BROWSERS_PATH
 DISK_PROGRESS=brief DISK_FD="" disk_collect 2> "$tmp/progress.txt"; out="$(disk_summary)"
 [[ "$(grep -c '^  [1-5]/5 ' "$tmp/progress.txt")" == 5 ]] || fail "brief progress is not five stages: $(cat "$tmp/progress.txt")"
 ! grep -q "found with\|worktree ~" "$tmp/progress.txt" || fail "brief progress lists every place: $(cat "$tmp/progress.txt")"
-[[ "$out" == *"Ready to clear"*"Go build cache"*"go-build"*"go clean -cache"*"Safe to clear, by hand"*"Go module cache"*"go-mod"*"go clean -modcache"* ]] \
-    || fail "summary: ready and by-hand groups: $out"
+[[ "$out" == *"Ready to clear"*"Go build cache"*"go-build"*"go clean -cache"*"Heavier cleanups (tier 2)"*"Go module cache"*"go-mod"*"go clean -modcache"*"Safe to clear, by hand"*"bun cache"* ]] \
+    || fail "summary: ready, tier 2 and by-hand groups: $out"
+[[ "$out" == *"podman"*"* podman image prune -f"* && "$out" == *"brew"*"env HOMEBREW_NO_ANALYTICS=1"* && "$out" != *"* go clean -modcache"* ]] \
+    || fail "summary: tier 2 rows do not show the command, or the terminal-only mark is wrong: $out"
 [[ "$out" == *"Held back right now"*"Node v18.0.0 (fnm)"*"global npm packages"*"Another tool's storage"*"Yours"*"Claude Code transcripts"* ]] \
     || fail "summary: held, managed and yours groups: $out"
-[[ "$out" == *"build output and dependencies in 2 folder(s) of repos untouched for 30 days (--details lists them)"* \
-    && "$out" == *"2 clean, idle worktree(s) (--details lists them)"* ]] || fail "summary: build output and worktrees are not one line each: $out"
+[[ "$out" == *"* ignored build output and dependencies in 1 folder(s) of repos untouched for 30 days (--details lists them)"* \
+    && "$out" == *"build output and dependencies in 1 folder(s) of repos untouched for 30 days, never removed by --fix"* \
+    && "$out" == *"* 2 clean, idle worktree(s) (--details lists them)"* ]] || fail "summary: build output and worktrees are not one line each: $out"
 [[ "$out" != *"what: "* && "$out" != *"old app/node_modules"* && "$out" != *"worktrees/done"* ]] || fail "the summary carries the details: $out"
 [[ "$out" == *"Next"*"--fix "*"--explain ID"*"--details"*"--agent"* ]] || fail "summary: no next step: $out"
 (( $(printf '%s\n' "$out" | wc -l) < 60 )) || fail "the summary is $(printf '%s\n' "$out" | wc -l) lines"
@@ -240,12 +245,12 @@ pass "summary: grouped by what to do, dozens folded into one line, next step nam
 #     alone pins nothing), and --quick, which reads no version files, holds
 #     every superseded Node back.
 : > "$tmp/state/calls"
-kb "$HOME/.npm/_npx" 1572864
+kb "$HOME/.npm/_npx" 1572864; old "$HOME/.npm/_npx"
 kb "$HOME/.rvm/rubies/ruby-2.7.2" 153600; ln -s "$HOME/.rvm/rubies/ruby-2.7.2" "$HOME/.rvm/rubies/default"
 kb "$HOME/.rustup/toolchains/stable-aarch64-apple-darwin" 1048576
 kb "$HOME/.local/share/mise/installs/node/20.1.0" 204800
 DISK_FD="" disk_collect; json="$(DISK_MIN_KB=0 disk_json)"; out="$(disk_summary)"
-[[ "$out" == *"npx packages"*"rm -rf ~/.npm/_npx"* ]] || fail "the npx cache is not listed: $out"
+[[ "$out" == *"npx packages"*"* rm -rf ~/.npm/_npx"* ]] || fail "the npx cache is not listed as tier 2, at a terminal only: $out"
 [[ "$out" == *"Another tool's storage"*"Rust toolchain stable-aarch64-apple-darwin"*"rustup toolchain uninstall stable-aarch64-apple-darwin"* ]] \
     || fail "a rustup toolchain is not listed with rustup's command: $out"
 [[ "$json" == *'"id":"rvm:ruby-2.7.2"'*'"verdict":"managed"'*'"reclaim":"rvm remove ruby-2.7.2"'* && "$json" != *'"id":"rvm:default"'* ]] \

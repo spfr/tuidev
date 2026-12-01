@@ -115,10 +115,10 @@ took=$(( $(date +%s) - start ))
 n_readlink="$(wc -l < "$tmp/state/readlinks" | tr -d ' ')"
 (( n_readlink <= 6 )) || fail "readlink ran $n_readlink times for 3002 links: it must read only running shells' links"
 (( took < 60 )) || fail "3000 dead links took $took s"
-[[ "$out" == *"fnm links of ended shells"*"3001 of them belong to shells that are no longer running"*"by hand (--fix never runs this): for l in"*"kill -0"* ]] \
+[[ "$out" == *"fnm links of ended shells"*"3001 of them belong to shells that are no longer running"*"tier 2 (--fix --all or --pick offers this, at a terminal only): rm -f ~/.local/state/fnm_multishells/PID_* for each link whose PID is not running"* ]] \
     || fail "the dead links are not reported: $out"
 [[ "$(DISK_FD="" disk_collect --quick; disk_json)" == *'"id":"fnm-links"'*'"fix_offered":false'* ]] || fail "the dead links are offered"
-pass "fnm links: one pass, readlink only for running shells ($n_readlink calls, $took s); 3001 dead ones reported by hand"
+pass "fnm links: one pass, readlink only for running shells ($n_readlink calls, $took s); 3001 dead ones are tier 2, at a terminal only"
 rm -rf "$HOME/.local/state/fnm_multishells"
 
 # 16. Right before each command, after the yes, it looks again: a tool that
@@ -201,7 +201,11 @@ grep -q "what:    Compiled Go packages" "$tmp/explain.txt" && grep -q "cost:    
     && grep -q "command: go clean -cache" "$tmp/explain.txt" && grep -q -- "--fix:   would ask" "$tmp/explain.txt" \
     || fail "--explain: $(cat "$tmp/explain.txt")"
 "$SCRIPT_DIR/../disk.sh" --quick --explain go-mod > "$tmp/explain.txt" 2>/dev/null
-grep -q -- "--fix:   never: no tool has a cleanup command for it that --fix runs" "$tmp/explain.txt" || fail "--explain of a report-only item: $(cat "$tmp/explain.txt")"
+grep -q -- "command: go clean -modcache   (tier 2 (--fix --all or --pick offers this))" "$tmp/explain.txt" \
+    && grep -q -- "--fix --all, --fix --pick: would ask before running the command above (--yes answers for you)" "$tmp/explain.txt" \
+    || fail "--explain of a tier 2 item: $(cat "$tmp/explain.txt")"
+"$SCRIPT_DIR/../disk.sh" --quick --explain bun > "$tmp/explain.txt" 2>/dev/null
+grep -q -- "--fix:   never: no cleanup --fix runs covers it" "$tmp/explain.txt" || fail "--explain of a report-only item: $(cat "$tmp/explain.txt")"
 rc=0; "$SCRIPT_DIR/../disk.sh" --quick --explain nope >/dev/null 2>&1 || rc=$?
 [[ "$rc" == 2 ]] || fail "--explain of an unknown ID exit $rc"
 "$SCRIPT_DIR/../disk.sh" --fix --quick < /dev/null > "$tmp/script.txt" 2>/dev/null || fail "disk.sh --fix without a terminal failed"
@@ -224,27 +228,26 @@ pass "disk.sh: --json, --explain, --fix without a terminal, a dry run, and bad o
 #     and $HOME untouched.
 mkdir -p "$HOME/.local/state/fnm_multishells" "$L/Containers/com.docker.docker"
 find "$oldrepo/node_modules" -exec touch -t 202001010000 {} \; 2>/dev/null || true
-find "$L/Containers/com.docker.docker" -exec touch -t 202001010000 {} \; 2>/dev/null || true "$L/Containers/com.docker.docker"
+find "$L/Containers/com.docker.docker" -exec touch -t 202001010000 {} \; 2>/dev/null || true
 ln -s "$NV/v20.1.0/installation" "$HOME/.local/state/fnm_multishells/321_1700000000"    # pid 321 is live in ps
 for i in $(seq 1 1005); do ln -s "$NV/v18.2.0/installation" "$HOME/.local/state/fnm_multishells/$((200000 + i))_1700000000"; done
 kb "$HOME/.m2/repository" 204800
 # Test 18 removed the stubs; restore brew, podman, docker, xcrun, npx for Tier 2.
 # shellcheck disable=SC2016
 stub brew 'case "$1" in --cache) echo "$HOME/Library/Caches/Homebrew" ;; --prefix) exit 1 ;; *) '"$log"' ;; esac'
-# shellcheck disable=SC2016
-stub podman 'case "$1 $2" in "system df") printf "1.5GB|1.2GB (80%%)\n0B|0B (0%%)\n120MB|0B (0%%)\n" ;; *) '"$log"' ;; esac'
-# shellcheck disable=SC2016
-stub docker 'case "$1" in --version) echo "Docker version 27.0.0" ;; system) printf "2GB|1GB (50%%)\n" ;; *) '"$log"' ;; esac'
+stub podman "$podman_stub"
+stub docker "$docker_stub"
 stub xcrun "$log"
 stub npx "$log"
 : > "$tmp/state/calls"
 DISK_FD="" disk_collect
 _disk_add sneaky-yours2 "y2" "$HOME/.codex/sessions" yours "e" "e" "e" "touchme" "go clean -cache" 9999999
-DISK_INCLUDE_HEAVY=true disk_apply yes_fn > "$tmp/tier2.txt"
+# A yes typed at a terminal: what cannot be undone needs one.
+DISK_INTERACTIVE=true DISK_INCLUDE_HEAVY=true disk_apply yes_fn > "$tmp/tier2.txt"
 [[ -s "$tmp/tier2.txt" ]] && grep -q '\[Tier 2 · Heavy\]' "$tmp/tier2.txt" && grep -q 'What:' "$tmp/tier2.txt" \
     && grep -q 'Does:' "$tmp/tier2.txt" && grep -q 'Impact:' "$tmp/tier2.txt" \
     || fail "Tier 2 cards missing: $(cat "$tmp/tier2.txt")"
-for c in "go clean -modcache" "podman image prune -a -f" "docker image prune -a -f" "xcrun simctl delete unavailable"; do
+for c in "go clean -modcache" "podman image prune -f" "docker image prune -f" "xcrun simctl delete unavailable"; do
     grep -qxF "$c" "$tmp/state/calls" || fail "Tier 2 did not run '$c': $(cat "$tmp/state/calls")"
 done
 grep -q 'brew cleanup -s --prune=all' "$tmp/state/calls" || fail "Tier 2 did not run brew cleanup: $(cat "$tmp/state/calls")"

@@ -3,14 +3,20 @@
 # background that competes with agents, and what to change.
 #
 # perf_collect runs every check for this platform and fills the PERF_* arrays;
-# perf_report prints them; perf_apply runs the fixes that need no root and can
-# be undone. Everything else is printed as the command or the setting, for you
-# to run. Reading is always safe: perf_collect changes nothing.
+# perf_report prints them; perf_apply runs the fixes. Tier 1 (--fix) needs
+# no root and can be undone; tier 2 (--fix --all, or the review --fix offers
+# at a terminal) adds sudo pmset, the inotify drop-in, tuidev update
+# --configs and thinning Time Machine's local snapshots. The last two run
+# only after a yes typed at a terminal, never on --yes (_perf_needs_terminal):
+# thinned snapshots cannot be restored, and update.sh asks its own questions.
+# Everything else is printed as the command or the setting, for you to run.
+# Reading is always safe: perf_collect changes nothing.
 #
 # Every finding says how it was measured (the command, and the threshold it
-# is compared against); every fix says how to undo it. perf_apply prints the
-# whole plan before it asks anything, asks once per fix, and logs each change
-# with its undo in $TUIDEV_STATE_DIR/disk.log (perf_log).
+# is compared against); every fix says how to undo it, or that it cannot be.
+# perf_apply prints the whole plan before it asks anything, asks once per
+# fix, and logs each change with its undo in $TUIDEV_STATE_DIR/disk.log
+# (perf_log).
 #
 # Called by scripts/perf.sh (`make perf`), `update.sh --check|--perf|--all`
 # and the end of install.sh. The reasoning behind each check, with sources, is
@@ -182,17 +188,35 @@ perf_pnpm_store() {
     printf '%s\n' "$v"
 }
 
+# perf_npm_cache — npm's cache folder without creating it. npm makes the
+# folder it names whenever it runs, `npm config get cache` included, so it is
+# asked (from $HOME, its debug log off) only when ~/.npm is already there;
+# npm_config_cache is taken as it is, and otherwise the answer is npm's
+# default, ~/.npm. A cache ~/.npmrc names (never read: it holds tokens) is
+# seen only through npm. Nothing when npm is not installed.
+perf_npm_cache() {
+    local p=""
+    if [[ -n "${npm_config_cache:-}" ]]; then printf '%s\n' "$npm_config_cache"; return 0; fi
+    command_exists npm || return 0
+    if [[ -d "$HOME/.npm" ]]; then
+        p="$(cd "$HOME" && npm_config_logs_max=0 npm config get cache 2>/dev/null | awk 'NF { print; exit }')" || p=""
+    fi
+    printf '%s\n' "${p:-$HOME/.npm}"
+}
+
 # perf_store_dirs — the package stores and caches on this machine, one per
 # line: the directories installers fill with hundreds of thousands of files
 # that no one searches and no backup needs. Only ones that exist. Asks no
-# tool that writes when asked: npm runs with its debug log off.
+# tool that writes when asked: npm only as perf_npm_cache does.
 perf_store_dirs() {
     local d
+    # Each line may fail (a tool that is broken); under set -e that must not
+    # end the list early.
     {
-        command_exists pnpm && perf_pnpm_store
-        command_exists go && perf_go_env GOMODCACHE
-        command_exists uv && uv cache dir 2>/dev/null
-        command_exists npm && npm_config_logs_max=0 npm config get cache 2>/dev/null
+        if command_exists pnpm; then perf_pnpm_store; fi
+        if command_exists go; then perf_go_env GOMODCACHE; fi
+        if command_exists uv; then uv cache dir 2>/dev/null || true; fi
+        perf_npm_cache || true
         printf '%s\n' "${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}" \
             "${CARGO_HOME:-$HOME/.cargo}/registry" "$HOME/.gradle/caches" "$HOME/.m2/repository"
     } | while IFS= read -r d; do
@@ -248,31 +272,61 @@ perf_code_dirs() {
 # .zshrc raises it; a shell profile without that line is still at the default.
 # This reads the profiles, not a live shell: starting your interactive shell
 # from here would run everything else in it.
+# _perf_nofile_profile — the first shell profile with a 'ulimit -n' line
+# that is not a comment; nothing (status 1) when none has one.
+_perf_nofile_profile() {
+    local f
+    for f in "$HOME/.zshrc" "$HOME/.zshrc.local" "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.bashrc" "$HOME/.profile"; do
+        if [[ -f "$f" ]] && grep -Eq '^[^#]*ulimit .*-[SH]*n' "$f"; then
+            printf '%s\n' "$f"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# The fix refreshes the tuidev-zshrc block, which only `tuidev update
+# --configs` does, and only where the block already is: an older block
+# without the ulimit line. It runs without --yes, so the migrations and
+# questions update.sh has are asked at the terminal; then the profiles are
+# read again, and it fails when no line raises the limit yet.
 _perf_fix_nofile() {
-    if command_exists tuidev; then
-        run_cmd tuidev update --configs --yes
-    else
-        print_warning "tuidev CLI not on PATH; run 'tuidev update --configs' after restarting your shell"
+    local f
+    if [[ "$DRY_RUN" == true ]]; then
+        run_cmd tuidev update --configs
+        return 0
+    fi
+    if ! command_exists tuidev; then
+        print_warning "tuidev is not on PATH: run 'tuidev update --configs' in a new shell"
         return 1
     fi
+    tuidev update --configs || return $?
+    if f="$(_perf_nofile_profile)"; then
+        print_success "Open files: $(_perf_tilde "$f") now raises the limit; shells started from now on get it"
+        return 0
+    fi
+    print_warning "tuidev update --configs ran, but no shell profile raises the open-files limit yet: add 'ulimit -n 65536' to ~/.zshrc.local"
+    return 1
 }
 
 _perf_check_nofile() {
     _perf_how "looks for a 'ulimit -n' line in ~/.zshrc, ~/.zshrc.local, ~/.zshenv, ~/.zprofile, ~/.bashrc, ~/.profile (not a live shell)"
     local f
-    for f in "$HOME/.zshrc" "$HOME/.zshrc.local" "$HOME/.zshenv" "$HOME/.zprofile" "$HOME/.bashrc" "$HOME/.profile"; do
-        if [[ -f "$f" ]] && grep -Eq '^[^#]*ulimit .*-[SH]*n' "$f"; then
-            _perf_add ok "Open files: your shell raises the limit ($(_perf_tilde "$f"))"
-            return 0
-        fi
-    done
-    local fn=""
-    if command_exists tuidev && tuidev home >/dev/null 2>&1; then
-        fn="_perf_fix_nofile"
+    if f="$(_perf_nofile_profile)"; then
+        _perf_add ok "Open files: your shell raises the limit ($(_perf_tilde "$f"))"
+        return 0
     fi
-    _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
-        "tuidev update --configs   (the shipped .zshrc raises it to 65536), or add 'ulimit -n 65536' to your shell profile" \
-        "$fn" "" "delete the ulimit line" 2 "re-applies tuidev managed blocks (keeps your own lines)"
+    # A fix only where it can work: tuidev on PATH, and its block in ~/.zshrc.
+    if command_exists tuidev && [[ -f "$HOME/.zshrc" ]] && grep -qF '# >>> tuidev managed (tuidev-zshrc) >>>' "$HOME/.zshrc" 2>/dev/null; then
+        _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
+            "tuidev update --configs   (refreshes the tuidev-zshrc block in ~/.zshrc, whose current version raises it to 65536)" \
+            _perf_fix_nofile "" "your previous ~/.zshrc is in $(_perf_tilde "$TUIDEV_STATE_DIR/backups")" 2 \
+            "runs 'tuidev update --configs': pending migrations and every tuidev config refresh, each asking at the terminal as it does on its own; your own lines are kept. Then the profiles are read again"
+    else
+        _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
+            "add 'ulimit -n 65536' to your shell profile (~/.zshrc.local), or install tuidev's .zshrc, which raises it" \
+            "" "" "delete the ulimit line"
+    fi
 }
 
 _perf_fix_git() { tuidev_git_default "$1" true; }
@@ -332,8 +386,8 @@ _perf_check_disk_free() {
         if is_macos && [[ "$snaps" =~ ^[1-9][0-9]*$ ]]; then
             _perf_add warn "Local Time Machine snapshots: $snaps snapshot(s) hold deleted space while disk is below 10% free" \
                 "tmutil thinlocalsnapshots / 10000000000 4" _perf_fix_snapshots "" \
-                "macOS creates new local snapshots automatically on the next hour" 2 \
-                "asks macOS to purge ~10 GB of local hourly snapshots (external backups stay intact)"
+                "none" 2 \
+                "asks macOS to delete local Time Machine snapshots until about 10 GB is free (urgency 4). Thinned snapshots cannot be restored, and they may hold the only copy of files changed or deleted since your last backup; backups on the backup disk are not touched"
         fi
     else
         _perf_add ok "$text"
@@ -580,15 +634,29 @@ _perf_check_time_machine() {
     return 0
 }
 
+# _perf_low_power_on — whether pmset says Low Power Mode is on now.
+_perf_low_power_on() { pmset -g 2>/dev/null | grep -Eq '^ *(lowpowermode|powermode) +1( |$)'; }
+
+# A dry run prints the command and runs nothing, not even `sudo -n true`.
+# After pmset, the setting is read again: unchanged is a failure.
 _perf_fix_power() {
-    if [[ "$(id -u)" -eq 0 ]]; then
-        run_cmd pmset -c lowpowermode 0
-    elif sudo -n true 2>/dev/null || [[ -t 0 && -t 1 ]]; then
+    if [[ "$DRY_RUN" == true ]]; then
         run_cmd sudo pmset -c lowpowermode 0
+        return 0
+    fi
+    if [[ "$(id -u)" -eq 0 ]]; then
+        pmset -c lowpowermode 0 || return $?
+    elif sudo -n true 2>/dev/null || [[ -t 0 && -t 1 ]]; then
+        sudo pmset -c lowpowermode 0 || return $?
     else
         print_warning "needs sudo: run 'sudo pmset -c lowpowermode 0'"
         return 1
     fi
+    if _perf_low_power_on; then
+        print_warning "pmset ran, but Low Power Mode is still on (pmset -g): set it in System Settings > Battery"
+        return 1
+    fi
+    return 0
 }
 
 # Low Power Mode about halves CPU throughput. On battery that is a fair trade.
@@ -596,7 +664,7 @@ _perf_check_power() {
     command_exists pmset || return 0
     _perf_how "pmset -g batt (on the charger?) and pmset -g (lowpowermode, powermode): wants it off on AC"
     pmset -g batt 2>/dev/null | grep -q "AC Power" || return 0
-    if pmset -g 2>/dev/null | grep -Eq '^ *(lowpowermode|powermode) +1( |$)'; then
+    if _perf_low_power_on; then
         _perf_add warn "Low Power Mode is on while plugged in (about half the CPU throughput)" \
             "sudo pmset -c lowpowermode 0   (or System Settings > Battery > Low Power Mode > Only on Battery)" \
             _perf_fix_power "" "sudo pmset -c lowpowermode 1" 2 \
@@ -825,7 +893,9 @@ perf_report() {
     if (( PERF_WARN_TOTAL == 0 )); then
         $brief && print_success "Performance: nothing to change"
     else
-        print_info "$PERF_WARN_TOTAL to change, $PERF_AUTO_TOTAL safe via 'tuidev perf --fix'${PERF_HEAVY_TOTAL:+ (+ $PERF_HEAVY_TOTAL heavy via '--fix --all')}. Why: tuidev docs performance"
+        local heavy=""
+        (( PERF_HEAVY_TOTAL > 0 )) && heavy=" (+ $PERF_HEAVY_TOTAL heavy via '--fix --all')"
+        print_info "$PERF_WARN_TOTAL to change, $PERF_AUTO_TOTAL safe via 'tuidev perf --fix'$heavy. Why: tuidev docs performance"
     fi
     # Sizing the caches takes du over each, too slow for every update, so the
     # report only names the command.
@@ -866,16 +936,34 @@ perf_plan() {
         echo "  $n. [$label] ${PERF_FIX_TEXT[$i]}"
         [[ -z "${PERF_IMPACT[$i]:-}" ]] || echo "     impact: ${PERF_IMPACT[$i]}"
         echo "     undo: ${PERF_UNDO[$i]:-none recorded}"
+        if _perf_needs_terminal "$i"; then echo "     asks: only at a terminal; --yes never runs it"; fi
     done
     (( n > 0 ))
 }
 
+# _perf_needs_terminal I — whether fix I runs only after a yes typed at a
+# terminal, never on --yes: thinning Time Machine's local snapshots cannot be
+# undone, and `tuidev update --configs` runs migrations that ask their own
+# questions.
+_perf_needs_terminal() {
+    case "${PERF_FIX_FN[$1]}" in _perf_fix_snapshots|_perf_fix_nofile) return 0 ;; esac
+    return 1
+}
+
 _perf_run_tier() {
-    local want="$1" confirm_fn="${2:-}" i rc done_n=0 offered=0 skipped=() label
+    local want="$1" confirm_fn="${2:-}" i rc done_n=0 offered=0 skipped=() label why
     perf_plan "$want" || return 1
     for i in ${PERF_LEVEL[@]+"${!PERF_LEVEL[@]}"}; do
         _perf_tier_matches "$want" "$i" || continue
         offered=$((offered + 1))
+        # PERF_INTERACTIVE_TIER2 (scripts/perf.sh) is true only at a terminal
+        # without --yes; outside a dry run a question must be asked, too.
+        if _perf_needs_terminal "$i" && { [[ "${PERF_INTERACTIVE_TIER2:-false}" != true ]] \
+            || [[ "$DRY_RUN" != true && -z "$confirm_fn" ]]; }; then
+            if [[ "${PERF_ASSUME_YES:-false}" == true ]]; then why="--yes does not cover it"; else why="no terminal to ask at"; fi
+            print_info "skipped: ${PERF_FIX_TEXT[$i]}: it runs only after a yes typed at a terminal ($why). Run 'tuidev perf --fix --all' in a terminal, without --yes."
+            continue
+        fi
         if [[ "$DRY_RUN" != true ]]; then
             if [[ "${PERF_TIER[$i]:-1}" == 2 ]]; then label="Tier 2 · Heavy"; else label="Tier 1 · Safe"; fi
             echo -e "  ${BOLD}[$label]${NC} ${PERF_TITLE[$i]}"

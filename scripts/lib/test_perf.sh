@@ -17,7 +17,8 @@ trap 'rm -rf "$tmp"' EXIT
 
 export HOME="$tmp/home" TUIDEV_NO_COLOR=1 GIT_CONFIG_NOSYSTEM=1
 unset XDG_CONFIG_HOME GIT_CONFIG_GLOBAL TUIDEV_PERF_DIRS TUIDEV_PERF_INDEX_MIN BUN_INSTALL_CACHE_DIR CARGO_HOME \
-    PNPM_HOME npm_config_store_dir XDG_DATA_HOME XDG_STATE_HOME GOPATH GOCACHE GOMODCACHE GOENV
+    PNPM_HOME npm_config_store_dir XDG_DATA_HOME XDG_STATE_HOME GOPATH GOCACHE GOMODCACHE GOENV npm_config_cache \
+    TUIDEV_REPO PERF_INTERACTIVE_TIER2 PERF_ASSUME_YES
 mkdir -p "$HOME" "$tmp/bin" "$tmp/state"
 TUIDEV_STATE_DIR="$HOME/.config/tuidev"
 export TUIDEV_MANIFEST_FILE="$TUIDEV_STATE_DIR/manifest"
@@ -59,6 +60,11 @@ esac'
 # "1800 s" into 1801 and 400.0% into 399.8%. Seconds since the epoch are fixed;
 # every other use of date is the real one.
 stub date    'if [[ "$*" == "+%s" ]]; then echo 1800000000; else exec "'"$(command -v date)"'" "$@"; fi'
+# tuidev: never the real one (with TUIDEV_REPO set it would run this
+# machine's update). Each call is recorded; `update --configs` adds the
+# shipped ulimit line to ~/.zshrc when $tmp/state/tuidev.adds exists.
+stub tuidev  'echo "tuidev $*" >> "'"$tmp"'/state/tuidev.calls"
+  if [[ "$1 $2" == "update --configs" && -f "'"$tmp"'/state/tuidev.adds" ]]; then echo "  ulimit -n 65536" >> "$HOME/.zshrc"; fi'
 }
 export PATH="$tmp/bin:$PATH"
 
@@ -76,6 +82,8 @@ pass() { echo "PASS: $1"; }
 get() { git config --global --includes --get "$1" 2>/dev/null || true; }
 out=""
 audit() { perf_collect; out="$(perf_report "$@")"; }
+# shellcheck disable=SC2317,SC2329  # called by perf_apply, by name
+yes_fn() { return 0; }
 # shellcheck disable=SC2317,SC2329  # redefined on purpose, called by the lib
 as_macos() { is_macos() { return 0; }; is_linux() { return 1; }; }
 # shellcheck disable=SC2317,SC2329
@@ -231,6 +239,46 @@ audit
 [[ "$out" == *"✓ Open files: your shell raises the limit (~/.zshrc)"* ]] || fail "the shipped ulimit line not recognized: $out"
 pass "open files: the shipped .zshrc line satisfies the check"
 
+# 7b. The open-files fix: only when ~/.zshrc has tuidev's block (an old one,
+#     without the line), as 'tuidev update --configs' without --yes, at a
+#     terminal only; then the profiles are read again. Without the block it
+#     is advice. The audit never runs tuidev ('tuidev home' included).
+: > "$tmp/state/tuidev.calls"
+mv "$HOME/.zshrc" "$tmp/zshrc.keep"
+audit
+[[ "$out" == *"⚠ Open files"*"fix: add 'ulimit -n 65536' to your shell profile"* && "$out" != *"tuidev update --configs"* ]] \
+    || fail "open files offered a fix without tuidev's block: $out"
+printf '# >>> tuidev managed (tuidev-zshrc) >>>\nexport A=1\n# <<< tuidev managed (tuidev-zshrc) <<<\n' > "$HOME/.zshrc"
+audit
+[[ "$out" == *"fix (--fix --all does this): tuidev update --configs   (refreshes the tuidev-zshrc block"* ]] || fail "open files fix not offered with the block: $out"
+[[ ! -s "$tmp/state/tuidev.calls" ]] || fail "the audit ran tuidev: $(cat "$tmp/state/tuidev.calls")"
+out="$(PERF_ASSUME_YES=true PERF_INTERACTIVE_TIER2=false PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
+[[ ! -s "$tmp/state/tuidev.calls" && "$out" == *"skipped: tuidev update --configs"*"(--yes does not cover it)"* ]] \
+    || fail "--yes ran tuidev update --configs: $(cat "$tmp/state/tuidev.calls") $out"
+out="$(PERF_INTERACTIVE_TIER2=true PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
+[[ "$(cat "$tmp/state/tuidev.calls")" == "tuidev update --configs" && "$out" == *"could not apply"* && "$out" == *"no shell profile raises the open-files limit yet"* ]] \
+    || fail "a refresh that did not clear the finding was not said: $(cat "$tmp/state/tuidev.calls") $out"
+: > "$tmp/state/tuidev.calls"; touch "$tmp/state/tuidev.adds"
+out="$(PERF_INTERACTIVE_TIER2=true PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
+[[ "$out" == *"Open files: ~/.zshrc now raises the limit"* ]] || fail "a refresh that cleared the finding: $out"
+audit
+[[ "$out" == *"✓ Open files: your shell raises the limit (~/.zshrc)"* ]] || fail "the finding did not clear: $out"
+rm "$tmp/state/tuidev.adds"; mv "$tmp/zshrc.keep" "$HOME/.zshrc"; : > "$tmp/state/tuidev.calls"
+pass "open files: fixed only through an existing tuidev block, at a terminal only, and checked again after"
+
+# 7c. npm makes the cache folder it names whenever it runs, so it is asked
+#     only when ~/.npm is there; the audit creates nothing.
+# shellcheck disable=SC2016
+stub npm 'echo "npm $*" >> "'"$tmp"'/state/npm.calls"; mkdir -p "$HOME/.npm"; echo "$HOME/.npm"'
+rm -rf "$HOME/.npm"
+audit
+[[ ! -e "$HOME/.npm" && ! -s "$tmp/state/npm.calls" ]] || fail "the audit ran npm without ~/.npm, which creates it"
+mkdir -p "$HOME/.npm"; audit
+[[ "$(sort -u "$tmp/state/npm.calls")" == "npm config get cache" ]] || fail "npm not asked with ~/.npm there: $(cat "$tmp/state/npm.calls" 2>/dev/null)"
+[[ "$(npm_config_cache="$HOME/elsewhere" perf_npm_cache)" == "$HOME/elsewhere" ]] || fail "npm_config_cache not taken as it is"
+rm -rf "$HOME/.npm"; stub npm 'exit 1'
+pass "npm is asked for its cache only when ~/.npm exists; the audit creates nothing"
+
 # 8. git: untrackedCache is offered, applied through the git-defaults lib (so
 #    it is recorded for uninstall), and a global fsmonitor is flagged.
 git config --global --unset core.untrackedCache   # test 4's --fix set it too
@@ -334,14 +382,48 @@ audit
 [[ "$out" == *"fix (--fix --all does this): sudo pmset -c lowpowermode 0"* ]] || fail "Tier 2 Low Power Mode fix not listed: $out"
 [[ "$out" == *"fix (--fix --all does this): tmutil thinlocalsnapshots"* ]] || fail "Tier 2 thinlocalsnapshots not listed: $out"
 : > "$tmp/state/calls"
-# Only thinlocalsnapshots when we confirm just snapshots (or stub sudo to no-op for test).
-stub sudo 'echo "sudo $*" >> "'"$tmp"'/state/calls"'
-PERF_INCLUDE_HEAVY=true perf_apply >/dev/null
+[[ "$out" == *"fix (--fix --all does this): tmutil thinlocalsnapshots / 10000000000 4"$'\n'"    undo: none"* ]] || fail "snapshot thinning claims an undo: $out"
+plan="$(PERF_INCLUDE_HEAVY=true perf_plan all)"
+[[ "$plan" == *"tmutil thinlocalsnapshots"*"cannot be restored"*"only copy of files changed or deleted since your last backup"*"undo: none"*"asks: only at a terminal; --yes never runs it"* ]] \
+    || fail "the plan does not say snapshot thinning cannot be undone: $plan"
+# sudo runs pmset (it sets the stub's state) and records it.
+# shellcheck disable=SC2016  # expands when the stub runs
+stub sudo 'echo "sudo $*" >> "'"$tmp"'/state/calls"; if [[ "$1" == pmset ]]; then echo 0 > "'"$tmp"'/state/powermode"; fi'
+# --yes (or no terminal): snapshot thinning is skipped with its line; pmset runs.
+: > "$tmp/state/calls"
+out="$(PERF_ASSUME_YES=true PERF_INTERACTIVE_TIER2=false PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
+! grep -q "thinlocalsnapshots" "$tmp/state/calls" || fail "--yes thinned local snapshots: $(cat "$tmp/state/calls")"
+[[ "$out" == *"skipped: tmutil thinlocalsnapshots / 10000000000 4: it runs only after a yes typed at a terminal (--yes does not cover it)"*"tuidev perf --fix --all"* ]] \
+    || fail "the skipped snapshot thinning was not said: $out"
+grep -q "sudo pmset -c lowpowermode 0" "$tmp/state/calls" || fail "--all --yes did not run pmset"
+out="$(PERF_INTERACTIVE_TIER2=false PERF_INCLUDE_HEAVY=true DRY_RUN=true perf_apply 2>&1)"
+[[ "$out" == *"skipped: tmutil thinlocalsnapshots"*"(no terminal to ask at)"* ]] || fail "a dry run without a terminal would thin snapshots: $out"
+# At a terminal, with a typed yes: both run, and pmset is checked afterwards.
+echo 1 > "$tmp/state/powermode"; audit; : > "$tmp/state/calls"
+out="$(PERF_INTERACTIVE_TIER2=true PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
 grep -q "tmutil thinlocalsnapshots / 10000000000 4" "$tmp/state/calls" || fail "Tier 2 perf_apply did not run thinlocalsnapshots"
 grep -q "sudo pmset -c lowpowermode 0" "$tmp/state/calls" || fail "Tier 2 perf_apply did not run pmset"
+[[ "$out" == *"2 of 2 applied"* ]] || fail "tier 2 at a terminal: $out"
+# pmset that changes nothing is a failure, said so.
+echo 1 > "$tmp/state/powermode"; stub sudo 'echo "sudo $*" >> "'"$tmp"'/state/calls"'
+rc=0; out="$(_perf_fix_power 2>&1)" || rc=$?
+[[ "$rc" != 0 && "$out" == *"Low Power Mode is still on"* ]] || fail "an unchanged Low Power Mode was reported as fixed: $rc $out"
+# A dry run runs nothing privileged, not even sudo -n true.
+: > "$tmp/state/calls"
+out="$(DRY_RUN=true _perf_fix_power 2>&1)"
+[[ ! -s "$tmp/state/calls" && "$out" == *"[DRY RUN] sudo pmset -c lowpowermode 0"* ]] || fail "a dry run ran sudo: $(cat "$tmp/state/calls") $out"
 echo 0 > "$tmp/state/icloud"; echo 0 > "$tmp/state/powermode"
 rm "$tmp/state/df" "$tmp/state/snapshots"
-pass "iCloud lists actual repo paths and Tier 2 perf applies thinlocalsnapshots + lowpowermode"
+pass "tier 2: snapshot thinning says it cannot be undone and needs a typed yes; pmset is checked after and never run in a dry run"
+
+# 15. The count of heavy fixes shows only when there are some.
+git config --global --unset core.untrackedCache || true   # one tier 1 warning, so the count line prints
+audit
+[[ "$out" == *" to change, 1 safe via 'tuidev perf --fix'. Why"* && "$out" != *"(+ 0 heavy"* ]] || fail "a zero heavy count was printed: $out"
+echo 1 > "$tmp/state/powermode"; audit
+[[ "$out" == *"(+ 1 heavy via '--fix --all')"* ]] || fail "the heavy count is missing: $out"
+echo 0 > "$tmp/state/powermode"; git config --global core.untrackedCache true
+pass "the heavy count shows only above zero"
 
 echo ""
 echo "All perf lib tests passed."

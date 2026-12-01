@@ -21,12 +21,18 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT
 unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR TUIDEV_PERF_DIRS CARGO_HOME \
     BUN_INSTALL_CACHE_DIR GOPATH GOCACHE GOMODCACHE GOENV npm_config_store_dir PNPM_HOME CLAUDE_CONFIG_DIR CODEX_HOME \
     PLAYWRIGHT_BROWSERS_PATH CYPRESS_CACHE_FOLDER TUIDEV_DISK_STALE_DAYS TUIDEV_DISK_DEPTH TUIDEV_DISK_JOBS DISK_FD \
-    rvm_path RBENV_ROOT PYENV_ROOT NVM_DIR RUSTUP_HOME SDKMAN_DIR ASDF_DATA_DIR MISE_DATA_DIR YARN_CACHE_FOLDER DENO_DIR
+    rvm_path RBENV_ROOT PYENV_ROOT NVM_DIR RUSTUP_HOME SDKMAN_DIR ASDF_DATA_DIR MISE_DATA_DIR YARN_CACHE_FOLDER DENO_DIR \
+    npm_config_cache COREPACK_HOME DOCKER_HOST DOCKER_CONTEXT CONTAINER_HOST CONTAINER_CONNECTION
 mkdir -p "$HOME" "$tmp/bin" "$tmp/state"
 : > "$tmp/state/calls"; : > "$tmp/state/sizes"; : > "$tmp/state/readlinks"
 git config --global init.defaultBranch main
 git config --global advice.detachedHead false
-printf 'node_modules/\ndist/\n*.db\nold dist/\n\\*/\n' > "$tmp/ignore"; git config --global core.excludesFile "$tmp/ignore"
+printf 'node_modules/\ndist/\n.venv/\n*.db\nold dist/\n\\*/\n' > "$tmp/ignore"; git config --global core.excludesFile "$tmp/ignore"
+# Processes' working folders come from the lsof stub ($tmp/state/cwds, lsof's
+# -F pn lines), never from this machine's /proc; a test that wants /proc
+# points DISK_PROC at a folder of its own.
+export DISK_PROC="$tmp/proc"
+printf 'p1\nfcwd\nn/\n' > "$tmp/state/cwds"
 
 # The real tools the audit needs beside the stubs; nothing else from the
 # caller's PATH (a real bun, cargo or docker would change the answers).
@@ -66,8 +72,21 @@ stub uv 'nc=""; if [[ "$1" == --no-cache ]]; then nc=1; shift; fi
 stub pip3 'echo "bad interpreter: no such file or directory" >&2; exit 126'
 stub brew 'case "$1" in --cache) echo "$HOME/Library/Caches/Homebrew" ;; --prefix) exit 1 ;; *) '"$log"' ;; esac'
 stub fnm 'mkdir -p "$FNM_DIR/aliases"; '"$log"
-stub podman 'case "$1 $2" in "system df") printf "1.5GB|1.2GB (80%%)\n0B|0B (0%%)\n120MB|0B (0%%)\n" ;; *) '"$log"' ;; esac'
-stub docker 'case "$1" in --version) echo "Docker version 27.0.0" ;; system) printf "2GB|1GB (50%%)\n" ;; *) '"$log"' ;; esac'
+# podman's connections and docker's context come from $tmp/state too: none
+# (podman runs here) and the default context on the local socket.
+podman_stub='case "$1 $2" in
+  "system df") printf "1.5GB|1.2GB (80%%)\n0B|0B (0%%)\n120MB|0B (0%%)\n" ;;
+  "system connection") cat "'"$tmp"'/state/podman.conns" 2>/dev/null || true ;;
+  *) '"$log"' ;; esac'
+docker_stub='case "$1" in
+  --version) echo "Docker version 27.0.0" ;;
+  system) printf "2GB|1GB (50%%)\n" ;;
+  context) if [[ "$2" == show ]]; then cat "'"$tmp"'/state/docker.ctx" 2>/dev/null || echo default
+           else cat "'"$tmp"'/state/docker.host" 2>/dev/null || echo unix:///var/run/docker.sock; fi ;;
+  *) '"$log"' ;; esac'
+stub podman "$podman_stub"
+stub docker "$docker_stub"
+stub lsof 'cat "'"$tmp"'/state/cwds"'
 stub touchme "$log"
 }
 kb() { mkdir -p "$1"; printf '%s\t%s\n' "$2" "$(cd "$1" && pwd -P)" >> "$tmp/state/sizes"; }
@@ -168,6 +187,7 @@ printf '%s\t%s\n' 51200 "$(cd "$oldrepo/dist" && pwd -P)" >> "$tmp/state/sizes" 
 kb "$oldrepo/node_modules" 307200
 kb "$oldrepo/.venv" 204800
 mkdir -p "$oldrepo/node_modules/dep/.git"      # a repo inside node_modules: never searched
+find "$oldrepo/node_modules" "$oldrepo/.venv" -exec touch -t 202001010000 {} \; 2>/dev/null || true
 old "$oldrepo/.git/index" "$oldrepo"
 
 mkdir -p "$HOME/my code"; ln -s "$HOME/my code" "$HOME/code-link"

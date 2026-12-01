@@ -19,15 +19,32 @@
 #   ./scripts/disk.sh --quick       # skip the repos in your code folders
 #   ./scripts/disk.sh --min 1G      # hide items below a size (default 100M)
 #   ./scripts/disk.sh --verbose     # say every place looked at and how, and which are not there
-#   ./scripts/disk.sh --fix         # Tier 1 safe cleanups, then offer Tier 2 heavy cleanups interactively
-#   ./scripts/disk.sh --fix --all   # Tier 1 safe + Tier 2 heavy cleanups together (asks before each)
-#   ./scripts/disk.sh --fix --pick  # interactive picker over Tier 1 + Tier 2 with What/Does/Impact preview
-#   ./scripts/disk.sh --fix --yes   # run the plan without asking (required without a terminal)
+#   ./scripts/disk.sh --fix         # tier 1, one question each; then, at a terminal, offer to review tier 2
+#   ./scripts/disk.sh --fix --all   # tier 1 and tier 2 together, one question each
+#   ./scripts/disk.sh --fix --pick  # pick from tier 1 and tier 2 (What/Does/Impact preview), then one question each
+#   ./scripts/disk.sh --fix --yes   # answer yes for you (needed without a terminal); see below for what it never runs
 #   ./scripts/disk.sh --dry-run     # with --fix: print the plan, commands and log lines only
 #
-# Tier 1 runs only fast, tool-owned cache/version commands; Tier 2 adds
-# heavier verified-safe cleanups (Homebrew, Go modcache, containers, stale
-# build dirs, clean merged worktrees), never `yours` items or unmanaged rm.
+# Tier 1 runs only a tool's own cache command (go clean -cache, npm cache
+# clean, pnpm store prune, uv cache prune, fnm uninstall of a superseded
+# Node, ...). Tier 2 adds heavier ones: brew cleanup, go clean -modcache,
+# playwright uninstall, docker or podman image prune -f (dangling images
+# only, and only when the engine is this machine's), xcrun simctl delete
+# unavailable, rm -rf of caches that have no cleanup command and of an idle
+# repo's ignored build folders, fnm's dead links, and git worktree remove of
+# a clean, idle worktree. Never a `yours` item.
+#
+# --yes answers yes to tier 1, and with --all to tier 2 commands that are a
+# tool's own cache command and regenerable (brew cleanup, go clean
+# -modcache, pnpm store prune, playwright uninstall). It never answers for
+# what cannot be undone: worktree removal, every rm -rf of a folder, fnm's
+# dead links, docker or podman image prune, xcrun simctl delete unavailable.
+# Those run only after a yes typed at a terminal; with --yes, or without a
+# terminal, each is skipped with one line saying so: run 'tuidev disk --fix
+# --all' (or --pick) in a terminal, without --yes. Without a terminal and
+# without --yes nothing runs. An empty answer, or end of input, is No; after
+# each yes the item is checked again before it runs.
+#
 # Every command run is logged in ~/.config/tuidev/disk.log. Exit 0, or 2 on
 # a bad option or ID. See docs/performance.md#disk.
 # ============================================================================
@@ -69,7 +86,7 @@ while [[ $# -gt 0 ]]; do
         --min)
             kb="$(disk_parse_size "${2:-}")" || { print_error "--min takes a size: 0, 500M, 1G"; exit 2; }
             DISK_MIN_KB="$kb"; DISK_YOURS_MIN_KB="$kb"; shift 2 ;;
-        --help|-h)    sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help|-h)    sed -n '2,50p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) print_error "Unknown option: $1"; exit 2 ;;
     esac
 done
