@@ -41,7 +41,8 @@ check() {  # check INPUT FLAGS
     [[ "$RC" == 0 ]] || fail "answer '$1': exit $RC"
     [[ "$OUT" == "$2" ]] || fail "answer '$1': stdout is '$OUT', want '$2'"
     [[ "$(wc -l < "$tmp/out" | tr -d ' ')" == 1 ]] || fail "answer '$1': stdout is not one line: $(cat "$tmp/out")"
-    [[ "$ERR" == *"What should this machine get?"* && "$ERR" == *"1)"* && "$ERR" == *"4)"* ]] || fail "answer '$1': no menu on stderr: $ERR"
+    [[ "$ERR" == *"What should this machine get?"* && "$ERR" == *"1)"* && "$ERR" == *"4)"* && "$ERR" == *"Existing apps & configs are detected and kept"* ]] \
+        || fail "answer '$1': no menu or detection note on stderr: $ERR"
     [[ "$OUT" != *"What should"* ]] || fail "the menu leaked to stdout"
 }
 check $'1\n' "--profile full"
@@ -67,6 +68,28 @@ check $'?\n1\n' "--profile full"
 choose $'1+\nnvim hunk\n'
 [[ "$RC" == 0 && "$OUT" == "--profile full --pack nvim --pack hunk" ]] \
     || fail "1+ with pack names: rc=$RC out='$OUT'"
+
+choose $'1+\nherdr\n'
+[[ "$RC" == 0 && "$OUT" == "--profile full --without herdr" ]] \
+    || fail "1+ toggling off herdr: rc=$RC out='$OUT'"
+
+choose $'1+\nremote cooling\n'
+[[ "$RC" == 0 && "$OUT" == "--profile full --without remote --without cooling" ]] \
+    || fail "1+ toggling off remote and cooling: rc=$RC out='$OUT'"
+
+choose $'1+\n-herdr +nvim\n'
+[[ "$RC" == 0 && "$OUT" == "--profile full --without herdr --pack nvim" ]] \
+    || fail "1+ explicit -/+ operators: rc=$RC out='$OUT'"
+
+out="$("$SH" "$INSTALL" --profile full --without herdr --dry-run < /dev/null 2>&1)" || fail "--without herdr dry-run failed"
+[[ "$out" == *"--without: herdr"* && "$out" != *"Pack: herdr"* ]] || fail "--without herdr still ran herdr: $out"
+for bad_wo in "--without core" "--without bogus"; do
+    rc=0
+    # shellcheck disable=SC2086
+    "$SH" "$INSTALL" --profile full $bad_wo --dry-run < /dev/null >/dev/null 2>&1 || rc=$?
+    [[ "$rc" != 0 ]] || fail "$bad_wo should fail"
+done
+pass "--without flag and interactive toggle-off (1+ herdr / remote cooling / -herdr +nvim) work cleanly"
 
 choose $'5\n2\n1\n'
 [[ "$RC" == 0 && "$OUT" == "--profile desktop --pack ai-clis --pack "* ]] \

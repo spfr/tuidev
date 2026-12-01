@@ -208,5 +208,33 @@ missing="$(tuidev_profile_missing_packs)"
 [[ -z "$missing" ]] || fail "complete full profile should report no missing packs, got: '$missing'"
 pass "tuidev_profile_missing_packs flags packs newly added to full and stays quiet when complete"
 
+# excluded_packs round-trip, tuidev_profile_missing_packs skips excluded, and pack tags/blurbs.
+cat > "$tmp/excl" <<'EOF'
+profile=full
+core=true
+remote=true
+sandbox=true
+ui=true
+extras=true
+extra_packs=ai-clis orchestration monitoring cooling tmux fnm release-age ci
+excluded_packs=herdr
+EOF
+load_tuidev_profile "$tmp/excl"
+[[ "$TUIDEV_EXCLUDED_PACKS" == "herdr" && "${TUIDEV_EXCLUDED_PACKS_ARR[0]}" == "herdr" ]] || fail "excluded_packs load"
+missing="$(tuidev_profile_missing_packs)"
+[[ -z "$missing" ]] || fail "excluded pack should not be reported missing, got: '$missing'"
+tuidev_profile_write "$tmp/excl-written" >/dev/null
+grep -qx 'excluded_packs=herdr' "$tmp/excl-written" || fail "excluded_packs not written back"
+if ! tuidev_is_excludable_pack herdr || ! tuidev_is_excludable_pack remote; then
+    fail "herdr/remote should be excludable"
+fi
+if tuidev_is_excludable_pack core || tuidev_is_excludable_pack bogus; then
+    fail "core/bogus should not be excludable"
+fi
+for p in core remote sandbox ui extras "${TUIDEV_VALID_PACKS[@]}"; do
+    [[ -n "$(tuidev_pack_tag "$p")" && -n "$(tuidev_pack_blurb "$p")" ]] || fail "missing tag/blurb for $p"
+done
+pass "excluded_packs round-trip, missing-pack skip, excludable check, and pack tags/blurbs"
+
 echo ""
 echo "All profile-lib tests passed."

@@ -26,6 +26,8 @@
 #   TUIDEV_PACK_EXTRAS       true|false   — extras pack enabled
 #   TUIDEV_EXTRA_PACKS       space-separated string of optional pack names
 #   TUIDEV_EXTRA_PACKS_ARR   array form of the above
+#   TUIDEV_EXCLUDED_PACKS    space-separated string of packs opted out (--without)
+#   TUIDEV_EXCLUDED_PACKS_ARR array form of the above
 #   TUIDEV_PROFILE_INSTALLED_AT  ISO 8601 timestamp from installer
 #   TUIDEV_PROFILE_REPO      repo path recorded at install time
 #   TUIDEV_PROFILE_FOUND     true if the manifest file was read
@@ -101,13 +103,75 @@ tuidev_profile_summary() {
     esac
 }
 
+# Short category/platform tag for the interactive toggle wizard.
+tuidev_pack_tag() {
+    case "$1" in
+        core)              echo "always on" ;;
+        ui)                echo "macOS" ;;
+        sandbox)           echo "macOS" ;;
+        remote)            echo "SSH/VPN" ;;
+        extras)            echo "CLIs" ;;
+        ai-clis)           echo "agents" ;;
+        orchestration)     echo "agents" ;;
+        monitoring)        echo "agents" ;;
+        herdr)             echo "agents · mux" ;;
+        herdr-core)        echo "phone app" ;;
+        cooling)           echo "Apple Silicon · sudo" ;;
+        tmux)              echo "mux" ;;
+        fnm)               echo "Node" ;;
+        release-age)       echo "security" ;;
+        ci)                echo "git checks" ;;
+        nvim)              echo "editor" ;;
+        vim)               echo "editor" ;;
+        hunk)              echo "diff" ;;
+        sandbox-container) echo "containers" ;;
+        *)                 echo "" ;;
+    esac
+}
+
+# Crisp 1-line explanation + when-to-skip guidance for the interactive toggle wizard.
+tuidev_pack_blurb() {
+    case "$1" in
+        core)              echo "zsh, Starship, modern CLIs (rg, fd, fzf, delta, gh, jq), Ghostty (macOS), secret" ;;
+        ui)                echo "Ghostty config + Rectangle window manager (macOS only)" ;;
+        sandbox)           echo "Seatbelt profiles + sbx wrapper to keep commands off keys (macOS only)" ;;
+        remote)            echo "Tailscale, mosh & SSH config (skip on single-machine setups)" ;;
+        extras)            echo "lazygit, uv, atuin, glow, dust, broot, hyperfine, procs, tldr, tokei, xh" ;;
+        ai-clis)           echo "Claude Code & Codex sandbox settings + git/gh write prompts" ;;
+        orchestration)     echo "Multi-agent policy, tiered subagents & delegation skill" ;;
+        monitoring)        echo "agents CLI/board/reports, memory guard, sampler & SwiftBar menu bar" ;;
+        herdr)             echo "Agent multiplexer + cross-machine sidebar (skip if Ghostty/tmux enough)" ;;
+        herdr-core)        echo "Reach agents from Herdr's phone app (login daemon, requires herdr-core)" ;;
+        cooling)           echo "Apple Silicon fan control under agent load (asks for sudo once)" ;;
+        tmux)              echo "Durable terminal sessions + TPM (skip if you only use Herdr/Ghostty)" ;;
+        fnm)               echo "Fast Node Manager + latest LTS Node, auto-switching on cd" ;;
+        release-age)       echo "3-day minimum release age for npm, bun & uv against hijacked packages" ;;
+        ci)                echo "Pre-commit workflow & secret scanners: actionlint, zizmor, betterleaks" ;;
+        nvim)              echo "Neovim + LazyVim terminal editor config" ;;
+        vim)               echo "Plain Vim with zero-plugin vimrc (lightweight server alternative)" ;;
+        hunk)              echo "Review-first terminal diff viewer for agent changesets (Homebrew)" ;;
+        sandbox-container) echo "Tier 2 container sandbox (Apple container, Podman, or Docker)" ;;
+        *)                 echo "" ;;
+    esac
+}
+
+# True when NAME can be opted out via --without NAME (everything except core).
+tuidev_is_excludable_pack() {
+    case "$1" in
+        remote|sandbox|ui|extras) return 0 ;;
+        *) tuidev_is_valid_pack "$1" ;;
+    esac
+}
+
 # tuidev_profile_missing_packs — print packs that the loaded profile now
 # includes by default (e.g. a new pack added to --profile full in a newer
-# release) that are not yet recorded in the user's profile manifest.
+# release) that are not yet recorded in the user's profile manifest (and were
+# not explicitly excluded via --without).
 tuidev_profile_missing_packs() {
     $TUIDEV_PROFILE_FOUND || return 0
-    local active p
+    local active excluded p
     active=" $(tuidev_active_packs | tr '\n' ' ') "
+    excluded=" ${TUIDEV_EXCLUDED_PACKS:-} "
     case "$TUIDEV_PROFILE_NAME" in
         full)
             for p in core remote sandbox ui extras $TUIDEV_FULL_PACKS; do
@@ -115,11 +179,13 @@ tuidev_profile_missing_packs() {
                 if ! is_macos; then
                     case "$p" in ui|sandbox) continue ;; esac
                 fi
+                case "$excluded" in *" $p "*) continue ;; esac
                 case "$active" in *" $p "*) ;; *) printf '%s\n' "$p" ;; esac
             done
             ;;
         remote)
             for p in core remote tmux; do
+                case "$excluded" in *" $p "*) continue ;; esac
                 case "$active" in *" $p "*) ;; *) printf '%s\n' "$p" ;; esac
             done
             ;;
@@ -139,6 +205,8 @@ load_tuidev_profile() {
     TUIDEV_PACK_EXTRAS=false
     TUIDEV_EXTRA_PACKS=""
     TUIDEV_EXTRA_PACKS_ARR=()
+    TUIDEV_EXCLUDED_PACKS=""
+    TUIDEV_EXCLUDED_PACKS_ARR=()
     TUIDEV_PROFILE_INSTALLED_AT=""
     TUIDEV_PROFILE_REPO=""
     TUIDEV_PROFILE_FOUND=false
@@ -191,6 +259,11 @@ load_tuidev_profile() {
                 TUIDEV_EXTRA_PACKS="${value//,/ }"
                 # shellcheck disable=SC2206
                 TUIDEV_EXTRA_PACKS_ARR=($TUIDEV_EXTRA_PACKS)
+                ;;
+            excluded_packs)
+                TUIDEV_EXCLUDED_PACKS="${value//,/ }"
+                # shellcheck disable=SC2206
+                TUIDEV_EXCLUDED_PACKS_ARR=($TUIDEV_EXCLUDED_PACKS)
                 ;;
             installed_at)  TUIDEV_PROFILE_INSTALLED_AT="$value" ;;
             repo)
@@ -274,6 +347,7 @@ tuidev_profile_write() {
         echo "ui=$TUIDEV_PACK_UI"
         echo "extras=$TUIDEV_PACK_EXTRAS"
         echo "extra_packs=$TUIDEV_EXTRA_PACKS"
+        [[ -z "$TUIDEV_EXCLUDED_PACKS" ]] || echo "excluded_packs=$TUIDEV_EXCLUDED_PACKS"
         echo "installed_at=$TUIDEV_PROFILE_INSTALLED_AT"
         echo "repo=$TUIDEV_PROFILE_REPO"
     } > "$tmp" && mv "$tmp" "$file"

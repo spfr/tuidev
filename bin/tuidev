@@ -13,6 +13,7 @@
 #                              the newest release this machine has heard of (--refresh
 #                              asks now); the daily check on or off
 #   tuidev whatsnew [FROM]     the changelog of this release (or of all since FROM)
+#   tuidev docs [TOPIC]        read docs (profiles, sandboxing, remote, performance, ...)
 #   tuidev md [FILE]           read Markdown in the pager, rendered where glow is installed
 #   tuidev check | perf | disk | theme [NAME] | uninstall
 #                              health check, the audits, themes, removal
@@ -483,6 +484,37 @@ cmd_md() {
         bash -c "$pager \"\$1\"" _ "$file"
     fi
 }
+
+# cmd_docs [TOPIC] — list or read tuidev's shipped docs without needing a clone.
+cmd_docs() {
+    local repo topic="${1:-}" f name low_t low_n
+    _tuidev_repo || return 1; repo="$REPLY"
+    if [[ -z "$topic" ]]; then
+        echo "Available docs (read with: tuidev docs TOPIC):"
+        echo "  readme           overview and quick install"
+        for f in "$repo"/docs/*.md; do
+            [[ -f "$f" ]] || continue
+            name="${f##*/}"; name="${name%.md}"
+            printf '  %-16s %s\n' "$name" "${f#"$repo"/}"
+        done
+        return 0
+    fi
+    low_t="$(printf '%s' "${topic%.md}" | tr '[:upper:]' '[:lower:]')"
+    if [[ "$low_t" == readme && -r "$repo/README.md" ]]; then
+        cmd_md "$repo/README.md"
+        return $?
+    fi
+    for f in "$repo"/docs/*.md; do
+        [[ -f "$f" ]] || continue
+        name="${f##*/}"; name="${name%.md}"
+        low_n="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
+        if [[ "$low_n" == "$low_t" ]]; then
+            cmd_md "$f"
+            return $?
+        fi
+    done
+    _tuidev_die "docs: unknown topic '$topic' (run 'tuidev docs' to list topics)" 2
+}
 _tuidev_row() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
 
 # Is herdr-core here, and does this `agents` know `hc`? File tests only: the
@@ -542,8 +574,12 @@ _tuidev_palette_rows() {
     fi
     [[ -n "$repo" ]] || return 0
     _tuidev_row "Health check" "is everything the profile installed still working" 1 "tuidev check"
+    _tuidev_row "Health check: repair" "repair jobs, units and tuidev files safely" 1 "tuidev check --fix"
     _tuidev_row "Performance audit" "what the OS does behind your agents; changes nothing" 1 "tuidev perf"
+    _tuidev_row "Performance: apply fixes" "two-tier: safe no-sudo fixes, then optional heavy ones" 1 "tuidev perf --fix"
     _tuidev_row "Disk audit" "what tools and agents left on disk; deletes nothing" 1 "tuidev disk"
+    _tuidev_row "Disk: clean up (safe)" "two-tier: safe tool caches first, then optional heavy cleanups" 1 "tuidev disk --fix"
+    _tuidev_row "Disk: cleanup picker" "browse sizes, what/does/impact and pick items to clear" 1 "tuidev disk --fix --pick"
     # A theme row only for a name a theme can have: it ends up in a command.
     for name in "$repo"/configs/themes/*/; do
         name="${name%/}"; name="${name##*/}"
@@ -601,6 +637,7 @@ main() {
         update)    cmd_update "$@" ;;
         latest)    cmd_latest "$@" ;;
         whatsnew)  cmd_whatsnew "$@" ;;
+        docs)      cmd_docs "$@" ;;
         md)        cmd_md "$@" ;;
         check)     _tuidev_repo || return 1; exec "$REPLY/scripts/health_check.sh" "$@" ;;
         perf)      _tuidev_repo || return 1; exec "$REPLY/scripts/perf.sh" "$@" ;;

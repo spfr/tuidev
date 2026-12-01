@@ -65,11 +65,14 @@ tail_of() {  # tail_of ARGS... -> the text after the closing header
 }
 
 min="$(tail_of --profile minimal)"
+printf '%s\n' "$min" | grep -q 'What would happen' || fail "minimal: outcome summary missing: $min"
+printf '%s\n' "$min" | grep -q 'What to expect:' || fail "minimal: What to expect missing: $min"
 printf '%s\n' "$min" | grep -q 'Restart your shell' || fail "minimal: the always-steps are gone"
+printf '%s\n' "$min" | grep -q 'Agent multiplexer:' && fail "minimal: quick-start showed herdr without pack: $min"
 printf '%s\n' "$min" | grep -qE '^  - Agents, sandboxed: +tuidev install --pack ai-clis' \
     || fail "minimal: the ai-clis offer is missing: $min"
 printf '%s\n' "$min" | grep -qE '^ +[0-9]+\. .*--pack ai-clis' && fail "minimal: the ai-clis offer is a numbered step: $min"
-pass "minimal dry run offers ai-clis, outside the numbered steps"
+pass "minimal dry run prints summary, What to expect, quick-start, and ai-clis offer"
 
 with="$(tail_of --profile minimal --pack ai-clis)"
 printf '%s\n' "$with" | grep -q 'tuidev install --pack ai-clis' && fail "ai-clis installed, but still asked for: $with"
@@ -78,8 +81,10 @@ pass "a run that installs ai-clis does not ask for it"
 if [[ "$(uname)" == Darwin ]]; then
     full="$(tail_of --profile full)"
     printf '%s\n' "$full" | grep -q 'Open SwiftBar once' || fail "full: the SwiftBar step is missing: $full"
+    printf '%s\n' "$full" | grep -q 'Agent multiplexer:' || fail "full: tailored herdr quick-start missing: $full"
+    printf '%s\n' "$full" | grep -q 'Monitor agents:' || fail "full: tailored agents quick-start missing: $full"
     [[ "$full" != "$min" ]] || fail "minimal and full ended with the same text"
-    pass "full lists the steps of its packs, not minimal's"
+    pass "full lists the steps and tailored quick-start guide of its packs, not minimal's"
 fi
 
 # The warnings line counts the warnings this run printed, and is absent
