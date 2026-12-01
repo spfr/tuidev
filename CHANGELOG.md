@@ -7,14 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.29.0] - 2026-12-01
+
 ### Added
 
-- **Interactive toggle wizard, `--without NAME`, and `tuidev docs`**: `tuidev install` (`1+`–`4+`, `5`, or `[t]oggle tools`) detects installed apps and tools upfront (`[detected]` badges in the toggle checklist), provides a grouped `[✓]` / `[ ]` toggle checklist with short explanations, persists exclusions in `~/.config/tuidev/profile`, and ends with a **What happened / What to expect** summary and pack-tailored **Quick-Start Guide**; `tuidev docs [TOPIC]` renders shipped docs without a clone. [Profiles](docs/profiles.md)
-- **Two-tier safe & heavy cleanups for `tuidev disk --fix` and `tuidev perf --fix`**: Tier 1 runs fast, no-`sudo` safe cleanups (`deno`, `yarn`, `cypress` caches, `core.fsmonitor` unset) and Tier 2 (`--fix --all`, `--fix --pick`, or interactive review) offers verified-safe heavier cleanups (Homebrew, Go modcache, containers, Xcode DerivedData, stale repo build dirs, clean merged worktrees, dead `fnm` links, `pmset` / `tmutil thinlocalsnapshots`) with **What / Does / Impact** warnings before every action. [Performance & Disk](docs/performance.md)
+- **Toggle wizard and `--without NAME`**: `tuidev install` shows a checklist of packs (detected ones badged) and `--without NAME` leaves one out; the exclusions persist per profile in `~/.config/tuidev/profile` and `tuidev check` and `tuidev update` honor them. [Profiles](docs/profiles.md)
+- **End-of-run summary and Quick-Start guide**: every install ends with what was installed, found and kept, and a guide for the packs it ran. [Profiles](docs/profiles.md) · [Quick start](docs/QUICK_START_GUIDE.md)
+- **`tuidev docs [TOPIC]`**: reads the shipped docs without a clone, and is in the palette. [Updating](docs/updating.md)
+- **Two-tier `tuidev disk --fix`** (`--all`, `--pick`): Tier 1 runs each tool's own cache command; Tier 2 adds Homebrew, the Go module cache, dangling container images, caches with no cleanup command, idle repos' ignored build folders, fnm's dead links and clean worktrees. What cannot be undone runs only after a yes typed at a terminal, which `--yes` never gives; no tier uses `sudo`. [Performance & Disk](docs/performance.md#what---fix-runs)
+- **Two-tier `tuidev perf --fix`** (`--all`; no `--pick`): Tier 1 needs no `sudo`; Tier 2 adds `sudo pmset`, the Linux inotify drop-in, `tuidev update --configs` for the open-files limit and snapshot thinning, the last two only after a typed yes. [Performance & Disk](docs/performance.md#let-tuidev-check)
+- **`tuidev disk --json` gained `tier`, `heavy_offered` and `needs_terminal`** per item. [Performance & Disk](docs/performance.md#disk)
+
+### Changed
+
+- **A no-flag `tuidev install` with no terminal on an existing install re-runs the recorded profile** instead of the default. [Profiles](docs/profiles.md)
+- **A pack that fails no longer stops the install**: packs run to completion and the summary reports them "with warnings". [Profiles](docs/profiles.md)
+- **`tuidev disk --fix` can remove worktrees and ignored build folders** in Tier 2 (both were report-only), only when clean, idle and ignored by git, and checked again right before. [Performance & Disk](docs/performance.md#disk)
 
 ### Fixed
 
-- **Pre-existing app & tool detection plus Herdr / `tuidev check` reliability**: `brew_install_cask` and `tuidev_cask_app` recognize existing macOS apps (`Ghostty.app`, `Rectangle.app`, `Tailscale.app`, `SwiftBar.app`) and keep them untouched instead of failing or claiming Homebrew is missing; Linux `_pkg_install_native` recognizes pre-existing `PATH` binaries; `release_json` uses `GH_TOKEN`/`gh auth token` when present, `herdr plugin link` prints diagnostic errors, `tuidev_ensure_path` prepends `~/.local/bin`, and `tuidev check` handles missing GNU `timeout`. [Profiles](docs/profiles.md)
+- **Pre-existing apps and tools are detected and kept**: `.app` bundles in `/Applications` and `~/Applications` and binaries already on `PATH` (Linux packages) are no longer reinstalled or reported as failures. [Profiles](docs/profiles.md)
+- **The GitHub token used for release lookups stays out of the process list**: it reaches curl on stdin, and a call GitHub rejects with it (HTTP 401 or 403) is retried once without. [Updating](docs/updating.md)
+- **A Python `yq` on `PATH` is no longer taken for mikefarah's** under any package manager, and pacman installs `go-yq`. [Profiles](docs/profiles.md)
+- **Herdr install diagnostics, and `tuidev check` without GNU `timeout`.** [Profiles](docs/profiles.md)
+- **A dry run or plain audit no longer creates `~/.npm`**: npm is asked for its cache folder only when it exists. [Performance & Disk](docs/performance.md#disk)
 
 ## [3.28.0] - 2026-11-28
 
