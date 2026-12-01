@@ -80,7 +80,9 @@ pass "every command run is logged with its exit code and bytes before and after"
 # 14. In use: skipped with the reason, never run. A go process, a running
 #     shell whose fnm link points at a version, a venv deep in a code folder,
 #     an unreadable process table.
-mkdir -p "$HOME/.local/state/fnm_multishells"
+mkdir -p "$HOME/.local/state/fnm_multishells" "$L/Containers/com.docker.docker"
+find "$oldrepo/node_modules" -exec touch -t 202001010000 {} \; 2>/dev/null || true
+find "$L/Containers/com.docker.docker" -exec touch -t 202001010000 {} \; 2>/dev/null || true
 ln -s "$NV/v22.0.0/installation" "$HOME/.local/state/fnm_multishells/5151_1700000000"
 ln -s "$NV/v22.2.0/installation" "$HOME/.local/state/fnm_multishells/9999_1700000000"   # its shell is gone
 kb "$NV/v22.0.0" 225280
@@ -214,6 +216,60 @@ for bad in "--json --fix" "--agent --fix" "--min lots" "--explain"; do
     [[ "$rc" == 2 ]] || fail "'$bad' exit $rc"
 done
 pass "disk.sh: --json, --explain, --fix without a terminal, a dry run, and bad options"
+
+# 20. Tier 2 (--all / DISK_INCLUDE_HEAVY=true): prints What/Does/Impact cards,
+#     runs verified-safe Tier 2 cleanups (brew, go-mod, podman, docker, xcrun,
+#     DerivedData, stale repo build dirs, clean merged worktree, dead fnm links),
+#     while still keeping yours, maven, dirty worktrees, live fnm links, symlinks,
+#     and $HOME untouched.
+mkdir -p "$HOME/.local/state/fnm_multishells" "$L/Containers/com.docker.docker"
+find "$oldrepo/node_modules" -exec touch -t 202001010000 {} \; 2>/dev/null || true
+find "$L/Containers/com.docker.docker" -exec touch -t 202001010000 {} \; 2>/dev/null || true "$L/Containers/com.docker.docker"
+ln -s "$NV/v20.1.0/installation" "$HOME/.local/state/fnm_multishells/321_1700000000"    # pid 321 is live in ps
+for i in $(seq 1 1005); do ln -s "$NV/v18.2.0/installation" "$HOME/.local/state/fnm_multishells/$((200000 + i))_1700000000"; done
+kb "$HOME/.m2/repository" 204800
+# Test 18 removed the stubs; restore brew, podman, docker, xcrun, npx for Tier 2.
+# shellcheck disable=SC2016
+stub brew 'case "$1" in --cache) echo "$HOME/Library/Caches/Homebrew" ;; --prefix) exit 1 ;; *) '"$log"' ;; esac'
+# shellcheck disable=SC2016
+stub podman 'case "$1 $2" in "system df") printf "1.5GB|1.2GB (80%%)\n0B|0B (0%%)\n120MB|0B (0%%)\n" ;; *) '"$log"' ;; esac'
+# shellcheck disable=SC2016
+stub docker 'case "$1" in --version) echo "Docker version 27.0.0" ;; system) printf "2GB|1GB (50%%)\n" ;; *) '"$log"' ;; esac'
+stub xcrun "$log"
+stub npx "$log"
+: > "$tmp/state/calls"
+DISK_FD="" disk_collect
+_disk_add sneaky-yours2 "y2" "$HOME/.codex/sessions" yours "e" "e" "e" "touchme" "go clean -cache" 9999999
+DISK_INCLUDE_HEAVY=true disk_apply yes_fn > "$tmp/tier2.txt"
+[[ -s "$tmp/tier2.txt" ]] && grep -q '\[Tier 2 · Heavy\]' "$tmp/tier2.txt" && grep -q 'What:' "$tmp/tier2.txt" \
+    && grep -q 'Does:' "$tmp/tier2.txt" && grep -q 'Impact:' "$tmp/tier2.txt" \
+    || fail "Tier 2 cards missing: $(cat "$tmp/tier2.txt")"
+for c in "go clean -modcache" "podman image prune -a -f" "docker image prune -a -f" "xcrun simctl delete unavailable"; do
+    grep -qxF "$c" "$tmp/state/calls" || fail "Tier 2 did not run '$c': $(cat "$tmp/state/calls")"
+done
+grep -q 'brew cleanup -s --prune=all' "$tmp/state/calls" || fail "Tier 2 did not run brew cleanup: $(cat "$tmp/state/calls")"
+[[ ! -d "$L/Developer/Xcode/DerivedData" ]] || fail "Tier 2 did not remove Xcode DerivedData"
+[[ ! -d "$oldrepo/node_modules" ]] || fail "Tier 2 did not remove stale repo node_modules"
+[[ ! -d "$W/done" ]] || fail "Tier 2 did not remove clean merged worktree done"
+[[ -d "$W/wip" && -d "$W/odd" ]] || fail "Tier 2 removed a dirty/data worktree!"
+[[ -d "$HOME/.m2/repository" && -d "$HOME/.claude/projects" && -d "$HOME/.codex/sessions" ]] \
+    || fail "Tier 2 removed maven or yours!"
+[[ -L "$HOME/.local/state/fnm_multishells/321_1700000000" && ! -e "$HOME/.local/state/fnm_multishells/200001_1700000000" ]] \
+    || fail "Tier 2 fnm-links did not preserve live PID link and delete dead PID link"
+rm -rf "$HOME/.local/state/fnm_multishells" "$HOME/.m2"
+"$SCRIPT_DIR/../disk.sh" --fix --all --yes --dry-run --quick < /dev/null > "$tmp/script_t2.txt" 2>/dev/null \
+    || fail "disk.sh --fix --all --dry-run failed"
+grep -q "Dry run: nothing changed" "$tmp/script_t2.txt" || fail "disk.sh --all dry run output: $(cat "$tmp/script_t2.txt")"
+pass "Tier 2 (--all): runs heavy verified-safe cleanups with What/Does/Impact cards, preserves yours/maven/dirty worktrees/live fnm links"
+
+# 21. With only Tier 2 items present (0 Tier 1), non-interactive disk_apply points to --all/--pick.
+rm -rf "$L/Caches/go-build" "$L/Caches/pip" "$HOME/.cache/uv" "$HOME/Library/Caches/pip" "$HOME/.cache/pip"
+kb "$HOME/go/pkg/mod" 307200
+DISK_FD="" DISK_INCLUDE_HEAVY=false DISK_INTERACTIVE=false disk_collect --quick
+out="$(DISK_INCLUDE_HEAVY=false DISK_INTERACTIVE=false disk_apply 2>&1)"
+[[ "$out" == *"No Tier 1 fast cleanups needed;"*"Tier 2 heavy cleanup(s)"*"--fix --all"* ]] \
+    || fail "Tier 1 empty with Tier 2 available hint missing: $out"
+pass "empty Tier 1 with Tier 2 available points at --fix --all / --fix --pick"
 
 echo ""
 echo "All disk fix tests passed."

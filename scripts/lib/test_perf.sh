@@ -242,8 +242,9 @@ perf_apply >/dev/null
 tuidev_manifest_values gitconfig | grep -q '^core.untrackedCache true$' || fail "the fix was not recorded"
 git config --global core.fsmonitor true; audit
 [[ "$out" == *"core.fsmonitor is on globally"* && "$out" == *"✓ git: core.untrackedCache is set"* ]] || fail "fsmonitor not flagged: $out"
-git config --global --unset core.fsmonitor
-pass "git: untrackedCache is set and recorded by --fix; a global fsmonitor is flagged"
+perf_apply >/dev/null
+[[ -z "$(get core.fsmonitor)" ]] || fail "Tier 1 --fix did not unset global core.fsmonitor"
+pass "git: untrackedCache is set and recorded by --fix; global fsmonitor is flagged and unset by Tier 1 --fix"
 
 # 9. A confirm function that says no applies nothing; the script without a
 #    terminal and without --yes prints the plan and changes nothing.
@@ -315,6 +316,32 @@ audit
 [[ "$out" == *"ℹ Swap is present: 3.8 GB of swap in use, 7.6 GB RAM, a quarter of RAM or more"* ]] || fail "heavy swap not noted: $out"
 [[ "$out" == *"/tmp is tmpfs, in RAM (up to half the RAM)"* ]] || fail "tmpfs default size: $out"
 pass "Linux measured: load, swap in use and a tmpfs /tmp"
+
+# 14. iCloud repo path listing + Tier 2 heavy perf fixes (thinsnapshots, Low Power Mode).
+echo 1 > "$tmp/state/icloud"
+echo 1 > "$tmp/state/powermode"
+echo "1000000000 950000000 50000000 95%" > "$tmp/state/df"
+printf 'com.apple.TimeMachine.2026-11-12-101010.local\n' > "$tmp/state/snapshots"
+# shellcheck disable=SC2016
+stub tmutil 'case "$1" in
+  destinationinfo) echo "tmutil: No destinations configured." ;;
+  listlocalsnapshots) echo "Snapshots for disk /:"; cat "'"$tmp"'/state/snapshots" 2>/dev/null || true ;;
+  thinlocalsnapshots) echo "tmutil $*" >> "'"$tmp"'/state/calls" ;;
+esac'
+as_macos
+audit
+[[ "$out" == *"found: ~/Documents/app"* ]] || fail "iCloud repo paths not listed: $out"
+[[ "$out" == *"fix (--fix --all does this): sudo pmset -c lowpowermode 0"* ]] || fail "Tier 2 Low Power Mode fix not listed: $out"
+[[ "$out" == *"fix (--fix --all does this): tmutil thinlocalsnapshots"* ]] || fail "Tier 2 thinlocalsnapshots not listed: $out"
+: > "$tmp/state/calls"
+# Only thinlocalsnapshots when we confirm just snapshots (or stub sudo to no-op for test).
+stub sudo 'echo "sudo $*" >> "'"$tmp"'/state/calls"'
+PERF_INCLUDE_HEAVY=true perf_apply >/dev/null
+grep -q "tmutil thinlocalsnapshots / 10000000000 4" "$tmp/state/calls" || fail "Tier 2 perf_apply did not run thinlocalsnapshots"
+grep -q "sudo pmset -c lowpowermode 0" "$tmp/state/calls" || fail "Tier 2 perf_apply did not run pmset"
+echo 0 > "$tmp/state/icloud"; echo 0 > "$tmp/state/powermode"
+rm "$tmp/state/df" "$tmp/state/snapshots"
+pass "iCloud lists actual repo paths and Tier 2 perf applies thinlocalsnapshots + lowpowermode"
 
 echo ""
 echo "All perf lib tests passed."

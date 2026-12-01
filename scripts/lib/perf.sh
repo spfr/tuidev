@@ -38,9 +38,13 @@ PERF_FIX_FN=()
 PERF_FIX_ARG=()
 PERF_HOW=()
 PERF_UNDO=()
+PERF_TIER=()
+PERF_IMPACT=()
 _PERF_HOW=""
 PERF_WARN_TOTAL=0
 PERF_AUTO_TOTAL=0
+PERF_HEAVY_TOTAL=0
+PERF_INCLUDE_HEAVY=false
 
 # Where the Linux checks read kernel settings and system config; tests point
 # these at fixtures.
@@ -51,18 +55,28 @@ PERF_ETC="${PERF_ETC:-/etc}"
 # every finding it adds carries this.
 _perf_how() { _PERF_HOW="$1"; }
 
-# _perf_add LEVEL TITLE [FIX_TEXT [FIX_FN [FIX_ARG [UNDO]]]]
+# _perf_add LEVEL TITLE [FIX_TEXT [FIX_FN [FIX_ARG [UNDO [TIER [IMPACT]]]]]]
 _perf_add() {
+    local tier="${7:-}"
+    [[ -n "$tier" || -z "${4:-}" ]] || tier=1
     PERF_LEVEL+=("$1")
     PERF_TITLE+=("$2")
     PERF_FIX_TEXT+=("${3:-}")
     PERF_FIX_FN+=("${4:-}")
     PERF_FIX_ARG+=("${5:-}")
     PERF_UNDO+=("${6:-}")
+    PERF_TIER+=("$tier")
+    PERF_IMPACT+=("${8:-}")
     PERF_HOW+=("$_PERF_HOW")
     if [[ "$1" == warn ]]; then
         PERF_WARN_TOTAL=$((PERF_WARN_TOTAL + 1))
-        [[ -n "${4:-}" ]] && PERF_AUTO_TOTAL=$((PERF_AUTO_TOTAL + 1))
+        if [[ -n "${4:-}" ]]; then
+            if [[ "$tier" == 2 ]]; then
+                PERF_HEAVY_TOTAL=$((PERF_HEAVY_TOTAL + 1))
+            else
+                PERF_AUTO_TOTAL=$((PERF_AUTO_TOTAL + 1))
+            fi
+        fi
     fi
     return 0
 }
@@ -234,6 +248,15 @@ perf_code_dirs() {
 # .zshrc raises it; a shell profile without that line is still at the default.
 # This reads the profiles, not a live shell: starting your interactive shell
 # from here would run everything else in it.
+_perf_fix_nofile() {
+    if command_exists tuidev; then
+        run_cmd tuidev update --configs --yes
+    else
+        print_warning "tuidev CLI not on PATH; run 'tuidev update --configs' after restarting your shell"
+        return 1
+    fi
+}
+
 _perf_check_nofile() {
     _perf_how "looks for a 'ulimit -n' line in ~/.zshrc, ~/.zshrc.local, ~/.zshenv, ~/.zprofile, ~/.bashrc, ~/.profile (not a live shell)"
     local f
@@ -243,12 +266,17 @@ _perf_check_nofile() {
             return 0
         fi
     done
+    local fn=""
+    if command_exists tuidev && tuidev home >/dev/null 2>&1; then
+        fn="_perf_fix_nofile"
+    fi
     _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
         "tuidev update --configs   (the shipped .zshrc raises it to 65536), or add 'ulimit -n 65536' to your shell profile" \
-        "" "" "delete the ulimit line"
+        "$fn" "" "delete the ulimit line" 2 "re-applies tuidev managed blocks (keeps your own lines)"
 }
 
 _perf_fix_git() { tuidev_git_default "$1" true; }
+_perf_fix_git_unset() { run_cmd git config --global --unset "$1"; }
 
 _perf_check_git() {
     command_exists git || return 0
@@ -256,12 +284,14 @@ _perf_check_git() {
     if [[ "$(git config --global --includes --get core.fsmonitor 2>/dev/null)" == true ]]; then
         _perf_add warn "git: core.fsmonitor is on globally, so every worktree starts a daemon that outlives it" \
             "git config --global --unset core.fsmonitor   (set it per repo, in the large ones)" \
-            "" "" "git config --global core.fsmonitor true"
+            _perf_fix_git_unset core.fsmonitor "git config --global core.fsmonitor true" 1 \
+            "stops spawning a background fsmonitor daemon in every small/temporary worktree"
     fi
     if [[ -z "$(git config --global --includes --get core.untrackedCache 2>/dev/null)" ]]; then
         _perf_add warn "git: core.untrackedCache is unset (about 2x faster status on a large tree)" \
             "git config --global core.untrackedCache true" _perf_fix_git core.untrackedCache \
-            "git config --global --unset core.untrackedCache"
+            "git config --global --unset core.untrackedCache" 1 \
+            "caches directory mtimes so 'git status' skips unchanged folders"
     else
         _perf_add ok "git: core.untrackedCache is set"
     fi
@@ -280,6 +310,8 @@ _perf_duration() {
 # snapshots) and ext4 alike slow down on writes, and a build's temp files are
 # the first to hit the wall. Local Time Machine snapshots hold the space of
 # files deleted since they were taken, for about a day.
+_perf_fix_snapshots() { run_cmd tmutil thinlocalsnapshots / 10000000000 4; }
+
 _perf_check_disk_free() {
     _perf_how "df -Pk ~ for free space (warns below 10%); tmutil listlocalsnapshots / for local snapshots"
     local line total="" avail="" pct snaps=0 text
@@ -297,6 +329,12 @@ _perf_check_disk_free() {
     if (( pct < 10 )); then
         _perf_add warn "$text. Below 10% free, writes and builds slow down" \
             "tuidev disk   (what dev tools and agents left on disk, with the command to reclaim each)"
+        if is_macos && [[ "$snaps" =~ ^[1-9][0-9]*$ ]]; then
+            _perf_add warn "Local Time Machine snapshots: $snaps snapshot(s) hold deleted space while disk is below 10% free" \
+                "tmutil thinlocalsnapshots / 10000000000 4" _perf_fix_snapshots "" \
+                "macOS creates new local snapshots automatically on the next hour" 2 \
+                "asks macOS to purge ~10 GB of local hourly snapshots (external backups stay intact)"
+        fi
     else
         _perf_add ok "$text"
     fi
@@ -542,6 +580,17 @@ _perf_check_time_machine() {
     return 0
 }
 
+_perf_fix_power() {
+    if [[ "$(id -u)" -eq 0 ]]; then
+        run_cmd pmset -c lowpowermode 0
+    elif sudo -n true 2>/dev/null || [[ -t 0 && -t 1 ]]; then
+        run_cmd sudo pmset -c lowpowermode 0
+    else
+        print_warning "needs sudo: run 'sudo pmset -c lowpowermode 0'"
+        return 1
+    fi
+}
+
 # Low Power Mode about halves CPU throughput. On battery that is a fair trade.
 _perf_check_power() {
     command_exists pmset || return 0
@@ -549,8 +598,9 @@ _perf_check_power() {
     pmset -g batt 2>/dev/null | grep -q "AC Power" || return 0
     if pmset -g 2>/dev/null | grep -Eq '^ *(lowpowermode|powermode) +1( |$)'; then
         _perf_add warn "Low Power Mode is on while plugged in (about half the CPU throughput)" \
-            "System Settings > Battery > Low Power Mode > Only on Battery" \
-            "" "" "System Settings > Battery > Low Power Mode > Always"
+            "sudo pmset -c lowpowermode 0   (or System Settings > Battery > Low Power Mode > Only on Battery)" \
+            _perf_fix_power "" "sudo pmset -c lowpowermode 1" 2 \
+            "asks for sudo once; disables Low Power Mode only while on AC power (battery keeps its setting)"
     else
         _perf_add ok "Power: Low Power Mode is off on the charger"
     fi
@@ -561,16 +611,24 @@ _perf_check_power() {
 _perf_check_icloud() {
     command_exists defaults || return 0
     _perf_how "defaults read com.apple.finder FXICloudDriveDesktop and FXICloudDriveDocuments, then find .git to depth 3 outside *.nosync"
-    local key dir n
+    local key dir n g repos_list
     for key in Desktop Documents; do
         [[ "$(defaults read com.apple.finder "FXICloudDrive$key" 2>/dev/null)" == 1 ]] || continue
         dir="$HOME/$key"
         [[ -d "$dir" ]] || continue
         # Not inside a *.nosync folder: iCloud skips those, and it is the advice below.
-        n="$(find "$dir" -maxdepth 3 -name '*.nosync' -prune -o -name .git -print 2>/dev/null | wc -l | tr -d ' ')" || true
-        if (( ${n:-0} > 0 )); then
+        n=0; repos_list=""
+        while IFS= read -r g; do
+            [[ -n "$g" ]] || continue
+            n=$((n + 1))
+            if (( n <= 5 )); then
+                repos_list="${repos_list:+$repos_list, }$(_perf_tilde "${g%/.git}")"
+            fi
+        done < <(find "$dir" -maxdepth 3 -name '*.nosync' -prune -o -name .git -print 2>/dev/null)
+        if (( n > 0 )); then
+            (( n <= 5 )) || repos_list="$repos_list, ..."
             _perf_add warn "$n git repo(s) under ~/$key, which iCloud Drive syncs" \
-                "move them out of ~/$key, or into a folder whose name ends in .nosync"
+                "move them out of ~/$key (found: $repos_list), or into a folder whose name ends in .nosync"
         fi
     done
     return 0
@@ -579,6 +637,25 @@ _perf_check_icloud() {
 # ----------------------------------------------------------------------------
 # Linux
 # ----------------------------------------------------------------------------
+
+_perf_in_container() { [[ -f /.dockerenv || -f /run/.containerenv ]]; }
+
+_perf_fix_inotify() {
+    local arg="$1"
+    local conf="${arg%%|*}" lines="${arg#*|}"
+    if [[ "$DRY_RUN" == true ]]; then
+        echo -e "${YELLOW}[DRY RUN]${NC} printf '$lines' | sudo tee $conf && sudo sysctl --system"
+        return 0
+    fi
+    if [[ "$(id -u)" -eq 0 ]]; then
+        mkdir -p "$(dirname "$conf")" && printf '%b' "$lines" > "$conf" && sysctl --system
+    elif sudo -n true 2>/dev/null || [[ -t 0 && -t 1 ]]; then
+        sudo mkdir -p "$(dirname "$conf")" && printf '%b' "$lines" | sudo tee "$conf" >/dev/null && sudo sysctl --system
+    else
+        print_warning "needs sudo: printf '$lines' | sudo tee $conf && sudo sysctl --system"
+        return 1
+    fi
+}
 
 # Every file watcher draws on one per-user inotify budget; parallel agents hit
 # the 128 instances first.
@@ -599,9 +676,15 @@ _perf_check_inotify() {
     if [[ -n "$lines" ]]; then
         setters="$(grep -l '^[[:space:]]*fs\.inotify\.max_user_' "$PERF_ETC"/sysctl.d/*.conf 2>/dev/null \
             | while IFS= read -r p; do basename "$p"; done | tr '\n' ' ')" || true
-        _perf_add warn "inotify: $inst instances and $watches watches per user; watchers in several worktrees run out${setters:+ (set today by: ${setters% })}" \
-            "printf '$lines' | sudo tee $f && sudo sysctl --system" \
-            "" "" "sudo rm $f && sudo sysctl --system"
+        if _perf_in_container; then
+            _perf_add warn "inotify: $inst instances and $watches watches per user; watchers in several worktrees run out${setters:+ (set today by: ${setters% })}" \
+                "in a container, raise fs.inotify limits on the host (sysctl)"
+        else
+            _perf_add warn "inotify: $inst instances and $watches watches per user; watchers in several worktrees run out${setters:+ (set today by: ${setters% })}" \
+                "printf '$lines' | sudo tee $f && sudo sysctl --system" \
+                _perf_fix_inotify "$f|$lines" "sudo rm $f && sudo sysctl --system" 2 \
+                "asks for sudo once; writes sysctl drop-in raising per-user inotify limits"
+        fi
     else
         _perf_add ok "inotify: $inst instances, $watches watches"
     fi
@@ -686,7 +769,8 @@ _perf_check_updatedb() {
 
 perf_collect() {
     PERF_LEVEL=(); PERF_TITLE=(); PERF_FIX_TEXT=(); PERF_FIX_FN=(); PERF_FIX_ARG=(); PERF_HOW=(); PERF_UNDO=()
-    PERF_WARN_TOTAL=0; PERF_AUTO_TOTAL=0
+    PERF_TIER=(); PERF_IMPACT=()
+    PERF_WARN_TOTAL=0; PERF_AUTO_TOTAL=0; PERF_HEAVY_TOTAL=0
     _PERF_PS="$(ps -Ao time,comm 2>/dev/null)" || _PERF_PS=""
     if is_macos; then
         _perf_check_spotlight
@@ -728,7 +812,9 @@ perf_report() {
             echo "    how: ${PERF_HOW[$i]}"
         fi
         if [[ "${PERF_LEVEL[$i]}" != ok && -n "${PERF_FIX_TEXT[$i]}" ]]; then
-            if [[ -n "${PERF_FIX_FN[$i]}" ]]; then
+            if [[ -n "${PERF_FIX_FN[$i]}" && "${PERF_TIER[$i]:-1}" == 2 ]]; then
+                echo "    fix (--fix --all does this): ${PERF_FIX_TEXT[$i]}"
+            elif [[ -n "${PERF_FIX_FN[$i]}" ]]; then
                 echo "    fix (--fix does this): ${PERF_FIX_TEXT[$i]}"
             else
                 echo "    fix: ${PERF_FIX_TEXT[$i]}"
@@ -739,7 +825,7 @@ perf_report() {
     if (( PERF_WARN_TOTAL == 0 )); then
         $brief && print_success "Performance: nothing to change"
     else
-        print_info "$PERF_WARN_TOTAL to change, $PERF_AUTO_TOTAL of them by 'tuidev perf --fix'. Why: docs/performance.md"
+        print_info "$PERF_WARN_TOTAL to change, $PERF_AUTO_TOTAL safe via 'tuidev perf --fix'${PERF_HEAVY_TOTAL:+ (+ $PERF_HEAVY_TOTAL heavy via '--fix --all')}. Why: tuidev docs performance"
     fi
     # Sizing the caches takes du over each, too slow for every update, so the
     # report only names the command.
@@ -747,32 +833,56 @@ perf_report() {
     return 0
 }
 
-# perf_plan — print every fix --fix would offer, with its undo, before any
-# question is asked. Returns 1 when there is none.
+# _perf_tier_matches TIER_WANT I — whether finding I belongs to TIER_WANT (1, 2, or all).
+_perf_tier_matches() {
+    local want="$1" idx="$2"
+    [[ "${PERF_LEVEL[$idx]}" == warn && -n "${PERF_FIX_FN[$idx]}" ]] || return 1
+    case "$want" in
+        all) return 0 ;;
+        1)   [[ "${PERF_TIER[$idx]:-1}" == 1 ]] ;;
+        2)   [[ "${PERF_TIER[$idx]:-1}" == 2 ]] ;;
+        *)   return 1 ;;
+    esac
+}
+
+# perf_plan [TIER] — print every fix --fix would offer, with its undo, before
+# any question is asked. Returns 1 when there is none.
 perf_plan() {
-    local i n=0
+    local want="${1:-}" i n=0 label
+    if [[ -z "$want" ]]; then
+        if [[ "$PERF_INCLUDE_HEAVY" == true ]]; then want=all; else want=1; fi
+    fi
     for i in ${PERF_LEVEL[@]+"${!PERF_LEVEL[@]}"}; do
-        [[ "${PERF_LEVEL[$i]}" == warn && -n "${PERF_FIX_FN[$i]}" ]] || continue
-        if (( n == 0 )); then print_step "Plan: the fixes --fix offers, each asked separately (default No)"; fi
+        _perf_tier_matches "$want" "$i" || continue
+        if (( n == 0 )); then
+            if [[ "$want" == 2 ]]; then
+                print_step "Tier 2 Plan (heavy / system changes), each asked separately (default No)"
+            else
+                print_step "Plan: the fixes --fix offers, each asked separately (default No)"
+            fi
+        fi
         n=$((n + 1))
-        echo "  $n. ${PERF_FIX_TEXT[$i]}"
+        if [[ "${PERF_TIER[$i]:-1}" == 2 ]]; then label="Tier 2 · Heavy"; else label="Tier 1 · Safe"; fi
+        echo "  $n. [$label] ${PERF_FIX_TEXT[$i]}"
+        [[ -z "${PERF_IMPACT[$i]:-}" ]] || echo "     impact: ${PERF_IMPACT[$i]}"
         echo "     undo: ${PERF_UNDO[$i]:-none recorded}"
     done
     (( n > 0 ))
 }
 
-# perf_apply [CONFIRM_FN] — print the plan, then run each fix that needs no
-# root. CONFIRM_FN, when given, is called with a question and decides (return
-# 0 to go ahead). Each change is logged with its undo (perf_log).
-perf_apply() {
-    local confirm_fn="${1:-}" i rc done_n=0 offered=0 skipped=()
-    if ! perf_plan; then
-        print_info "Nothing here can be fixed without you: see the fix lines above."
-        return 0
-    fi
+_perf_run_tier() {
+    local want="$1" confirm_fn="${2:-}" i rc done_n=0 offered=0 skipped=() label
+    perf_plan "$want" || return 1
     for i in ${PERF_LEVEL[@]+"${!PERF_LEVEL[@]}"}; do
-        [[ "${PERF_LEVEL[$i]}" == warn && -n "${PERF_FIX_FN[$i]}" ]] || continue
+        _perf_tier_matches "$want" "$i" || continue
         offered=$((offered + 1))
+        if [[ "$DRY_RUN" != true ]]; then
+            if [[ "${PERF_TIER[$i]:-1}" == 2 ]]; then label="Tier 2 · Heavy"; else label="Tier 1 · Safe"; fi
+            echo -e "  ${BOLD}[$label]${NC} ${PERF_TITLE[$i]}"
+            echo "    Does:   ${PERF_FIX_TEXT[$i]}"
+            [[ -z "${PERF_IMPACT[$i]:-}" ]] || echo "    Impact: ${PERF_IMPACT[$i]}"
+            [[ -z "${PERF_UNDO[$i]:-}" ]]   || echo "    Undo:   ${PERF_UNDO[$i]}"
+        fi
         if [[ -n "$confirm_fn" ]] && ! "$confirm_fn" "${PERF_FIX_TEXT[$i]} ?"; then
             skipped+=("${PERF_FIX_TEXT[$i]}: you said no")
             continue
@@ -792,5 +902,46 @@ perf_apply() {
     elif [[ "$DRY_RUN" != true ]]; then
         print_success "$done_n of $offered applied; each is in $(_perf_tilde "$TUIDEV_STATE_DIR/disk.log") with its undo"
     fi
+    return 0
+}
+
+# _perf_spotlight_flagged — count of Spotlight store warnings (macOS).
+_perf_spotlight_flagged() {
+    local i n=0
+    for i in ${PERF_LEVEL[@]+"${!PERF_LEVEL[@]}"}; do
+        [[ "${PERF_LEVEL[$i]}" == warn && "${PERF_TITLE[$i]}" == "Spotlight indexes "* ]] && n=$((n + 1))
+    done
+    echo "$n"
+}
+
+# perf_apply [CONFIRM_FN] — print the plan, then run Tier 1 safe fixes (plus
+# Tier 2 when PERF_INCLUDE_HEAVY=true or confirmed interactively on a TTY).
+perf_apply() {
+    local confirm_fn="${1:-}" want=1 ran=false sp
+    [[ "$PERF_INCLUDE_HEAVY" == true ]] && want=all
+    if _perf_run_tier "$want" "$confirm_fn"; then
+        ran=true
+    elif [[ "$want" == 1 && "$PERF_HEAVY_TOTAL" -eq 0 ]]; then
+        print_info "Nothing here can be fixed without you: see the fix lines above."
+    fi
+    if [[ "$PERF_INCLUDE_HEAVY" != true && "$PERF_HEAVY_TOTAL" -gt 0 && "${PERF_INTERACTIVE_TIER2:-false}" == true && -n "$confirm_fn" && -t 0 && "$DRY_RUN" != true ]]; then
+        echo ""
+        print_info "Tier 2 fixes available: $PERF_HEAVY_TOTAL system-level fix(es) (e.g. sudo / config refresh / snapshots)."
+        if "$confirm_fn" "Review Tier 2 heavy fixes now (each warns about impact and undo before running)?"; then
+            _perf_run_tier 2 "$confirm_fn" || true
+            ran=true
+        fi
+    fi
+    if is_macos && [[ "${PERF_INTERACTIVE_TIER2:-false}" == true && -n "$confirm_fn" && -t 0 && "$DRY_RUN" != true ]]; then
+        sp="$(_perf_spotlight_flagged)"
+        if (( sp > 0 )) && command_exists open; then
+            echo ""
+            print_info "Spotlight Privacy has no macOS CLI, so those $sp store(s) must be added in System Settings."
+            if "$confirm_fn" "Open System Settings > Spotlight Search Privacy now?"; then
+                open "x-apple.systempreferences:com.apple.Spotlight-Settings.extension" 2>/dev/null || true
+            fi
+        fi
+    fi
+    $ran || [[ "$PERF_HEAVY_TOTAL" -gt 0 ]] || return 0
     return 0
 }

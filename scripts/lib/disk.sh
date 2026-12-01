@@ -77,11 +77,17 @@ DISK_RECLAIM=()
 DISK_FIX=()
 DISK_REPO=()
 DISK_BLOCK=()
+DISK_TIER=()
+DISK_HEAVY_KIND=()
+DISK_HEAVY_TARGET=()
+DISK_HEAVY_WARN=()
 DISK_ACTIVE_REPOS=0
 DISK_REPO_ACTIVE=0
 DISK_FREE_BYTES=0
 DISK_TOTAL_BYTES=0
 _DISK_SEEN=$'\n'
+
+DISK_INCLUDE_HEAVY=false
 
 # What the report and the JSON list: items from DISK_MIN_KB up (scripts/disk.sh
 # sets it from --min), and `yours` items only from DISK_YOURS_MIN_KB, 1 GB
@@ -158,6 +164,14 @@ _disk_add() {
     DISK_KB+=("${10:-}")
     DISK_REPO+=("${11:-}")
     DISK_BLOCK+=("")
+    if [[ -n "${9:-}" ]]; then
+        DISK_TIER+=(1)
+    else
+        DISK_TIER+=("")
+    fi
+    DISK_HEAVY_KIND+=("")
+    DISK_HEAVY_TARGET+=("")
+    DISK_HEAVY_WARN+=("")
     if [[ -n "${10:-}" ]]; then
         _disk_say "$2: $(_perf_tilde "$3") (size from its own tool)"
     else
@@ -168,6 +182,20 @@ _disk_add() {
 
 # _disk_block REASON — the item just added must not be offered: REASON says why.
 _disk_block() { DISK_BLOCK[${#DISK_BLOCK[@]} - 1]="$1"; }
+
+# _disk_set_heavy ID KIND TARGET [WARN] — mark the item just added as a Tier 2
+# (heavy) cleanup when its ID matches ID and it is not already Tier 1.
+# Checking ID prevents clobbering the previous item when an optional cache dir
+# was absent and _disk_cache returned early.
+_disk_set_heavy() {
+    local want_id="$1" idx=$((${#DISK_ID[@]} - 1))
+    (( idx >= 0 )) || return 0
+    [[ "${DISK_ID[$idx]}" == "$want_id" ]] || return 0
+    [[ "${DISK_TIER[$idx]}" == 1 ]] || DISK_TIER[idx]=2
+    DISK_HEAVY_KIND[idx]="$2"
+    DISK_HEAVY_TARGET[idx]="$3"
+    DISK_HEAVY_WARN[idx]="${4:-}"
+}
 
 # _disk_absent LABEL PATH — a place looked at and not there (--verbose).
 _disk_absent() {
@@ -257,12 +285,14 @@ _disk_scan_caches() {
     _disk_cache go-build "Go build cache" go go "GOCACHE, go's env file or its default (go is not run)" "$(perf_go_env GOCACHE)" \
         "Compiled Go packages, kept so the next build can skip compiling them." \
         "the next build recompiles every package it needs: minutes on a large module" "go clean -cache" "go clean -cache"
-    # Report only: the module cache also holds the Go toolchains GOTOOLCHAIN
-    # downloaded and private modules that may need credentials to fetch again.
+    # Report only in Tier 1: the module cache also holds the Go toolchains
+    # GOTOOLCHAIN downloaded and private modules that may need credentials to
+    # fetch again. Offered in Tier 2 (--all / --pick) with explicit warning.
     _disk_cache go-mod "Go module cache" go go "GOMODCACHE, GOPATH, go's env file or its default (go is not run)" "$(perf_go_env GOMODCACHE)" \
         "Every Go module version any build downloaded, and the Go toolchains GOTOOLCHAIN fetched." \
-        "every module downloads again (network, minutes), toolchains too, and a private module needs your credentials to fetch; --fix leaves it to you" \
+        "every module downloads again (network, minutes), toolchains too, and a private module needs your credentials to fetch" \
         "go clean -modcache"
+    _disk_set_heavy go-mod cmd "go clean -modcache" "re-downloads all modules and GOTOOLCHAINs (private modules need credentials)"
     if command_exists npm; then p="$(_disk_ask env npm_config_logs_max=0 npm config get cache)"; else p=""; fi
     _disk_cache npm "npm cache" npm npm "npm config get cache (its debug log off)" "${p:-$HOME/.npm}/_cacache" \
         "Package tarballs npm downloaded, kept for the next install." \
@@ -272,17 +302,19 @@ _disk_scan_caches() {
         "Packages npx downloaded to run a command once, kept for the next run. MCP servers started with npx run from here." \
         "the next npx run downloads its package again; restart MCP servers started with npx afterwards" \
         "rm -rf $(_disk_q "${p:-$HOME/.npm}/_npx")"
+    _disk_set_heavy npx dir "${p:-$HOME/.npm}/_npx" "restart any MCP server running via npx after clearing"
     _disk_cache pnpm "pnpm store" pnpm pnpm "npm_config_store_dir, store-dir in pnpm's rc, or pnpm's default (pnpm is not run: it writes when asked; ~/.npmrc is not read: it holds tokens)" "$(perf_pnpm_store)" \
         "Every package your projects' node_modules link to; prune removes only what no project uses, so it frees less than this." \
         "little: only packages no project links to go; an install fetches them again if needed. A store-dir in a project's own .npmrc is not seen" \
         "pnpm store prune" "pnpm store prune"
     # pnpm store prune acts on the store pnpm is configured with. ~/.npmrc can
     # name another one and is never read (it holds registry tokens), so its
-    # presence alone holds prune back unless the environment names the store;
-    # so does a pnpm rc file that cannot be read.
+    # presence alone holds Tier 1 prune back unless the environment names the store;
+    # Tier 2 still offers it with an explicit privacy/store warning.
     if (( ${#DISK_ID[@]} > 0 )) && [[ "${DISK_ID[${#DISK_ID[@]} - 1]}" == pnpm ]]; then
         if [[ -z "${npm_config_store_dir:-}" && -e "$HOME/.npmrc" ]]; then
             _disk_block "pnpm's store could not be confirmed: ~/.npmrc may name another one, and it is not read (it holds tokens)"
+            _disk_set_heavy pnpm cmd "pnpm store prune" "your ~/.npmrc exists and is not read for token privacy; this prunes whichever store pnpm itself uses"
         else
             while IFS= read -r p; do
                 if [[ -f "$p" ]] && ! cat "$p" >/dev/null 2>&1; then
@@ -304,36 +336,42 @@ _disk_scan_caches() {
     _disk_cache pip "pip cache" pip3 pip "pip3 cache dir" "${p:-$c/pip}" \
         "Wheels and downloads pip kept for the next install." \
         "the next pip install downloads them again" "pip3 cache purge" "pip3 cache purge"
-    # Report only: brew cleanup also removes old versions from Homebrew's
+    # Report only in Tier 1: brew cleanup also removes old versions from Homebrew's
     # prefix, outside your home, and even its dry run talks to Homebrew's
-    # analytics server.
+    # analytics server. Offered in Tier 2 with analytics/autoremove off.
     p="$(_disk_ask brew --cache)"
     _disk_cache brew "Homebrew downloads" brew Homebrew "brew --cache" "${p:-$c/Homebrew}" \
         "Bottles and source archives Homebrew downloaded, including old versions'." \
         "every download goes, and old versions of installed formulae and casks are removed from Homebrew's prefix (outside your home); current versions stay, and nothing is autoremoved (HOMEBREW_NO_AUTOREMOVE=1); --fix leaves it to you" \
         "HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all"
+    _disk_set_heavy brew cmd "env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all" \
+        "removes cached downloads and old versions from Homebrew's prefix (current versions and dependencies stay)"
     p="${CARGO_HOME:-$HOME/.cargo}/registry"
     _disk_cache cargo "Cargo registry" cargo cargo "" "$p" \
         "Crates cargo downloaded and unpacked; cargo has no command that clears them." \
         "the next build downloads the crates it needs again (the index stays)" \
         "rm -rf $(_disk_q "$p/cache") $(_disk_q "$p/src")"
+    _disk_set_heavy cargo cargo-cache "$p" "deletes downloaded crate tarballs & unpacked sources (keeps registry index)"
     p="$HOME/.gradle/caches"
     _disk_cache gradle "Gradle caches" "" Gradle "" "$p" \
         "Dependencies and build caches Gradle downloaded or built; Gradle has no command that clears them." \
         "the next build downloads and rebuilds: minutes (stop its daemons first)" "rm -rf $(_disk_q "$p")"
+    _disk_set_heavy gradle dir "$p" "stop running Gradle daemons first; next build re-downloads dependencies"
     _disk_cache pnpm-cache "pnpm metadata cache" pnpm pnpm "" "$c/pnpm" \
         "Registry metadata and the packages 'pnpm dlx' ran, which pnpm keeps beside its store." \
         "pnpm fetches the metadata again on the next install: seconds" "rm -rf $(_disk_q "$c/pnpm")"
+    _disk_set_heavy pnpm-cache dir "$c/pnpm" "next pnpm install/dlx re-fetches registry metadata"
     p="${YARN_CACHE_FOLDER:-$HOME/.yarn/berry/cache}"
     _disk_cache yarn-berry "Yarn cache" "" Yarn "" "$p" \
         "Package archives Yarn (2 and later) keeps for every project on this machine." \
-        "the next yarn install downloads packages again" "yarn cache clean --mirror"
+        "the next yarn install downloads packages again" "yarn cache clean --mirror" "$(command_exists yarn && echo 'yarn cache clean --mirror' || true)"
     _disk_cache yarn-classic "Yarn 1 cache" "" "Yarn 1" "" "$c/Yarn" \
         "Package archives Yarn 1 downloaded." \
-        "the next yarn install downloads packages again" "yarn cache clean"
+        "the next yarn install downloads packages again" "yarn cache clean" "$(command_exists yarn && echo 'yarn cache clean' || true)"
     _disk_cache node-gyp "node-gyp headers" "" node-gyp "" "$c/node-gyp" \
         "Node headers node-gyp downloaded to build native addons, one set per Node version." \
         "the next native build downloads the headers of its Node again: seconds" "rm -rf $(_disk_q "$c/node-gyp")"
+    _disk_set_heavy node-gyp dir "$c/node-gyp"
     p="$HOME/.m2/repository"
     _disk_cache maven "Maven repository" "" Maven "" "$p" \
         "Every artifact Maven downloaded or installed locally; Maven has no command that clears it." \
@@ -343,23 +381,27 @@ _disk_scan_caches() {
     _disk_cache gradle-dists "Gradle distributions" "" "the Gradle wrapper" "" "$p" \
         "Gradle itself, one copy per version a project's wrapper asked for." \
         "the next ./gradlew downloads its version again (stop Gradle's daemons first)" "rm -rf $(_disk_q "$p")"
+    _disk_set_heavy gradle-dists dir "$p"
     p="$HOME/.gradle/jdks"
     _disk_cache gradle-jdks "Gradle JDKs" "" Gradle "" "$p" \
         "JDKs Gradle's toolchain support downloaded for builds that asked for a Java version." \
         "the next such build downloads its JDK again: minutes (stop Gradle's daemons first)" "rm -rf $(_disk_q "$p")"
+    _disk_set_heavy gradle-jdks dir "$p"
     p="${CARGO_HOME:-$HOME/.cargo}/git"
     _disk_cache cargo-git "Cargo git checkouts" "" cargo "" "$p" \
         "Git dependencies cargo cloned and checked out." \
         "the next build clones them again" "rm -rf $(_disk_q "$p")"
+    _disk_set_heavy cargo-git dir "$p"
     _disk_cache deno "Deno cache" deno Deno "" "${DENO_DIR:-$c/deno}" \
         "Modules and compiled code Deno downloaded." \
-        "the next run downloads and compiles its modules again" "deno clean"
+        "the next run downloads and compiles its modules again" "deno clean" "$(command_exists deno && echo 'deno clean' || true)"
     _disk_cache playwright "Playwright browsers" "" Playwright "" "${PLAYWRIGHT_BROWSERS_PATH:-$c/ms-playwright}" \
         "Browser builds Playwright downloaded for tests." \
         "tests need 'npx playwright install' again: a download per browser" "npx playwright uninstall --all"
+    command_exists npx && _disk_set_heavy playwright cmd "npx playwright uninstall --all" "removes Playwright browser downloads; tests need 'npx playwright install' again"
     _disk_cache cypress "Cypress binaries" "" Cypress "" "${CYPRESS_CACHE_FOLDER:-$c/Cypress}" \
         "Test runner builds Cypress downloaded, one per version." \
-        "nothing for old versions; prune keeps the one in use" "npx cypress cache prune"
+        "nothing for old versions; prune keeps the one in use" "npx cypress cache prune" "$(command_exists npx && echo 'npx cypress cache prune' || true)"
     is_macos || return 0
     _disk_cache cocoapods "CocoaPods cache" pod CocoaPods "" "$c/CocoaPods" \
         "Pods CocoaPods downloaded, kept for the next pod install." \
@@ -369,10 +411,12 @@ _disk_scan_caches() {
         "Spec repos CocoaPods cloned. The old master repo is several GB; trunk now comes from a CDN." \
         "pod install fetches specs again: seconds from the CDN, a long clone if a Podfile still names the master repo" \
         "rm -rf $(_disk_q "$p")"
+    _disk_set_heavy cocoapods-repos dir "$p"
     p="$HOME/Library/Developer/Xcode/DerivedData"
     _disk_cache xcode-derived "Xcode DerivedData" "" Xcode "" "$p" \
         "Xcode's build products and indexes, per project; Xcode has no command that clears them." \
         "Xcode rebuilds and reindexes each project: minutes (quit Xcode first)" "rm -rf $(_disk_q "$p")"
+    _disk_set_heavy xcode-derived dir "$p" "quit Xcode first; next build reindexes and recompiles projects"
     p="$HOME/Library/Developer/Xcode/iOS DeviceSupport"
     if [[ -d "$p" ]]; then
         n="$(find "$p" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')" || true
@@ -380,12 +424,14 @@ _disk_scan_caches() {
             "Debug symbols for ${n:-0} iOS version(s), copied from devices you debugged on." \
             "Xcode copies them again when a device on that version connects: minutes per version" \
             "rm -rf $(_disk_q "$p")"
+        _disk_set_heavy xcode-devicesupport dir "$p" "Xcode re-copies symbols next time a physical device on that iOS version connects"
     fi
     p="$HOME/Library/Developer/CoreSimulator"
     if [[ -d "$p" ]]; then
         _disk_add coresimulator "Simulators" "$p" managed "Simulator devices, their runtimes' data and their apps." \
             "Xcode owns them; its command removes only simulators whose runtime is gone" \
             "nothing for unavailable simulators: their runtime is already gone" "xcrun simctl delete unavailable"
+        command_exists xcrun && _disk_set_heavy coresimulator cmd "xcrun simctl delete unavailable" "deletes only simulator devices whose Xcode runtime is no longer installed"
     else
         _disk_absent Simulators "$p"
     fi
@@ -431,6 +477,7 @@ _disk_scan_containers() {
                 _disk_add podman "Podman storage" "$p" managed "Podman's images, containers and volumes." \
                     "podman owns it; $recl" "images re-download on the next pull" "podman image prune -a"
             fi
+            _disk_set_heavy podman cmd "podman image prune -a -f" "removes unused Podman images (running containers' images stay)"
         else
             _disk_absent "Podman storage" "$p"
         fi
@@ -445,6 +492,7 @@ _disk_scan_containers() {
             _disk_add docker "Docker storage" "$p" managed "Docker's images, containers, volumes and build cache." \
                 "docker owns it; $(_perf_human "$recl") of it is reclaimable by docker's own prune (docker system df)" \
                 "images re-download on the next pull" "docker image prune -a" "" "$((size / 1024))"
+            _disk_set_heavy docker cmd "docker image prune -a -f" "removes unused Docker images (running containers' images stay)"
         fi
     fi
     if is_macos; then
@@ -722,6 +770,7 @@ _disk_scan_runtimes() {
             "$DISK_FNM_DEAD of them belong to shells that are no longer running (their pid is not in ps)" \
             "nothing: a link whose shell has ended is never used again; links of running shells stay" \
             "for l in $(_disk_q "$DISK_FNM_DEAD_DIR")/*_*; do p=\${l##*/}; kill -0 \"\${p%%_*}\" 2>/dev/null || rm \"\$l\"; done"
+        _disk_set_heavy fnm-links fnm-links "$DISK_FNM_DEAD_DIR" "removes only dead-PID symlinks; links for live shells stay untouched"
     fi
     if command_exists uv; then
         dir="$(uv python dir 2>/dev/null)" || true
@@ -988,6 +1037,7 @@ _disk_worktree() {
         "$why; no changes, no untracked files, and ignored only build folders (git status -z --ignored=matching --untracked-files=all)" \
         "the folder goes, with its build folders ($DISK_BUILD_DIRS) and everything inside them: git shows such a folder as one entry, so what is in it is not looked at; $keeps" \
         "git -c status.showUntrackedFiles=all -C $(_disk_q "$repo") worktree remove $(_disk_q "$wt")"
+    _disk_set_heavy "$id" worktree "$repo" "removes clean worktree directory and its ignored build folders ($keeps)"
 }
 
 # _disk_scan_worktrees REPO NOW DAYS — its linked worktrees (not locked, not
@@ -1053,6 +1103,7 @@ _disk_scan_repo() {
                 "Build output or dependencies of $(_perf_tilde "$repo"), which git does not track." \
                 "$name has had no commit or change in $age days (git log -1, index and folder times)" \
                 "the next install or build in $name recreates it: minutes" "rm -rf $(_disk_q "$repo/$art")"
+            _disk_set_heavy "build:$(_perf_tilde "$repo/$art")" build-dir "$repo/$art" "untracked $art in repo untouched for $age days; next install/build recreates it"
         else
             _disk_add "build:$(_perf_tilde "$repo/$art")" "$name/$art" "$repo/$art" active "" "" "" ""
             DISK_REPO_ACTIVE=1
@@ -1132,13 +1183,22 @@ _disk_proc() {
             split(a, w, " "); b = w[1]; sub(/.*\//, "", b)
             hit = 0
             if (k == "go") hit = (b == "go" || b == "gopls" || w[1] ~ /\/pkg\/tool\//)
-            else if (k == "npm") hit = (b == "npm" || b == "npx" || a ~ /np[mx]-cli\.js/)
-            else if (k == "pnpm") hit = (b == "pnpm" || b == "pnpx" || a ~ /pnpm\.c?js/)
+            else if (k == "npm" || k == "npx") hit = (b == "npm" || b == "npx" || a ~ /np[mx]-cli\.js/)
+            else if (k == "pnpm" || k == "pnpm-cache") hit = (b == "pnpm" || b == "pnpx" || a ~ /pnpm\.c?js/)
             else if (k == "bun") hit = (b == "bun" || b == "bunx")
             else if (k == "uv") hit = (b == "uv" || b == "uvx")
             else if (k == "pip") hit = (b ~ /^pip[0-9.]*$/ || a ~ / -m pip( |$)/)
             else if (k == "brew") hit = (b == "brew" || a ~ /Homebrew\/(brew\.rb|brew\.sh)/)
-            else if (k == "cocoapods") hit = (b == "pod")
+            else if (k == "cocoapods" || k == "cocoapods-repos") hit = (b == "pod")
+            else if (k == "deno") hit = (b == "deno")
+            else if (k == "yarn-berry" || k == "yarn-classic") hit = (b == "yarn" || b == "yarnpkg")
+            else if (k == "cypress") hit = (b == "Cypress" || a ~ /cypress/)
+            else if (k == "playwright") hit = (a ~ /playwright/)
+            else if (k == "cargo" || k == "cargo-git") hit = (b == "cargo" || b == "rustc")
+            else if (k == "gradle" || k == "gradle-dists" || k == "gradle-jdks") hit = (b == "gradle" || a ~ /GradleDaemon|gradlew/)
+            else if (k == "xcode-derived" || k == "xcode-devicesupport" || k == "coresimulator") hit = (b == "Xcode" || b == "xcodebuild" || b == "Simulator" || b == "simctl")
+            else if (k == "podman") hit = (b == "podman")
+            else if (k == "docker") hit = (b == "docker")
             else if (k == "path") hit = (p != "" && index(a, p) > 0)
             if (hit) { print "pid " pid ": " substr(a, 1, 70); exit }
         }' || true
@@ -1163,7 +1223,10 @@ _disk_busy() {
     [[ "$DISK_PS_OK" == true ]] || { echo "the process table could not be read (ps), so nothing can be checked"; return 0; }
     case "$id" in
         go-build|go-mod) r="$(_disk_proc go)" ;;
-        npm|pnpm|bun|uv|pip|cocoapods) r="$(_disk_proc "$id")" ;;
+        npm|npx|pnpm|pnpm-cache|bun|uv|pip|cocoapods|cocoapods-repos|deno|yarn-berry|yarn-classic|cypress|playwright|brew|cargo|cargo-git|gradle|gradle-dists|gradle-jdks|xcode-derived|xcode-devicesupport|coresimulator|podman|docker)
+            r="$(_disk_proc "$id")" ;;
+        build:*|worktree:*)
+            r="$(_disk_proc path "$path")" ;;
         node:*)
             r="$(_disk_proc path "/node-versions/${id#node:}/")"
             [[ -n "$r" ]] || r="$(_disk_fnm_shell_using "${id#node:}")" ;;
@@ -1175,7 +1238,7 @@ _disk_busy() {
         return 0
     fi
     case "$id" in
-        go-build|go-mod|npm|pnpm|bun|uv|pip|cocoapods)
+        go-build|go-mod|npm|npx|pnpm|pnpm-cache|bun|uv|pip|cocoapods|cocoapods-repos|deno|yarn-berry|yarn-classic|cypress|playwright|brew|cargo|cargo-git|gradle|gradle-dists|gradle-jdks|xcode-derived|xcode-devicesupport|node-gyp|build:*)
             if [[ -n "$(find "$path" -maxdepth 2 -mmin -2 -print 2>/dev/null | head -n 1)" ]]; then
                 echo "being written: something in it changed in the last 2 minutes"
             fi ;;
@@ -1189,6 +1252,7 @@ disk_collect() {
     local line
     DISK_ID=(); DISK_LABEL=(); DISK_PATH=(); DISK_KB=(); DISK_VERDICT=(); DISK_WHAT=(); DISK_WHY=()
     DISK_COST=(); DISK_RECLAIM=(); DISK_FIX=(); DISK_REPO=(); DISK_BLOCK=(); DISK_ACTIVE_REPOS=0
+    DISK_TIER=(); DISK_HEAVY_KIND=(); DISK_HEAVY_TARGET=(); DISK_HEAVY_WARN=()
     DISK_PINS=""; DISK_PINS_SCANNED=false
     DISK_VENVS=""; DISK_VENVS_SCANNED=false; _DISK_SEEN=$'\n'
     DISK_QUICK=false; [[ "${1:-}" == --quick ]] && DISK_QUICK=true
@@ -1255,12 +1319,13 @@ _disk_order() {
     done | sort -t "$(printf '\t')" -k1,1n -k2,2nr | cut -f3
 }
 
-# _disk_allowed COMMAND — the only cleanup commands disk_apply will ever run:
+# _disk_allowed COMMAND — the only Tier 1 cleanup commands disk_apply will run:
 # each tool's own, never rm.
 _disk_allowed() {
     case "$1" in
         "go clean -cache"|"npm cache clean --force"|"pnpm store prune"|"bun pm cache rm" \
-        |"uv cache prune"|"pip3 cache purge"|"pod cache clean --all")
+        |"uv cache prune"|"pip3 cache purge"|"pod cache clean --all" \
+        |"deno clean"|"yarn cache clean --mirror"|"yarn cache clean"|"npx cypress cache prune")
             return 0 ;;
     esac
     [[ "$1" =~ ^fnm\ uninstall\ v[0-9]+\.[0-9]+\.[0-9]+$ ]] && return 0
@@ -1268,10 +1333,22 @@ _disk_allowed() {
     return 1
 }
 
-# _disk_offerable I — whether --fix may consider item I at all: a regenerable
-# cache or a stale runtime, with an allowed command. Never managed or yours,
-# never a worktree, never Homebrew.
-_disk_offerable() {
+# _disk_allowed_heavy ID COMMAND — strict allowlist for Tier 2 tool commands.
+_disk_allowed_heavy() {
+    case "$1:$2" in
+        brew:"env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all") return 0 ;;
+        go-mod:"go clean -modcache") return 0 ;;
+        coresimulator:"xcrun simctl delete unavailable") return 0 ;;
+        podman:"podman image prune -a -f") return 0 ;;
+        docker:"docker image prune -a -f") return 0 ;;
+        playwright:"npx playwright uninstall --all") return 0 ;;
+        pnpm:"pnpm store prune") return 0 ;;
+    esac
+    return 1
+}
+
+_disk_offerable_tier1() {
+    [[ "${DISK_TIER[$1]:-}" == 1 ]] || return 1
     if [[ -z "${DISK_FIX[$1]}" ]] || ! _disk_allowed "${DISK_FIX[$1]}"; then return 1; fi
     case "${DISK_VERDICT[$1]}:${DISK_ID[$1]}" in
         regenerable:*|stale:node:*|stale:python:*) return 0 ;;
@@ -1279,11 +1356,51 @@ _disk_offerable() {
     return 1
 }
 
-# _disk_unsafe I — why item I's path must not be acted on, or nothing: not a
-# folder, a symlink, outside $HOME once resolved, $HOME or / itself, or a
-# repo root (a worktree must be a linked one).
-_disk_unsafe() {
-    local path="${DISK_PATH[$1]}" real home
+_disk_offerable_tier2() {
+    local kind="${DISK_HEAVY_KIND[$1]:-}" target="${DISK_HEAVY_TARGET[$1]:-}" id="${DISK_ID[$1]}"
+    [[ -n "$kind" ]] || return 1
+    if [[ "${DISK_TIER[$1]:-}" != 2 ]]; then
+        # Tier 1 pnpm held back solely because ~/.npmrc exists can opt in at Tier 2.
+        [[ "$id" == pnpm && "$kind" == cmd && "${DISK_BLOCK[$1]}" == "pnpm's store could not be confirmed: ~/.npmrc"* ]] || return 1
+    fi
+    case "$kind" in
+        cmd)
+            _disk_allowed_heavy "$id" "$target" ;;
+        dir)
+            case "${DISK_VERDICT[$1]}:$id" in
+                regenerable:npx|regenerable:pnpm-cache|regenerable:node-gyp|regenerable:cargo-git \
+                |regenerable:gradle|regenerable:gradle-dists|regenerable:gradle-jdks \
+                |regenerable:cocoapods-repos|regenerable:xcode-derived|regenerable:xcode-devicesupport)
+                    return 0 ;;
+                stale:npx|stale:pnpm-cache|stale:node-gyp|stale:cargo-git \
+                |stale:gradle|stale:gradle-dists|stale:gradle-jdks \
+                |stale:cocoapods-repos|stale:xcode-derived|stale:xcode-devicesupport)
+                    return 0 ;;
+            esac
+            return 1 ;;
+        cargo-cache)
+            [[ "$id" == cargo && ( "${DISK_VERDICT[$1]}" == regenerable || "${DISK_VERDICT[$1]}" == stale ) ]] ;;
+        build-dir)
+            [[ "$id" == build:* && "${DISK_VERDICT[$1]}" == stale ]] \
+                && _disk_is_build_name "$(basename "${DISK_PATH[$1]}")" ;;
+        fnm-links)
+            [[ "$id" == fnm-links && "${DISK_VERDICT[$1]}" == stale ]] ;;
+        worktree)
+            [[ "$id" == worktree:* && "${DISK_VERDICT[$1]}" == stale && -n "$target" && -e "$target/.git" ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# _disk_offerable I — whether --fix may consider item I.
+# Tier 1 only by default; includes Tier 2 when DISK_INCLUDE_HEAVY=true.
+_disk_offerable() {
+    _disk_offerable_tier1 "$1" && return 0
+    [[ "$DISK_INCLUDE_HEAVY" == true ]] && _disk_offerable_tier2 "$1"
+}
+
+# _disk_unsafe_path PATH [IS_WORKTREE] — real-folder & inside-$HOME guard.
+_disk_unsafe_path() {
+    local path="$1" is_wt="${2:-false}" real home
     [[ -d "$path" ]] || { echo "it is gone"; return 0; }
     [[ ! -L "$path" ]] || { echo "it is a symlink; only a real folder is acted on"; return 0; }
     real="$(cd "$path" 2>/dev/null && pwd -P)" || { echo "it cannot be resolved"; return 0; }
@@ -1293,20 +1410,32 @@ _disk_unsafe() {
         "$home"/*) ;;
         *) echo "it resolves outside your home ($real)"; return 0 ;;
     esac
-    case "${DISK_ID[$1]}" in
-        worktree:*) [[ -f "$path/.git" ]] || { echo "it is not a linked worktree (its .git is not a file)"; return 0; } ;;
-        *)          [[ ! -e "$path/.git" ]] || { echo "it is a repo root"; return 0; } ;;
-    esac
+    if [[ "$is_wt" == true ]]; then
+        [[ -f "$path/.git" ]] || { echo "it is not a linked worktree (its .git is not a file)"; return 0; }
+    else
+        [[ ! -e "$path/.git" ]] || { echo "it is a repo root"; return 0; }
+    fi
     return 0
+}
+
+# _disk_unsafe I — why item I's path must not be acted on, or nothing: not a
+# folder, a symlink, outside $HOME once resolved, $HOME or / itself, or a
+# repo root (a worktree must be a linked one).
+_disk_unsafe() {
+    case "${DISK_ID[$1]}" in
+        worktree:*) _disk_unsafe_path "${DISK_PATH[$1]}" true ;;
+        *)          _disk_unsafe_path "${DISK_PATH[$1]}" false ;;
+    esac
 }
 
 # _disk_fix_reason I [--recheck] — the one decision: nothing when --fix may
 # run item I's command now, else why not. The report, the JSON's fix_offered,
 # --explain, the plan and the last check before each command all use it.
 # --recheck looks again at what the scan decided for a runtime: the Node
-# version's global packages, the venvs that may use a Python.
+# version's global packages, the venvs that may use a Python, or a worktree's
+# git status.
 _disk_fix_reason() {
-    local r
+    local r branch=""
     if ! _disk_offerable "$1"; then
         case "${DISK_VERDICT[$1]}" in
             yours)   echo "it is yours" ;;
@@ -1320,8 +1449,16 @@ _disk_fix_reason() {
             node:*)   DISK_BLOCK[$1]="$(_disk_runtime_block "$1")" ;;
             python:*) [[ "$DISK_QUICK" == true ]] || _disk_find_venvs; DISK_BLOCK[$1]="$(_disk_runtime_block "$1")" ;;
         esac
+        if [[ "${DISK_HEAVY_KIND[$1]:-}" == worktree ]]; then
+            branch="$(_disk_git -C "${DISK_PATH[$1]}" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+            r="$(_disk_wt_risk "${DISK_PATH[$1]}" "${DISK_HEAVY_TARGET[$1]}" "$branch")"
+            [[ -z "$r" ]] || DISK_BLOCK[$1]="$r"
+        fi
     fi
     r="${DISK_BLOCK[$1]}"
+    if [[ "$DISK_INCLUDE_HEAVY" == true && "${DISK_ID[$1]}" == pnpm && "$r" == "pnpm's store could not be confirmed: ~/.npmrc"* ]]; then
+        r=""
+    fi
     [[ -n "$r" ]] || r="$(_disk_unsafe "$1")"
     [[ -n "$r" ]] || r="$(_disk_busy "$1")"
     printf '%s' "$r"
@@ -1518,10 +1655,12 @@ disk_summary() {
     echo ""
     echo -e "${BOLD}Next${NC}"
     if (( ready > 0 )); then
-        echo "  tuidev disk --fix          clear what is ready: the plan first, then one question each"
+        echo "  tuidev disk --fix          clear Tier 1 safe caches first, then review Tier 2 heavy cleanups"
     else
-        echo "  Nothing is ready for --fix right now; the commands for the rest are in --explain ID."
+        echo "  Nothing is ready for Tier 1 --fix right now; try --fix --all or --fix --pick for Tier 2 heavy cleanups."
     fi
+    echo "  tuidev disk --fix --pick   browse every item's What/Does/Impact and select what to clean"
+    echo "  tuidev disk --fix --all    run Tier 1 safe + Tier 2 heavy cleanups (asks before each)"
     echo "  tuidev disk --explain ID   one item: what it is, what clearing it costs, its command (ID: third column)"
     echo "  tuidev disk --details      every item in full"
     echo "  tuidev disk --agent        ask Claude Code or Codex to look and write you a cleanup plan (read-only)"
@@ -1613,21 +1752,31 @@ _disk_json_str() {
 # disk_json — fix_offered is _disk_fix_reason's answer, the same --fix uses
 # (false without a readable process table); fix_reason says why not.
 disk_json() {
-    local i sep="" safe offered why reason
+    local i sep="" safe offered heavy_offered tier why reason saved_heavy="$DISK_INCLUDE_HEAVY"
     printf '{"generated_at":"%s","free_bytes":%s,"total_bytes":%s,"items":[' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$DISK_FREE_BYTES" "$DISK_TOTAL_BYTES"
     while IFS= read -r i; do
         [[ -n "$i" ]] || continue
         safe=false; [[ "${DISK_VERDICT[$i]}" == regenerable ]] && safe=true
+        DISK_INCLUDE_HEAVY=false
         reason="$(_disk_fix_reason "$i")"
         offered=false; [[ -n "$reason" ]] || offered=true
         why="$(_disk_why_full "$i")"
-        printf '%s{"id":%s,"label":%s,"path":%s,"bytes":%s,"verdict":%s,"what":%s,"why":%s,"cost":%s,"evidence":%s,"reclaim":%s,"safe":%s,"fix_offered":%s,"fix_reason":%s}' "$sep" \
+        tier=0; heavy_offered=false
+        if _disk_offerable_tier1 "$i"; then
+            tier=1
+        elif _disk_offerable_tier2 "$i"; then
+            tier=2
+            DISK_INCLUDE_HEAVY=true
+            [[ -n "$(_disk_fix_reason "$i")" ]] || heavy_offered=true
+        fi
+        DISK_INCLUDE_HEAVY="$saved_heavy"
+        printf '%s{"id":%s,"label":%s,"path":%s,"bytes":%s,"verdict":%s,"what":%s,"why":%s,"cost":%s,"evidence":%s,"reclaim":%s,"safe":%s,"tier":%s,"fix_offered":%s,"heavy_offered":%s,"fix_reason":%s}' "$sep" \
             "$(_disk_json_str "${DISK_ID[$i]}")" "$(_disk_json_str "${DISK_LABEL[$i]}")" \
             "$(_disk_json_str "${DISK_PATH[$i]}")" "$((DISK_KB[i] * 1024))" \
             "$(_disk_json_str "${DISK_VERDICT[$i]}")" "$(_disk_json_str "${DISK_WHAT[$i]}")" \
             "$(_disk_json_str "$why")" "$(_disk_json_str "${DISK_COST[$i]}")" "$(_disk_json_str "$why")" \
-            "$(_disk_json_str "${DISK_RECLAIM[$i]}")" "$safe" "$offered" "$(_disk_json_str "$reason")"
+            "$(_disk_json_str "${DISK_RECLAIM[$i]}")" "$safe" "$tier" "$offered" "$heavy_offered" "$(_disk_json_str "$reason")"
         sep=","
     done <<< "$(_disk_order)"
     printf '],"reclaimable_bytes":%s,"in_use":{"bytes":%s,"repos":%s}}\n' \
@@ -1660,74 +1809,128 @@ disk_confirm() {
     return 1
 }
 
-# _disk_argv I — item I's command as words in _DISK_ARGV. Every allowed
-# command is a tool's own, with no paths, so splitting it is safe.
+# _disk_argv I — item I's command as words in _DISK_ARGV, and human command in _DISK_CMD_STR.
 _DISK_ARGV=()
+_DISK_CMD_STR=""
 _disk_argv() {
-    read -r -a _DISK_ARGV <<< "${DISK_FIX[$1]}"
+    _DISK_ARGV=()
+    _DISK_CMD_STR=""
+    if _disk_offerable_tier1 "$1" && [[ -z "${DISK_BLOCK[$1]}" ]]; then
+        read -r -a _DISK_ARGV <<< "${DISK_FIX[$1]}"
+        _DISK_CMD_STR="${DISK_FIX[$1]}"
+        return 0
+    fi
+    local kind="${DISK_HEAVY_KIND[$1]:-}" target="${DISK_HEAVY_TARGET[$1]:-}" path="${DISK_PATH[$1]}"
+    case "$kind" in
+        cmd)
+            read -r -a _DISK_ARGV <<< "$target"
+            _DISK_CMD_STR="$target" ;;
+        dir|build-dir|cargo-cache|fnm-links|worktree)
+            _DISK_CMD_STR="${DISK_RECLAIM[$1]}" ;;
+    esac
+}
+
+# _disk_item_tier_label I — human tier badge.
+_disk_item_tier_label() {
+    if _disk_offerable_tier1 "$1" && [[ -z "${DISK_BLOCK[$1]}" ]]; then
+        echo "Tier 1 · Safe"
+    else
+        echo "Tier 2 · Heavy"
+    fi
+}
+
+# _disk_show_item_card I — prints What / Does / Impact before prompting.
+_disk_show_item_card() {
+    local i="$1" badge
+    badge="$(_disk_item_tier_label "$i")"
+    echo -e "  ${BOLD}[$badge]${NC} ${DISK_LABEL[$i]} ($(_disk_size "${DISK_KB[$i]}"))  $(_perf_tilde "${DISK_PATH[$i]}")"
+    echo "    What:   ${DISK_WHAT[$i]}"
+    echo "    Does:   ${DISK_RECLAIM[$i]}"
+    echo "    Impact: ${DISK_COST[$i]:-none stated}"
+    [[ -z "${DISK_HEAVY_WARN[$i]:-}" ]] || echo -e "    ${YELLOW}Note:${NC}   ${DISK_HEAVY_WARN[$i]}"
+}
+
+# _disk_exec_item I — execute verified Tier 1 or Tier 2 cleanup for item I.
+_disk_exec_item() {
+    local i="$1" kind="${DISK_HEAVY_KIND[$1]:-}" path="${DISK_PATH[$1]}" target="${DISK_HEAVY_TARGET[$1]:-}"
+    if _disk_offerable_tier1 "$i" && [[ -z "${DISK_BLOCK[$i]}" ]]; then
+        cd "$HOME" && run_cmd "${_DISK_ARGV[@]}"
+        return $?
+    fi
+    case "$kind" in
+        cmd)
+            _disk_allowed_heavy "${DISK_ID[$i]}" "$target" || return 1
+            cd "$HOME" && run_cmd "${_DISK_ARGV[@]}" ;;
+        dir)
+            [[ -z "$(_disk_unsafe_path "$path" false)" ]] || return 1
+            run_cmd rm -rf "$path" ;;
+        build-dir)
+            _disk_is_build_name "$(basename "$path")" || return 1
+            [[ -z "$(_disk_unsafe_path "$path" false)" ]] || return 1
+            run_cmd rm -rf "$path" ;;
+        cargo-cache)
+            local sub
+            for sub in "$path/cache" "$path/src"; do
+                [[ -e "$sub" ]] || continue
+                [[ -z "$(_disk_unsafe_path "$sub" false)" ]] || return 1
+                run_cmd rm -rf "$sub" || return $?
+            done ;;
+        fnm-links)
+            [[ "$DISK_PS_OK" == true && -z "$(_disk_unsafe_path "$path" false)" ]] || return 1
+            local l p live_pids
+            live_pids="$(printf '%s\n' "$DISK_PS" | awk '{ print " " $1 " " }')"
+            for l in "$path"/*_*; do
+                [[ -L "$l" ]] || continue
+                p="${l##*/}"; p="${p%%_*}"
+                [[ "$p" =~ ^[0-9]+$ ]] || continue
+                case "$live_pids" in *" $p "*) continue ;; esac
+                kill -0 "$p" 2>/dev/null && continue
+                run_cmd rm -f "$l"
+            done ;;
+        worktree)
+            [[ -z "$(_disk_unsafe_path "$path" true)" ]] || return 1
+            run_cmd git -c status.showUntrackedFiles=all -C "$target" worktree remove "$path" ;;
+        *) return 1 ;;
+    esac
 }
 
 # _disk_du_kb PATH — du -sk of PATH now, 0 when it is gone.
 _disk_du_kb() {
+    [[ -n "${1:-}" && -e "$1" ]] || { echo 0; return 0; }
     local kb
     kb="$(du -sk "$1" 2>/dev/null | cut -f1 | head -n 1)" || true
     [[ "$kb" =~ ^[0-9]+$ ]] || kb=0
     echo "$kb"
 }
 
-# disk_apply [CONFIRM_FN] — the only thing that changes anything. It reads the
-# process table again, sorts the listed items into a plan and a skip list
-# (each with its reason, from _disk_fix_reason), prints the plan, then asks
-# CONFIRM_FN (default disk_confirm) once per command. After each yes it reads
-# the process table again and asks _disk_fix_reason --recheck: anything that
-# changed since the plan skips the item. Each command runs from $HOME through
-# run_cmd; its output is shown when it fails; the item is re-measured and the
-# run logged with bytes before and after. Without a terminal and without
-# --yes it stops after the plan.
-disk_apply() {
-    local confirm_fn="${1:-disk_confirm}" i n=0 total=0 reason after rc out f cmd freed=0 plan=() skip=() done_lines=()
-    _disk_read_ps
-    while IFS= read -r i; do
-        [[ -n "$i" ]] || continue
-        _disk_offerable "$i" || continue
-        reason="$(_disk_fix_reason "$i")"
-        if [[ -n "$reason" ]]; then
-            skip+=("${DISK_LABEL[$i]} ($(_perf_tilde "${DISK_PATH[$i]}")): $reason")
-        else
-            plan+=("$i")
-            total=$((total + DISK_KB[i]))
-        fi
-    done <<< "$(_disk_order)"
-    if (( ${#plan[@]} == 0 )); then
-        print_info "Nothing to run: no listed item has a tool's own cleanup command that is safe to run now."
-    else
-        print_step "Plan: ${#plan[@]} command(s), up to $(_perf_human $((total * 1024))) in all. Each is asked separately; the default is No."
-        for i in "${plan[@]}"; do
-            n=$((n + 1))
-            printf '  %2d. %-9s %s\n      %s\n' "$n" "$(_perf_human $((DISK_KB[i] * 1024)))" \
-                "${DISK_RECLAIM[$i]}" "$(_perf_tilde "${DISK_PATH[$i]}"): ${DISK_COST[$i]}"
-        done
-    fi
-    if (( ${#skip[@]} > 0 )); then
-        print_info "Not offered now:"
-        for f in "${skip[@]}"; do echo "    - $f"; done
-    fi
-    (( ${#plan[@]} > 0 )) || return 0
+# _disk_run_plan CONFIRM_FN PLAN_INDICES... — prompt, recheck, execute, log.
+_disk_run_plan() {
+    local confirm_fn="$1"; shift
+    local i after rc out f cmd reason freed=0 done_lines=() skip_lines=()
     if [[ "$confirm_fn" == disk_confirm && "$DISK_ASSUME_YES" != true && "$DISK_INTERACTIVE" != true && "$DRY_RUN" != true ]]; then
         print_info "Not a terminal and no --yes: nothing ran. Run it in a terminal to be asked, or add --yes to run the plan above."
         return 0
     fi
     echo ""
-    for i in "${plan[@]}"; do
+    for i in "$@"; do
         _disk_argv "$i"
-        cmd="$(printf '%q ' "${_DISK_ARGV[@]}")"; cmd="${cmd% }"
+        if (( ${#_DISK_ARGV[@]} > 0 )); then
+            cmd="$(printf '%q ' "${_DISK_ARGV[@]}")"; cmd="${cmd% }"
+        else
+            cmd="$_DISK_CMD_STR"
+        fi
         if [[ "$DRY_RUN" == true ]]; then
-            run_cmd "${_DISK_ARGV[@]}"
+            if (( ${#_DISK_ARGV[@]} > 0 )); then
+                run_cmd "${_DISK_ARGV[@]}"
+            else
+                echo -e "${YELLOW}[DRY RUN]${NC} $_DISK_CMD_STR"
+            fi
             perf_log disk "${DISK_ID[$i]}" "$cmd" dry-run "$((DISK_KB[i] * 1024))" - -
             continue
         fi
+        _disk_show_item_card "$i"
         if ! "$confirm_fn" "Run '${DISK_RECLAIM[$i]}' ($(_perf_human $((DISK_KB[i] * 1024))))?"; then
-            skip+=("${DISK_RECLAIM[$i]}: you said no")
+            skip_lines+=("${DISK_RECLAIM[$i]}: you said no")
             continue
         fi
         # Minutes may have passed since the plan: look again.
@@ -1735,17 +1938,17 @@ disk_apply() {
         reason="$(_disk_fix_reason "$i" --recheck)"
         if [[ -n "$reason" ]]; then
             print_warning "skipped, changed since the plan: ${DISK_RECLAIM[$i]}: $reason"
-            skip+=("${DISK_RECLAIM[$i]}: changed since the plan: $reason")
+            skip_lines+=("${DISK_RECLAIM[$i]}: changed since the plan: $reason")
             continue
         fi
         rc=0
-        out="$(cd "$HOME" && run_cmd "${_DISK_ARGV[@]}" 2>&1)" || rc=$?
+        out="$(_disk_exec_item "$i" 2>&1)" || rc=$?
         after="$(_disk_du_kb "${DISK_PATH[$i]}")"
         perf_log disk "${DISK_ID[$i]}" "$cmd" "$rc" "$((DISK_KB[i] * 1024))" "$((after * 1024))" -
         if (( rc != 0 )); then
             print_warning "failed (exit $rc): ${DISK_RECLAIM[$i]}. Nothing else is tried for this item. Its output:"
             printf '%s\n' "$out" | tail -n 20 | sed 's/^/      /'
-            skip+=("${DISK_RECLAIM[$i]}: failed with exit $rc")
+            skip_lines+=("${DISK_RECLAIM[$i]}: failed with exit $rc")
             continue
         fi
         f=$(( DISK_KB[i] - after ))
@@ -1763,10 +1966,177 @@ disk_apply() {
     print_step "Done"
     if (( ${#done_lines[@]} == 0 )); then echo "    nothing ran"; fi
     for f in ${done_lines[@]+"${done_lines[@]}"}; do echo "    ✓ $f"; done
-    if (( ${#skip[@]} > 0 )); then
+    if (( ${#skip_lines[@]} > 0 )); then
         echo "  Skipped:"
-        for f in "${skip[@]}"; do echo "    - $f"; done
+        for f in "${skip_lines[@]}"; do echo "    - $f"; done
     fi
     print_success "Freed $(_perf_human $((freed * 1024))) in all (re-measured with du -sk). Log: $(_perf_tilde "$TUIDEV_STATE_DIR/disk.log")"
     return 0
+}
+
+# disk_apply [CONFIRM_FN] — Tier 1 safe cleanups, plus Tier 2 heavy cleanups
+# when DISK_INCLUDE_HEAVY=true (or offered interactively after Tier 1 on a TTY).
+disk_apply() {
+    local confirm_fn="${1:-disk_confirm}" i n=0 total=0 reason f plan=() skip=()
+    _disk_read_ps
+    while IFS= read -r i; do
+        [[ -n "$i" ]] || continue
+        _disk_offerable "$i" || continue
+        reason="$(_disk_fix_reason "$i")"
+        if [[ -n "$reason" ]]; then
+            skip+=("${DISK_LABEL[$i]} ($(_perf_tilde "${DISK_PATH[$i]}")): $reason")
+        else
+            plan+=("$i")
+            total=$((total + DISK_KB[i]))
+        fi
+    done <<< "$(_disk_order)"
+    if (( ${#plan[@]} == 0 )); then
+        if [[ "$DISK_INCLUDE_HEAVY" != true ]]; then
+            local probe_plan=() probe_kb=0 saved_probe="$DISK_INCLUDE_HEAVY"
+            DISK_INCLUDE_HEAVY=true
+            while IFS= read -r i; do
+                [[ -n "$i" ]] || continue
+                _disk_offerable_tier2 "$i" || continue
+                if [[ -z "$(_disk_fix_reason "$i")" ]]; then
+                    probe_plan+=("$i")
+                    probe_kb=$((probe_kb + DISK_KB[i]))
+                fi
+            done <<< "$(_disk_order)"
+            DISK_INCLUDE_HEAVY="$saved_probe"
+            if (( ${#probe_plan[@]} > 0 )); then
+                if [[ "$confirm_fn" == disk_confirm && "$DISK_INTERACTIVE" == true && "$DISK_ASSUME_YES" != true && "$DRY_RUN" != true ]]; then
+                    print_info "No Tier 1 fast cleanups needed right now."
+                else
+                    print_info "No Tier 1 fast cleanups needed; ${#probe_plan[@]} Tier 2 heavy cleanup(s) (up to $(_perf_human $((probe_kb * 1024)))) available with 'tuidev disk --fix --all' or '--fix --pick'."
+                fi
+            else
+                print_info "Nothing to run: no listed item has a tool's own cleanup command that is safe to run now."
+            fi
+        else
+            print_info "Nothing to run: no listed item has a tool's own cleanup command that is safe to run now."
+        fi
+    else
+        print_step "Plan: ${#plan[@]} command(s), up to $(_perf_human $((total * 1024))) in all. Each is asked separately; the default is No."
+        for i in "${plan[@]}"; do
+            n=$((n + 1))
+            printf '  %2d. %-9s [%-14s] %s\n      %s\n' "$n" "$(_perf_human $((DISK_KB[i] * 1024)))" \
+                "$(_disk_item_tier_label "$i")" "${DISK_RECLAIM[$i]}" "$(_perf_tilde "${DISK_PATH[$i]}"): ${DISK_COST[$i]}"
+        done
+    fi
+    if (( ${#skip[@]} > 0 )); then
+        print_info "Not offered now:"
+        for f in "${skip[@]}"; do echo "    - $f"; done
+    fi
+    if (( ${#plan[@]} > 0 )); then
+        _disk_run_plan "$confirm_fn" "${plan[@]}"
+    fi
+
+    # Interactive two-tier flow: offer Tier 2 heavy cleanups after Tier 1 on a TTY.
+    if [[ "$DISK_INCLUDE_HEAVY" != true && "$confirm_fn" == disk_confirm && "$DISK_INTERACTIVE" == true && "$DISK_ASSUME_YES" != true && "$DRY_RUN" != true ]]; then
+        local heavy_plan=() heavy_kb=0 saved="$DISK_INCLUDE_HEAVY"
+        DISK_INCLUDE_HEAVY=true
+        while IFS= read -r i; do
+            [[ -n "$i" ]] || continue
+            _disk_offerable_tier2 "$i" || continue
+            if [[ -z "$(_disk_fix_reason "$i")" ]]; then
+                heavy_plan+=("$i")
+                heavy_kb=$((heavy_kb + DISK_KB[i]))
+            fi
+        done <<< "$(_disk_order)"
+        if (( ${#heavy_plan[@]} > 0 )); then
+            echo ""
+            print_info "Tier 2 heavy cleanups available: ${#heavy_plan[@]} item(s), up to $(_perf_human $((heavy_kb * 1024))) (e.g. Homebrew, Xcode, Go modules, containers, stale build dirs)."
+            if disk_confirm "Review Tier 2 heavy cleanups now (each warns about impact before running)?"; then
+                n=0
+                print_step "Tier 2 Plan: ${#heavy_plan[@]} item(s), up to $(_perf_human $((heavy_kb * 1024))). Each asks separately (default No)."
+                for i in "${heavy_plan[@]}"; do
+                    n=$((n + 1))
+                    printf '  %2d. %-9s %s\n      %s\n' "$n" "$(_perf_human $((DISK_KB[i] * 1024)))" \
+                        "${DISK_RECLAIM[$i]}" "$(_perf_tilde "${DISK_PATH[$i]}"): ${DISK_COST[$i]}"
+                done
+                _disk_run_plan "$confirm_fn" "${heavy_plan[@]}"
+            fi
+        fi
+        DISK_INCLUDE_HEAVY="$saved"
+    fi
+    return 0
+}
+
+# disk_pick — interactive picker over Tier 1 + Tier 2 items (fzf with preview,
+# or numbered fallback), then confirms and logs every selected item.
+disk_pick() {
+    local saved="$DISK_INCLUDE_HEAVY" i ready=() picked=() rows="" line tok a b k
+    DISK_INCLUDE_HEAVY=true
+    _disk_read_ps
+    while IFS= read -r i; do
+        [[ -n "$i" ]] || continue
+        _disk_offerable "$i" || continue
+        [[ -z "$(_disk_fix_reason "$i")" ]] || continue
+        ready+=("$i")
+    done <<< "$(_disk_order)"
+    if (( ${#ready[@]} == 0 )); then
+        print_info "Nothing ready to clean up right now."
+        DISK_INCLUDE_HEAVY="$saved"
+        return 0
+    fi
+    if [[ "$DISK_INTERACTIVE" == true ]] && command_exists fzf; then
+        local pdir
+        pdir="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-disk-pick.XXXXXX")"
+        for i in "${ready[@]}"; do
+            {
+                _disk_show_item_card "$i"
+                echo "    Why:    ${DISK_WHY[$i]}"
+            } > "$pdir/$i.txt"
+            rows+="$i"$'\t'"$(_disk_item_tier_label "$i")"$'\t'"$(_disk_size "${DISK_KB[$i]}")"$'\t'"${DISK_LABEL[$i]}"$'\t'"${DISK_RECLAIM[$i]}"$'\n'
+        done
+        local sel
+        # shellcheck disable=SC2016  # $TUIDEV_DISK_PICK_DIR expands in fzf's preview subshell
+        sel="$(printf '%s' "$rows" | TUIDEV_DISK_PICK_DIR="$pdir" fzf --multi --delimiter=$'\t' --with-nth=2,3,4 \
+            --prompt='disk cleanup > ' --reverse --header='TAB toggles · ENTER confirms selection · ESC quits' \
+            --preview='cat "$TUIDEV_DISK_PICK_DIR"/{1}.txt' --preview-window=down,7,wrap)" || sel=""
+        rm -rf "$pdir"
+        while IFS=$'\t' read -r i _; do
+            [[ -n "$i" ]] && picked+=("$i")
+        done <<< "$sel"
+    else
+        echo ""
+        print_step "Select items to clean up (Tier 1 Safe + Tier 2 Heavy):"
+        local idx=0
+        for i in "${ready[@]}"; do
+            idx=$((idx + 1))
+            printf '  %2d) %-9s [%-14s] %-24s %s\n' "$idx" "$(_disk_size "${DISK_KB[$i]}")" \
+                "$(_disk_item_tier_label "$i")" "${DISK_LABEL[$i]}" "${DISK_COST[$i]}"
+        done
+        echo ""
+        if [[ "$DISK_INTERACTIVE" != true ]]; then
+            DISK_INCLUDE_HEAVY="$saved"
+            print_info "Not a terminal: run in a terminal for --pick, or use --fix --all."
+            return 0
+        fi
+        printf '  Enter numbers/ranges (e.g. 1 3-5), "all", or q to cancel: '
+        read -r line || line=""
+        case "$line" in
+            ""|q|Q) DISK_INCLUDE_HEAVY="$saved"; return 0 ;;
+            a|A|all|ALL) picked=("${ready[@]}") ;;
+            *)
+                line="${line//,/ }"
+                for tok in $line; do
+                    if [[ "$tok" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+                        a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[2]}"
+                        for (( k=a; k<=b; k++ )); do
+                            (( k >= 1 && k <= ${#ready[@]} )) && picked+=("${ready[$((k - 1))]}")
+                        done
+                    elif [[ "$tok" =~ ^[0-9]+$ ]] && (( 10#$tok >= 1 && 10#$tok <= ${#ready[@]} )); then
+                        picked+=("${ready[$((10#$tok - 1))]}")
+                    fi
+                done ;;
+        esac
+    fi
+    if (( ${#picked[@]} == 0 )); then
+        print_info "Nothing selected."
+        DISK_INCLUDE_HEAVY="$saved"
+        return 0
+    fi
+    _disk_run_plan disk_confirm "${picked[@]}"
+    DISK_INCLUDE_HEAVY="$saved"
 }
