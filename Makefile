@@ -93,13 +93,13 @@ update-security: ## Audit Tailscale + SSH perms + Seatbelt profile drift
 perf: ## Performance audit: Spotlight, Time Machine, limits, git (changes nothing)
 	@./scripts/perf.sh
 
-perf-fix: ## Performance audit, then offer each fix that needs no root
+perf-fix: ## Performance audit, then Tier 1 fixes (no root); at a terminal, offer Tier 2 (sudo, snapshots)
 	@./scripts/perf.sh --fix
 
 disk: ## Disk audit: what tools and agents left behind, grouped by what to do about it (deletes nothing)
 	@./scripts/disk.sh
 
-disk-fix: ## Disk audit, then offer each regenerable cache and stale runtime, one question each
+disk-fix: ## Disk audit, then Tier 1 cache commands, one question each; at a terminal, offer Tier 2 (heavier, rm)
 	@./scripts/disk.sh --fix
 
 disk-agent: ## Disk audit handed to Claude Code or Codex for a cleanup plan (read-only; sends them the audit)

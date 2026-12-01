@@ -2,8 +2,8 @@
 # one-line install as the README gives it, `curl -fsSL .../get.sh | bash`, in
 # the demo home (/Users/Shared/NAME, as in sbx.tape). get.sh downloads the
 # release, checks and unpacks it, shows the interactive preset menu (`1+` picks
-# Full agent workstation and opens the optional add-on picker, where `nvim` is
-# added), then asks once more before it changes anything. `p` previews every
+# Full agent workstation and opens the toggle wizard, where `nvim` is switched
+# on), then asks once more before it changes anything. `p` previews every
 # change (the installer's --dry-run), and the clip ends on that question, asked
 # again after the preview. Nothing is installed: the answer after the last
 # frame, typed hidden, is n.
@@ -16,7 +16,7 @@
 # no network and shows this checkout's get.sh and installer, not whichever
 # release is the latest. The rest is real: get.sh's checksum and layout
 # checks, the unpack to ~/.local/share/tuidev/versions/X.Y.Z, the preset menu,
-# optional pack picker, confirmation prompt and dry run. The dry run is
+# toggle wizard, confirmation prompt and dry run. The dry run is
 # recorded hidden and shown once it has ended: its middle names the renderer's
 # own SwiftBar plugin folder (read with `defaults`), which no shot may show.
 # Render: make screenshots TAPES=clip-install
@@ -52,16 +52,22 @@ Enter
 Wait+Line@20s /Choice \[1\]/
 Sleep 3500ms
 
-# Full agent workstation + customize optional add-on packs (1+).
+# Full agent workstation + the toggle wizard (1+).
 Type "1+"
 Sleep 300ms
 Enter
-Wait+Line@10s /Add packs:/
+Wait+Line@10s /Toggle \/ Enter to confirm:/
 Sleep 2500ms
 
-# Add Neovim (LazyVim) on top of --profile full.
+# Switch Neovim (LazyVim) on top of --profile full: the wizard redraws with
+# nvim checked.
 Type "nvim"
 Sleep 300ms
+Enter
+Wait+Line@10s /\[✓\] nvim/
+Sleep 2500ms
+
+# A bare Enter confirms the picks; get.sh then asks before it changes anything.
 Enter
 Wait+Line@10s /\[n\]o:/
 Sleep 2500ms

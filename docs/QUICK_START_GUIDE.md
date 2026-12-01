@@ -10,7 +10,7 @@ tuidev configures Claude Code and Codex but doesn't install them, since they upd
 curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/get.sh | bash
 ```
 
-It downloads the latest release, checks its sha256 and shows an interactive menu explaining what each preset brings (type `?` for full pack details, or `1+` / `5` to toggle optional add-ons like `nvim`, `herdr-core`, `hunk`, or `sandbox-container`). On a Mac, pick the first choice, "Full agent workstation" (`--profile full`). It is the installer's default and installs everything this guide uses: the shell, extras, Tailscale/mosh, tmux, fnm (Node), `agents`, the menu bar, Herdr, cooling, CI checks, and the sandbox settings. On a headless box pick the third, "Always-on / headless box" (`--profile remote --pack ai-clis`). [profiles.md](profiles.md) lists what every profile and pack adds, and you can inspect or add packs anytime with `tuidev install --list-packs` or `tuidev install`.
+It downloads the latest release, checks its sha256 and shows an interactive menu explaining what each preset brings (type `?` for full pack details, or `1+` / `5` to open the toggle wizard, where every pack but `core` can be turned on or off, such as `nvim`, `herdr-core`, `hunk` or `cooling`). On a Mac, pick the first choice, "Full agent workstation" (`--profile full`). It is the installer's default and installs everything this guide uses: the shell, extras, Tailscale/mosh, tmux, fnm (Node), `agents`, the menu bar, Herdr, cooling, CI checks, and the sandbox settings. On a headless box pick the third, "Always-on / headless box" (`--profile remote --pack ai-clis`). [profiles.md](profiles.md) lists what every profile and pack adds, and you can inspect or add packs anytime with `tuidev install --list-packs` or `tuidev install`.
 
 It then asks once more before it changes anything. Answer `p` to preview every change first. Nothing is written until you say yes, a brief `tuidev check` runs automatically at the end to verify the install, and `tuidev uninstall` removes what was installed.
 
@@ -21,7 +21,7 @@ exec zsh -l
 tuidev check     # health check against what you installed
 ```
 
-The installer ends with "Next:", then a numbered list of the steps its packs left to you (log in, grant a permission, a command that needs root) and the number of warnings it printed. `tuidev check` shows what still needs attention, and `tuidev check --fix` repairs what it safely can ([below](#8-stay-current-and-leave)).
+The installer ends with a summary of what happened and what to expect, then "Next (Quick-Start Guide):", a list of the steps its packs left to you (log in, grant a permission, a command that needs root), and the number of warnings it printed. `tuidev check` shows what still needs attention, and `tuidev check --fix` repairs what it safely can ([below](#8-stay-current-and-leave)).
 
 ## 3. Two steps only you can do (macOS)
 

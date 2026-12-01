@@ -12,6 +12,7 @@ tuidev update --packages   # the packages of your active packs
 tuidev update --all        # all of it, non-interactive
 tuidev update --rollback   # back to the release before this one
 tuidev whatsnew [FROM]     # this release's changelog, or everything since FROM
+tuidev docs [TOPIC]        # list the docs, or read one (profiles, sandboxing, remote, ...)
 tuidev md [FILE]           # read Markdown in the pager, rendered where glow is installed
 ```
 
@@ -161,7 +162,13 @@ Writing one? The contract is in
 into it: a pack-only run like `tuidev install --pack herdr` adds to
 `extra_packs`, only ever turns the built-in pack flags (core, remote, sandbox,
 ui, extras) on, and keeps the recorded profile name unless you pass
-`--profile` again.
+`--profile` again. `excluded_packs=` lists the packs a run left out with
+`--without` or by unchecking them in the toggle wizard; it applies to later
+runs of the same profile until `--pack NAME` names a pack again, and `tuidev
+check` and `tuidev update` skip those packs. When an update finds packs that
+the profile gained since your install, it prints `Add them anytime: tuidev
+install --pack a --pack b`; that run names only those packs, so exclusions stay
+as they are.
 
 `~/.config/tuidev/manifest` records *what was actually put on the machine*,
 which is the question the uninstaller needs answered. The shared libs write it
