@@ -1258,7 +1258,16 @@ check_profile_new_packs() {
     [[ -n "$missing" ]] || return 0
     print_section "New packs in profile '${TUIDEV_PROFILE_NAME}'"
     print_info "Added to '${TUIDEV_PROFILE_NAME}' since your install: $missing"
-    print_info "Add them anytime: tuidev install --profile ${TUIDEV_PROFILE_NAME}"
+    # Name each pack: a pack-only install adds exactly these and leaves the
+    # packs this machine excluded (--without) alone.
+    local p flags=""
+    for p in $missing; do
+        case "$p" in
+            core|remote|sandbox|ui|extras) flags="$flags --$p" ;;
+            *)                             flags="$flags --pack $p" ;;
+        esac
+    done
+    print_info "Add them anytime: tuidev install$flags"
 }
 
 # Brief post-update health verification for real updates on a valid recorded

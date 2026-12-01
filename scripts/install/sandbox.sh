@@ -29,14 +29,16 @@ SBX_DEST="$HOME/.local/bin/sbx"
 sandbox_install() {
     print_header "Pack: sandbox"
 
+    # Off macOS an expected skip (remote and full select this pack on every
+    # OS), so information, not a warning that marks the pack in the summary.
     if is_linux; then
-        print_warning "sandbox (Tier 1 / Seatbelt) is macOS-only."
+        print_info "sandbox (Tier 1 / Seatbelt) is macOS-only; skipping it here."
         print_info "Linux users: '--pack sandbox-container' runs agents in a container instead."
         return 0
     fi
 
     if ! is_macos; then
-        print_warning "sandbox pack skipped: unsupported platform"
+        print_info "sandbox pack skipped: Seatbelt is macOS-only"
         return 0
     fi
 

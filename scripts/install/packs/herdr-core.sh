@@ -33,8 +33,8 @@
 # signed app bundle by its own installer; the pack prints where that is.
 #
 # Entrypoint: herdr_core_install
-# Invoked via: tuidev install --pack monitoring --pack herdr-core   (monitoring first:
-#   it brings the `agents` the LaunchAgent runs)
+# Invoked via: tuidev install --pack monitoring --pack herdr-core   (install.sh
+#   runs monitoring first, in any flag order: it brings the `agents` the job runs)
 #
 # Upstream: https://herdr.dev/core/  (Apache-2.0)
 

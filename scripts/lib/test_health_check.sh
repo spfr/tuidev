@@ -158,9 +158,17 @@ ln -s /usr/bin/* "$SYS/" 2>/dev/null || true
 ln -s /bin/* "$SYS/" 2>/dev/null || true
 rm -f "$SYS/jq" "$SYS/launchctl" "$SYS/systemctl" "$SYS/uname" "$SYS/tuidev" "$SYS/agents"
 if command -v jq >/dev/null 2>&1; then mkdir -p "$tmp/jq"; ln -s "$(command -v jq)" "$tmp/jq/jq"; JQ="$tmp/jq"; fi
-for b in $(pack_binaries core) zsh; do
+for b in $(pack_binaries core); do
     [[ "$b" == jq ]] || PATH="$SYS" command -v "$b" >/dev/null 2>&1 || printf '#!/bin/sh\nexit 0\n' > "$RS/$b"
 done
+# zsh is always the stub: the real one's compaudit reads this machine's own
+# completion dirs (a group-writable Homebrew share dir fails it). It prints
+# $FAKE_COMPAUDIT, the insecure dirs compaudit would list (none by default).
+cat > "$RS/zsh" <<'EOF'
+#!/bin/sh
+case "$*" in *compaudit*) [ -z "${FAKE_COMPAUDIT:-}" ] || echo "$FAKE_COMPAUDIT" ;; esac
+exit 0
+EOF
 cat > "$RS/uname" <<'EOF'
 #!/bin/sh
 case "$1" in -r) echo 1.0 ;; -m) echo arm64 ;; *) echo "${FAKE_OS:-Darwin}" ;; esac
@@ -236,8 +244,23 @@ snap() { find "$H" -type f -exec cksum {} + 2>/dev/null | LC_ALL=C sort; find "$
 rt_fixture ""
 out="$(hc)"; has "rc=0" "a healthy home"; has "Runtime failed:    0"
 out="$(hc --bogus)"; has "rc=2" "a bad argument"
+out="$(FAKE_COMPAUDIT=/opt/homebrew/share hc)"
+has "✗ zsh completion directories pass compaudit (required)" "an insecure completion dir"; has "Required failed:   1"; has "rc=1"
 rm "$HS/profile"; out="$(hc)"; has "runtime: skipped: no install is recorded here"; hasnt "is not installed (fix"
-pass "exit 0 when nothing fails, 2 for a bad argument; with no install recorded the runtime probes are skipped"
+pass "exit 0 when nothing fails, 2 for a bad argument, 1 when compaudit lists a dir; with no install recorded the runtime probes are skipped"
+
+# Packs the install left out (--without, excluded_packs): never required. A
+# full install without ui, sandbox and remote names each once and fails none
+# of their probes; a pack in extra_packs that is also excluded is not checked.
+rt_fixture "tmux"
+printf 'profile=full\ncore=true\nremote=true\nsandbox=true\nui=true\nextras=false\nextra_packs=tmux\nexcluded_packs=ui sandbox remote extras tmux\nrepo=%s\n' "$REPO" > "$HS/profile"
+out="$(PROFILE=full hc)"
+for g in ui sandbox remote extras; do has "ℹ $g: excluded on this machine (--without $g); not checked"; done
+hasnt "Ghostty config"; hasnt "Rectangle.app"; hasnt "sandbox profile present"; hasnt "tmux"
+has "Required failed:   0"; has "rc=0" "excluded groups are not required failures"
+printf 'profile=remote\ncore=true\nremote=true\nsandbox=false\nui=false\nextras=false\nextra_packs=\nexcluded_packs=tmux\nrepo=%s\n' "$REPO" > "$HS/profile"
+out="$(PROFILE=remote hc)"; hasnt "tmux" "remote's derived tmux was checked though excluded"
+pass "excluded built-in groups are one info line each, never a required failure; an excluded tmux is not derived or checked"
 
 # 1. macOS: each LaunchAgent the active packs declare is loaded, not only on disk.
 rt_fixture monitoring

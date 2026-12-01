@@ -9,7 +9,7 @@
 #   - When executed directly, call the entrypoint function.
 #
 # Scope of 'ui':
-#   Ghostty config and window/clipboard/menu-bar utilities. macOS only — no-op + print_warning on Linux. Brew install helpers come from
+#   Ghostty config and window/clipboard/menu-bar utilities. macOS only — no-op + print_info elsewhere. Brew install helpers come from
 #   scripts/lib/brew.sh.
 
 set -eo pipefail
@@ -32,7 +32,8 @@ ui_install() {
     print_header "Pack: ui"
 
     if ! is_macos; then
-        print_warning "ui pack is macOS-only; skipping on this platform"
+        # An expected skip: information, not a pack warning.
+        print_info "ui pack is macOS-only; skipping on this platform"
         return 0
     fi
 

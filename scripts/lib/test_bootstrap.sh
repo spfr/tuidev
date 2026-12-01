@@ -154,7 +154,7 @@ extras=true
 extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci
 EOF
 upd_out="$(PATH="$tmp/stubs:/usr/bin:/bin" bash "$REPO_DIR/scripts/update.sh" --check < /dev/null 2>&1)" || true
-[[ "$upd_out" == *"New packs in profile 'full'"* && "$upd_out" == *"remote"* && "$upd_out" == *"fnm"* && "$upd_out" == *"tuidev install --profile full"* ]] \
+[[ "$upd_out" == *"New packs in profile 'full'"* && "$upd_out" == *"remote"* && "$upd_out" == *"fnm"* && "$upd_out" == *"tuidev install --remote --pack fnm"* ]] \
     || fail "update.sh --check did not report new full-profile packs: $upd_out"
 pass "update.sh --check surfaces packs newly added to the user's profile"
 

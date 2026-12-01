@@ -1309,30 +1309,43 @@ show_profile_banner() {
     fi
 }
 
+# check_group NAME FN [LEVEL] — run a built-in group's probes, unless this
+# machine's install left NAME out (`--without NAME`, recorded as
+# excluded_packs): then one line says so and nothing is required of it.
+check_group() {
+    local name="$1" fn="$2"
+    shift 2
+    if tuidev_is_excluded "$name"; then
+        print_info "$name: excluded on this machine (--without $name); not checked"
+        return 0
+    fi
+    "$fn" "$@"
+}
+
 run_checks() {
     # Core is always required.
     check_core
 
     # Remote: required only in the `remote` profile, optional elsewhere.
     case "$PROFILE" in
-        remote)  check_remote required ;;
-        *)       check_remote optional ;;
+        remote)  check_group remote check_remote required ;;
+        *)       check_group remote check_remote optional ;;
     esac
 
     # Sandbox: required in desktop, full and remote (macOS only); optional in minimal.
     case "$PROFILE" in
-        desktop|full|remote) check_sandbox required ;;
-        *)              check_sandbox optional ;;
+        desktop|full|remote) check_group sandbox check_sandbox required ;;
+        *)              check_group sandbox check_sandbox optional ;;
     esac
 
     # UI: required in desktop and full (macOS only); skipped entirely on Linux.
     case "$PROFILE" in
-        desktop|full) check_ui required ;;
-        *)       check_ui optional ;;
+        desktop|full) check_group ui check_ui required ;;
+        *)       check_group ui check_ui optional ;;
     esac
 
-    # Extras + packs are never required.
-    check_extras
+    # Extras + packs are never required (excluded packs are not listed).
+    check_group extras check_extras
     check_packs
     check_zshrc_compinit
     check_power

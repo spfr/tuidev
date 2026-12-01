@@ -13,8 +13,11 @@
 #   tuidev_profile_write [PATH]       write those globals back (atomic)
 #   tuidev_profile_add_pack PACK [PATH]     edit extra_packs in place
 #   tuidev_profile_remove_pack PACK [PATH]  (other lines untouched)
-#   tuidev_extra_packs [PROFILE]      optional packs (remote implies tmux)
-#   tuidev_active_packs               built-in + optional packs, one per line
+#   tuidev_extra_packs [PROFILE]      optional packs (remote implies tmux),
+#                                     minus excluded_packs
+#   tuidev_active_packs               built-in + optional packs, one per line,
+#                                     minus excluded_packs
+#   tuidev_is_excluded NAME           NAME is in excluded_packs (--without)
 #   tuidev_is_valid_profile NAME / tuidev_is_valid_pack NAME
 #
 # Globals populated (always reset, even on missing manifest):
@@ -43,6 +46,7 @@
 #   ui=true
 #   extras=false
 #   extra_packs=herdr tmux
+#   excluded_packs=cooling       (only when a run used --without)
 #   installed_at=2026-04-14T18:51:20Z
 #   repo=/path/to/mactui_setup
 
@@ -141,7 +145,7 @@ tuidev_pack_blurb() {
         orchestration)     echo "Multi-agent policy, tiered subagents & delegation skill" ;;
         monitoring)        echo "agents CLI/board/reports, memory guard, sampler & SwiftBar menu bar" ;;
         herdr)             echo "Agent multiplexer + cross-machine sidebar (skip if Ghostty/tmux enough)" ;;
-        herdr-core)        echo "Reach agents from Herdr's phone app (login daemon, requires herdr-core)" ;;
+        herdr-core)        echo "Reach agents from Herdr's phone app (login daemon; needs the monitoring pack)" ;;
         cooling)           echo "Apple Silicon fan control under agent load (asks for sudo once)" ;;
         tmux)              echo "Durable terminal sessions + TPM (skip if you only use Herdr/Ghostty)" ;;
         fnm)               echo "Fast Node Manager + latest LTS Node, auto-switching on cd" ;;
@@ -155,7 +159,9 @@ tuidev_pack_blurb() {
     esac
 }
 
-# True when NAME can be opted out via --without NAME (everything except core).
+# True when NAME can be opted out via --without NAME: the groups remote,
+# sandbox, ui and extras, and every optional pack (TUIDEV_VALID_PACKS). core
+# is neither, so it is refused (install.sh names core in its own message).
 tuidev_is_excludable_pack() {
     case "$1" in
         remote|sandbox|ui|extras) return 0 ;;
@@ -278,33 +284,45 @@ load_tuidev_profile() {
     return 0
 }
 
+# tuidev_is_excluded NAME — true when the loaded profile records NAME in
+# excluded_packs (`--without NAME`). Every list derived from the profile skips
+# such a pack, so nothing checks, re-applies or re-installs it.
+tuidev_is_excluded() {
+    [[ -n "$1" ]] || return 1
+    case " ${TUIDEV_EXCLUDED_PACKS:-} " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
 # tuidev_extra_packs [PROFILE]
 # Print the optional packs in effect, one per line: extra_packs, plus tmux for
 # the remote profile (install.sh --profile remote adds --pack tmux, but a
 # manifest written before 3.0 may not list it). PROFILE defaults to the loaded
-# profile's name. The one place that expansion lives.
+# profile's name. Packs in excluded_packs are left out, the derived tmux too.
+# The one place that expansion lives.
 tuidev_extra_packs() {
     local profile="${1-$TUIDEV_PROFILE_NAME}" p has_tmux=false
     # ${arr[@]+...}: bash 3.2 under `set -u` rejects an empty "${arr[@]}".
     for p in ${TUIDEV_EXTRA_PACKS_ARR[@]+"${TUIDEV_EXTRA_PACKS_ARR[@]}"}; do
         [[ -n "$p" ]] || continue
-        echo "$p"
         [[ "$p" == tmux ]] && has_tmux=true
+        tuidev_is_excluded "$p" && continue
+        echo "$p"
     done
-    if [[ "$profile" == remote ]] && ! $has_tmux; then
+    if [[ "$profile" == remote ]] && ! $has_tmux && ! tuidev_is_excluded tmux; then
         echo tmux
     fi
     return 0
 }
 
 # Convenience: print the set of packs active for the loaded profile, one per
-# line. Combines built-in packs that are true + tuidev_extra_packs.
+# line. Combines built-in packs that are true + tuidev_extra_packs, minus any
+# pack in excluded_packs.
 tuidev_active_packs() {
-    $TUIDEV_PACK_CORE    && echo core
-    $TUIDEV_PACK_REMOTE  && echo remote
-    $TUIDEV_PACK_SANDBOX && echo sandbox
-    $TUIDEV_PACK_UI      && echo ui
-    $TUIDEV_PACK_EXTRAS  && echo extras
+    $TUIDEV_PACK_CORE                                         && echo core
+    $TUIDEV_PACK_REMOTE  && ! tuidev_is_excluded remote       && echo remote
+    $TUIDEV_PACK_SANDBOX && ! tuidev_is_excluded sandbox      && echo sandbox
+    $TUIDEV_PACK_UI      && ! tuidev_is_excluded ui           && echo ui
+    $TUIDEV_PACK_EXTRAS  && ! tuidev_is_excluded extras       && echo extras
     tuidev_extra_packs "$TUIDEV_PROFILE_NAME"
 }
 

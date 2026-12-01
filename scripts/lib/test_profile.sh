@@ -236,5 +236,38 @@ for p in core remote sandbox ui extras "${TUIDEV_VALID_PACKS[@]}"; do
 done
 pass "excluded_packs round-trip, missing-pack skip, excludable check, and pack tags/blurbs"
 
+# Every list derived from the profile leaves excluded packs out: remote's
+# implied tmux, an excluded pack still in extra_packs, an excluded built-in.
+cat > "$tmp/excl-remote" <<'EOF'
+profile=remote
+core=true
+remote=true
+sandbox=true
+ui=false
+extras=false
+extra_packs=ai-clis
+excluded_packs=tmux
+EOF
+load_tuidev_profile "$tmp/excl-remote"
+[[ "$(tuidev_extra_packs | tr '\n' ' ')" == "ai-clis " ]] || fail "remote --without tmux still derives tmux: $(tuidev_extra_packs | tr '\n' ' ')"
+[[ "$(tuidev_active_packs | tr '\n' ' ')" == "core remote sandbox ai-clis " ]] || fail "active packs with tmux excluded: $(tuidev_active_packs | tr '\n' ' ')"
+cat > "$tmp/excl-full" <<'EOF'
+profile=full
+core=true
+remote=true
+sandbox=true
+ui=true
+extras=true
+extra_packs=herdr tmux
+excluded_packs=ui herdr
+EOF
+load_tuidev_profile "$tmp/excl-full"
+[[ "$(tuidev_active_packs | tr '\n' ' ')" == "core remote sandbox extras tmux " ]] || fail "excluded ui/herdr listed: $(tuidev_active_packs | tr '\n' ' ')"
+if ! tuidev_is_excluded ui || ! tuidev_is_excluded herdr || tuidev_is_excluded tmux || tuidev_is_excluded ""; then
+    fail "tuidev_is_excluded"
+fi
+[[ "$(tuidev_pack_blurb herdr-core)" == *"monitoring pack"* ]] || fail "herdr-core blurb names the wrong dependency: $(tuidev_pack_blurb herdr-core)"
+pass "tuidev_extra_packs / tuidev_active_packs skip excluded packs (remote's tmux too)"
+
 echo ""
 echo "All profile-lib tests passed."
