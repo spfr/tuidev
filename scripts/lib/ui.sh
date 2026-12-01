@@ -100,6 +100,74 @@ $TUIDEV_TODOS
 EOF
 }
 
+# Run-level outcome tracking for install.sh summaries (bash 3.2-clean,
+# newline-separated, de-duplicated). Callers: brew.sh, pkg.sh, config_write.sh,
+# and pack scripts.
+# shellcheck disable=SC2034
+TUIDEV_OUTCOME_PKG_INSTALLED=""
+# shellcheck disable=SC2034
+TUIDEV_OUTCOME_PKG_EXISTING=""
+# shellcheck disable=SC2034
+TUIDEV_OUTCOME_CFG_CREATED=""
+# shellcheck disable=SC2034
+TUIDEV_OUTCOME_CFG_UPDATED=""
+# shellcheck disable=SC2034
+TUIDEV_OUTCOME_CFG_UNCHANGED=""
+# shellcheck disable=SC2034
+TUIDEV_OUTCOME_CFG_KEPT=""
+# shellcheck disable=SC2034
+TUIDEV_OUTCOME_BACKUPS=0
+
+_tuidev_append_unique() {
+    local var="$1" item="$2" cur="" nl=$'\n'
+    [[ -n "$item" ]] || return 0
+    case "$var" in
+        TUIDEV_OUTCOME_PKG_INSTALLED) cur="$TUIDEV_OUTCOME_PKG_INSTALLED" ;;
+        TUIDEV_OUTCOME_PKG_EXISTING)  cur="$TUIDEV_OUTCOME_PKG_EXISTING" ;;
+        TUIDEV_OUTCOME_CFG_CREATED)   cur="$TUIDEV_OUTCOME_CFG_CREATED" ;;
+        TUIDEV_OUTCOME_CFG_UPDATED)   cur="$TUIDEV_OUTCOME_CFG_UPDATED" ;;
+        TUIDEV_OUTCOME_CFG_UNCHANGED) cur="$TUIDEV_OUTCOME_CFG_UNCHANGED" ;;
+        TUIDEV_OUTCOME_CFG_KEPT)      cur="$TUIDEV_OUTCOME_CFG_KEPT" ;;
+        *) return 1 ;;
+    esac
+    case "$nl$cur$nl" in
+        *"$nl$item$nl"*) return 0 ;;
+    esac
+    cur="${cur:+$cur$nl}$item"
+    case "$var" in
+        TUIDEV_OUTCOME_PKG_INSTALLED) TUIDEV_OUTCOME_PKG_INSTALLED="$cur" ;;
+        TUIDEV_OUTCOME_PKG_EXISTING)  TUIDEV_OUTCOME_PKG_EXISTING="$cur" ;;
+        TUIDEV_OUTCOME_CFG_CREATED)   TUIDEV_OUTCOME_CFG_CREATED="$cur" ;;
+        TUIDEV_OUTCOME_CFG_UPDATED)   TUIDEV_OUTCOME_CFG_UPDATED="$cur" ;;
+        TUIDEV_OUTCOME_CFG_UNCHANGED) TUIDEV_OUTCOME_CFG_UNCHANGED="$cur" ;;
+        TUIDEV_OUTCOME_CFG_KEPT)      TUIDEV_OUTCOME_CFG_KEPT="$cur" ;;
+    esac
+}
+
+# tuidev_record_outcome KIND [ITEM] — record an install/config outcome.
+tuidev_record_outcome() {
+    local kind="$1" item="${2:-}"
+    case "$kind" in
+        pkg_installed) _tuidev_append_unique TUIDEV_OUTCOME_PKG_INSTALLED "$item" ;;
+        pkg_existing)  _tuidev_append_unique TUIDEV_OUTCOME_PKG_EXISTING  "$item" ;;
+        cfg_created)   _tuidev_append_unique TUIDEV_OUTCOME_CFG_CREATED   "$item" ;;
+        cfg_updated)   _tuidev_append_unique TUIDEV_OUTCOME_CFG_UPDATED   "$item" ;;
+        cfg_unchanged) _tuidev_append_unique TUIDEV_OUTCOME_CFG_UNCHANGED "$item" ;;
+        cfg_kept)      _tuidev_append_unique TUIDEV_OUTCOME_CFG_KEPT      "$item" ;;
+        backup)        TUIDEV_OUTCOME_BACKUPS=$((TUIDEV_OUTCOME_BACKUPS + 1)) ;;
+    esac
+}
+
+# tuidev_pretty_path PATH — abbreviate a leading $HOME/ as ~ for display.
+# shellcheck disable=SC2088  # literal ~ is intentional for display
+tuidev_pretty_path() {
+    case "$1" in
+        "$HOME"/*) printf '~/%s\n' "${1#"$HOME"/}" ;;
+        "$HOME")   printf '~\n' ;;
+        *)         printf '%s\n' "$1" ;;
+    esac
+}
+
 # print_usage SCRIPT COMMAND —SCRIPT's header comment (line 2 to the first
 # line that is not a comment) as its --help: without the `# ` markers or the
 # `# ====` rules, and with `./NAME.sh` shown as COMMAND (`tuidev install`),
@@ -134,16 +202,17 @@ command_exists() { command -v "$1" >/dev/null 2>&1; }
 is_macos() { [[ "$(uname)" == "Darwin" ]]; }
 is_linux() { [[ "$(uname)" == "Linux" ]]; }
 
-# tuidev_ensure_path [--with-brew] — ensure ~/.local/bin is on PATH (appended,
-# so existing PATH precedence is never disturbed). With --with-brew (used by
-# install.sh and bootstrap.sh), also activates an on-disk Homebrew prefix when
-# brew is not yet on PATH (e.g. installed earlier in the same session before
-# restarting zsh). Only probes the OS's own Homebrew prefixes; set
-# TUIDEV_SKIP_BREW_PATH=1 in tests to simulate no brew.
+# tuidev_ensure_path [--with-brew] — ensure ~/.local/bin is on PATH (prepended,
+# so PATH precedence matches the shipped .zshrc where ~/.local/bin wins over
+# older Homebrew or system copies). With --with-brew (used by install.sh and
+# bootstrap.sh), also activates an on-disk Homebrew prefix when brew is not yet
+# on PATH (e.g. installed earlier in the same session before restarting zsh).
+# Only probes the OS's own Homebrew prefixes; set TUIDEV_SKIP_BREW_PATH=1 in
+# tests to simulate no brew.
 tuidev_ensure_path() {
     case ":$PATH:" in
         *":$HOME/.local/bin:"*) ;;
-        *) PATH="$PATH:$HOME/.local/bin" ;;
+        *) PATH="$HOME/.local/bin:$PATH" ;;
     esac
     if [[ "${1:-}" == "--with-brew" && -z "${TUIDEV_SKIP_BREW_PATH:-}" ]] && ! command_exists brew; then
         local brew_bin="" candidate

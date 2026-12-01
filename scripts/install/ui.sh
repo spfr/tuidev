@@ -53,13 +53,25 @@ ui_install() {
         print_warning "Ghostty config missing in repo: $ghostty_src"
     fi
 
-    # Desktop utility casks. Without Homebrew the configs above and below are
-    # still written; only the apps are skipped.
+    # Desktop utility casks. Without Homebrew the configs above are
+    # still written; already-installed apps are recognized cleanly and only
+    # missing apps are warned about.
     if command_exists brew; then
         brew_update_once
         brew_install_casks "${UI_CASKS[@]}"
     else
-        print_warning "Homebrew not found — skipping apps: ${UI_CASKS[*]} (install from https://brew.sh)"
+        local c app_path missing_ui=()
+        for c in "${UI_CASKS[@]}"; do
+            if app_path="$(tuidev_cask_find_app "$c")"; then
+                print_success "$c (already installed at $(tuidev_pretty_path "$app_path") — keeping your copy)"
+                tuidev_record_outcome pkg_existing "$c"
+            else
+                missing_ui+=("$c")
+            fi
+        done
+        if [[ ${#missing_ui[@]} -gt 0 ]]; then
+            print_warning "Homebrew not found — skipping apps: ${missing_ui[*]} (install from https://brew.sh)"
+        fi
     fi
 
     print_success "ui pack complete"

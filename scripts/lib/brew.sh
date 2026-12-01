@@ -78,6 +78,45 @@ brew_update_once() {
     _TUIDEV_BREW_UPDATED=1
 }
 
+# The .app bundle name (without .app) a cask installs.
+tuidev_cask_app() {
+    case "$1" in
+        ghostty)       echo "Ghostty" ;;
+        rectangle)     echo "Rectangle" ;;
+        swiftbar)      echo "SwiftBar" ;;
+        tailscale-app) echo "Tailscale" ;;
+        *)             printf '%s%s\n' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]')" "${1:1}" ;;
+    esac
+}
+
+# CLI binary a cask also exposes on PATH, when checking manually-installed copies.
+tuidev_cask_binary() {
+    case "$1" in
+        ghostty)       echo "ghostty" ;;
+        tailscale-app) echo "tailscale" ;;
+        *)             echo "" ;;
+    esac
+}
+
+# tuidev_cask_find_app CASK — print path to an existing .app bundle if found.
+# Honors TUIDEV_APP_DIRS (colon-separated) for testing; defaults to /Applications:~/Applications.
+tuidev_cask_find_app() {
+    local app dir dirs="${TUIDEV_APP_DIRS:-/Applications:$HOME/Applications}"
+    app="$(tuidev_cask_app "$1")"
+    local old_ifs="$IFS"
+    IFS=:
+    for dir in $dirs; do
+        IFS="$old_ifs"
+        [[ -n "$dir" ]] || continue
+        if [[ -d "$dir/$app.app" ]]; then
+            printf '%s\n' "$dir/$app.app"
+            return 0
+        fi
+    done
+    IFS="$old_ifs"
+    return 1
+}
+
 # The command a formula puts on PATH, when it differs from the formula name.
 # Empty for formulae that ship no command (zsh plugins).
 tuidev_formula_binary() {
@@ -109,19 +148,22 @@ brew_install_formula() {
     bin="$(tuidev_formula_binary "$f")"
     if brew_has_formula "$f"; then
         print_success "$f (already present)"
+        tuidev_record_outcome pkg_existing "$f"
     elif [[ -n "$bin" ]] && _brew_cmd_provided "$bin"; then
         # Something else already provides the command (another formula such
         # as `tldr` for tealdeer, a system package, a manual install). Leave
         # it: installing would conflict or shadow what the user chose.
         print_success "$f (\`$bin\` already provided by $(command -v "$bin"))"
+        tuidev_record_outcome pkg_existing "$f"
     else
         print_step "installing $f"
         if run_cmd brew install "$f"; then
             print_success "$f"
-            _TUIDEV_INSTALLED_FORMULAE="${_TUIDEV_INSTALLED_FORMULAE}"$'\n'"$f"
+            [[ "$DRY_RUN" == true ]] || _TUIDEV_INSTALLED_FORMULAE="${_TUIDEV_INSTALLED_FORMULAE}"$'\n'"$f"
             # Only formulae *we* installed are recorded, so uninstall never
             # removes one the user already had.
             tuidev_manifest_record formula "$f"
+            tuidev_record_outcome pkg_installed "$f"
         else
             print_warning "failed: $f (continuing)"
         fi
@@ -129,15 +171,26 @@ brew_install_formula() {
 }
 
 brew_install_cask() {
-    local c="$1"
+    local c="$1" app_path="" bin=""
     if brew_has_cask "$c"; then
-        print_success "$c (already present)"
+        print_success "$c (already installed via Homebrew)"
+        tuidev_record_outcome pkg_existing "$c"
+    elif app_path="$(tuidev_cask_find_app "$c")"; then
+        print_success "$c (already installed at $(tuidev_pretty_path "$app_path") — keeping your copy)"
+        tuidev_record_outcome pkg_existing "$c"
+    elif { bin="$(tuidev_cask_binary "$c")"; [[ -n "$bin" ]] && _brew_cmd_provided "$bin"; }; then
+        print_success "$c (\`$bin\` already installed at $(command -v "$bin") — keeping it)"
+        tuidev_record_outcome pkg_existing "$c"
+    elif ! command_exists brew; then
+        print_warning "Homebrew not found — skipping app $c (install from https://brew.sh)"
+        return 1
     else
         print_step "installing cask $c"
         if run_cmd brew install --cask "$c"; then
             print_success "$c"
-            _TUIDEV_INSTALLED_CASKS="${_TUIDEV_INSTALLED_CASKS}"$'\n'"$c"
+            [[ "$DRY_RUN" == true ]] || _TUIDEV_INSTALLED_CASKS="${_TUIDEV_INSTALLED_CASKS}"$'\n'"$c"
             tuidev_manifest_record cask "$c"
+            tuidev_record_outcome pkg_installed "$c"
         else
             print_warning "failed: $c (continuing)"
         fi

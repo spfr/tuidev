@@ -195,6 +195,50 @@ got="$(pack_binaries extras | tr '\n' ' ')"
 [[ "$got" == *" tldr "* && "$got" != *tealdeer* ]] || fail "extras binaries: $got"
 [[ "$(pack_binaries core | grep -c zsh-)" == 0 ]] || fail "zsh plugins have no binary"
 [[ "$(tuidev_cask_app rectangle)" == Rectangle ]] || fail "cask app names"
-pass "formula → binary and cask → app mapping"
+[[ "$(tuidev_cask_app ghostty)" == Ghostty ]] || fail "cask ghostty"
+[[ "$(tuidev_cask_app swiftbar)" == SwiftBar ]] || fail "cask swiftbar"
+[[ "$(tuidev_cask_app tailscale-app)" == Tailscale ]] || fail "cask tailscale-app"
+pass "formula → binary and cask → app mapping (Ghostty, Rectangle, SwiftBar, Tailscale)"
+
+# --- pre-existing .app & Linux PATH binary detection ----------------------
+mkdir -p "$tmp/Apps/Ghostty.app" "$tmp/manual_bin"
+printf '#!/bin/sh\necho "0.0.0"\n' > "$tmp/manual_bin/starship"
+printf '#!/bin/sh\necho "python yq 3.2"\n' > "$tmp/manual_bin/yq"
+chmod +x "$tmp/manual_bin/starship" "$tmp/manual_bin/yq"
+
+stub brew "exit 0"
+: > "$log"
+TUIDEV_OUTCOME_PKG_EXISTING=""
+_TUIDEV_BREW_CASK_CACHED=1 _TUIDEV_INSTALLED_CASKS=""
+# shellcheck disable=SC2329,SC2317
+out="$(is_macos() { return 0; }; TUIDEV_APP_DIRS="$tmp/Apps" PATH="$tmp/bin:$SYS_PATH" brew_install_cask ghostty 2>&1)"
+[[ "$out" == *"already installed at"*"Ghostty.app"* && "$out" == *"keeping your copy"* ]] \
+    || fail "pre-installed Ghostty.app not reported cleanly: $out"
+grep -q 'brew install' "$log" && fail "brew install ran despite pre-existing Ghostty.app: $(cat "$log")"
+tuidev_manifest_has cask ghostty && fail "pre-existing Ghostty.app recorded in manifest"
+# Also check outcome tracking in current shell.
+(
+    # shellcheck disable=SC2329,SC2317
+    is_macos() { return 0; }
+    TUIDEV_OUTCOME_PKG_EXISTING=""
+    TUIDEV_APP_DIRS="$tmp/Apps" PATH="$tmp/bin:$SYS_PATH" brew_install_cask ghostty >/dev/null
+    [[ "$TUIDEV_OUTCOME_PKG_EXISTING" == *ghostty* ]]
+) || fail "TUIDEV_OUTCOME_PKG_EXISTING did not record ghostty"
+pass "brew_install_cask detects pre-installed Ghostty.app without running brew or recording manifest"
+
+unstub brew
+: > "$log"
+stub apt-cache 'echo "  Candidate: 1.0"'
+stub dpkg "echo ''"
+stub apt-get "exit 0"
+out="$(PATH="$tmp/manual_bin:$tmp/bin:$SYS_PATH" pkg_install starship yq 2>&1)" && fail "fake python yq should still fail pkg_install"
+[[ "$out" == *"starship (already installed at $tmp/manual_bin/starship)"* ]] || fail "PATH starship not recognized: $out"
+grep -q 'apt-get' "$log" && fail "apt-get called for PATH starship: $(cat "$log")"
+[[ "${PKG_UNAVAILABLE[*]}" != *starship* ]] || fail "PATH starship listed unavailable"
+pass "_pkg_install_native detects pre-installed PATH binaries while rejecting foreign yq"
+
+unstub apt-get; unstub apt-cache; unstub dpkg
+PATH="$tmp/manual_bin:$SYS_PATH" pkg_install starship >/dev/null || fail "no-manager should succeed when tool is already on PATH"
+pass "pkg_install without a package manager succeeds when tools are already on PATH"
 
 echo "All pkg + packs lib tests passed."

@@ -176,6 +176,25 @@ _pkg_report_unavailable() {
     done
 }
 
+# _pkg_cmd_on_path MGR NAME — true if NAME's binary is already on PATH and is the
+# expected tool (so cargo/nix/brew/~/.local/bin installs are recognized even when
+# distro packages aren't installed). Still rejects foreign collisions like
+# Debian's Python `yq`.
+_pkg_cmd_on_path() {
+    local mgr="$1" name="$2" bin
+    bin="$(tuidev_formula_binary "$name")"
+    [[ -n "$bin" ]] || return 1
+    if is_macos; then
+        _brew_cmd_provided "$bin" || return 1
+    else
+        command_exists "$bin" || return 1
+    fi
+    if _pkg_is_different_tool "$mgr" "$name"; then
+        "$bin" --version 2>/dev/null | grep -qi 'mikefarah' || return 1
+    fi
+    return 0
+}
+
 # _pkg_install_native MGR NAME... — skip what's present, probe, then one
 # batched install. Root (or sudo -n) is needed only when something is missing.
 _pkg_install_native() {
@@ -185,10 +204,14 @@ _pkg_install_native() {
 
     for name in "$@"; do
         pkg="$(_pkg_native_name "$mgr" "$name")"
-        if _pkg_is_different_tool "$mgr" "$name"; then
-            PKG_UNAVAILABLE+=("$name")
-        elif _pkg_is_installed "$mgr" "$pkg"; then
+        if ! _pkg_is_different_tool "$mgr" "$name" && _pkg_is_installed "$mgr" "$pkg"; then
             print_success "$name (already present)"
+            tuidev_record_outcome pkg_existing "$name"
+        elif _pkg_cmd_on_path "$mgr" "$name"; then
+            print_success "$name (already installed at $(command -v "$(tuidev_formula_binary "$name")"))"
+            tuidev_record_outcome pkg_existing "$name"
+        elif _pkg_is_different_tool "$mgr" "$name"; then
+            PKG_UNAVAILABLE+=("$name")
         else
             missing+=("$name")
         fi
@@ -235,9 +258,20 @@ _pkg_install_native() {
             rc=1
         fi
         # Record only what actually landed — same discipline as brew.sh.
-        for pkg in "${wanted[@]}"; do
-            _pkg_is_installed "$mgr" "$pkg" && tuidev_manifest_record "$mgr" "$pkg"
-        done
+        local idx=0
+        if [[ "$DRY_RUN" == true ]]; then
+            for name in "${wanted_names[@]}"; do
+                tuidev_record_outcome pkg_installed "$name"
+            done
+        else
+            for pkg in "${wanted[@]}"; do
+                if _pkg_is_installed "$mgr" "$pkg"; then
+                    tuidev_manifest_record "$mgr" "$pkg"
+                    tuidev_record_outcome pkg_installed "${wanted_names[$idx]}"
+                fi
+                idx=$((idx + 1))
+            done
+        fi
     fi
 
     _pkg_report_unavailable "not available from $mgr"
@@ -388,7 +422,17 @@ pkg_install() {
 
     local mgr
     if ! mgr="$(pkg_manager)"; then
-        PKG_UNAVAILABLE=("$@")
+        local name needed=()
+        for name in "$@"; do
+            if _pkg_cmd_on_path "none" "$name"; then
+                print_success "$name (already installed at $(command -v "$(tuidev_formula_binary "$name")"))"
+                tuidev_record_outcome pkg_existing "$name"
+            else
+                needed+=("$name")
+            fi
+        done
+        [[ ${#needed[@]} -gt 0 ]] || return 0
+        PKG_UNAVAILABLE=("${needed[@]}")
         if is_macos; then
             _pkg_report_unavailable "Homebrew (https://brew.sh) is not installed"
         else

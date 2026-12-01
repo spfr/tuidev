@@ -57,16 +57,23 @@ _fnm_ensure_node() {
 fnm_install() {
     print_header "Pack: fnm"
 
-    if ! command_exists brew; then
+    local have_fnm=""
+    have_fnm="$(fnm_bin)"
+    if [[ -n "$have_fnm" ]]; then
+        print_success "fnm (already installed at $(tuidev_pretty_path "$have_fnm"))"
+        tuidev_record_outcome pkg_existing fnm
+    elif ! command_exists brew; then
         print_warning "Homebrew not found. Install fnm yourself, then re-run this pack:"
         print_info "    https://github.com/Schniz/fnm#installation"
         print_todo "Install fnm (https://github.com/Schniz/fnm#installation), then: tuidev install --pack fnm"
         return 0
+    else
+        brew_update_once
+        brew_install_formulae "${FNM_FORMULAE[@]}"
+        have_fnm="$(fnm_bin)"
     fi
-    brew_update_once
-    brew_install_formulae "${FNM_FORMULAE[@]}"
 
-    _fnm_ensure_node "$(fnm_bin)"
+    _fnm_ensure_node "$have_fnm"
 
     print_info "Open a new shell — the managed ~/.zshrc loads fnm automatically."
     print_info "fnm reads .nvmrc/.node-version and switches Node on cd."

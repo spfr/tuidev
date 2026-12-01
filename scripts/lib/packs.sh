@@ -102,11 +102,6 @@ pack_array() {
     )
 }
 
-# The .app bundle name a cask installs.
-tuidev_cask_app() {
-    printf '%s%s\n' "$(printf '%s' "${1:0:1}" | tr '[:lower:]' '[:upper:]')" "${1:1}"
-}
-
 # pack_binaries NAME — one command per line for the pack's formulae.
 pack_binaries() {
     local formula bin

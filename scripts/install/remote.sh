@@ -103,12 +103,28 @@ remote_install() {
         if command_exists brew; then
             brew_update_once
             brew_install_casks "${REMOTE_CASKS[@]}"
+        else
+            local c app_path bin=""
+            for c in "${REMOTE_CASKS[@]}"; do
+                if app_path="$(tuidev_cask_find_app "$c")"; then
+                    print_success "$c (already installed at $(tuidev_pretty_path "$app_path") — keeping your copy)"
+                    tuidev_record_outcome pkg_existing "$c"
+                elif { bin="$(tuidev_cask_binary "$c")"; [[ -n "$bin" ]] && _brew_cmd_provided "$bin"; }; then
+                    print_success "$c (\`$bin\` already installed at $(command -v "$bin") — keeping it)"
+                    tuidev_record_outcome pkg_existing "$c"
+                fi
+            done
         fi
     else
         # Tailscale ships its own Linux repos and installer; we point at it
         # rather than pipe a remote script into a shell.
-        print_info "Tailscale on Linux: use the official installer — https://tailscale.com/download/linux"
-        command_exists tailscale || print_todo "Install Tailscale: https://tailscale.com/download/linux"
+        if command_exists tailscale; then
+            print_success "tailscale (already installed at $(command -v tailscale))"
+            tuidev_record_outcome pkg_existing tailscale
+        else
+            print_info "Tailscale on Linux: use the official installer — https://tailscale.com/download/linux"
+            print_todo "Install Tailscale: https://tailscale.com/download/linux"
+        fi
     fi
     pkg_install "${REMOTE_FORMULAE[@]}" || print_warning "mosh not installed (continuing)"
 

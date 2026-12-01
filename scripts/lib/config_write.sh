@@ -110,6 +110,7 @@ tuidev_backup() {
     else
         cp -R "$src" "$target" || { rm -rf "$target"; return 1; }
     fi
+    tuidev_record_outcome backup "$target"
 
     # Retention: drop everything past the N most-recent entries for this prefix.
     # Backup names include sortable timestamps, which keeps this portable across
@@ -185,10 +186,13 @@ _tuidev_rename_into() {
 # Identical content: TMP is dropped and FILE not touched. Otherwise a
 # non-empty REAL is backed up first; when the backup or the rename fails,
 # FILE is left as it was, with a warning, and this fails.
+_TUIDEV_COMMIT_STATUS=""
 _tuidev_commit() {
-    local tmp="$1" file="$2" real="$3"
+    local tmp="$1" file="$2" real="$3" existed=false
+    [[ -e "$real" ]] && existed=true
     if [[ -f "$real" ]] && cmp -s "$tmp" "$real"; then
         rm -f "$tmp"
+        _TUIDEV_COMMIT_STATUS="unchanged"
         return 0
     fi
     if [[ -s "$real" ]] && ! tuidev_backup "$file" "$(_tuidev_backup_prefix "$file")" >/dev/null; then
@@ -200,6 +204,7 @@ _tuidev_commit() {
         print_warning "could not write $file, so it was left as it is" >&2
         return 1
     fi
+    if $existed; then _TUIDEV_COMMIT_STATUS="updated"; else _TUIDEV_COMMIT_STATUS="created"; fi
 }
 
 # _tuidev_backup_prefix FILE — the backup name for a managed-block file: its
@@ -341,6 +346,11 @@ write_managed_block() {
 
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[DRY RUN] would write managed block '${block_id}' to ${file}"
+        if [[ -e "$file" ]]; then
+            tuidev_record_outcome cfg_updated "$(tuidev_pretty_path "$file")"
+        else
+            tuidev_record_outcome cfg_created "$(tuidev_pretty_path "$file")"
+        fi
         return 0
     fi
 
@@ -360,7 +370,12 @@ write_managed_block() {
     _tuidev_commit "$tmp" "$file" "$real" || return 1
 
     tuidev_manifest_record block "$block_id" "$file"
-    print_success "managed block '${block_id}' → ${file}"
+    tuidev_record_outcome "cfg_${_TUIDEV_COMMIT_STATUS:-updated}" "$(tuidev_pretty_path "$file")"
+    if [[ "$_TUIDEV_COMMIT_STATUS" == unchanged ]]; then
+        print_success "managed block '${block_id}' → ${file} (up to date)"
+    else
+        print_success "managed block '${block_id}' → ${file}"
+    fi
 }
 
 # install_config DEST SOURCE [flags]
@@ -454,6 +469,7 @@ install_config() {
                 # Identical to what we ship: ours, so record it (this also
                 # rebuilds records on installs that predate the manifest).
                 tuidev_manifest_record file "$dest"
+                tuidev_record_outcome cfg_unchanged "$(tuidev_pretty_path "$dest")"
                 print_success "$dest (up to date)"
             elif tuidev_is_shipped "$dest" "$source" "$hash_file" "$shipped_name"; then
                 install_config "$dest" "$source" --overwrite
@@ -461,20 +477,24 @@ install_config() {
                 _tuidev_merge_json "$dest" "$source" "$base"
                 return
             else
+                tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
                 print_info "keeping your edited $dest (compare: diff $dest $source)"
             fi
             [[ -z "$base" ]] || _tuidev_store_base "$source" "$base"
             ;;
         adopt-existing)
             if [[ -e "$dest" ]]; then
+                tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
                 print_info "adopt-existing: leaving $dest untouched"
             else
                 if [[ "$DRY_RUN" == true ]]; then
+                    tuidev_record_outcome cfg_created "$(tuidev_pretty_path "$dest")"
                     print_info "[DRY RUN] would copy $source -> $dest"
                 else
                     mkdir -p "$(dirname "$dest")"
                     cp "$source" "$dest"
                     tuidev_manifest_record file "$dest"
+                    tuidev_record_outcome cfg_created "$(tuidev_pretty_path "$dest")"
                     print_success "installed $dest (new)"
                 fi
             fi
@@ -484,25 +504,32 @@ install_config() {
                 # Identical: nothing to back up or copy. Still recorded, so a
                 # re-run rebuilds a lost manifest.
                 tuidev_manifest_record file "$dest"
+                tuidev_record_outcome cfg_unchanged "$(tuidev_pretty_path "$dest")"
                 print_success "$dest (up to date)"
             elif [[ -e "$dest" ]]; then
                 if ! tuidev_backup "$dest" >/dev/null; then
+                    tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
                     print_warning "could not back up $dest: left as it is"
                     return 0
                 fi
                 if [[ "$DRY_RUN" == true ]]; then
+                    tuidev_record_outcome cfg_updated "$(tuidev_pretty_path "$dest")"
                     print_info "[DRY RUN] would overwrite $dest with $source"
                 elif _tuidev_place_copy "$source" "$dest"; then
                     tuidev_manifest_record file "$dest"
+                    tuidev_record_outcome cfg_updated "$(tuidev_pretty_path "$dest")"
                     print_success "overwrote $dest (backup in $TUIDEV_BACKUP_DIR)"
                 else
+                    tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
                     print_warning "could not write $dest: left as it is"
                 fi
             else
                 if [[ "$DRY_RUN" == true ]]; then
+                    tuidev_record_outcome cfg_created "$(tuidev_pretty_path "$dest")"
                     print_info "[DRY RUN] would copy $source -> $dest"
                 elif _tuidev_place_copy "$source" "$dest"; then
                     tuidev_manifest_record file "$dest"
+                    tuidev_record_outcome cfg_created "$(tuidev_pretty_path "$dest")"
                     print_success "installed $dest"
                 else
                     print_warning "could not write $dest"
@@ -663,14 +690,17 @@ _tuidev_merge_json() {
     local hint="compare: diff $dest $source"
 
     if ! command_exists jq; then
+        tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
         print_warning "jq not found: keeping your edited $dest as it is ($hint)"
         return 0
     fi
     if ! _tuidev_json_valid "$dest"; then
+        tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
         print_warning "$dest is not valid JSON: keeping it as it is ($hint)"
         return 0
     fi
     if ! _tuidev_json_valid "$source"; then
+        tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
         print_warning "$source is not valid JSON: keeping your $dest as it is"
         return 0
     fi
@@ -685,6 +715,7 @@ _tuidev_merge_json() {
 
     local tmp changed conflicts
     tmp="$(mktemp "${TMPDIR:-/tmp}/tuidev-merge.XXXXXX")" || {
+        tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
         print_warning "could not create a temp file: keeping your $dest as it is ($hint)"
         return 0
     }
@@ -693,19 +724,23 @@ _tuidev_merge_json() {
         || ! conflicts="$(tuidev_json_merge3_conflicts "$base" "$dest" "$source" | _tuidev_join_lines)" \
         || ! _tuidev_json_valid "$tmp"; then
         rm -f "$tmp"
+        tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
         print_warning "could not merge into $dest: keeping it as it is ($hint)"
         return 0
     fi
 
     if [[ -z "$changed" ]]; then
         rm -f "$tmp"
+        tuidev_record_outcome cfg_unchanged "$(tuidev_pretty_path "$dest")"
         print_success "$dest (up to date, your edits kept)"
     elif [[ "$DRY_RUN" == true ]]; then
         rm -f "$tmp"
+        tuidev_record_outcome cfg_updated "$(tuidev_pretty_path "$dest")"
         print_info "[DRY RUN] would back up $dest and merge in tuidev's changes$note: $changed"
     else
         if ! tuidev_backup "$dest" >/dev/null; then
             rm -f "$tmp"
+            tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
             print_warning "could not back up $dest: left as it was, nothing merged ($hint)"
             return 0
         fi
@@ -714,10 +749,12 @@ _tuidev_merge_json() {
         # link with a regular file.
         if ! _tuidev_place_copy "$tmp" "$dest"; then
             rm -f "$tmp"
+            tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$dest")"
             print_warning "could not write $dest: left as it was (backup in $TUIDEV_BACKUP_DIR)"
             return 0
         fi
         rm -f "$tmp"
+        tuidev_record_outcome cfg_updated "$(tuidev_pretty_path "$dest")"
         # No manifest record: an edited DEST may predate tuidev, and uninstall
         # removes what the manifest lists. One tuidev placed is recorded
         # already (from its install), so nothing is lost.

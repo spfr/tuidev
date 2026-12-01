@@ -129,9 +129,13 @@ _monitoring_prune_plugins() {
 }
 
 _monitoring_swiftbar() {
+    local app_path=""
     if command_exists brew; then
         brew_update_once
         brew_install_casks "${MONITORING_CASKS[@]}" || print_warning "SwiftBar not installed (continuing)"
+    elif app_path="$(tuidev_cask_find_app swiftbar)"; then
+        print_success "swiftbar (already installed at $(tuidev_pretty_path "$app_path") — keeping your copy)"
+        tuidev_record_outcome pkg_existing swiftbar
     else
         print_warning "Homebrew not found: skipping SwiftBar (install from https://brew.sh)"
         print_todo "Install Homebrew (https://brew.sh), then SwiftBar: tuidev install --pack monitoring"
@@ -157,7 +161,7 @@ _monitoring_swiftbar() {
     print_info "Open SwiftBar once (open -a SwiftBar) and turn on Launch at login in its settings."
     # Steps for the human only where they are still open: SwiftBar is
     # installed and not running; terminal-notifier is installed.
-    if [[ "$DRY_RUN" == true ]] || { [[ -d /Applications/SwiftBar.app ]] && ! pgrep -xq SwiftBar 2>/dev/null; }; then
+    if [[ "$DRY_RUN" == true ]] || { tuidev_cask_find_app swiftbar >/dev/null && ! pgrep -xq SwiftBar 2>/dev/null; }; then
         print_todo "Open SwiftBar once (open -a SwiftBar) and turn on Launch at login in its settings"
     fi
     if command_exists terminal-notifier || [[ "$DRY_RUN" == true ]]; then

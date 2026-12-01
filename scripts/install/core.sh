@@ -88,8 +88,18 @@ core_install() {
 
     pkg_install "${CORE_FORMULAE[@]}" \
         || print_info "The setup works without the tools listed above; nothing else depends on them."
-    if is_macos && command_exists brew; then
-        brew_install_casks "${CORE_CASKS[@]}"
+    if is_macos; then
+        if command_exists brew; then
+            brew_install_casks "${CORE_CASKS[@]}"
+        else
+            local c app_path
+            for c in "${CORE_CASKS[@]}"; do
+                if app_path="$(tuidev_cask_find_app "$c")"; then
+                    print_success "$c (already installed at $(tuidev_pretty_path "$app_path") — keeping your copy)"
+                    tuidev_record_outcome pkg_existing "$c"
+                fi
+            done
+        fi
     fi
     if [[ "$(pkg_manager 2>/dev/null)" == apt ]]; then
         _core_link_debian_binary fd  fdfind
