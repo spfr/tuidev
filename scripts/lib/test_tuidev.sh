@@ -407,6 +407,36 @@ reset; rc=0; err="$(tuidev palette --list 2>&1)" || rc=$?
 [[ "$rc" == 1 && "$err" == *"nothing to show"* ]] || fail "empty palette: $rc $err"
 pass "palette --list: four tab-separated fields per row, the update row only when one is out"
 
+# --- 7b. docs -------------------------------------------------------------------------------------
+reset; fixture "$tmp/clone" 3.9.0; export TUIDEV_REPO="$tmp/clone"
+mkdir -p "$tmp/clone/docs"; : > "$tmp/clone/README.md"
+: > "$tmp/clone/docs/profiles.md"; : > "$tmp/clone/docs/QUICK_START_GUIDE.md"
+printf '#!/bin/bash\nprintf "%%s" "$1" > "%s/pager.arg"\n' "$tmp" > "$BIN/rec"; chmod +x "$BIN/rec"
+out="$(tuidev docs)"
+[[ "$out" == "Available docs"* && "$out" == *"readme "* && "$out" == *"profiles "*"docs/profiles.md"* ]] || fail "docs list: $out"
+# One column: every description starts where the longest topic ends.
+cols="$(printf '%s\n' "$out" | sed 1d | awk '{ print index($0, $2) }' | sort -u | wc -l | tr -d ' ')"
+[[ "$cols" == 1 ]] || fail "docs list columns do not line up: $out"
+rm -f "$tmp/pager.arg"; PAGER=rec tuidev docs profiles
+[[ "$(cat "$tmp/pager.arg")" == "$tmp/clone/docs/profiles.md" ]] || fail "docs profiles: $(cat "$tmp/pager.arg")"
+PAGER=rec tuidev docs quick_start_guide
+[[ "$(cat "$tmp/pager.arg")" == "$tmp/clone/docs/QUICK_START_GUIDE.md" ]] || fail "docs quick_start_guide: $(cat "$tmp/pager.arg")"
+PAGER=rec tuidev docs readme
+[[ "$(cat "$tmp/pager.arg")" == "$tmp/clone/README.md" ]] || fail "docs readme: $(cat "$tmp/pager.arg")"
+rc=0; err="$(tuidev docs nonesuch 2>&1)" || rc=$?
+[[ "$rc" == 2 && "$err" == *"unknown topic 'nonesuch'"* ]] || fail "docs unknown topic: $rc $err"
+rc=0; err="$(tuidev docs ../README 2>&1)" || rc=$?
+[[ "$rc" == 2 && "$err" == *"unknown topic"* ]] || fail "docs ../ topic: $rc $err"
+for h in -h --help; do
+    rc=0; out="$(tuidev docs "$h" 2>&1)" || rc=$?
+    [[ "$rc" == 0 && "$out" == "usage: tuidev docs"* ]] || fail "docs $h: $rc $out"
+done
+rows="$(tuidev palette --list)"
+row="$(printf '%s\n' "$rows" | grep '^Docs'$'\t')"
+[[ -n "$row" && "${row##*$'\t'}" == "tuidev docs" ]] || fail "palette docs row: $row"
+bad="$(printf '%s\n' "$rows" | awk -F'\t' 'NF != 4 { print }')"; [[ -z "$bad" ]] || fail "rows with the docs row: $bad"
+pass "docs: list, a topic, readme, unknown and ../ exit 2, --help, the palette row"
+
 # --- 8. update ----------------------------------------------------------------------------------
 reset; fixture "$tmp/clone" 3.9.0; export TUIDEV_REPO="$tmp/clone"
 tuidev update; [[ "$(calls)" == "update.sh --self" ]] || fail "update: $(calls)"

@@ -487,15 +487,25 @@ cmd_md() {
 
 # cmd_docs [TOPIC] — list or read tuidev's shipped docs without needing a clone.
 cmd_docs() {
-    local repo topic="${1:-}" f name low_t low_n
+    local repo topic="${1:-}" f name low_t low_n w=6
+    case "$topic" in
+        -h|--help)
+            echo "usage: tuidev docs [TOPIC]   list the docs, or read one (readme, profiles, remote, ...)"
+            return 0 ;;
+    esac
     _tuidev_repo || return 1; repo="$REPLY"
     if [[ -z "$topic" ]]; then
-        echo "Available docs (read with: tuidev docs TOPIC):"
-        echo "  readme           overview and quick install"
         for f in "$repo"/docs/*.md; do
             [[ -f "$f" ]] || continue
             name="${f##*/}"; name="${name%.md}"
-            printf '  %-16s %s\n' "$name" "${f#"$repo"/}"
+            (( ${#name} <= w )) || w=${#name}
+        done
+        echo "Available docs (read with: tuidev docs TOPIC):"
+        printf '  %-*s %s\n' "$w" readme "overview and quick install"
+        for f in "$repo"/docs/*.md; do
+            [[ -f "$f" ]] || continue
+            name="${f##*/}"; name="${name%.md}"
+            printf '  %-*s %s\n' "$w" "$name" "${f#"$repo"/}"
         done
         return 0
     fi
@@ -587,6 +597,7 @@ _tuidev_palette_rows() {
     done
     _tuidev_row "Preview an update" "packages, migrations, config drift; changes nothing" 1 "tuidev update --check"
     _tuidev_row "What's new" "this release's changelog" 1 "tuidev whatsnew | tuidev md"
+    _tuidev_row "Docs" "read profiles, sandboxing, remote and the other docs" 1 "tuidev docs"
     _tuidev_row "Add or manage packs" "interactive profile & optional pack installer" 0 "tuidev install"
     _tuidev_row "List profiles and packs" "what every profile and optional pack installs" 1 "tuidev install --list-packs"
     printf -v cmd 'tuidev md %q' "$repo/docs/CHEATSHEET.md"
