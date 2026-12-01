@@ -148,21 +148,119 @@ release_install herdrdev/herdr v0.9.6 herdr-macos-aarch64 "$DEST" >/dev/null || 
 grep -q 'releases/tags/v0.9.6' "$log" || fail "a pinned tag should ask for that tag"
 pass "no digest or a foreign URL refused; a pinned tag asks for that release"
 
-# GH_TOKEN is passed as Bearer auth; HTTP 403 prints rate-limit guidance.
+# The token path: Bearer auth goes to curl through its stdin config, never
+# argv; gh is asked for github.com only, bounded; a refused token is dropped.
+# curl logs its argv (the stub's own line) and its stdin config.
 # shellcheck disable=SC2016
-stub curl 'echo "args:$*" >> "'"$tmp"'/fix/curl_headers"
+stub curl 'cfg=""
+for a in "$@"; do [[ "$a" == -K ]] && cfg="$(cat)"; done
+printf "%s\n" "$cfg" >> "'"$tmp"'/fix/curl_stdin"
 if [[ -n "${STUB_CURL_403:-}" ]]; then echo "curl: (22) The requested URL returned error: 403" >&2; exit 22; fi
+if [[ -n "${STUB_CURL_404:-}" ]]; then echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; fi
+if [[ -n "${STUB_CURL_401_403:-}" ]]; then
+    if [[ "$cfg" == *Authorization* ]]; then echo "curl: (22) The requested URL returned error: 401" >&2; else echo "curl: (22) The requested URL returned error: 403" >&2; fi
+    exit 22
+fi
+if [[ -n "${STUB_CURL_28:-}" ]]; then echo "curl: (28) Operation timed out" >&2; exit 28; fi
+if [[ -n "${STUB_CURL_401:-}" && "$cfg" == *Authorization* ]]; then echo "curl: (22) The requested URL returned error: 401" >&2; exit 22; fi
 out="" url=""
 while [[ $# -gt 0 ]]; do case "$1" in -o) out="$2"; shift 2 ;; https://*) url="$1"; shift ;; *) shift ;; esac; done
 case "$url" in
     https://api.github.com/*) cat "'"$tmp"'/fix/release.json" ;;
     https://github.com/*) cp "'"$tmp"'/fix/asset" "$out" ;;
 esac'
-: > "$tmp/fix/curl_headers"
-GH_TOKEN="tok_test_123" release_json herdrdev/herdr latest >/dev/null || fail "GH_TOKEN release_json"
-grep -q 'Authorization: Bearer tok_test_123' "$tmp/fix/curl_headers" || fail "GH_TOKEN not passed to curl"
-out="$(STUB_CURL_403=1 release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" 2>&1 || true)"
+# shellcheck disable=SC2016
+stub gh 'case "${STUB_GH:-token}" in token) echo tok_from_gh ;; out) exit 1 ;; hang) exec sleep 30 ;; esac'
+reset_auth() { : > "$log"; : > "$tmp/fix/curl_stdin"; }
+export TUIDEV_GH_TOKEN_TIMEOUT=1
+release_fixture '"sha256:'"$good"'"'
+
+reset_auth; STUB_GH=out release_json herdrdev/herdr latest >/dev/null || fail "gh logged out: call failed"
+! grep -q Authorization "$tmp/fix/curl_stdin" && ! grep -q Authorization "$log" || fail "no token must send no Authorization"
+pass "no token: no Authorization header"
+
+reset_auth; GH_TOKEN="tok_test_123" release_json herdrdev/herdr latest >/dev/null || fail "GH_TOKEN release_json"
+grep -q 'Authorization: Bearer tok_test_123' "$tmp/fix/curl_stdin" || fail "GH_TOKEN not sent in curl's stdin config"
+grep -q 'tok_test_123' "$log" && fail "token leaked into curl's argv: $(cat "$log")"
+grep -q '^curl .*-K -' "$log" || fail "curl was not given its config on stdin"
+grep -q '^gh' "$log" && fail "gh asked although GH_TOKEN was set"
+pass "token from env goes through curl's stdin config, not argv"
+
+reset_auth; release_json herdrdev/herdr latest >/dev/null || fail "gh token release_json"
+grep -q 'Authorization: Bearer tok_from_gh' "$tmp/fix/curl_stdin" || fail "gh's token not used"
+grep -qx 'gh auth token --hostname github.com' "$log" || fail "gh not pinned to github.com: $(cat "$log")"
+grep -q 'tok_from_gh' "$log" && fail "gh's token leaked into curl's argv"
+pass "gh token is asked for --hostname github.com"
+
+reset_auth; GH_TOKEN=$'bad"tok\nx' release_json herdrdev/herdr latest >/dev/null || fail "odd token: call failed"
+grep -q Authorization "$tmp/fix/curl_stdin" && fail "a token with a quote or newline was written into the config"
+pass "a token that could break the curl config line is dropped"
+
+reset_auth; start="$(date +%s)"
+STUB_GH=hang release_json herdrdev/herdr latest >/dev/null || fail "hanging gh: call failed"
+(( $(date +%s) - start < 10 )) || fail "hanging gh was not bounded"
+grep -q Authorization "$tmp/fix/curl_stdin" && fail "token sent after gh timed out"
+pass "a gh that hangs is cut off and the call goes unauthenticated"
+
+reset_auth
+GH_TOKEN=stale STUB_CURL_401=1 release_json herdrdev/herdr latest >/dev/null || fail "401 with token was not retried without it"
+[[ "$(grep -c '^curl' "$log")" == 2 ]] || fail "expected one retry: $(cat "$log")"
+pass "a refused token is retried once without it"
+
+reset_auth
+GH_TOKEN=tok STUB_CURL_404=1 release_json herdrdev/herdr latest >/dev/null 2>&1 && fail "404 succeeded"
+[[ "$(grep -c '^curl' "$log")" == 1 ]] || fail "a 404 must not be retried: $(cat "$log")"
+reset_auth
+GH_TOKEN=tok STUB_CURL_28=1 release_json herdrdev/herdr latest >/dev/null 2>&1 && fail "timeout succeeded"
+[[ "$(grep -c '^curl' "$log")" == 1 ]] || fail "a timeout must not be retried: $(cat "$log")"
+pass "a 404 or a curl timeout with a token is not retried without it"
+
+reset_auth
+out="$(GH_TOKEN=stale STUB_CURL_401_403=1 release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" 2>&1 || true)"
+[[ "$out" == *"rejected (HTTP 401)"* && "$out" == *"rate limit (HTTP 403)"* && "$out" != *"even with a token"* ]] || fail "401-then-403 message: $out"
+[[ "$(grep -c '^curl' "$log")" == 2 ]] || fail "401 then 403: expected exactly one anonymous retry: $(cat "$log")"
+pass "a rejected token then an anonymous rate limit is reported as both"
+
+# bash -x must never print the token: not from GH_TOKEN, not from gh.
+reset_auth
+GH_TOKEN="tok_secret_env_9" bash -c '. "$1"; set -x; release_json herdrdev/herdr latest >/dev/null; release_install herdrdev/herdr latest herdr-macos-aarch64 "$2" >/dev/null' _ "$LIB_DIR/release.sh" "$DEST" 2> "$tmp/xtrace.err" || fail "xtrace run (env token) failed"
+grep -q tok_secret_env_9 "$tmp/xtrace.err" && fail "GH_TOKEN appeared in bash -x output"
+grep -q 'set +x\|Authorization' "$tmp/xtrace.err" && fail "xtrace shows the config line"
+reset_auth
+bash -c '. "$1"; set -x; release_json herdrdev/herdr latest >/dev/null' _ "$LIB_DIR/release.sh" 2> "$tmp/xtrace.err" || fail "xtrace run (gh token) failed"
+grep -q tok_from_gh "$tmp/xtrace.err" && fail "gh's token appeared in bash -x output"
+grep -q Authorization "$tmp/fix/curl_stdin" || fail "the xtrace run did not use the token at all"
+pass "bash -x never prints the token (GH_TOKEN or gh's)"
+
+# The watchdog fallback: no timeout or gtimeout on the machine.
+wdtmp="$tmp/wd"; mkdir -p "$wdtmp"
+start="$(date +%s)"
+(
+    # shellcheck source=release.sh disable=SC1091
+    . "$LIB_DIR/release.sh"
+    # shellcheck disable=SC2329,SC2317
+    command_exists() { case "$1" in timeout|gtimeout) return 1 ;; esac; command -v "$1" >/dev/null 2>&1; }
+    TMPDIR="$wdtmp"
+    rc=0; _release_bounded 2.5 sleep 60 >/dev/null || rc=$?
+    [[ $rc -ne 0 ]] || exit 11
+    out="$(_release_bounded 5 echo fine)" || exit 12
+    [[ "$out" == fine ]] || exit 13
+) || fail "watchdog fallback exited $?"
+(( $(date +%s) - start < 9 )) || fail "watchdog did not cut a hanging command near its bound"
+[[ -z "$(find "$wdtmp" -name 'tuidev-rel-out.*')" ]] || fail "watchdog path left a temp file"
+sleep 0.5
+# shellcheck disable=SC2009
+ps -ax -o command= | grep -qx 'sleep 2.5' && fail "the watchdog left its sleep running"
+pass "without timeout(1) a watchdog cuts a hanging command off, leaves no temp file and no sleep"
+
+reset_auth
+out="$(STUB_GH=out STUB_CURL_403=1 release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" 2>&1 || true)"
 [[ "$out" == *"HTTP 403"* && "$out" == *"gh auth login"* ]] || fail "403 rate-limit guidance missing: $out"
+out="$(GH_TOKEN=tok STUB_CURL_403=1 release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" 2>&1 || true)"
+[[ "$out" == *"HTTP 403"* && "$out" != *"gh auth login"* ]] || fail "advised gh auth login to a user with a token: $out"
+out="$(STUB_GH=out STUB_CURL_403='' release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" 2>&1 || true)"
+[[ "$out" != *"HTTP 403"* ]] || fail "a plain failure was called a 403: $out"
+rm -f "$tmp/bin/gh"; unset TUIDEV_GH_TOKEN_TIMEOUT
 # Restore default curl stub for remaining tests.
 # shellcheck disable=SC2016
 stub curl 'out="" url=""
@@ -173,7 +271,7 @@ case "$url" in
         if [[ -n "${STUB_CURL_INT:-}" ]]; then kill -INT "$PPID"; exit 130; fi ;;
     *) exit 22 ;;
 esac'
-pass "release_json uses GH_TOKEN when present and release_install prints HTTP 403 guidance"
+pass "release_install prints HTTP 403 guidance only when no token was in use"
 
 # Ctrl-C mid-download: the temp file goes, DEST stays, and the shell still
 # dies of the signal (no trap of its own) or runs its own trap (one set).

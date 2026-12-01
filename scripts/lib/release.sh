@@ -34,21 +34,103 @@ _TUIDEV_RELEASE_LOADED=1
 # shellcheck disable=SC2034  # read by callers
 RELEASE_TAG=""
 
-release_json() {
-    local url="https://api.github.com/repos/$1/releases/latest" token=""
-    [[ "$2" == latest ]] || url="https://api.github.com/repos/$1/releases/tags/$2"
+# _release_bounded SECS CMD...: CMD's stdout, abandoned after SECS seconds
+# (timeout, else gtimeout, else a background watchdog). The output goes through
+# a 0600 temp file, not a pipe, so a child the kill leaves behind cannot hold
+# the caller's command substitution open; the file is removed as soon as it is
+# read. Fails when CMD fails or times out.
+_release_bounded() {
+    local secs="$1" f pid wd rc=0; shift
+    f="$(umask 077; mktemp "${TMPDIR:-/tmp}/tuidev-rel-out.XXXXXX")" || return 1
+    if command_exists timeout; then
+        timeout "$secs" "$@" > "$f" 2>/dev/null < /dev/null || rc=$?
+    elif command_exists gtimeout; then
+        gtimeout "$secs" "$@" > "$f" 2>/dev/null < /dev/null || rc=$?
+    else
+        "$@" > "$f" 2>/dev/null < /dev/null &
+        pid=$!
+        # The watchdog's own sleep goes with it when the command ends first.
+        (
+            sleep "$secs" &
+            sp=$!
+            trap 'kill "$sp" 2>/dev/null; exit 0' TERM
+            wait "$sp"
+            kill "$pid" 2>/dev/null
+        ) > /dev/null 2>&1 &
+        wd=$!
+        { wait "$pid" || rc=$?; } 2> /dev/null
+        { kill "$wd" || true; } > /dev/null 2>&1
+        { wait "$wd" || true; } > /dev/null 2>&1
+    fi
+    [[ $rc -eq 0 ]] && cat "$f"
+    rm -f "$f"
+    return "$rc"
+}
+
+# _release_token: a GitHub token for github.com, or nothing. GH_TOKEN and
+# GITHUB_TOKEN first, then the gh CLI's (host-pinned, so an Enterprise token is
+# never sent to api.github.com, and bounded: a locked keyring must not hang
+# the install). A gh that fails or times out means no token. A token with
+# anything beyond the characters GitHub's use is dropped, so it cannot break
+# the curl config line it is written into. xtrace is off while the token is
+# handled, so `bash -x` never prints it.
+_release_token() {
+    local xt="" token ok='^[A-Za-z0-9_.~+/=-]+$'
+    case $- in *x*) xt=1 ;; esac
+    { set +x; } 2>/dev/null
     token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
     if [[ -z "$token" ]] && command_exists gh; then
-        token="$(gh auth token 2>/dev/null || true)"
+        token="$(_release_bounded "${TUIDEV_GH_TOKEN_TIMEOUT:-5}" gh auth token --hostname github.com || true)"
     fi
+    [[ "$token" =~ $ok ]] && printf '%s' "$token"
+    [[ -z "$xt" ]] || set -x
+    return 0
+}
+
+# release_json REPO TAG [TOKEN]: TOKEN defaults to _release_token's; pass an
+# empty one to go unauthenticated. The token reaches curl on stdin (its
+# config), never in argv where `ps` shows it. A call made with a token that
+# curl reports as HTTP 401 or 403 is tried once more without it (a stale token
+# must not turn a call that works anonymously into a 401); a timeout, a 5xx or
+# a 404 is not retried. On failure curl's own message goes to stderr, then one
+# `tuidev-auth:` line when a token was in play: `token-used` (no retry) or
+# `token-rejected-401|403` (the anonymous retry failed too).
+release_json() {
+    local url="https://api.github.com/repos/$1/releases/latest" token="" xt="" errf="" rc=0 code=""
+    [[ "$2" == latest ]] || url="https://api.github.com/repos/$1/releases/tags/$2"
+    case $- in *x*) xt=1 ;; esac
+    { set +x; } 2>/dev/null
+    if [[ $# -ge 3 ]]; then token="$3"; else token="$(_release_token)"; fi
     if [[ -n "$token" ]]; then
+        errf="$(umask 077; mktemp "${TMPDIR:-/tmp}/tuidev-rel-err.XXXXXX")" || errf=/dev/null
+        printf 'header = "Authorization: Bearer %s"\n' "$token" |
+            curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 \
+                -H 'Accept: application/vnd.github+json' -K - "$url" 2> "$errf" || rc=$?
+        token=""
+        if [[ $rc -eq 0 ]]; then
+            [[ "$errf" == /dev/null ]] || rm -f "$errf"
+            [[ -z "$xt" ]] || set -x
+            return 0
+        fi
+        code="$(grep -o 'returned error: 40[13]' "$errf" 2>/dev/null | head -n 1)" || code=""
+        code="${code##* }"
+        if [[ -z "$code" ]]; then cat "$errf" >&2 2>/dev/null || true; fi
+        [[ "$errf" == /dev/null ]] || rm -f "$errf"
+        if [[ -z "$code" ]]; then
+            echo "tuidev-auth: token-used" >&2
+            [[ -z "$xt" ]] || set -x
+            return "$rc"
+        fi
+        rc=0
         curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 \
-            -H 'Accept: application/vnd.github+json' \
-            -H "Authorization: Bearer $token" "$url"
-    else
-        curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 \
-            -H 'Accept: application/vnd.github+json' "$url"
+            -H 'Accept: application/vnd.github+json' "$url" < /dev/null || rc=$?
+        [[ $rc -eq 0 ]] || echo "tuidev-auth: token-rejected-$code" >&2
+        [[ -z "$xt" ]] || set -x
+        return "$rc"
     fi
+    [[ -z "$xt" ]] || set -x
+    curl -fsSL --retry 2 --connect-timeout 10 --max-time 30 \
+        -H 'Accept: application/vnd.github+json' "$url" < /dev/null
 }
 
 release_asset_field() {
@@ -162,13 +244,26 @@ release_install() {
         print_warning "$dest links to a directory; not replacing it"
         return 1
     fi
-    local api_err="" errf
-    errf="$(mktemp "${TMPDIR:-/tmp}/tuidev-rel-err.XXXXXX")"
+    local api_err="" errf auth=""
+    if ! errf="$(umask 077; mktemp "${TMPDIR:-/tmp}/tuidev-rel-err.XXXXXX")"; then
+        print_warning "could not create a temp file for the GitHub API check"
+        return 1
+    fi
     if ! json="$(release_json "$repo" "$tag" 2> "$errf")"; then
         api_err="$(cat "$errf" 2>/dev/null || true)"
         rm -f "$errf"
-        if [[ "$api_err" == *"403"* ]]; then
-            print_warning "GitHub API rate limit (HTTP 403) reading $repo $tag — run 'gh auth login' or retry later"
+        auth="$(printf '%s\n' "$api_err" | sed -n 's/^tuidev-auth: //p' | tail -n 1)"
+        api_err="$(printf '%s\n' "$api_err" | grep -v '^tuidev-auth: ' || true)"
+        if [[ "$auth" == token-rejected-401 && "$api_err" == *"returned error: 403"* ]]; then
+            print_warning "GitHub token was rejected (HTTP 401), and the anonymous retry hit the rate limit (HTTP 403) reading $repo $tag — fix or unset GH_TOKEN/GITHUB_TOKEN, or retry later"
+        elif [[ "$auth" == token-rejected-403 && "$api_err" == *"returned error: 403"* ]]; then
+            print_warning "GitHub API refused (HTTP 403) reading $repo $tag, with and without the token — retry later"
+        elif [[ "$api_err" == *"returned error: 403"* ]]; then
+            if [[ -n "$auth" ]]; then
+                print_warning "GitHub API refused (HTTP 403) reading $repo $tag, even with a token — retry later"
+            else
+                print_warning "GitHub API rate limit (HTTP 403) reading $repo $tag — run 'gh auth login' or retry later"
+            fi
         else
             print_warning "could not read release $tag of $repo from the GitHub API${api_err:+ (${api_err%%$'\n'*})}"
         fi

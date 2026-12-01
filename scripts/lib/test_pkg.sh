@@ -201,7 +201,8 @@ got="$(pack_binaries extras | tr '\n' ' ')"
 pass "formula → binary and cask → app mapping (Ghostty, Rectangle, SwiftBar, Tailscale)"
 
 # --- pre-existing .app & Linux PATH binary detection ----------------------
-mkdir -p "$tmp/Apps/Ghostty.app" "$tmp/manual_bin"
+mkdir -p "$tmp/Apps/Ghostty.app/Contents" "$tmp/manual_bin"
+: > "$tmp/Apps/Ghostty.app/Contents/Info.plist"
 printf '#!/bin/sh\necho "0.0.0"\n' > "$tmp/manual_bin/starship"
 printf '#!/bin/sh\necho "python yq 3.2"\n' > "$tmp/manual_bin/yq"
 chmod +x "$tmp/manual_bin/starship" "$tmp/manual_bin/yq"
@@ -226,6 +227,14 @@ tuidev_manifest_has cask ghostty && fail "pre-existing Ghostty.app recorded in m
 ) || fail "TUIDEV_OUTCOME_PKG_EXISTING did not record ghostty"
 pass "brew_install_cask detects pre-installed Ghostty.app without running brew or recording manifest"
 
+# An emptied leftover directory is not an app; ~/Applications counts.
+mkdir -p "$tmp/Empty/Ghostty.app" "$tmp/Home/Applications/Ghostty.app/Contents"
+TUIDEV_APP_DIRS="$tmp/Empty" tuidev_cask_find_app ghostty >/dev/null && fail "an empty Ghostty.app directory counted as installed"
+: > "$tmp/Home/Applications/Ghostty.app/Contents/Info.plist"
+[[ "$(HOME="$tmp/Home" TUIDEV_APP_DIRS="$tmp/Empty:$tmp/Home/Applications" tuidev_cask_find_app ghostty)" == "$tmp/Home/Applications/Ghostty.app" ]] \
+    || fail "app under ~/Applications not found"
+pass "tuidev_cask_find_app needs Contents/Info.plist and looks past an empty directory to ~/Applications"
+
 unstub brew
 : > "$log"
 stub apt-cache 'echo "  Candidate: 1.0"'
@@ -240,5 +249,38 @@ pass "_pkg_install_native detects pre-installed PATH binaries while rejecting fo
 unstub apt-get; unstub apt-cache; unstub dpkg
 PATH="$tmp/manual_bin:$SYS_PATH" pkg_install starship >/dev/null || fail "no-manager should succeed when tool is already on PATH"
 pass "pkg_install without a package manager succeeds when tools are already on PATH"
+PATH="$tmp/manual_bin:$SYS_PATH" pkg_install yq >/dev/null 2>&1 && fail "manager none accepted a Python yq"
+[[ "${PKG_UNAVAILABLE[*]}" == yq ]] || fail "Python yq not unavailable with no manager: ${PKG_UNAVAILABLE[*]}"
+mkdir -p "$tmp/real_bin"; printf '#!/bin/sh\necho "yq (https://github.com/mikefarah/yq/) version v4.0"\n' > "$tmp/real_bin/yq"; chmod +x "$tmp/real_bin/yq"
+PATH="$tmp/real_bin:$SYS_PATH" pkg_install yq >/dev/null || fail "mikefarah yq refused with no manager"
+pass "pkg_install without a manager refuses a Python yq and takes mikefarah's"
+
+# --- yq under dnf and pacman: install first, then probe the result -----------
+# Fedora's `yq` and Arch's `go-yq` are mikefarah's; a Python yq ahead on PATH
+# is not. Debian's (apt) stays refused before any install (tested above).
+mkdir -p "$tmp/instbin" "$tmp/pyfirst"
+for t in cp chmod; do ln -s "$(command -v "$t")" "$tmp/sys/$t"; done
+printf '#!/bin/sh\necho "yq (https://github.com/mikefarah/yq/) version v4.44"\n' > "$tmp/instbin/yq.real"
+printf '#!/bin/sh\necho "yq 3.2.3"\n' > "$tmp/pyfirst/yq"; chmod +x "$tmp/pyfirst/yq"
+ynames="$tmp/ynames"
+unstub apt-get; unstub apt-cache; unstub dpkg; unstub dnf
+# shellcheck disable=SC2016
+stub dnf 'case "$1 $2" in "-q info") exit 0 ;; "install -y") shift 2; echo "$*" >> '"'$ynames'"'; cp '"'$tmp/instbin/yq.real'"' '"'$tmp/instbin/yq'"'; chmod +x '"'$tmp/instbin/yq'"'; echo "$*" >> '"'$installed'"' ;; esac'
+stub rpm "grep -qx \"\$2\" '$installed'"
+# shellcheck disable=SC2016
+stub pacman 'case "$1" in -Si) exit 0 ;; -Qi) grep -qx "$2" '"'$installed'"' ;; -S) shift 2; shift; echo "$*" >> '"'$ynames'"'; cp '"'$tmp/instbin/yq.real'"' '"'$tmp/instbin/yq'"'; chmod +x '"'$tmp/instbin/yq'"'; echo "$*" >> '"'$installed'"' ;; esac'
+for m in dnf pacman; do
+    : > "$installed"; : > "$ynames"; rm -f "$tmp/instbin/yq"; PKG_UNAVAILABLE=()
+    rc=0; PATH="$tmp/bin:$tmp/instbin:$SYS_PATH" _pkg_install_native "$m" yq >/dev/null 2>&1 || rc=$?
+    [[ $rc == 0 && ${#PKG_UNAVAILABLE[@]} == 0 ]] || fail "$m: a fresh yq install was refused (rc=$rc, unavailable: ${PKG_UNAVAILABLE[*]})"
+    want=yq; [[ "$m" == pacman ]] && want=go-yq
+    [[ "$(cat "$ynames")" == "$want" ]] || fail "$m: installed '$(cat "$ynames")', wanted $want"
+    # A Python yq ahead on PATH: installed, then refused.
+    : > "$installed"; : > "$ynames"; rm -f "$tmp/instbin/yq"; PKG_UNAVAILABLE=()
+    rc=0; PATH="$tmp/bin:$tmp/pyfirst:$tmp/instbin:$SYS_PATH" _pkg_install_native "$m" yq >/dev/null 2>&1 || rc=$?
+    [[ $rc == 1 && "${PKG_UNAVAILABLE[*]}" == yq ]] || fail "$m: a Python yq was accepted (rc=$rc, unavailable: ${PKG_UNAVAILABLE[*]})"
+done
+unstub dnf; unstub pacman; unstub rpm
+pass "dnf and pacman: yq is installed first (go-yq on Arch) and only a non-mikefarah result is refused"
 
 echo "All pkg + packs lib tests passed."

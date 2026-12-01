@@ -86,6 +86,7 @@ _pkg_native_name() {
         apt:fd|dnf:fd) echo "fd-find" ;;   # Debian/Fedora ship the binary as fdfind
         apt:dust)      echo "du-dust" ;;   # binary is still dust
         apt:bottom)    echo "btm" ;;       # binary is still btm
+        pacman:yq)     echo "go-yq" ;;     # Arch's `yq` is the Python wrapper; go-yq is mikefarah's
         *)             echo "$2" ;;
     esac
 }
@@ -101,13 +102,35 @@ _pkg_macos_only() {
     esac
 }
 
-# Same name, different tool: taking these is worse than skipping — a familiar
-# command with foreign behavior. Debian's `yq` is kislyuk's Python jq-wrapper,
-# not the mikefarah/yq v4 this repo expects.
+# Same name, different tool, and the manager has no other package for it:
+# taking it is worse than skipping — a familiar command with foreign behavior.
+# Debian's and Ubuntu's `yq` is kislyuk's Python jq-wrapper, not the
+# mikefarah/yq v4 this repo expects.
 _pkg_is_different_tool() {
     case "$1:$2" in
         apt:yq) return 0 ;;
         *)      return 1 ;;
+    esac
+}
+
+# Same name, maybe a different tool: install the package (Fedora's `yq` and
+# Arch's `go-yq` are mikefarah's), then accept only a binary that says so. A
+# pip-installed Python yq on PATH never counts, whatever the manager.
+_pkg_needs_probe() {
+    case "$1:$2" in
+        dnf:yq|pacman:yq) return 0 ;;
+        *)                return 1 ;;
+    esac
+}
+
+# _pkg_probe_ok NAME — NAME's binary on PATH is the tool this repo means.
+_pkg_probe_ok() {
+    local bin
+    bin="$(tuidev_formula_binary "$1")"
+    [[ -n "$bin" ]] && command_exists "$bin" || return 1
+    case "$1" in
+        yq) "$bin" --version 2>/dev/null | grep -qi 'mikefarah' ;;
+        *)  return 0 ;;
     esac
 }
 
@@ -189,9 +212,8 @@ _pkg_cmd_on_path() {
     else
         command_exists "$bin" || return 1
     fi
-    if _pkg_is_different_tool "$mgr" "$name"; then
-        "$bin" --version 2>/dev/null | grep -qi 'mikefarah' || return 1
-    fi
+    # yq: whatever the manager (or none), only mikefarah's counts.
+    [[ "$name" != yq ]] || _pkg_probe_ok "$name" || return 1
     return 0
 }
 
@@ -204,7 +226,8 @@ _pkg_install_native() {
 
     for name in "$@"; do
         pkg="$(_pkg_native_name "$mgr" "$name")"
-        if ! _pkg_is_different_tool "$mgr" "$name" && _pkg_is_installed "$mgr" "$pkg"; then
+        if ! _pkg_is_different_tool "$mgr" "$name" && ! _pkg_needs_probe "$mgr" "$name" \
+            && _pkg_is_installed "$mgr" "$pkg"; then
             print_success "$name (already present)"
             tuidev_record_outcome pkg_existing "$name"
         elif _pkg_cmd_on_path "$mgr" "$name"; then
@@ -267,7 +290,11 @@ _pkg_install_native() {
             for pkg in "${wanted[@]}"; do
                 if _pkg_is_installed "$mgr" "$pkg"; then
                     tuidev_manifest_record "$mgr" "$pkg"
-                    tuidev_record_outcome pkg_installed "${wanted_names[$idx]}"
+                    if _pkg_needs_probe "$mgr" "${wanted_names[$idx]}" && ! _pkg_probe_ok "${wanted_names[$idx]}"; then
+                        PKG_UNAVAILABLE+=("${wanted_names[$idx]}")   # landed, but not the tool we mean
+                    else
+                        tuidev_record_outcome pkg_installed "${wanted_names[$idx]}"
+                    fi
                 fi
                 idx=$((idx + 1))
             done
@@ -286,6 +313,7 @@ pkg_native_tracked() {
     local mgr="$1" name; shift
     for name in "$@"; do
         _pkg_is_different_tool "$mgr" "$name" && continue
+        _pkg_needs_probe "$mgr" "$name" && ! _pkg_probe_ok "$name" && continue
         _pkg_is_installed "$mgr" "$(_pkg_native_name "$mgr" "$name")" && printf '%s\n' "$name"
     done
     return 0

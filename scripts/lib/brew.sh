@@ -108,7 +108,8 @@ tuidev_cask_find_app() {
     for dir in $dirs; do
         IFS="$old_ifs"
         [[ -n "$dir" ]] || continue
-        if [[ -d "$dir/$app.app" ]]; then
+        # Contents/Info.plist: an emptied leftover directory is not an app.
+        if [[ -f "$dir/$app.app/Contents/Info.plist" ]]; then
             printf '%s\n' "$dir/$app.app"
             return 0
         fi
