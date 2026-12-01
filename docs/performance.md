@@ -8,7 +8,8 @@ Read this when the machine slows down under agents, or to see what `tuidev perf`
 
 ```bash
 tuidev perf            # the audit; changes nothing
-tuidev perf --fix      # the audit, then each fix that needs no root, one question at a time
+tuidev perf --fix      # Tier 1 safe fixes (no root), then offers Tier 2 interactively
+tuidev perf --fix --all # include Tier 2 fixes (sudo / config refresh / snapshot thinning) in the plan
 ```
 
 ```text
@@ -24,7 +25,7 @@ tuidev perf --fix      # the audit, then each fix that needs no root, one questi
 ℹ 2 to change, 1 of them by 'tuidev perf --fix'. Why: docs/performance.md
 ```
 
-Every line says how it was measured (the command, and the threshold it is compared against), so the report has numbers even when everything is right; every fix has its undo. `--fix` prints the whole plan before it asks anything, asks once per fix with No as the default, does nothing without a terminal unless you add `--yes`, and logs each change with its undo in `~/.config/tuidev/disk.log` (`--dry-run` prints the commands and log lines instead).
+Every line says how it was measured (the command, and the threshold it is compared against), so the report has numbers even when everything is right; every fix has its undo. `--fix` uses a two-tier model: **Tier 1** covers fast, no-`sudo` settings (`tmutil addexclusion`, `core.untrackedCache`, unsetting global `core.fsmonitor`), and **Tier 2** (`--fix --all` or confirmed interactively after Tier 1) covers system-level or `sudo` steps (`pmset -c lowpowermode 0`, thinning local Time Machine snapshots when free disk is below 10%, refreshing managed configs for `ulimit -n`, Linux `sysctl` for `inotify`, and opening Spotlight Search Privacy in System Settings). It prints the whole plan before asking anything, shows **Does / Impact / Undo** for each item, asks once per fix with No as the default, does nothing without a terminal unless you add `--yes`, and logs each change with its undo in `~/.config/tuidev/disk.log` (`--dry-run` prints the commands and log lines instead).
 
 The same report closes every install, `tuidev update --check` and `tuidev update --all` (there without the `how:` lines and without what is fine), so the machine is checked again whenever you update: a new package manager's store, a backup disk you added, a limit a reinstall reset.
 
@@ -48,7 +49,9 @@ It finds your package stores by asking pnpm, Go, uv and npm, and looks for repos
 
 ```bash
 tuidev disk                # a summary: one line per item, grouped by what to do, then the next step; deletes nothing
-tuidev disk --fix          # the same, then the plan, then one question per tool cleanup command
+tuidev disk --fix          # Tier 1 safe tool caches first, then offers Tier 2 heavy cleanups interactively
+tuidev disk --fix --all    # Tier 1 safe + Tier 2 heavy cleanups together (asks before each)
+tuidev disk --fix --pick   # interactive fzf/numbered picker with What / Does / Impact preview
 tuidev disk --agent        # ask Claude Code or Codex to look and write a cleanup plan (read-only; sends them the audit)
 tuidev disk --details      # every item in full: what, why, cost, command
 tuidev disk --explain ID   # one item in full (the ID is the summary's third column)
@@ -124,7 +127,9 @@ Build output in a repo changed within the stale window is only counted ("In use:
 
 ### What `--fix` runs
 
-Only these, each a tool's own command, each asked for on its own:
+Cleanups are split into two verified-safe tiers. Every item prints a **What / Does / Impact** summary before asking `[y/N]`, re-checks running processes and safety guards right before running, and logs bytes freed to `~/.config/tuidev/disk.log`:
+
+**Tier 1 — Safe tool caches & superseded runtimes (`tuidev disk --fix`):**
 
 | Item | Command |
 |------|---------|
@@ -135,10 +140,16 @@ Only these, each a tool's own command, each asked for on its own:
 | uv cache | `uv cache prune` |
 | pip cache | `pip3 cache purge` |
 | CocoaPods cache | `pod cache clean --all` |
+| Deno, Yarn, Cypress caches | `deno clean`, `yarn cache clean*`, `npx cypress cache prune` (when that tool is installed) |
 | A superseded Node version with no global npm packages that no version file names | `fnm uninstall VERSION` |
 | A superseded Python no venv uses | `uv python uninstall KEY` |
 
-**How `--fix` works.** It reads the process table again, then prints the plan: every command it would run, the size of each and the total, and every item it will not offer now, with the reason. Then it asks once per command; only `y` or `yes` and Enter is yes, and anything typed while it scanned is thrown away first. Without a terminal it stops after the plan unless you add `--yes`. After each yes it looks again, with a fresh process table, and works out a runtime's block again from the disk (a global package installed, a venv made since the plan); anything that changed skips that item. Each command runs on its own: a failure stops that item, shows the command's output and is logged, and nothing bigger is tried instead. Each item is measured again afterwards, and the run ends with what ran, what was skipped and why, and the bytes actually freed. Every command run is a tab-separated line in `~/.config/tuidev/disk.log`: time, source, item, command, exit code, bytes before, bytes after, undo. `--dry-run` prints the plan, the commands and the log lines and runs nothing.
+**Tier 2 — Heavy, verified-safe cleanups (`--fix --all`, `--fix --pick`, or offered interactively after Tier 1):**
+
+- **Tool & container prunes:** `brew cleanup -s --prune=all` (with analytics, auto-update, and autoremove disabled), `go clean -modcache`, `xcrun simctl delete unavailable`, `podman image prune -a -f`, `docker image prune -a -f`, `npx playwright uninstall --all`, and `pnpm store prune` when `~/.npmrc` exists (with an explicit privacy/store note).
+- **Allowlisted caches & stale artifacts:** Cargo `cache/` & `src/` (registry index kept), Cargo git checkouts, Gradle caches/distributions/JDKs, `npx` cache, pnpm metadata cache, `node-gyp` headers, CocoaPods spec repos, Xcode `DerivedData` & `iOS DeviceSupport` (when Xcode is not running), dead-PID `fnm_multishells` symlinks (live-shell links kept), untracked build folders (`node_modules`, `target`, `.venv`, `dist`, `.next`, `.turbo`) in repos untouched for 30+ days, and clean merged worktrees via `git worktree remove` (never `--force`, re-checked immediately before execution).
+
+**How `--fix` works.** It reads the process table again, then prints the plan: every command it would run, its tier, the size of each and the total, and every item it will not offer now, with the reason. Then it prints **What / Does / Impact** and asks once per command; only `y` or `yes` and Enter is yes, and anything typed while it scanned is thrown away first. Without a terminal it stops after the plan unless you add `--yes`. After each yes it looks again, with a fresh process table, and works out a runtime's or worktree's safety check again from the disk; anything that changed skips that item. Each command runs on its own: a failure stops that item, shows the command's output and is logged. Each item is measured again afterwards, and the run ends with what ran, what was skipped and why, and the bytes actually freed. `--dry-run` prints the plan, the commands and the log lines and runs nothing.
 
 **When `--fix` holds back.**
 

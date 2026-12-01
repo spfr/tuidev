@@ -2,7 +2,7 @@
 
 Give each machine what it needs: the whole agent setup on the Mac you sit at, sandboxed agents that keep running on a headless box, or just the shell on a server. A **pack** is one install script; a **profile** is a named set of packs. This page says what each one installs. There are five built-in packs, each selected by its own flag (`--core`, `--remote`, `--sandbox`, `--ui`, `--extras`), and a set of optional packs, each selected with `--pack NAME`. Profiles are shortcuts, not walls: combine a profile with more flags, or skip profiles and compose packs directly.
 
-The one-line install asks what the machine should get, explains what each preset brings, lets you inspect details (`?`) or customize optional add-on packs (`1+`–`4+` or `5`), and runs a brief health check at the end. Each preset is a set of flags:
+The one-line install asks what the machine should get, explains what each preset brings, and lets you inspect details (`?`) or open the interactive toggle checklist (`1+`–`4+` or `5`) where every pack shows its category tag and short explanation and can be toggled on or off (for example, unchecking `herdr` or `cooling` from `full`). After picking, it offers a `[t]oggle tools` option and `[p]review` (`--dry-run`), and runs a brief health check at the end. Each preset is a set of flags:
 
 | You pick | Flags it runs |
 |----------|---------------|
@@ -10,19 +10,21 @@ The one-line install asks what the machine should get, explains what each preset
 | Desktop shell + sandboxed agents | `--profile desktop --pack ai-clis` |
 | Always-on / headless box | `--profile remote --pack ai-clis` |
 | Minimal shell only | `--profile minimal` |
-| Custom | Base profile + any optional `--pack NAME` add-ons you toggle |
+| Custom | Base profile + interactive toggle checklist (`--pack` / `--without`) |
 
 To skip the question, put the flags after `bash -s --` on the one-liner, or pass them to `tuidev install` (or `./install.sh` in a clone):
 
 ```bash
 tuidev install --list-packs                            # list every profile and pack with descriptions
 tuidev install --profile full                          # complete setup in one pass
+tuidev install --profile full --without herdr          # complete setup, opting out of Herdr
 tuidev install --profile desktop --pack ai-clis        # a profile plus an optional pack
 tuidev install --core --sandbox --pack herdr           # no profile: built-in packs by flag
 tuidev install --pack nvim                             # add one pack to an existing install
+tuidev docs profiles                                   # read this doc from any terminal
 ```
 
-With no flags on a terminal, the installer asks the question above (and on an already-installed machine shows your active profile and offers to add missing optional packs). With no flags and no terminal, it installs `desktop` on macOS and `minimal` on Linux. Unknown `--pack` names are rejected before anything runs. Re-running is safe. On an existing install, pending [migrations](updating.md#migrations) run before any pack. Every run is merged into `~/.config/tuidev/profile`, so a later `--pack` run keeps what you picked before.
+With no flags on a terminal, the installer asks the question above (and on an already-installed machine shows your active profile and offers to add missing optional packs). With no flags and no terminal, it installs `desktop` on macOS and `minimal` on Linux. Unknown `--pack` or `--without` names are rejected before anything runs (`core` is always installed). Re-running is safe; `--without` exclusions are recorded in `~/.config/tuidev/profile` (`excluded_packs=`) so `tuidev update` does not re-nag for packs you opted out of. On an existing install, pending [migrations](updating.md#migrations) run before any pack. Every run is merged into `~/.config/tuidev/profile`, so a later `--pack` run keeps what you picked before.
 
 **Prerequisites & package managers.** On macOS, the installer automatically detects Homebrew on disk (`/opt/homebrew/bin` or `/usr/local/bin`) even if your current shell hasn't loaded `brew shellenv` yet. If Homebrew or Xcode Command Line Tools are missing in an interactive terminal, the installer explains what they provide and offers to bootstrap them after explicit confirmation (running the official `brew.sh` installer or Apple's `xcode-select --install`), then loads `brew shellenv` and finishes the install in one pass. In non-interactive or `--dry-run` mode, missing prerequisites are only reported. On Linux, packs use Homebrew when it is installed, and otherwise `apt-get`, `dnf` or `pacman`, in that order (`scripts/lib/pkg.sh`). System package managers run only as root or through passwordless `sudo`. Otherwise the exact command is printed. A tool the distro doesn't package is skipped with a link to its upstream installer.
 

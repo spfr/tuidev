@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Interactive toggle wizard, `--without NAME`, and `tuidev docs`**: `tuidev install` (`1+`–`4+`, `5`, or `[t]oggle tools`) detects installed apps and tools upfront (`[detected]` badges in the toggle checklist), provides a grouped `[✓]` / `[ ]` toggle checklist with short explanations, persists exclusions in `~/.config/tuidev/profile`, and ends with a **What happened / What to expect** summary and pack-tailored **Quick-Start Guide**; `tuidev docs [TOPIC]` renders shipped docs without a clone. [Profiles](docs/profiles.md)
+- **Two-tier safe & heavy cleanups for `tuidev disk --fix` and `tuidev perf --fix`**: Tier 1 runs fast, no-`sudo` safe cleanups (`deno`, `yarn`, `cypress` caches, `core.fsmonitor` unset) and Tier 2 (`--fix --all`, `--fix --pick`, or interactive review) offers verified-safe heavier cleanups (Homebrew, Go modcache, containers, Xcode DerivedData, stale repo build dirs, clean merged worktrees, dead `fnm` links, `pmset` / `tmutil thinlocalsnapshots`) with **What / Does / Impact** warnings before every action. [Performance & Disk](docs/performance.md)
+
+### Fixed
+
+- **Pre-existing app & tool detection plus Herdr / `tuidev check` reliability**: `brew_install_cask` and `tuidev_cask_app` recognize existing macOS apps (`Ghostty.app`, `Rectangle.app`, `Tailscale.app`, `SwiftBar.app`) and keep them untouched instead of failing or claiming Homebrew is missing; Linux `_pkg_install_native` recognizes pre-existing `PATH` binaries; `release_json` uses `GH_TOKEN`/`gh auth token` when present, `herdr plugin link` prints diagnostic errors, `tuidev_ensure_path` prepends `~/.local/bin`, and `tuidev check` handles missing GNU `timeout`. [Profiles](docs/profiles.md)
+
 ## [3.28.0] - 2026-11-28
 
 ### Added
