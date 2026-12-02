@@ -220,16 +220,6 @@
         ]
       }
     ],
-    "PermissionDenied": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$HOME/.local/bin/notify.sh\" 'Claude Code' 'Auto mode denied a tool call' 'Auto mode'"
-          }
-        ]
-      }
-    ],
     "PermissionRequest": [
       {
         "hooks": [

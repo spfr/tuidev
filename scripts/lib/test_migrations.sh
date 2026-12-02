@@ -484,6 +484,111 @@ tc_run >/dev/null || fail "toolchains migration failed (symlink)"
 [[ -L "$tc_home/.zshrc.local" ]] || fail "the migration replaced a symlinked .zshrc.local"
 pass "toolchains migration: dry run writes nothing; an existing file is backed up and kept"
 
+# 14m. The "Auto mode denied a tool call" banner leaves an edited
+# ~/.claude/settings.json: the shipped command only, under PermissionDenied
+# only, and never from an unmodified shipped copy (the pack replaces that).
+if command -v jq >/dev/null 2>&1; then
+    pd_mig="$SCRIPT_DIR/../migrations/202612021200_drop_permission_denied_banner.sh"
+    pd_src="$SCRIPT_DIR/../../configs/claude"
+    pd_home="$tmp/pd-home"
+    pd_set="$pd_home/.claude/settings.json"
+    # The matcher group as settings.json shipped it, to the byte.
+    cat > "$tmp/pd-group.json" <<'JSON'
+{
+  "hooks": [
+    {
+      "type": "command",
+      "command": "\"$HOME/.local/bin/notify.sh\" 'Claude Code' 'Auto mode denied a tool call' 'Auto mode'"
+    }
+  ]
+}
+JSON
+    pd_run() { HOME="$pd_home" TUIDEV_STATE_DIR='' TUIDEV_BACKUP_DIR='' bash "${1:-$pd_mig}" 2>&1; }
+    # pd_edit FILTER — today's shipped settings as a user edited them (a model
+    # of their own), with FILTER applied; $g is the shipped group, $c its command.
+    pd_edit() {
+        jq --slurpfile gs "$tmp/pd-group.json" \
+            '$gs[0] as $g | $g.hooks[0].command as $c | .model = "mine" | '"$1" "$pd_src/settings.json"
+    }
+    pd_fixture() { rm -rf "$pd_home"; mkdir -p "$pd_home/.claude"; pd_edit "$1" > "$pd_set"; }
+    pd_backups() { find "$pd_home/.config/tuidev/backups" -name 'settings.json.*' 2>/dev/null | wc -l | tr -d ' '; }
+    # shellcheck disable=SC2016  # jq's variables
+    pd_mine='{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]},
+        {"hooks": [{"type": "command", "command": ($c + " # mine")}]}'
+    # shellcheck disable=SC2016
+    pd_elsewhere='.hooks.Stop += [$g]'
+
+    # The shipped group goes; so does the shipped hook in a group shared with
+    # one of the user's. A command the user changed stays, and so does the same
+    # command under another event.
+    # shellcheck disable=SC2016
+    pd_fixture '.hooks.PermissionDenied = [$g,
+        {"matcher": "Bash", "hooks": [{"type": "command", "command": $c, "timeout": 5}, {"type": "command", "command": "mine.sh"}]},
+        {"hooks": [{"type": "command", "command": ($c + " # mine")}]}] | '"$pd_elsewhere"
+    cp "$pd_set" "$tmp/pd-before.json"
+    pd_edit ".hooks.PermissionDenied = [$pd_mine] | $pd_elsewhere" > "$tmp/pd-want.json"
+    out="$(pd_run)" || fail "banner migration failed: $out"
+    cmp -s "$pd_set" "$tmp/pd-want.json" || fail "banner migration: wrong result: $(diff "$pd_set" "$tmp/pd-want.json")"
+    [[ "$out" == *"removed the 'Auto mode denied a tool call' notification hook"* ]] || fail "banner migration said nothing: $out"
+    [[ "$(pd_backups)" == 1 ]] || fail "banner migration: settings.json not backed up once"
+    cmp -s "$pd_home/.config/tuidev/backups"/settings.json.* "$tmp/pd-before.json" || fail "banner migration: backup content"
+    out="$(pd_run)" || fail "banner migration not re-runnable"
+    cmp -s "$pd_set" "$tmp/pd-want.json" && [[ -z "$out" && "$(pd_backups)" == 1 ]] || fail "banner migration: a rerun changed something: $out"
+    pass "banner migration removes the shipped PermissionDenied hook only, with a backup, idempotently"
+
+    # Alone in its list, it takes the list with it, through a symlinked
+    # settings.json. Then the pack's merge with no base (additions only, the
+    # case that kept the hook for good) has nothing to bring back.
+    # shellcheck disable=SC2016
+    pd_fixture '.hooks.PermissionDenied = [$g]'
+    mkdir -p "$tmp/pd-dotfiles"
+    mv "$pd_set" "$tmp/pd-dotfiles/settings.json"
+    ln -s "$tmp/pd-dotfiles/settings.json" "$pd_set"
+    pd_edit . > "$tmp/pd-want.json"
+    pd_run >/dev/null || fail "banner migration failed (symlink)"
+    [[ -L "$pd_set" ]] || fail "banner migration replaced a symlinked settings.json"
+    cmp -s "$pd_set" "$tmp/pd-want.json" || fail "banner migration: an emptied PermissionDenied list was left behind"
+    # shellcheck disable=SC2016  # the child shell's own arguments
+    HOME="$pd_home" TUIDEV_STATE_DIR='' TUIDEV_BACKUP_DIR='' bash -c '. "$1/config_write.sh" \
+        && install_config "$2" "$3/settings.json" --upgrade-shipped "$3/shipped.sha256" --shipped-name settings --merge-json' \
+        _ "$SCRIPT_DIR" "$pd_set" "$pd_src" >/dev/null || fail "the settings merge after the banner migration failed"
+    cmp -s "$pd_set" "$tmp/pd-want.json" || fail "the settings merge after the banner migration changed the file"
+    pass "banner migration drops an emptied PermissionDenied list, through a symlink; the pack's merge keeps it gone"
+
+    # An unmodified shipped copy is the pack's to replace: not edited here.
+    # (A repo of its own, so the fixture can be a shipped version.)
+    pd_repo="$tmp/pd-repo"
+    mkdir -p "$pd_repo/scripts/migrations" "$pd_repo/configs/claude"
+    ln -s "$SCRIPT_DIR" "$pd_repo/scripts/lib"
+    cp "$pd_mig" "$pd_repo/scripts/migrations/"
+    # shellcheck disable=SC2016
+    pd_fixture '.hooks.PermissionDenied = [$g]'
+    printf 'settings %s\n' "$(file_sha256 "$pd_set")" > "$pd_repo/configs/claude/shipped.sha256"
+    cp "$pd_set" "$tmp/pd-before.json"
+    out="$(pd_run "$pd_repo/scripts/migrations/$(basename "$pd_mig")")" || fail "banner migration failed (shipped copy)"
+    cmp -s "$pd_set" "$tmp/pd-before.json" && [[ "$(pd_backups)" == 0 && "$out" == *"unmodified shipped copy"* ]] \
+        || fail "banner migration edited an unmodified shipped copy: $out"
+    # Dry run, a file without the hook, invalid JSON, no file: nothing written.
+    out="$(DRY_RUN=true pd_run)" || fail "banner migration failed (dry run)"
+    cmp -s "$pd_set" "$tmp/pd-before.json" && [[ "$(pd_backups)" == 0 && "$out" == *"DRY RUN"* ]] \
+        || fail "banner migration: a dry run wrote something: $out"
+    pd_fixture .
+    cp "$pd_set" "$tmp/pd-before.json"
+    out="$(pd_run)" || fail "banner migration failed (no hook)"
+    cmp -s "$pd_set" "$tmp/pd-before.json" && [[ -z "$out" && "$(pd_backups)" == 0 ]] || fail "banner migration touched a file without the hook: $out"
+    printf '{ // mine\n  "hooks": { "PermissionDenied": [%s] }\n}\n' "$(cat "$tmp/pd-group.json")" > "$pd_set"
+    cp "$pd_set" "$tmp/pd-before.json"
+    out="$(pd_run)" || fail "banner migration failed (invalid JSON)"
+    cmp -s "$pd_set" "$tmp/pd-before.json" && [[ "$(pd_backups)" == 0 && "$out" == *"not valid JSON"* ]] \
+        || fail "banner migration: invalid JSON was rewritten or not reported: $out"
+    rm -rf "$pd_home"; mkdir -p "$pd_home"
+    out="$(pd_run)" || fail "banner migration failed (no settings.json)"
+    [[ -z "$out" && ! -e "$pd_home/.claude" ]] || fail "banner migration wrote without a settings.json: $out"
+    pass "banner migration leaves alone a shipped copy, a dry run, a file without the hook, invalid JSON and no file"
+else
+    echo "SKIP: banner migration tests (jq not installed)"
+fi
+
 # ---------------------------------------------------------------------------
 # manifest.sh
 # ---------------------------------------------------------------------------

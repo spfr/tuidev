@@ -12,7 +12,7 @@
   - `sandbox.credentials.envVars`, which unsets publish, cloud and model-provider tokens (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, …) in sandboxed commands (Codex: `shell_environment_policy.filters`);
   - empty `attribution` with `sessionUrl: false` (no `Co-Authored-By`, "Generated with" or session links);
   - `env.NODE_OPTIONS=--max-old-space-size=4096`, which pins Node's heap limit to 4 GB on every machine (about Node's own default on a 16 GB+ one); the memory guard, not this, is what stops a runaway (Codex: `shell_environment_policy.set`);
-  - `Notification`, `TeammateIdle` and `PermissionDenied` hooks that call `~/.local/bin/notify.sh`;
+  - `Notification` and `TeammateIdle` hooks that call `~/.local/bin/notify.sh`;
   - a `statusLine` that runs `~/.local/bin/agents statusline` (it records Claude's usage limits, then prints a compact line or `AGENTS_STATUSLINE_CMD`'s; nothing without the `monitoring` pack, and a user's own `statusLine` survives the merge);
   - `SubagentStop` and `SessionEnd` (`clear|resume`) hooks that run `~/.local/bin/agents hook` to stop the background commands a finished subagent or cleared session left running (a no-op without the `monitoring` pack; `AGENTS_HOOK_REAP=0` turns them off);
   - wait hooks for `waits.tsv`: a `PermissionRequest` hook and a second `Notification` hook (`agents hook wait-start`; the `PermissionRequest` one prints nothing, so it never answers the dialog, and starts `agents` only when a wait could open) and `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` and `Stop` hooks (`agents hook wait-end`, started only while that session has a wait open);
