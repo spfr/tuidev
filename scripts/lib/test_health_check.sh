@@ -474,5 +474,52 @@ out="$(DOCTOR_RC=2 PRE="$tmp/dr" hc)"; has "agents doctor: skipped: this agents 
 out="$(DOCTOR_RC=1 PRE="$tmp/dr" hc)"; has "⚠ agents doctor gave no answer (exit 1; agents --help says why)"
 pass "agents doctor's rows: counted as the check's own, --fix and -n passed on, an agents without doctor is a skip"
 
+# 7. A terminal-notifier that is installed and fails, as notify.sh recorded
+# it ($TUIDEV_STATE_DIR/run/notifier.fail): a warning with what it said and
+# what to try. Only the record is read: the stub is never run.
+rt_fixture ""
+mkdir -p "$HS/run" "$tmp/tnb"; NF="$HS/run/notifier.fail"; TNB="$tmp/tnb/terminal-notifier"
+printf '#!/bin/sh\necho posted >> "%s"\n' "$tmp/tn.calls" > "$TNB"; chmod +x "$TNB"
+# nfail AGE STATUS STDERR STDOUT — the record of a failure AGE seconds ago.
+nfail() { printf '%s\t%s\t%s\t%s\n' "$(( $(date +%s) - $1 ))" "$2" "$3" "$4" > "$NF"; }
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"; hasnt "terminal-notifier" "no failure on record"; has "rc=0"
+# As terminal-notifier 3.1.0 answers when macOS has its notifications off.
+nfail 7300 3 - "Notifications are turned off for this application."
+before="$(cksum "$NF")"
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"
+has "⚠ terminal-notifier can't post banners: macOS has its notifications turned off (exit 3, 2 h ago), so a notification is osascript's banner"
+has "(fix: System Settings > Notifications > terminal-notifier > Allow notifications; if it is not listed there: brew reinstall terminal-notifier, then let one banner fire so macOS asks)"
+hasnt "tccutil" "a reset that macOS refuses"; has "Runtime failed:    0"; has "rc=0" "a failing terminal-notifier is a warning"
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc --brief)"; has "⚠ terminal-notifier can't post banners" "--brief keeps the warning"
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc --fix)"; has "⚠ terminal-notifier can't post banners" "--fix has nothing to repair it with"
+[[ "$(cksum "$NF")" == "$before" && ! -e "$tmp/tn.calls" ]] || fail "the check changed the record, or ran terminal-notifier (a banner)"
+# Any other failure: what it said (stderr, then stdout), and the general fix.
+nfail 90 1 "sandbox failed: Operation not permitted" "Connection invalid"
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"
+has "⚠ terminal-notifier failed when notify.sh last called it (exit 1, 1 min ago: sandbox failed: Operation not permitted; Connection invalid), so a notification"
+has "(fix: allow notifications for terminal-notifier in System Settings > Notifications, or brew reinstall terminal-notifier)"
+nfail 200000 70 - -
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"; has "⚠ terminal-notifier failed when notify.sh last called it (exit 70, 2 d ago), so a notification"
+printf '%s\t1\tbad\033[31mred %s\t-\n' "$(date +%s)" "$(printf 'x%.0s' $(seq 1 300))" > "$NF"
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"; has "0 min ago: bad [31mred xxx"; hasnt "$(printf 'x%.0s' $(seq 1 157))" "a long line is cut"
+pass "a terminal-notifier that fails when notify.sh calls it: a warning with its exit status, what it said and the fix; read-only, no banner"
+
+# Not this probe's: a record older than 7 days (or unreadable as one), no
+# terminal-notifier (the monitoring pack's line says so), Linux.
+nfail $(( 8 * 86400 )) 3 - "Notifications are turned off for this application."
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"; hasnt "terminal-notifier" "a failure 8 days ago"
+nfail -600 3 - "Notifications are turned off for this application."
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"; hasnt "terminal-notifier" "a failure dated in the future"
+for bad in "" "garbage" $'soon\t3\t-\t-' "$(date +%s)"$'\tx\t-\t-'; do
+    printf '%s\n' "$bad" > "$NF"
+    out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"; hasnt "terminal-notifier" "a record that is not one: '$bad'"; has "rc=0"
+done
+nfail 60 3 - "Notifications are turned off for this application."
+out="$(TUIDEV_TERMINAL_NOTIFIER="" hc)"; hasnt "terminal-notifier" "none installed: not a failing one"
+out="$(TUIDEV_TERMINAL_NOTIFIER="$tmp/tnb/gone" hc)"; hasnt "terminal-notifier" "the one named is not there"
+out="$(FAKE_OS=Linux TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"; hasnt "terminal-notifier" "Linux has no terminal-notifier to fail"
+out="$(TUIDEV_TERMINAL_NOTIFIER="$TNB" hc)"; has "⚠ terminal-notifier can't post banners" "the same record, on macOS with one installed"
+pass "no warning for a record older than 7 days or malformed, without terminal-notifier, or on Linux"
+
 echo
 echo "All health check tests passed."

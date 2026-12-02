@@ -32,9 +32,10 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$tmp/bin" "$tmp/log" "$tmp/home"
 # Only what a test sets reaches notify.sh (run passes these through).
-unset TMUX HERDR_ENV SSH_CONNECTION NTFY_URL TN TN_FAIL TN_HANG AGENTS_OUT STUB_UNAME \
+unset TMUX HERDR_ENV SSH_CONNECTION NTFY_URL TN TN_FAIL TN_HANG TN_RC TN_OUT TN_ERR AGENTS_OUT STUB_UNAME \
     STUB_LOCKED STUB_IDLE STUB_FRONT STUB_PROBE_FAIL TUIDEV_NOTIFY_BANNER TUIDEV_NOTIFY_PRESENT_IDLE STDIN CLAUDE_PROJECT_DIR \
-    AGENTS_DATA_DIR XDG_STATE_HOME AGENTS_HISTORY AGENTS_CONF HERDR_PANE_ID STUB_FOCUS STUB_HERDR
+    AGENTS_DATA_DIR XDG_STATE_HOME AGENTS_HISTORY AGENTS_CONF HERDR_PANE_ID STUB_FOCUS STUB_HERDR \
+    TUIDEV_STATE_DIR XDG_CONFIG_HOME
 # The pane a Herdr session runs in (Herdr sets HERDR_PANE_ID in each pane):
 # run passes it on, and it is the herdr stub's focused pane unless a test
 # says otherwise.
@@ -49,7 +50,13 @@ stub() {
     chmod +x "$tmp/bin/$1"
 }
 # A hung terminal-notifier (TN_HANG) notes its pid, then sleeps a minute.
-TN_BODY='[[ -z "$TN_HANG" ]] || { echo $$ > "'"$tmp"'/tn.pid"; exec sleep 60; }; [[ -z "$TN_FAIL" ]]'
+# TN_OUT and TN_ERR are what it prints (stdout, stderr), TN_RC its exit
+# status; TN_FAIL alone fails it with 1.
+TN_BODY='[[ -z "$TN_HANG" ]] || { echo $$ > "'"$tmp"'/tn.pid"; exec sleep 60; }
+[[ -z "$TN_OUT" ]] || printf "%s\n" "$TN_OUT"
+[[ -z "$TN_ERR" ]] || printf "%s\n" "$TN_ERR" >&2
+[[ -z "$TN_RC" ]] || exit "$TN_RC"
+[[ -z "$TN_FAIL" ]]'
 stub uname 'echo "${STUB_UNAME:-Darwin}"'
 stub terminal-notifier "$TN_BODY"
 stub osascript 'exit 0'
@@ -117,6 +124,8 @@ run() {
         TUIDEV_TERMINAL_NOTIFIER="${TN-$tmp/bin/terminal-notifier}" \
         ${AGENTS_OUT+AGENTS_OUT="$AGENTS_OUT"} ${STUB_UNAME:+STUB_UNAME="$STUB_UNAME"} \
         ${TN_FAIL:+TN_FAIL=1} ${TN_HANG:+TN_HANG=1} ${TMUX:+TMUX="$TMUX"} ${HERDR_ENV:+HERDR_ENV="$HERDR_ENV"} \
+        ${TN_RC:+TN_RC="$TN_RC"} ${TN_OUT:+TN_OUT="$TN_OUT"} ${TN_ERR:+TN_ERR="$TN_ERR"} \
+        ${TUIDEV_STATE_DIR:+TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR"} ${XDG_CONFIG_HOME:+XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} \
         ${HERDR_PANE_ID:+HERDR_PANE_ID="$HERDR_PANE_ID"} ${STUB_FOCUS:+STUB_FOCUS="$STUB_FOCUS"} ${STUB_HERDR:+STUB_HERDR="$STUB_HERDR"} \
         ${SSH_CONNECTION:+SSH_CONNECTION="$SSH_CONNECTION"} ${NTFY_URL:+NTFY_URL="$NTFY_URL"} \
         ${STUB_LOCKED:+STUB_LOCKED="$STUB_LOCKED"} ${STUB_IDLE:+STUB_IDLE="$STUB_IDLE"} \
@@ -413,6 +422,102 @@ run "T" "M"; quiet "a data directory it can't write"
 chmod 700 "$state/tuidev/agents"
 rm -rf "$state" "$tmp/xdg" "$tmp/own"
 pass "notify.tsv: off with AGENTS_HISTORY=0 (environment, then agents.conf); XDG_STATE_HOME and AGENTS_DATA_DIR as agents resolves them; silent when it can't write"
+
+# --- A terminal-notifier that fails -------------------------------------------------------
+# osascript's banner (Script Editor's: a click goes nowhere) is the fallback
+# only when nothing else showed the notification: never on top of a Herdr
+# toast. tmux's status line is silent and brief, so tmux alone still gets it.
+mkdir -p "$state/tuidev/agents"
+HERDR_ENV=1 TN_FAIL=1 AGENTS_OUT="$GHOSTTY" run "T" "M"
+quiet "a Herdr toast, terminal-notifier fails"
+if ! called herdr || ! called terminal-notifier || called osascript; then fail "a Herdr toast, terminal-notifier failing: osascript's banner on top of the toast"; fi
+[[ "$(nlast | cut -f5,6)" == $'herdr\t-' ]] || fail "a Herdr toast, terminal-notifier failing: $(nlast)"
+HERDR_ENV=1 TN="" AGENTS_OUT="$GHOSTTY" run "T" "M"
+if ! called herdr || called osascript; then fail "a Herdr toast, no terminal-notifier: osascript's banner on top of the toast"; fi
+[[ "$(nlast | cut -f5)" == herdr ]] || fail "a Herdr toast, no terminal-notifier: $(nlast)"
+TN_FAIL=1 AGENTS_OUT="$GHOSTTY" run "T" "M"
+called osascript || fail "nothing else showed it, terminal-notifier failing: no osascript"
+[[ "$(nlast | cut -f5)" == osascript ]] || fail "terminal-notifier failing: $(nlast)"
+TMUX=/tmp/x,1,0 TN_FAIL=1 AGENTS_OUT="$GHOSTTY" run "T" "M"
+if ! called tmux || ! called osascript; then fail "tmux alone, terminal-notifier failing: no osascript"; fi
+[[ "$(nlast | cut -f5)" == tmux,osascript ]] || fail "tmux, terminal-notifier failing: $(nlast)"
+TMUX=/tmp/x,1,0 TN="" run "T" "M"
+[[ "$(nlast | cut -f5)" == tmux,osascript ]] || fail "tmux, no terminal-notifier: $(nlast)"
+rm -rf "$state"
+pass "terminal-notifier failing or missing: no osascript on top of a Herdr toast (logged as herdr); with nothing else, or tmux alone, osascript"
+
+# The failure is recorded for tuidev check: run/notifier.fail under tuidev's
+# state directory, which notify.sh never creates.
+sd="$tmp/home/.config/tuidev"; nf="$sd/run/notifier.fail"
+# beside — what run/ holds, one name after another.
+beside() { find "$sd/run" -mindepth 1 -exec basename {} \; | LC_ALL=C sort | tr '\n' ' '; }
+MSG="Claude needs your permission to use Bash"
+[[ ! -e "$sd" ]] || fail "notify.sh created tuidev's state directory: $(find "$sd" | tr '\n' ' ')"
+mkdir -p "$sd"
+before=$(date +%s)
+# As terminal-notifier 3.1.0 answers when macOS has its notifications off:
+# status 3, the reason on stdout, nothing on stderr.
+TN_RC=3 TN_OUT=$'\nNotifications are turned off for this application.\nEnable them in System Settings > Notifications' \
+    AGENTS_OUT="$GHOSTTY" run "Claude Code" "$MSG" "Permission"
+quiet "a recorded failure"
+IFS=$'\t' read -r ts rc err out extra < "$nf" || fail "no state file after a failure: $(find "$sd" | tr '\n' ' ')"
+[[ "$ts" =~ ^[0-9]+$ && $ts -ge $before && $ts -le $(( $(date +%s) + 1 )) ]] || fail "state epoch: $(cat "$nf")"
+[[ "$rc|$err|$out|${extra:-}" == "3|-|Notifications are turned off for this application.|" && "$(grep -c . "$nf")" == 1 ]] || fail "state line: $(cat "$nf")"
+if [[ "$(uname)" == Darwin ]]; then m="$(stat -f %Lp "$nf")"; else m="$(stat -c %a "$nf")"; fi
+[[ "$m" == 600 ]] || fail "notifier.fail mode $m"
+[[ "$(beside)" == "notifier.fail " ]] || fail "left beside the state file: $(beside)"
+called osascript || fail "a recorded failure still falls back to osascript"
+# stderr comes first; control characters become spaces, a long line is cut,
+# and a line that repeats the message is dropped.
+TN_FAIL=1 TN_ERR=$'sandbox\tfailed\x01: Operation not permitted\nConnection invalid' TN_OUT="$(printf 'x%.0s' $(seq 1 300))" run "Claude Code" "$MSG"
+IFS=$'\t' read -r _ rc err out extra < "$nf"
+[[ "$rc|$err|$out|${extra:-}" == "1|sandbox failed : Operation not permitted|$(printf 'x%.0s' $(seq 1 160))|" ]] || fail "state fields: $(cat "$nf")"
+TN_RC=2 TN_ERR="terminal-notifier: could not post \"$MSG\"" TN_OUT="$(printf 'x%.0s' $(seq 1 150)) -message \[$MSG" run "Claude Code" "$MSG"
+[[ "$(cut -f2- "$nf")" == $'2\t-\t-' ]] || fail "the message reached the state file: $(cat "$nf")"
+if [[ -n "$JQ" ]]; then
+    printf '%s' '{"message":"Claude wants to run rm -rf build"}' > "$tmp/hook.json"
+    STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/p TN_FAIL=1 TN_ERR="bad value: Claude wants to run rm -rf build" run "Claude Code" "Needs your approval"
+    [[ "$(cut -f2- "$nf")" == $'1\t-\t-' ]] || fail "the hook's own message reached the state file: $(cat "$nf")"
+fi
+pass "terminal-notifier failing: its exit status and the first line of its stderr and stdout are recorded (bounded, no control characters, never the message)"
+
+# A timeout is not a failure: the record stays as it is, and no osascript.
+cp "$nf" "$tmp/nf.before"
+TN_HANG=1 AGENTS_OUT="$GHOSTTY" run "T" "M"
+quiet "terminal-notifier hangs, a failure on record"
+cmp -s "$nf" "$tmp/nf.before" || fail "a timeout changed the state file: $(cat "$nf")"
+! called osascript || fail "osascript after terminal-notifier timed out"
+[[ "$(beside)" == "notifier.fail " ]] || fail "a timeout left files: $(beside)"
+# The next banner it posts clears the record; so does finding none installed.
+AGENTS_OUT="$GHOSTTY" run "T" "M"
+quiet "a banner after a failure"
+[[ ! -e "$nf" && -z "$(beside)" ]] || fail "a posted banner left the failure on record: $(beside)"
+TN_FAIL=1 run "T" "M"; [[ -s "$nf" ]] || fail "no state file"
+TN="" run "T" "M"
+[[ ! -e "$nf" ]] || fail "no terminal-notifier, and its failure still on record"
+TN_HANG=1 run "T" "M"
+[[ -z "$(beside)" ]] || fail "a timeout recorded a failure: $(beside)"
+TN_FAIL=1 STUB_UNAME=Linux run "T" "M"
+[[ -z "$(beside)" ]] || fail "a failure recorded on Linux, where terminal-notifier is never called"
+pass "a timeout (124) leaves the record alone and shows no second banner; the next posted banner, or no terminal-notifier, removes it"
+
+# TUIDEV_STATE_DIR and XDG_CONFIG_HOME say where; a directory it can't write
+# costs the record, never the banner.
+mkdir -p "$tmp/sd2" "$tmp/xdgc/tuidev"
+TUIDEV_STATE_DIR="$tmp/sd2" TN_FAIL=1 run "T" "M"
+XDG_CONFIG_HOME="$tmp/xdgc" TN_FAIL=1 run "T" "M"
+[[ -s "$tmp/sd2/run/notifier.fail" && -s "$tmp/xdgc/tuidev/run/notifier.fail" && ! -e "$nf" ]] || fail "TUIDEV_STATE_DIR or XDG_CONFIG_HOME not followed"
+chmod 500 "$sd/run"
+AGENTS_OUT="$GHOSTTY" run "T" "M"; quiet "a run directory it can't write"
+[[ "$(arg -execute)" == "$CLICK" ]] || fail "a run directory it can't write: no banner: $(log terminal-notifier)"
+TN_FAIL=1 run "T" "M"; quiet "a failure it can't record"
+called osascript || fail "a failure it can't record: no osascript"
+chmod 700 "$sd/run"; rmdir "$sd/run"; chmod 500 "$sd"
+run "T" "M"; quiet "a state directory it can't write"
+called terminal-notifier || fail "a state directory it can't write: no banner"
+chmod 700 "$sd"
+rm -rf "$sd" "$tmp/sd2" "$tmp/xdgc"
+pass "the record follows TUIDEV_STATE_DIR, then XDG_CONFIG_HOME; where it can't be written the banner is posted all the same"
 
 # --- The helpers notify.sh shares with lib/agents -----------------------------------------
 # helper FILE NAME — define the function NAME as FILE has it.

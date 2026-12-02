@@ -19,9 +19,11 @@
 #   packs    — optional packs listed in the profile manifest (never required)
 #   runtime  — what runs, not only what is installed: each pack's jobs loaded
 #              in launchd or systemd, the installed commands against these
-#              files and PATH, hooks that start a program that is gone, the
-#              manifest against the disk, and `agents doctor` (the sampler,
-#              the memory guard). A failure here counts like a required one;
+#              files and PATH, hooks that start a program that is gone, a
+#              terminal-notifier that fails when notify.sh calls it (macOS,
+#              a warning), the manifest against the disk, and `agents
+#              doctor` (the sampler, the memory guard). A failure here
+#              counts like a required one;
 #              where a probe can't tell (an agent's sandbox, a tool that is
 #              missing) it says "skipped" and counts as neither.
 #
@@ -1081,6 +1083,62 @@ check_hooks() {
     check_codex_notify
 }
 
+# --- Notifications: a terminal-notifier that is installed and fails -----------
+
+# notifier_there — terminal-notifier is installed, found as notify.sh finds
+# it: TUIDEV_TERMINAL_NOTIFIER when set (empty: none), else Homebrew's, else
+# PATH's.
+# shellcheck disable=SC2329  # run through runtime_row
+notifier_there() {
+    local d
+    if [[ -n "${TUIDEV_TERMINAL_NOTIFIER+set}" ]]; then [[ -x "$TUIDEV_TERMINAL_NOTIFIER" ]]; return; fi
+    for d in /opt/homebrew/bin /usr/local/bin; do
+        [[ ! -x "$d/terminal-notifier" ]] || return 0
+    done
+    command -v terminal-notifier >/dev/null 2>&1
+}
+
+# probe_notifier — macOS: notify.sh recorded, within the last 7 days, that
+# terminal-notifier failed when it was called ($TUIDEV_STATE_DIR/run/
+# notifier.fail: epoch, exit status, the first line of its stderr and of
+# its stdout; a banner it posts since removes the file). A warning with
+# what it said: every banner is then osascript's (Script Editor's, a click
+# goes nowhere), or only the Herdr toast. Only the record is read: no
+# banner is posted to find out. A missing terminal-notifier is the
+# monitoring pack's line (check_packs), not this one.
+# shellcheck disable=SC2329  # run through runtime_row
+probe_notifier() {
+    local f="$TUIDEV_STATE_DIR/run/notifier.fail" ts="" rc="" err="" out="" now age said
+    local then="so a notification is osascript's banner, which a click can't take to the session, or the Herdr toast alone"
+    _p none
+    [[ "$TUIDEV_OS" == Darwin && -r "$f" ]] && notifier_there || return 0
+    IFS=$'\t' read -r ts rc err out _ < "$f" || true
+    now="$(date +%s)"
+    [[ "$ts" =~ ^[0-9]{1,12}$ && "$rc" =~ ^[0-9]{1,3}$ && "$now" =~ ^[0-9]+$ ]] || return 0
+    age=$(( now - 10#$ts ))
+    (( age >= 0 && age <= 7 * 86400 )) || return 0
+    if (( age < 3600 )); then age="$(( age / 60 )) min ago"
+    elif (( age < 86400 )); then age="$(( age / 3600 )) h ago"
+    else age="$(( age / 86400 )) d ago"
+    fi
+    # The file is notify.sh's, but it is printed: plain text of a bounded length.
+    err="${err//[[:cntrl:]]/ }"; err="${err:0:160}"; out="${out//[[:cntrl:]]/ }"; out="${out:0:160}"
+    [[ -n "${err// /}" && "$err" != - ]] || err=""
+    [[ -n "${out// /}" && "$out" != - ]] || out=""
+    said="$err${err:+${out:+; }}$out"
+    if [[ "$said" == *"otifications are turned off"* ]]; then
+        _p warn "terminal-notifier can't post banners: macOS has its notifications turned off (exit $rc, $age), $then" \
+            "System Settings > Notifications > terminal-notifier > Allow notifications; if it is not listed there: brew reinstall terminal-notifier, then let one banner fire so macOS asks"
+    else
+        _p warn "terminal-notifier failed when notify.sh last called it (exit $rc, $age${said:+: $said}), $then" \
+            "allow notifications for terminal-notifier in System Settings > Notifications, or brew reinstall terminal-notifier"
+    fi
+}
+
+check_notifier() {
+    runtime_row probe_notifier
+}
+
 # --- The manifest against the disk ----------------------------------------
 
 # manifest_paths — "KIND<TAB>VALUE<TAB>PATH" for each record that names a
@@ -1276,6 +1334,7 @@ check_runtime() {
     check_jobs
     check_versions
     check_hooks
+    check_notifier
     check_manifest
     check_doctor
 }

@@ -8,7 +8,7 @@
 #
 #   1. herdr toast          inside a herdr pane (HERDR_ENV=1)
 #   2. tmux status line     inside tmux ($TMUX)
-#   3. macOS banner         terminal-notifier (clickable), else osascript
+#   3. macOS banner         terminal-notifier (clickable); osascript as a fallback
 #   4. Linux desktop        notify-send, when installed
 #   5. ntfy push            only when NTFY_URL is set (e.g. https://ntfy.sh/topic)
 #   6. nothing              silent no-op
@@ -23,6 +23,13 @@
 # first of 3 to 5 that works does. Pushing to a phone when nobody reacts is
 # left to whatever escalates for you; ntfy (5) is for setups without one.
 #
+# The banner is terminal-notifier's. osascript's is the fallback, for when
+# terminal-notifier is missing or failed and nothing else showed the
+# notification: it belongs to Script Editor (a click opens that, not the
+# session), can't be grouped or replaced, and piles up in Notification
+# Center, so it never repeats a Herdr toast. tmux's status line is silent
+# and brief, so tmux alone still gets it.
+#
 # Clicking the banner takes you to the session that asked. When this runs
 # under a claude or codex process and the `agents` command is installed
 # (the monitoring pack), `agents root-of` names that session as PID@START
@@ -31,8 +38,21 @@
 # its Herdr pane, tmux pane, or Ghostty, iTerm or Terminal tab, refused if
 # the pid has since been reused. The banner also brings that terminal app
 # forward, and a newer notification from the same session replaces the
-# older one. Without terminal-notifier the banner is osascript's, which a
-# click can't take anywhere; without agents it is a plain banner.
+# older one. Without terminal-notifier the banner (when there is one) is
+# osascript's, which a click can't take anywhere; without agents it is a
+# plain banner.
+#
+# A terminal-notifier that is installed and fails (macOS has its
+# notifications turned off, a broken install) would go unnoticed behind the
+# fallback, so the failure is recorded for `tuidev check`: one line in
+# run/notifier.fail under tuidev's state directory (TUIDEV_STATE_DIR, else
+# ~/.config/tuidev; only when that directory already exists):
+#   epoch status stderr stdout
+# status: its exit status; stderr and stdout: the first line it wrote to
+# each, control characters as spaces, at most 160 characters, "-" for none
+# and for a line that repeats the notification's message. The next banner
+# it posts removes the file, and so does finding no terminal-notifier; a
+# timeout (124) leaves it as it is.
 #
 # With the monitoring pack (its data directory, AGENTS_DATA_DIR, already
 # exists; this never creates it), each notification is logged for `agents
@@ -247,20 +267,69 @@ tn_text() {
     esac
 }
 
+# notifier_state — the file a failed terminal-notifier is recorded in (see
+# the top); false when tuidev's state directory is not there.
+notifier_state() {
+    local d="${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}"
+    [[ -d "$d" ]] && printf '%s\n' "$d/run/notifier.fail"
+}
+
+# first_line VAR FILE — the first non-blank line among FILE's first 20, as
+# one field in VAR ("-" for none).
+first_line() {
+    local l="" x n=0
+    while (( n++ < 20 )) && { IFS= read -r x || [[ -n "$x" ]]; }; do
+        [[ -z "${x//[[:space:]]/}" ]] || { l="$x"; break; }
+    done 2>/dev/null < "$2"
+    field "$1" "$l" 2000
+}
+
 # A banner a click can act on, when agents knows the session: the click
 # runs agents' own CLICK command, never a title or a message (those reach
-# terminal-notifier as argv).
+# terminal-notifier as argv). What terminal-notifier prints goes to two
+# files next to the state file (never a pipe, which a process it left
+# behind would hold open): a failure is recorded from them, a success
+# clears the record, a timeout (124) does neither. Without a state
+# directory nothing is kept.
 notify_terminal_notifier() {
-    local tn args
+    local tn args state cap="" rc=0 err out now msg
     tn="$(notifier)"
-    [[ -n "$tn" ]] || return 1
+    state="$(notifier_state)"
+    if [[ -z "$tn" ]]; then
+        [[ -z "$state" || ! -e "$state" ]] || rm -f "$state"
+        return 1
+    fi
     args=(-title "$(tn_text "$TITLE")" -message "$(tn_text "$MESSAGE")" -sound "$SOUND")
     [[ -z "$SUBTITLE" ]] || args+=(-subtitle "$(tn_text "$SUBTITLE")")
     if session && [[ -n "$CLICK" && "$CLICK" != - ]]; then
         args+=(-group "agents-$TOKEN" -execute "$CLICK")
         [[ -z "$BUNDLE" || "$BUNDLE" == - ]] || args+=(-activate "$BUNDLE")
     fi
-    with_timeout 5 "$tn" "${args[@]}"
+    umask 077
+    if [[ -n "$state" ]] && { [[ -d "${state%/*}" ]] || mkdir -p "${state%/*}"; } \
+        && : > "$state.$$.out" && : > "$state.$$.err"; then
+        cap="$state.$$"
+    fi 2>/dev/null
+    if [[ -z "$cap" ]]; then
+        [[ -z "$state" ]] || rm -f "$state.$$.out" "$state.$$.err"
+        with_timeout 5 "$tn" "${args[@]}"
+        return
+    fi
+    with_timeout 5 "$tn" "${args[@]}" > "$cap.out" 2> "$cap.err" || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        [[ ! -e "$state" ]] || rm -f "$state"
+    elif [[ $rc -ne 124 ]]; then
+        first_line err "$cap.err"
+        first_line out "$cap.out"
+        # Never the message: a line that repeats its start is dropped whole.
+        field msg "$MESSAGE" 24
+        [[ "$msg" == - || "$err" != *"$msg"* ]] || err=-
+        [[ "$msg" == - || "$out" != *"$msg"* ]] || out=-
+        now="$(date +%s)"
+        [[ ! "$now" =~ ^[0-9]+$ ]] || printf '%s\t%s\t%s\t%s\n' "$now" "$rc" "${err:0:160}" "${out:0:160}" > "$state"
+    fi
+    rm -f "$cap.out" "$cap.err"
+    return "$rc"
 }
 
 notify_osascript() {
@@ -273,11 +342,14 @@ notify_osascript() {
 # terminal-notifier's banner, else osascript's: only when terminal-notifier
 # is missing or failed. Not when the timeout cut it off (124): it has most
 # likely posted, or sat on macOS's first "allow notifications?" prompt, and
-# osascript would show the same banner a second time.
+# osascript would show the same banner a second time. And not when a Herdr
+# toast already showed it: osascript's banner is Script Editor's (see the
+# top), no use as a second alert.
 notify_macos() {
     local rc=0
     notify_terminal_notifier || rc=$?
     if [[ $rc -eq 0 || $rc -eq 124 ]]; then used banner; return 0; fi
+    [[ ",$CHANNELS," != *,herdr,* ]] || return 1
     notify_osascript && used osascript
 }
 
@@ -313,11 +385,12 @@ main() {
     if notify_linux_desktop; then used notify-send; elif notify_ntfy; then used ntfy; fi
 }
 
-# field VAR TEXT — TEXT as one notify.tsv field in VAR: control characters
-# (tabs, newlines) as spaces, at most 80 characters, "-" when blank.
+# field VAR TEXT [MAX] — TEXT as one tab-separated field in VAR (notify.tsv,
+# the notifier's state file): control characters (tabs, newlines) as spaces,
+# at most MAX characters (80), "-" when blank.
 field() {
     local v="${2//[[:cntrl:]]/ }"
-    v="${v:0:80}"
+    v="${v:0:${3:-80}}"
     [[ -n "${v// /}" ]] || v=-
     printf -v "$1" '%s' "$v"
 }
