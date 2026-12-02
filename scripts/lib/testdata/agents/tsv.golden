@@ -213,8 +213,8 @@ stale	4100	server	10800	0.5	0.3	80000	0	Wed_Oct_14_06:00:00_2026	5173	me	-	@HOME
 stale	6000	orphan	3005	0.0	0.0	215168	1	Wed_Oct_14_08:10:00_2026	-	me	-	@HOME@	npm exec chrome-devtools-mcp@latest	~
 stale	6100	server	10800	0.5	0.3	80000	0	Wed_Oct_14_06:00:00_2026	5174	me	-	@HOME@/work/app	node /Users/NAME/work/app/node_modules/.bin/vite --port 5174	app
 stale	200	orphan	3000	3.0	0.0	320000	2	Wed_Oct_14_08:10:00_2026	-	me	-	@HOME@/work/app	npm exec @playwright/mcp@latest	app
-hog	41198	Messages	1181806	116.0	117.0	39248	0	Wed_Sep_30_16:57:15_2026	-	me	-	-	/System/Applications/Messages.app/Contents/MacOS/Messages	-
-hog	9100	yes	40	95.0	75.0	20000	0	Wed_Oct_14_09:13:30_2026	-	me	-	-	/usr/bin/yes	-
+hog	41198	Messages	1181806	116.0	117.0	39248	0	Wed_Sep_30_16:57:15_2026	-	me	cpu	-	/System/Applications/Messages.app/Contents/MacOS/Messages	-
+hog	9100	yes	40	95.0	75.0	20000	0	Wed_Oct_14_09:13:30_2026	-	me	cpu	-	/usr/bin/yes	-
 top	22443	web.test	169	102.1	98.2	185072	0	Wed_Oct_14_09:11:12_2026	-	me	-	-	/tmp/go-build1/b001/web.test -test.count=1	-
 top	1012	web.test	115	99.0	95.7	180000	0	Wed_Oct_14_08:58:05_2026	-	me	-	-	/tmp/go-build1/b001/web.test -test.paniconexit0	-
 top	48170	appstoreagent	655271	77.0	0.1	33728	0	Tue_Oct_6_19:12:50_2026	-	_appstore	-	-	/System/Library/PrivateFrameworks/AppStoreDaemon.framework/Support/appstoreagent	-

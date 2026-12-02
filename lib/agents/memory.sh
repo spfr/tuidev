@@ -20,7 +20,8 @@
 # history), one line per incident:
 #   epoch event pid name label project session footprint_kib rss_kib free_pct swap_used_kib [why]
 #   event:   warn (past the warning, or a doubling of it), grow (faster
-#            than AGENTS_MEM_RATE), stop (the guard stopped it), escalate
+#            than AGENTS_MEM_RATE; both only for a process in an agent
+#            tree), stop (the guard stopped it), escalate
 #            (the same script was stopped again under the same tool command,
 #            so that command was stopped: pid and name are the command's,
 #            label the script's, and why says what repeated), refused (it
@@ -310,9 +311,12 @@ _agents_mem_step() {
 # AGENTS_GRACE); past the warning, or a doubling of it, a warning; growing
 # faster than AGENTS_MEM_RATE MB/s, one warning. An agent itself is never
 # stopped, only warned about. Each is recorded (memory.tsv, a stop in
-# events.tsv too) and notified, a click going to its session. A pressure
-# level turning critical is recorded with the biggest process. With
-# AGENTS_DRY_RUN=true it only says what it would stop.
+# events.tsv too) and notified, a click going to its session. One outside
+# every agent tree (an app, a browser, a system service, another user's
+# process) is nobody's alarm: past the warning or growing fast it gets its
+# line on stdout, once, and no record and no notification. A pressure
+# level turning critical is recorded with the biggest process, whichever
+# it is. With AGENTS_DRY_RUN=true it only says what it would stop.
 agents_mem_tick() {
     local total free level su stot warn stopkib screen floor snap cands fps="" now
     local pid start rss uid name label root rkind fp f v tok step last ts grew srss rate news="" prev="" first=""
@@ -412,11 +416,17 @@ agents_mem_tick() {
         v="$(_agents_mem_step "$fp" "$warn")"
         if [[ $v -gt $step ]]; then
             proj="$(_agents_mem_project "$pid")"
-            [[ "$dry" == true ]] || _agents_mem_record warn "$pid" "$name" "$label" "$proj" "$session" "$fp" "$rss" "$free" "$su"
             msg="$what in $proj holds $(_agents_mem_gb "$fp")"
             if [[ "$root" == - || "$root" == "$pid" || "$AGENTS_MEM_GUARD" != kill ]]; then msg+=" (not stopped by the guard)"
             else msg+="; stopped at $(_agents_mem_gb "$stopkib")"; fi
-            if [[ "$dry" == true ]]; then echo "would warn: $msg"; else _agents_mem_say "$msg" "$pid" "$snap"; fi
+            # Outside every agent tree (an app, a browser, a system service):
+            # said here, for `agents mem check`, and nothing else.
+            if [[ "$root" == - ]]; then printf '%s\n' "$msg"
+            elif [[ "$dry" == true ]]; then echo "would warn: $msg"
+            else
+                _agents_mem_record warn "$pid" "$name" "$label" "$proj" "$session" "$fp" "$rss" "$free" "$su"
+                _agents_mem_say "$msg" "$pid" "$snap"
+            fi
             step="$v"
         elif [[ $v -lt $step ]]; then
             step="$v"
@@ -427,7 +437,8 @@ agents_mem_tick() {
             if [[ $rate -ge $((AGENTS_MEM_RATE * 1024)) ]]; then
                 proj="$(_agents_mem_project "$pid")"
                 msg="$what in $proj is growing $((rate / 1024)) MB/s ($(_agents_mem_gb "$fp") now)"
-                if [[ "$dry" == true ]]; then echo "would warn: $msg"
+                if [[ "$root" == - ]]; then printf '%s\n' "$msg"; grew=1
+                elif [[ "$dry" == true ]]; then echo "would warn: $msg"
                 else
                     _agents_mem_record grow "$pid" "$name" "$label" "$proj" "$session" "$fp" "$rss" "$free" "$su"
                     _agents_mem_say "$msg" "$pid" "$snap"; grew=1

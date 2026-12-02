@@ -22,9 +22,10 @@ LOOK
                                sessions; all sessions without PID
   agents stale                 only stale processes: orphaned MCP servers, npx
                                helpers, caffeinate, dev servers (ppid 1)
-  agents hogs                  top $AGENTS_HOG_TOP hogs, any owner: memory past ${AGENTS_MEM_WARN} GB RSS first,
-                               then CPU: lifetime average >= ${AGENTS_HOG_PCT}% after ${AGENTS_HOG_MIN}m,
-                               or >= ${AGENTS_HOG_NOW}% for ${AGENTS_HOG_SUSTAIN}m outside agent trees
+  agents hogs                  top $AGENTS_HOG_TOP hogs, any owner: memory past ${AGENTS_MEM_WARN} GB RSS in an
+                               agent tree first, then CPU: lifetime average >= ${AGENTS_HOG_PCT}% after
+                               ${AGENTS_HOG_MIN}m, or >= ${AGENTS_HOG_NOW}% for ${AGENTS_HOG_SUSTAIN}m outside agent trees; last, and
+                               only listed, memory an app holds outside every agent tree
   agents mem                   memory and swap as bars, pressure, the memory guard, the
                                ten processes holding the most (footprint, which counts
                                compressed pages RSS misses) on a bar to the guard's

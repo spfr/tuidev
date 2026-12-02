@@ -17,7 +17,9 @@
 #       (hosted in herdr-core, or a mirror of its pane, NAME the terminal's
 #       name there), or not (off: its pane is opted out of mirrors; none)
 #   warn<TAB>TEXT     what is wrong here, worst first: a process past the
-#       memory warning, a hog, what sessions left behind
+#       memory warning, a hog, what sessions left behind; never memory held
+#       outside every agent tree (a hog row whose 12th field is mem:
+#       classify.sh), which is no warning
 # Variables: sys (the summary), warn_kib (AGENTS_MEM_WARN in KiB). Needs
 # lib_fmt (mem). The phone's lines come first (hcphone.sh's
 # _agents_hc_phone_feed): "phonecore" (herdr-core is installed),
@@ -61,7 +63,8 @@ $1 == "act" {
 }
 $1 == "stale" { nstale++; next }
 $1 == "hog" {
-    if ($7 + 0 >= warn_kib && warn_kib > 0) big[++nbig] = base($14) " holds " mem($7)
+    if ($12 == "mem") next
+    if ($12 != "cpu" && $7 + 0 >= warn_kib && warn_kib > 0) big[++nbig] = base($14) " holds " mem($7)
     else hot[++nhot] = base($14) " at " int($5) "% CPU"
     next
 }

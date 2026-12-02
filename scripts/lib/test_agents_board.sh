@@ -51,8 +51,12 @@ rows="$({
     printf 'act\t50\ttool\t33\t2.0\t1.0\t10\t1\tMon_Jan_01_00:10:00_2026\t-\t2\t-\t/w/api\tpnpm test\tmain\twait\t1\n'
     printf 'act\t51\tmcp\t33\t0\t0\t10\t1\tMon_Jan_01_00:10:01_2026\t-\t2\tfs\t/w/api\tnode mcp.js\tmain\t-\t1\n'
     printf 'stale\t60\tserver\t99\t0\t0\t10\t0\tMon_Jan_01_00:00:06_2026\t3000\tme\t-\t/w/old\tnode server.js\told\n'
-    printf 'hog\t70\tnode\t99\t10\t10\t9437184\t0\tMon_Jan_01_00:00:07_2026\t-\tme\t-\t/w/api\t/usr/bin/node big.js\tapi\n'
+    printf 'hog\t70\tnode\t99\t10\t10\t9437184\t0\tMon_Jan_01_00:00:07_2026\t-\tme\t2\t/w/api\t/usr/bin/node big.js\tapi\n'
     printf 'hog\t71\tother\t99\t98\t10\t1024\t0\tMon_Jan_01_00:00:08_2026\t-\tme\t-\t-\t/Applications/Some App.app/Contents/Frameworks/Some App Helper.app/Contents/MacOS/Some App Helper --type=x\t-\n'
+    # Outside every agent tree: a CPU hog reads by its CPU whatever it holds
+    # (cpu), and memory alone (mem: an IDE) is no warning at all.
+    printf 'hog\t72\tSlack\t99\t97\t10\t12582912\t0\tMon_Jan_01_00:00:08_2026\t-\tme\tcpu\t-\t/Applications/Slack.app/Contents/MacOS/Slack\t-\n'
+    printf 'hog\t73\tidea\t99\t3\t2\t12582912\t0\tMon_Jan_01_00:00:08_2026\t-\tme\tmem\t-\t/Applications/IntelliJ IDEA.app/Contents/MacOS/idea\t-\n'
 } | _agents_awk "lib_fmt board_rows" -F '\t' -v sys='cpu 4% · memory 50% free' -v warn_kib=8388608)"
 want="sys${T}cpu 4% · memory 50% free
 ses${T}$A${T}need${T}240${T}permission${T}claude${T}Fix flaky cache test${T}myapp
@@ -62,9 +66,10 @@ ses${T}$B${T}run${T}900${T}tests 12s${T}codex${T}-${T}api
 kid${T}$B${T}50@Mon_Jan_01_00:10:00_2026${T}cmd${T}wait${T}33${T}pnpm test
 warn${T}node holds 9.0G
 warn${T}Some App at 98% CPU
+warn${T}Slack at 97% CPU
 warn${T}1 left behind"
 [[ "$rows" == "$want" ]] || fail "rows: $rows"
-pass "rows: a session's state and title, its sub-agents and commands, no daemon and no MCP server, what is wrong"
+pass "rows: a session's state and title, its sub-agents and commands, no daemon and no MCP server, what is wrong (never memory an app holds outside every agent tree)"
 
 # ---------------------------------------------------------------------------
 # 2. The list, from every machine's rows.

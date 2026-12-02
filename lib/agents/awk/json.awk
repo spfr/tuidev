@@ -32,8 +32,12 @@ function ports(s,   n, a, i, o) { if (s == "-") return "[]"; n = split(s, a, ","
 function obj(r,   f) {
     split(r, f, "\t")
     return sprintf("{\"pid\":%d,\"kind\":%s,\"age_s\":%d,\"cpu\":%s,\"avg_cpu\":%s,\"rss_kib\":%d,\"children\":%d,\"start\":%s,\"start_epoch\":%d,\"ports\":%s,\"user\":%s,\"herdr\":%s,\"cwd\":%s,\"project\":%s,\"command\":%s",
-        f[2], js(f[3]), f[4], f[5] + 0, f[6] + 0, f[7], f[8], js(f[9]), ENVIRON["NOW"] - f[4], ports(f[10]), js(f[11]), opt(f[12]), opt(f[13]), opt(f[15]), js(f[14])) (f[1] == "stale" ? vfields(f[2]) : "") "}"
+        f[2], js(f[3]), f[4], f[5] + 0, f[6] + 0, f[7], f[8], js(f[9]), ENVIRON["NOW"] - f[4], ports(f[10]), js(f[11]), (f[1] == "hog" ? "null" : opt(f[12])), opt(f[13]), opt(f[15]), js(f[14])) (f[1] == "stale" ? vfields(f[2]) : f[1] == "hog" ? hfields(f[12]) : "") "}"
 }
+# hfields(s) — ",agent_pid:…,quiet:…" for a hog, from its 12th field
+# (classify.sh): the session whose tree it runs in (null outside every one),
+# and whether it is listed only for the memory it holds there.
+function hfields(s) { return ",\"agent_pid\":" (s ~ /^[0-9]+$/ ? s + 0 : "null") ",\"quiet\":" (s == "mem" ? "true" : "false") }
 function num(s) { return s == "-" || s == "" ? "null" : s + 0 }
 # vfields(p) — ",verdict:{…},evidence:{…}" for an item agents_assess judged
 # (its need/evid rows come first in the input), or nothing.

@@ -44,9 +44,10 @@
 #     countdown, at its end.
 #   - Idle: on the timer, a backstop (1m). When the last full run found
 #     nothing going on (no session, command, stale process, hog, warning,
-#     keep-awake or lid sleep) and nothing has poked since, a timed run up to
-#     5 minutes later prints that output again without asking `agents`
-#     anything (the idle fast path).
+#     keep-awake or lid sleep; an app that only holds memory is none of
+#     these) and nothing has poked since, a timed run up to 5 minutes later
+#     prints that output again without asking `agents` anything (the idle
+#     fast path).
 #   - Open: the timer reads what this machine alone can tell, and asks no other
 #     machine for anything. When you open the menu (refreshOnOpen: SwiftBar
 #     runs the plugin first, and waits for it) it prints its last output at
@@ -477,10 +478,11 @@ battery_symbol() {
 # --- Read the snapshot -------------------------------------------------------------
 
 me="${USER:-}"; [[ -n "$me" ]] || me="$(id -un)"
-n_agents=0 n_blocked=0 n_stale=0 n_hogs=0 n_review=0 n_running=0 n_parked=0 n_unknown=0 n_warned=0 oldest=-1
+n_agents=0 n_blocked=0 n_stale=0 n_hogs=0 n_hogs_quiet=0 n_review=0 n_running=0 n_parked=0 n_unknown=0 n_warned=0 oldest=-1
 needs_menu="" review_menu="" running_menu="" parked_menu="" unknown_menu="" daemon_menu="" stale_menu="" hogs_menu="" top_menu="" stale_tokens=""
 # The summary rows' names (tab-ended lists, each name once) and whether a
-# memory hog is among the hogs.
+# memory hog is among the hogs (one in an agent tree: n_hogs_quiet counts
+# those listed only for memory held outside every one).
 stale_names="" hog_names="" hog_mem=""
 awake_mode=off awake_until=0 thermal=- thermal_name=unknown power=unknown
 lid_state=off lid_until=0 lid_max=28800 BAR_LID=1
@@ -866,7 +868,7 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
                 stale_tokens+=" $t"
             fi
             ;;
-        hog)     hog_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$avg"$'\t'"$rss"$'\t'"$start"$'\t'"$user"$'\t'"$args") ;;
+        hog)     hog_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$avg"$'\t'"$rss"$'\t'"$start"$'\t'"$user"$'\t'"${herdr:--}"$'\t'"$args") ;;
         # memg STATE GUARD_PID WARN_KIB STOP_KIB LAST_EPOCH LAST_EVENT LAST_WHAT LAST_PROJECT LAST_FP_KIB
         memg)    mem_state="$pid"; mem_warn="$age_s"; mem_stop="$pcpu"; mem_last="$avg"
                  mem_ev="$rss"; mem_what="$kids"; mem_proj="$start"; mem_fp="$ports" ;;
@@ -924,14 +926,24 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
 done <<<"$data"
 
 # Hogs: a memory hog (RSS past the guard's warning, listed first) by its
-# memory, the others by their CPU.
+# memory, the others by their CPU. Where a hog runs is the row's 12th field
+# (the session it runs under, or outside every agent tree cpu or mem; "-"
+# from an older agents). Outside every agent tree memory is nobody's alarm:
+# a process there only for what it holds (mem: an IDE, a browser, a system
+# service) is listed by it on a plain row, last, and one there for its CPU
+# (cpu) never reads as a memory hog.
 num "$mem_warn" || mem_warn=0
 for row in ${hog_rows[@]+"${hog_rows[@]}"}; do
-    IFS=$'\t' read -r pid kind age_s pcpu avg rss start user args <<<"$row"
+    IFS=$'\t' read -r pid kind age_s pcpu avg rss start user scope args <<<"$row"
     num "$rss" || rss=0
     n_hogs=$((n_hogs + 1))
     cl "$kind"; c="$REPLY"; name_add hog_names "$c"
-    if [[ $mem_warn -gt 0 && $rss -ge $mem_warn ]]; then
+    by_mem=""
+    [[ "$scope" == cpu || $mem_warn -le 0 || $rss -lt $mem_warn ]] || by_mem=1
+    if [[ "$scope" == mem ]]; then
+        by_mem=1; n_hogs_quiet=$((n_hogs_quiet + 1)); memv "$rss"
+        hogs_menu+="$c · $REPLY memory | $ROW symbolize=false sfimage=memorychip"$'\n'
+    elif [[ -n "$by_mem" ]]; then
         hog_mem=1; memv "$rss"
         hogs_menu+="$c · $REPLY memory | $ROW symbolize=false sfimage=memorychip $TINT_NEED"$'\n'
     else
@@ -943,7 +955,7 @@ for row in ${hog_rows[@]+"${hog_rows[@]}"}; do
     # A system service: nothing to stop, its manager would only restart it.
     # Past the memory warning it has no "settles" to promise.
     if [[ -n "$BAR_SERVICE" && "$args" =~ $BAR_SERVICE ]]; then
-        [[ $mem_warn -gt 0 && $rss -ge $mem_warn ]] || hogs_menu+="--A system service: it usually settles on its own | symbolize=false"$'\n'
+        [[ -n "$by_mem" ]] || hogs_menu+="--A system service: it usually settles on its own | symbolize=false"$'\n'
     elif [[ "$user" == "$me" ]] && tok "$pid" "$start"; then
         hogs_menu+="--Terminate (SIGTERM) | $ACT param1=term param2=-y param3=--notify param4=$REPLY sfimage=xmark.octagon"$'\n'
     elif [[ "$user" != "$me" ]]; then
@@ -1755,10 +1767,12 @@ section_stale() {
 }
 
 # Hogs: the same shape, `Hogs (2) · Messages, yes`; a red memory chip while
-# a memory hog is among them.
+# a memory hog in an agent tree is among them, a plain one when all it lists
+# is memory held outside every agent tree.
 section_hogs() {
     local look="sfimage=flame"
     [[ $n_hogs -gt 0 ]] || return 0
+    [[ $n_hogs_quiet -lt $n_hogs ]] || look="sfimage=memorychip"
     [[ -z "$hog_mem" ]] || look="sfimage=memorychip $TINT_NEED"
     list_fit "$hog_names" 40
     put "Hogs ($n_hogs)$REPLY | $look $ROW symbolize=false"
@@ -2115,8 +2129,10 @@ fi
 # sample, a stale process, a hog or a hot streak toward one, a warning in the
 # title, an earlier refresh asked for, or keep-awake or lid sleep on (the cup
 # and its countdown must go when it ends, not up to BAR_IDLE_MAX later).
+# Memory held outside every agent tree (n_hogs_quiet) is not going on: its
+# row waits, as it was read, like the rest of an idle menu.
 f="${AGENTS_DATA_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tuidev/agents}/runs.state"
-if [[ $n_agents -eq 0 && $n_tools -eq 0 && $n_stale -eq 0 && $n_hogs -eq 0 && -z "$attention" && $next -eq 0 \
+if [[ $n_agents -eq 0 && $n_tools -eq 0 && $n_stale -eq 0 && $n_hogs -eq $n_hogs_quiet && -z "$attention" && $next -eq 0 \
       && $ends -lt 0 && "$awake_mode" == off && "$lid_state" == off \
       && ! -s "$f" && ! -s "$BAR_RUN/hog.state" ]]; then
     BAR_IDLE="$NOW_S"

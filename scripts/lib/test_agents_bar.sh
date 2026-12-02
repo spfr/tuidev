@@ -212,6 +212,51 @@ for row in $'agent\t300\tclaude\t60\t1.0\t0.1\t1000\t0\tWed_Oct_14_08:00:00_2026
     mbar; [[ "$(calls)" == 2 ]] || fail "a timed run took the fast path after a ${row%%$'\t'*} row"
 done
 idle_tsv; mbar; [[ -e "$M/cache/last.idle" ]] || fail "back to idle, no mark"
+# Memory an app holds outside every agent tree (a hog row marked mem) is not
+# going on: it is listed, on plain rows, and the menu stays idle, its icon
+# and title as they were. The same memory in an agent tree (the row names
+# the session) is a red memory hog on the full path, as ever, and so is a row
+# from an older agents (-); a CPU hog out there (cpu) is one for its CPU.
+RED="sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY0NTNBIl19"
+memg=$'memg\ton\t42\t8388608\t25165824\t0\t-\t-\t-\t0'
+hogrow() { printf 'hog\t%s\t%s\t7200\t%s\t2.0\t12582912\t0\tWed_Oct_14_08:00:00_2026\t-\t%s\t%s\t-\t%s\t-\n' "$1" "$2" "$3" "$(id -un)" "$4" "$5"; }
+idle_tsv; calm="$(mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; head -1 "$M/out")"
+idle_tsv; { printf '%s\n' "$memg"; hogrow 510 "IntelliJ IDEA" 3.0 mem "/Applications/IntelliJ IDEA.app/Contents/MacOS/idea"
+            hogrow 511 WindowServer 1.0 mem /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+            printf 'conf\tAGENTS_SERVICE_PATH\t^/(System|usr/libexec|usr/sbin)/\n'; } >> "$M/tsv"; rm -f "$M/calls"
+mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme
+[[ -e "$M/cache/last.idle" ]] || fail "apps holding memory outside every agent tree cleared the idle mark"
+[[ ! -e "$R/bar.next" ]] || fail "apps holding memory asked for an early refresh: $(cat "$R/bar.next")"
+out="$(cat "$M/out")"
+[[ "$(printf '%s\n' "$out" | head -1)" == "$calm" && "$calm" == ":terminal:" ]] || fail "apps holding memory changed the title: $(printf '%s\n' "$out" | head -1) (calm: $calm)"
+[[ "$out" == *$'\n'"Hogs (2) · IntelliJ IDEA, WindowServer | sfimage=memorychip refresh=true symbolize=false"$'\n'"--IntelliJ IDEA · 12.0G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* ]] \
+    || fail "an app's memory rows: $(printf '%s\n' "$out" | grep -A2 '^Hogs')"
+[[ "$out" == *$'\n'"--WindowServer · 12.0G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* && "$out" == *"----Terminate (SIGTERM) | "* ]] || fail "the second app's row, or Terminate for your own: $out"
+[[ "$out" != *"$RED"* && "$out" != *"settles on its own"* && "$out" != *"Needs you"* && "$out" != *"Warned:"* ]] || fail "an app holding memory was tinted, counted or promised to settle: $out"
+mbar; [[ "$(calls)" == 1 ]] || fail "a timed run after apps holding memory asked agents again ($(calls) tsv calls)"
+[[ "$(cat "$M/out")" == "$out" ]] || fail "the idle fast path dropped the apps' rows"
+for scope in 600 -; do
+    idle_tsv; { printf '%s\n' "$memg"; hogrow 520 node 3.0 "$scope" "node big.test.js"; } >> "$M/tsv"; rm -f "$M/calls"
+    mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme
+    [[ ! -e "$M/cache/last.idle" ]] || fail "a memory hog ($scope) left the idle mark"
+    out="$(cat "$M/out")"
+    [[ "$out" == *$'\n'"Hogs (1) · node | sfimage=memorychip $RED refresh=true symbolize=false"$'\n'"--node · 12.0G memory | refresh=true symbolize=false sfimage=memorychip $RED"$'\n'* ]] \
+        || fail "a memory hog ($scope) is red: $(printf '%s\n' "$out" | grep -A2 '^Hogs')"
+done
+# Both: the red one sets the row, the app's stays plain; a CPU hog out there
+# reads by its CPU however much it holds.
+idle_tsv; { printf '%s\n' "$memg"; hogrow 520 node 3.0 600 "node big.test.js"; hogrow 530 Slack 300.0 cpu /Applications/Slack.app/Contents/MacOS/Slack
+            hogrow 510 "IntelliJ IDEA" 3.0 mem "/Applications/IntelliJ IDEA.app/Contents/MacOS/idea"; } >> "$M/tsv"
+mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; out="$(cat "$M/out")"
+[[ ! -e "$M/cache/last.idle" ]] || fail "a memory hog beside an app left the idle mark"
+[[ "$out" == *$'\n'"Hogs (3) · node, Slack, IntelliJ IDEA | sfimage=memorychip $RED refresh=true symbolize=false"$'\n'* \
+   && "$out" == *$'\n'"--Slack · 300% now · 2% avg | refresh=true symbolize=false sfimage=flame"$'\n'* \
+   && "$out" == *$'\n'"--IntelliJ IDEA · 12.0G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* ]] || fail "three hogs, each its own look: $(printf '%s\n' "$out" | grep -A12 '^Hogs')"
+idle_tsv; { printf '%s\n' "$memg"; hogrow 530 Slack 300.0 cpu /Applications/Slack.app/Contents/MacOS/Slack; } >> "$M/tsv"
+mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; out="$(cat "$M/out")"
+[[ ! -e "$M/cache/last.idle" && "$out" == *$'\n'"Hogs (1) · Slack | sfimage=flame refresh=true symbolize=false"$'\n'* && "$out" != *"$RED"* ]] || fail "a CPU hog holding 12 GB outside every agent tree: $(printf '%s\n' "$out" | grep -A2 '^Hogs')"
+idle_tsv; mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; [[ -e "$M/cache/last.idle" ]] || fail "back to idle after the hogs, no mark"
+pass "memory held outside every agent tree: listed on plain rows, the title, the tint and the idle fast path untouched; in an agent tree a red memory hog on the full path; a CPU hog there by its CPU"
 : > "$R/hog.state.tmp"; printf 'hot\t1\n' > "$R/hog.state"; rm -f "$M/calls"
 mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; [[ ! -e "$M/cache/last.idle" ]] || fail "a hot streak (hog.state) left the idle mark"
 rm -f "$R/hog.state" "$R/hog.state.tmp"

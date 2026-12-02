@@ -15,7 +15,12 @@
 # keep-awake holder). Prints tab-separated records, 14 columns:
 #   type pid kind age_s cpu avg rss_kib kids start ports user herdr cwd args
 # type is agent | stale | cand (a dev-server candidate agents_enrich confirms
-# by cwd) | hog (CPU, or an RSS past AGENTS_MEM_WARN GB, listed first). Unknown fields are "-". Plus "watch PID PATH read|exists"
+# by cwd) | hog (CPU, or an RSS past AGENTS_MEM_WARN GB: listed first in an
+# agent tree, last outside every one). A hog's herdr column says where it
+# runs and why it is listed: the pid of the session (the tree's root) it runs
+# under; outside every agent tree, cpu (a CPU hog) or mem (there only for
+# the memory it holds: an app, a browser, a system service, which nothing
+# flags, tints or counts). Unknown fields are "-". Plus "watch PID PATH read|exists"
 # records: the file a polling loop waits on, and whether its condition reads
 # it or only tests that it exists (agents_collect checks its age,
 # agents_enrich drops them), "where PID tmux|herdr|ssh|app|- PLACE" records

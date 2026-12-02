@@ -100,7 +100,7 @@ function fact(s) { facts = facts "evid\t" P "\tfact\t" s "\n" }
 function hint(s) { facts = facts "evid\t" P "\tnext\t" s "\n" }
 function verdict(a, c, code, text) { ACT = a; CONF = c; CODE = code; TEXT = text }
 # judge(f) — fills the verdict for one record (split into f) and prints it.
-function judge(f,   t, cls, fl, ports, root, cwd, w, have, rd, hv, quiet, last, mk, stuck2, nope, lbl, tok, pa, pv, is_temp) {
+function judge(f,   t, cls, fl, ports, root, cwd, w, have, rd, hv, quiet, last, mk, stuck2, nope, lbl, tok, pa, pv, is_temp, mw, bymem, svc) {
     t = f[1]; P = f[2]; facts = ""; AUTO = 0; nope = ""
     ports = (f[10] == "" ? "-" : f[10]); cwd = (f[13] == "" ? "-" : f[13])
     tok = f[2] "@" f[9]; quiet = "-"; last = "-"; mk = "-"; w = "-"; OWN = "-"
@@ -221,13 +221,25 @@ function judge(f,   t, cls, fl, ports, root, cwd, w, have, rd, hv, quiet, last, 
     } else {
         FLAG = "hog"; OWN = "-"
         fact(int(f[5] + 0.5) "% CPU now \302\267 " int(f[6] + 0.5) "% on average over " age(f[4]) " \302\267 owned by " f[11])
-        if (f[14] ~ ENVIRON["AGENTS_SERVICE_PATH"] && f[7] + 0 < ENVIRON["AGENTS_MEM_WARN_KIB"] + 0) {
+        # f[12] (classify.sh): outside every agent tree a hog is there for its
+        # CPU (cpu), whatever it holds, or only for its memory (mem), which
+        # is a fact and nothing to check.
+        mw = ENVIRON["AGENTS_MEM_WARN_KIB"] + 0
+        bymem = (f[12] == "mem" || (f[12] != "cpu" && mw > 0 && f[7] + 0 >= mw))
+        svc = (f[14] ~ ENVIRON["AGENTS_SERVICE_PATH"])
+        if (svc && !bymem) {
             verdict("info", "high", "system", "informational \342\200\224 " f[3] " is a system service; it usually settles on its own")
             hint("leave it: stopping it only restarts it. If it stays busy for hours, restart the machine")
             nope = "it is a system service"
+        } else if (f[12] == "mem") {
+            fact("holds " sprintf("%.1f", f[7] / 1048576) "G of memory, outside every agent session: listed, never flagged, and the guard leaves it alone")
+            verdict("info", "high", "memory", "informational \342\200\224 " f[3] " holds " sprintf("%.1f", f[7] / 1048576) "G of memory, outside every agent session")
+            if (svc) hint("leave it: it is a system service, and stopping it only restarts it")
+            else hint("quit it normally if you want the memory back; agents term " tok " sends it SIGTERM")
+            nope = "it is not an agent leftover"
         } else {
             # Flagged for its memory: say so, the CPU figure is beside the point.
-            if (ENVIRON["AGENTS_MEM_WARN_KIB"] + 0 > 0 && f[7] + 0 >= ENVIRON["AGENTS_MEM_WARN_KIB"] + 0) {
+            if (bymem) {
                 fact("holds " sprintf("%.1f", f[7] / 1048576) "G of memory (agents mem shows the guard's warning and stop sizes)")
                 verdict("check", "medium", "hog", "check first \342\200\224 " f[3] " holds " sprintf("%.1f", f[7] / 1048576) "G of memory")
             } else

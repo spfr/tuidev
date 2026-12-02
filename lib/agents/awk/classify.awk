@@ -8,8 +8,8 @@ function addports(q, list,   n, a, i) {
     for (i = 1; i <= n; i++)
         if (index("," tp[q] ",", "," a[i] ",") == 0) tp[q] = (tp[q] == "" ? a[i] : tp[q] "," a[i])
 }
-function rec(type, p, kind, c, r, k, ports) {
-    printf "%s\t%d\t%s\t%d\t%.1f\t%.1f\t%d\t%d\t%s\t%s\t%s\t-\t-\t%s\n", type, p, kind, et[p], c, avg(p), r, k, st[p], (ports == "" ? "-" : ports), usr[p], av[p]
+function rec(type, p, kind, c, r, k, ports, note) {
+    printf "%s\t%d\t%s\t%d\t%.1f\t%.1f\t%d\t%d\t%s\t%s\t%s\t%s\t-\t%s\n", type, p, kind, et[p], c, avg(p), r, k, st[p], (ports == "" ? "-" : ports), usr[p], (note == "" ? "-" : note), av[p]
 }
 function avg(p) { return et[p] > 0 ? 100 * ct[p] / et[p] : 0 }
 function act(p, cls, r, label, cmd) {
@@ -149,22 +149,26 @@ END {
             if (hot_known(p)) hot_keep(p)    # the menu's measure of this process goes on
             continue
         }
-        a = avg(p)
-        # A memory hog (any tree: a runaway test is the one to see) ranks
-        # above every CPU hog, biggest first.
-        if (memhog > 0 && rss[p] >= memhog) { hp[++nh] = p; score[nh] = 1e9 + rss[p] }
+        a = avg(p); big = (memhog > 0 && rss[p] >= memhog)
+        # A memory hog in an agent tree (a runaway test is the one to see)
+        # ranks above every CPU hog, biggest first.
+        if (big && root[p] != "") { hp[++nh] = p; score[nh] = 1e9 + rss[p]; scope[p] = root[p] }
         # A lifetime average also has to still be burning (a fifth of it):
         # one that worked hard an hour ago and now idles is no hog.
         else if ((et[p] >= hogmin && a >= hogpct && cpu[p] >= hogpct / 5) || (root[p] == "" && sustained(p))) {
-            hp[++nh] = p; score[nh] = (a > cpu[p] ? a : cpu[p])
+            hp[++nh] = p; score[nh] = (a > cpu[p] ? a : cpu[p]); scope[p] = (root[p] == "" ? "cpu" : root[p])
         }
+        # Memory held outside every agent tree (an IDE, a browser, a system
+        # service) is nobody's alarm: listed last, biggest first, and marked
+        # (mem) so that nothing flags it.
+        else if (big) { hp[++nh] = p; score[nh] = rss[p] - 1e12; scope[p] = "mem" }
     }
     for (j = 1; j <= hogtop && j <= nh; j++) {
         best = j
         for (i = j + 1; i <= nh; i++) if (score[i] > score[best]) best = i
         t1 = hp[j]; hp[j] = hp[best]; hp[best] = t1
         t2 = score[j]; score[j] = score[best]; score[best] = t2
-        rec("hog", hp[j], pname(av[hp[j]]), cpu[hp[j]], rss[hp[j]], 0, "")
+        rec("hog", hp[j], pname(av[hp[j]]), cpu[hp[j]], rss[hp[j]], 0, "", scope[hp[j]])
         ishog[hp[j]] = 1
     }
     # The busiest processes right now that are not already listed as hogs,

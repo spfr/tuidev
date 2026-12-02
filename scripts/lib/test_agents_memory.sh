@@ -186,14 +186,17 @@ out="$(AGENTS_MEM_WARN=16 tick 2010)"
 psfix="$psfix_small"
 pass "growing faster than AGENTS_MEM_RATE: one warning"
 
-# An agent itself, an app, and warn mode: warned about, never stopped.
+# An agent itself, an app, and warn mode: never stopped. The agent is warned
+# about and recorded; the app, outside every agent tree, is only said here.
 reset
 psfix="$(printf '%s\n' "$psfix_small" | awk -v g="$G" '$1 == 600 { $6 = g * 30 } $1 == 620 { $6 = 1000 } $1 == 700 { $6 = g * 30 } { print }')"
 FPS=""
 out="$(tick 3000)"
 [[ ! -s "$tmp/killed" ]] || fail "an agent or an app past the stop size was stopped: $(cat "$tmp/killed")"
 [[ "$out" == *"claude in store holds 30.0G (not stopped by the guard)"* ]] || fail "agent warning: $out"
-[[ "$out" == *"Google Chrome in store holds 30.0G (not stopped by the guard)"* ]] || fail "app warning: $out"
+[[ "$out" == *"Google Chrome in store holds 30.0G (not stopped by the guard)"* ]] || fail "the app's line: $out"
+grep -q $'\twarn\t600\tclaude\t' "$AGENTS_DATA_DIR/memory.tsv" || fail "the agent's warn incident: $(cat "$AGENTS_DATA_DIR/memory.tsv")"
+! grep -q $'\t700\tGoogle Chrome\t' "$AGENTS_DATA_DIR/memory.tsv" || fail "an app outside every agent tree was recorded: $(cat "$AGENTS_DATA_DIR/memory.tsv")"
 reset
 psfix="$(printf '%s\n' "$psfix_small" | awk -v g="$G" '$1 == 620 { $6 = g * 30 } { print }')"
 out="$(AGENTS_MEM_GUARD=warn tick 3100)"
@@ -201,7 +204,7 @@ out="$(AGENTS_MEM_GUARD=warn tick 3100)"
 [[ "$out" == *"(not stopped by the guard)"* ]] || fail "warn mode says it does not stop: $out"
 out="$(AGENTS_MEM_GUARD=off tick 3200)"
 [[ "$out" == *"off"* && ! -s "$tmp/killed" ]] || fail "off does nothing: $out"
-pass "an agent itself and apps are only warned about; warn mode never stops; off does nothing"
+pass "an agent itself is only warned about, an app only said; warn mode never stops; off does nothing"
 
 # Critical pressure: the largest agent-tree process past the warning goes,
 # even under the stop size; the turn to critical is recorded once.
@@ -276,9 +279,9 @@ out="$(AGENTS_MEM_KILL=20 tick 7025)"
 [[ "$(samples 700)" == 1 ]] || fail "Chrome, beside it, sampled once: $(samples 700)"
 pass "a process the guard could stop is sampled every look while large, and stopped past AGENTS_MEM_KILL"
 
-# (c) One it can't stop that grows past the warning is still warned about,
-#     once: at once when RSS shows it, at the 5-minute look when only the
-#     footprint does.
+# (c) One outside every agent tree that grows past the warning is said on
+#     stdout (`agents mem check`), once: at once when RSS shows it, at the
+#     5-minute look when only the footprint does. Never recorded.
 reset
 psfix="$(fix 1000 $((6 * G)))"; FPS=""
 out="$(tick 8000)"
@@ -288,7 +291,7 @@ out="$(tick 8005)"
 [[ "$out" == *"Google Chrome in store holds 9.0G (not stopped by the guard)"* ]] || fail "past the warning by RSS: $out"
 out="$(tick 8010)$(tick 8015)$(tick 8020)"
 [[ "$out" != *"Google Chrome"* ]] || fail "warned once: $out"
-grep -c $'\twarn\t700\t' "$AGENTS_DATA_DIR/memory.tsv" | grep -qx 1 || fail "one warn incident"
+[[ ! -e "$AGENTS_DATA_DIR/memory.tsv" ]] || fail "an app past the warning left an incident: $(cat "$AGENTS_DATA_DIR/memory.tsv")"
 reset
 psfix="$(fix 1000 $((6 * G)))"; FPS=""
 tick 8100 >/dev/null
@@ -300,7 +303,53 @@ out="$(tick 8400)"
 out="$(tick 8405)"
 [[ "$out" != *"Google Chrome"* ]] || fail "and only once: $out"
 FPS=""
-pass "one the guard can't stop is warned about once past the warning (by RSS at once, by footprint within 5 minutes)"
+pass "an app past the warning is said once (by RSS at once, by footprint within 5 minutes), never recorded"
+
+# (c2) Who is notified. AGENTS_MEM_QUIET off and the notification stubbed: a
+#      process in an agent tree past the warning, or growing fast, is
+#      notified and recorded as ever; an app, a browser or another user's
+#      process outside every agent tree never is, however large or fast, and
+#      leaves no incident for the menu to call recent.
+# shellcheck disable=SC2329  # called by _agents_mem_say
+_agents_notify() { printf '%s\n' "$1" >> "$tmp/notified"; }
+loud() { ( AGENTS_MEM_QUIET=0 AGENTS_NOW="$1" agents_mem_tick ); }
+notified() { cat "$tmp/notified" 2>/dev/null; }
+reset; rm -f "$tmp/notified"
+psfix="$(fix $((9 * G)) $((30 * G)))"; FPS=""    # node 9 GB in claude's tree, Chrome 30 GB, root's VM 6 GB
+out="$(loud 8500)"
+[[ "$(notified)" == "node (invoiceTotalSum.test.js) in store holds 9.0G; stopped at 24.0G" ]] || fail "only the agent tree's process is notified: $(notified)"
+[[ "$out" == *"Google Chrome in store holds 30.0G (not stopped by the guard)"* ]] || fail "the app is still said to whoever runs the check: $out"
+[[ "$(cut -f2,3 "$AGENTS_DATA_DIR/memory.tsv")" == $'warn\t620' ]] || fail "only the agent tree's process is recorded: $(cat "$AGENTS_DATA_DIR/memory.tsv")"
+row="$(_agents_mem_tsv_row)"
+[[ "$row" == *$'\twarn\tnode (invoiceTotalSum.test.js)\tstore\t'* ]] || fail "the menu's last incident is the agent tree's: $row"
+# The app doubles and grows 1 GB/s: still nothing.
+rm -f "$tmp/notified"
+psfix="$(fix $((9 * G)) $((35 * G)))"; FPS=$'700\t'$((35 * G))
+out="$(loud 8505)"
+[[ "$out" == *"Google Chrome in store is growing 1024 MB/s (35.0G now)"* ]] || fail "the app's growth is said: $out"
+[[ -z "$(notified)" && "$(grep -c . "$AGENTS_DATA_DIR/memory.tsv")" == 1 ]] || fail "an app growing fast was notified or recorded: $(notified) $(cat "$AGENTS_DATA_DIR/memory.tsv")"
+out="$(loud 8510)"
+[[ "$out" != *"Google Chrome"* ]] || fail "the app's growth is said once: $out"
+# Another user's process (root's VM) past the warning: the same.
+reset; rm -f "$tmp/notified"
+psfix="$(fix 1000 1000 | awk -v g="$G" '$1 == 900 { $6 = g * 20 } { print }')"; FPS=""
+out="$(loud 8600)"
+[[ "$out" == *"holds 20.0G (not stopped by the guard)"* && -z "$(notified)" && ! -e "$AGENTS_DATA_DIR/memory.tsv" ]] || fail "another user's process: '$out' '$(notified)'"
+# In an agent tree, growth is notified and recorded as before.
+reset; rm -f "$tmp/notified"
+psfix="$(fix $((9 * G)) 1000)"; FPS=$'620\t'$((9 * G))
+AGENTS_MEM_WARN=16 loud 8700 >/dev/null
+FPS=$'620\t'$((12 * G))
+AGENTS_MEM_WARN=16 loud 8705 >/dev/null
+[[ "$(notified)" == "node (invoiceTotalSum.test.js) in store is growing 614 MB/s (12.0G now)" ]] || fail "growth in an agent tree is notified: $(notified)"
+grep -q $'\tgrow\t620\t' "$AGENTS_DATA_DIR/memory.tsv" || fail "growth in an agent tree is recorded"
+# A dry run says the app's line as it is: nothing would be warned.
+reset; rm -f "$tmp/notified"
+psfix="$(fix 1000 $((30 * G)))"; FPS=""
+out="$(AGENTS_DRY_RUN=true loud 8800)"
+[[ "$out" == "Google Chrome in store holds 30.0G (not stopped by the guard)" && -z "$(notified)" ]] || fail "dry run, an app: $out"
+FPS=""; psfix="$psfix_small"
+pass "notifications and incidents: a process in an agent tree as ever; outside every agent tree none, whatever its size or growth"
 
 # (d) Under critical pressure every candidate is sampled, and the largest
 #     agent-tree process past the warning is stopped; free memory falling
@@ -587,10 +636,22 @@ _agents_conf_valid AGENTS_MEM_IDLE 20     || fail "AGENTS_MEM_IDLE takes seconds
 ! _agents_conf_valid AGENTS_MEM_IDLE 0    || fail "AGENTS_MEM_IDLE=0 is not valid"
 pass "AGENTS_MEM_* values are validated"
 
-# 7. Memory hogs lead the hogs, in any tree, by RSS.
-hogs="$(printf '%s\n' "$psfix" | awk -v g="$G" '$1 == 620 { $6 = g * 9 } { print }' | agents_classify "" "" | awk -F '\t' '$1 == "hog" { print $2 }' | tr '\n' ' ')"
-[[ "$hogs" == "620 "* ]] || fail "a 9 GB node in an agent tree leads the hogs: $hogs"
-pass "memory hogs (RSS past AGENTS_MEM_WARN) lead the hogs, agent trees included"
+# 7. Memory hogs: one in an agent tree leads the hogs, with the session it
+#    runs under; memory held outside every agent tree comes last, marked mem,
+#    and never crowds a hog out of AGENTS_HOG_TOP; a CPU hog out there is one
+#    for its CPU, whatever it holds.
+hogfix="$(printf '%s\n' "$psfix" | awk -v g="$G" '$1 == 620 { $6 = g * 9 } $1 == 700 { $6 = g * 30 } { print }'
+    echo "  710     1   501 me    2.0 $((12 * G))   1:00.00 03:00:00 Wed Oct 14 06:00:00 2026     /Applications/IntelliJ IDEA.app/Contents/MacOS/idea"
+    echo "  720     1   501 me  300.0 $((10 * G)) 600:00.00 03:00:00 Wed Oct 14 06:00:00 2026     /Applications/Slack.app/Contents/MacOS/Slack"
+    echo "  730     1   501 me   95.0     20000   0:30.00       00:40 Wed Oct 14 09:13:30 2026     /usr/bin/yes")"
+hogs="$(printf '%s\n' "$hogfix" | AGENTS_HOG_SUSTAIN=0 agents_classify "" "" | awk -F '\t' '$1 == "hog" { printf "%s:%s ", $2, $12 }')"
+[[ "$hogs" == "620:600 720:cpu 730:cpu 700:mem 710:mem " ]] || fail "hogs, where each runs and why: $hogs"
+hogs="$(printf '%s\n' "$hogfix" | AGENTS_HOG_SUSTAIN=0 AGENTS_HOG_TOP=3 agents_classify "" "" | awk -F '\t' '$1 == "hog" { printf "%s ", $2 }')"
+[[ "$hogs" == "620 720 730 " ]] || fail "apps holding memory crowded a hog out of the top 3: $hogs"
+# The agent itself past the warning is in its own tree.
+hogs="$(printf '%s\n' "$psfix" | awk -v g="$G" '$1 == 600 { $6 = g * 9 } $1 == 620 { $6 = 1000 } { print }' | agents_classify "" "" | awk -F '\t' '$1 == "hog" { printf "%s:%s ", $2, $12 }')"
+[[ "$hogs" == "600:600 "* ]] || fail "an agent past the warning: $hogs"
+pass "memory hogs: an agent tree's lead with their session; outside every agent tree last and marked mem, a CPU hog there marked cpu"
 
 echo
 echo "All agents memory tests passed."

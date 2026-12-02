@@ -1018,6 +1018,29 @@ table="$(printf '%s\n' "$enriched" | AGENTS_WIDTH=140 agents_render "agents stal
     || fail "agent rows: working first, the daemon last"
 [[ "$table" != *$'\033'* ]] || fail "colors written to a non-terminal"
 [[ "$(printf '%s\n' "$enriched" | agents_render stale)" != *AGENTS* ]] || fail "agents stale prints more than stale"
+# Four hogs as agents_classify marks them (the 12th column): a memory hog in
+# session 600's tree, a CPU hog and memory an app only holds outside every
+# agent tree, and a row from an older agents (-).
+hog_rows="$(printf '%s\n' \
+    $'hog\t620\tnode\t55\t99.0\t90.9\t9437184\t0\tWed_Oct_14_09:00:05_2026\t-\tme\t600\t-\t/usr/local/bin/node --test x.test.js\t-' \
+    $'hog\t720\tSlack\t10800\t300.0\t333.3\t12582912\t0\tWed_Oct_14_06:00:00_2026\t-\tme\tcpu\t-\t/Applications/Slack.app/Contents/MacOS/Slack\t-' \
+    $'hog\t700\tidea\t10800\t5.0\t0.6\t12582912\t0\tWed_Oct_14_06:00:00_2026\t-\tme\tmem\t-\t/Applications/IntelliJ IDEA.app/Contents/MacOS/idea\t-' \
+    $'hog\t701\told\t10800\t5.0\t0.6\t9437184\t0\tWed_Oct_14_06:00:00_2026\t-\tme\t-\t-\t/usr/local/bin/old\t-')"
+# The hogs table: a memory hog in an agent tree (or a row from an older
+# agents) has its memory in the need color and the heading with it; memory
+# an app holds outside every agent tree is listed in no color, and alone it
+# leaves the heading plain; a CPU hog out there is never a memory hog.
+# shellcheck disable=SC2034  # the palette agents_render reads (_agents_awk_colored)
+hogs_table() { printf '%s\n' "$1" | ( C_NEED='<R>' C_B='<B>' C_DIM='' C_0='<0>'; AGENTS_WIDTH=140 agents_render hogs ); }
+htable="$(hogs_table "$hog_rows")"
+[[ "$htable" == "<R><B>HOGS (4)<0>"* ]] || fail "the hogs heading with a memory hog in an agent tree: $htable"
+[[ "$htable" == *"<R><B>  9.0G<0>  node (memory)"* && "$htable" == *"<R><B>  9.0G<0>  old (memory)"* ]] || fail "memory hogs in the need color: $htable"
+[[ "$htable" == *" 12.0G  Slack"$'\n'* && "$htable" == *" 12.0G  idea (memory, outside agent sessions)"* ]] || fail "outside every agent tree, a CPU hog and an app's memory, plain: $htable"
+htable="$(hogs_table "$(printf '%s\n' "$hog_rows" | awk -F '\t' '$12 == "mem"')")"
+[[ "$htable" == "<B>HOGS (1)<0>"* && "$htable" != *"<R>"* ]] || fail "an app holding memory colored the hogs table: $htable"
+htable="$(hogs_table "$(printf '%s\n' "$hog_rows" | awk -F '\t' '$12 == "cpu"')")"
+[[ "$htable" == "<R><B>HOGS (1)<0>"* && "$htable" != *"(memory"* ]] || fail "a CPU hog holding 12 GB outside every agent tree: $htable"
+pass "the hogs table: memory in an agent tree in the need color, memory held outside every one plain, a CPU hog there by its CPU"
 quiet="$(printf '%s\n' "$calm_enriched" | agents_render "agents stale hogs quiet")"
 [[ "$quiet" == *"no stale processes · no hogs"* && "$quiet" != *"STALE ("* && "$quiet" != *"HOGS ("* ]] || fail "empty stale/hogs not folded: $quiet"
 [[ "$(printf '%s\n' "$calm_enriched" | agents_render stale)" == *"STALE (0)"*"none"* ]] || fail "agents stale hides its own empty section"
@@ -1054,6 +1077,13 @@ if command -v jq >/dev/null 2>&1; then
     printf '%s' "$json" | jq -e '.agents | length == 3' >/dev/null || fail "json agents: $json"
     printf '%s' "$json" | jq -e '.stale[] | select(.pid == 4100) | .ports == [5173]' >/dev/null || fail "json ports"
     printf '%s' "$json" | jq -e '.hogs[0].command | contains("Messages")' >/dev/null || fail "json hogs"
+    # A hog says where it runs: agent_pid (the session whose tree it is in,
+    # null outside every one) and quiet (listed only for the memory it holds
+    # out there). Added fields: herdr stays null for a hog, whatever its
+    # 12th column carries.
+    printf '%s' "$json" | jq -e '.hogs | length == 2 and all(.agent_pid == null and .quiet == false and .herdr == null and .children == 0)' >/dev/null || fail "json hogs, two CPU hogs outside every agent tree: $(printf '%s' "$json" | jq -c .hogs)"
+    hj="$(printf '%s\n' "$hog_rows" | agents_json | jq -c '[.hogs[] | [.pid, .agent_pid, .quiet, .herdr, .rss_kib]]')"
+    [[ "$hj" == '[[620,600,false,null,9437184],[720,null,false,null,12582912],[700,null,true,null,12582912],[701,null,false,null,9437184]]' ]] || fail "json hogs, agent_pid and quiet: $hj"
     printf '%s' "$json" | jq -e '.awake.active == false' >/dev/null || fail "json awake"
     pass "agents json is valid JSON (checked with jq)"
 else
@@ -1099,7 +1129,25 @@ for app in /Applications/Ghostty.app/Contents/MacOS/ghostty /System/Library/Fram
     verdict="$(sys_hog 575 app "$(id -un)" "$app" | agents_assess 575 | cut -f7-)"
     [[ "$verdict" != *"system service"* ]] || fail "$app called a system service: $verdict"
 done
+# agents why for memory: in an agent tree it is to check, as ever; held
+# outside every one (mem) it is a fact, and a system service's is left alone;
+# a CPU hog out there (cpu) is judged by its CPU whatever it holds.
+mem_hog() { printf 'hog\t%s\t%s\t600\t%s\t1.0\t9437184\t0\tWed_Oct_14_09:13:30_2026\t-\t%s\t%s\t-\t%s\n' "$1" "$2" "$3" "$(id -un)" "$4" "$5"; }
+verdict="$(mem_hog 620 node 5.0 600 "node big.test.js" | AGENTS_SERVICE_PATH="$AGENTS_SERVICE_PATH" agents_assess 620)"
+[[ "$(printf '%s\n' "$verdict" | head -1 | cut -f5-7,11)" == $'check\tmedium\thog\tcheck first \342\200\224 node holds 9.0G of memory' ]] || fail "a memory hog in an agent tree: $verdict"
+verdict="$(mem_hog 620 node 5.0 - "node big.test.js" | agents_assess 620 | head -1 | cut -f5,11)"
+[[ "$verdict" == $'check\tcheck first \342\200\224 node holds 9.0G of memory' ]] || fail "a memory hog from an older agents: $verdict"
+verdict="$(mem_hog 700 idea 5.0 mem "/Applications/IntelliJ IDEA.app/Contents/MacOS/idea" | agents_assess 700)"
+[[ "$(printf '%s\n' "$verdict" | head -1 | cut -f5-7,11)" == $'info\thigh\tmemory\tinformational \342\200\224 idea holds 9.0G of memory, outside every agent session' ]] || fail "an app holding memory: $verdict"
+[[ "$verdict" != *"check first"* && "$verdict" == *"agents term 700@"* ]] || fail "an app holding memory, its evidence: $verdict"
+verdict="$(mem_hog 730 WindowServer 1.0 mem /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer | agents_assess 730)"
+[[ "$verdict" == *"informational"*"WindowServer holds 9.0G of memory"* && "$verdict" == *"stopping it only restarts it"* && "$verdict" != *"agents term"* ]] || fail "a system service holding memory: $verdict"
+verdict="$(mem_hog 720 Slack 300.0 cpu /Applications/Slack.app/Contents/MacOS/Slack | agents_assess 720 | head -1 | cut -f5,11)"
+[[ "$verdict" == $'check\tcheck first \342\200\224 Slack uses 300% CPU' ]] || fail "a CPU hog holding 9 GB outside every agent tree: $verdict"
+verdict="$(mem_hog 575 opendirectoryd 118.0 cpu /usr/libexec/opendirectoryd | agents_assess 575 | head -1 | cut -f7,11)"
+[[ "$verdict" == *"is a system service"* ]] || fail "a busy system service holding 9 GB: $verdict"
 pass "a system service among the hogs: told what it is, no way to kill offered; apps are not services"
+pass "agents why: memory in an agent tree is check first; held outside every one it is informational; a CPU hog there is judged by its CPU"
 
 # The plugin offers Terminate only for hogs owned by the user running it.
 mine_recs="$(printf '%s\n' "$enriched" | awk -F '\t' -v OFS='\t' -v u="$(id -un)" '$11 == "me" { $11 = u } { print }')"

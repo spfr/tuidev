@@ -184,9 +184,11 @@ _agents_env_check AGENTS_SAMPLER 1
 # The memory guard (memory.sh; `agents mem guard`, which the monitoring pack
 # runs as a LaunchAgent on macOS): kill (the default) warns about, records and
 # stops a runaway in an agent tree; warn only warns and records; off does
-# neither. A process holding AGENTS_MEM_WARN GB gets a warning (again at each
-# doubling), one growing faster than AGENTS_MEM_RATE MB/s too; one in an agent
-# tree holding AGENTS_MEM_KILL GB (0: half the RAM), or the largest such past
+# neither. A process in an agent tree holding AGENTS_MEM_WARN GB gets a
+# warning (again at each doubling), one growing faster than AGENTS_MEM_RATE
+# MB/s too (outside every agent tree neither: an app is listed among the
+# hogs, plainly); one in an agent tree, below its agent,
+# holding AGENTS_MEM_KILL GB (0: half the RAM), or the largest such past
 # the warning while memory pressure is critical, is stopped. Checked every
 # AGENTS_MEM_POLL seconds while something needs watching, every
 # AGENTS_MEM_IDLE seconds otherwise.

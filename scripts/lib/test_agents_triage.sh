@@ -315,7 +315,24 @@ NEED_ROW="${NEED_ROW//82771/7001}"
 out="$(render 80)"
 [[ "$out" == *"! 1 stale: agents stale · ! 1 hog: agents hogs"* ]] || fail "stale and hogs counted: $out"
 [[ "$out" == *" ! old1: wait-loop stuck 5h10m"* ]] || fail "a flag under a parked session: $out"
-pass "stale and hogs get a word; a flagged command under a parked session still shows"
+# Memory an app holds outside every agent tree (a hog row marked mem) is a
+# plain word, never a "!": alone it says so, beside a hog it says nothing,
+# and a narrow pane has no room for it.
+VIEW="$(
+    rec 7001 idle 0.1 100 140400 old1
+    printf 'hog\t3\tIntelliJ IDEA\t0\t0\t0\t12582912\t0\tS\t-\tme\tmem\t-\targs\n'
+    printf 'hog\t4\tChrome\t0\t0\t0\t9437184\t0\tS\t-\tme\tmem\t-\targs\n'
+)"
+out="$(render 80)"
+[[ "$out" == *"no stale · 2 holding memory: agents hogs"* && "$out" != *"! "[0-9]*" hog"* ]] || fail "apps holding memory are a plain word: $out"
+out="$(render 60)"
+[[ "$out" != *"hog"* && "$out" != *"holding"* ]] || fail "narrow: apps holding memory get no word: $out"
+VIEW+=$'\n'"$(printf 'hog\t2\tnode\t0\t0\t0\t9437184\t0\tS\t-\tme\t7001\t-\targs\n')"
+out="$(render 80)"
+[[ "$out" == *"no stale · ! 1 hog: agents hogs"* && "$out" != *"holding memory"* ]] || fail "a memory hog in an agent tree is the one counted: $out"
+out="$(render 60)"
+[[ "$out" == *"! 1 hog"* ]] || fail "narrow: the agent tree's hog still counts: $out"
+pass "stale and hogs get a word; a flagged command under a parked session still shows; memory outside every agent tree is a plain word, never counted"
 
 # No signal: a row of its own, at each width, and never in the parked count.
 VIEW="$(
@@ -757,7 +774,16 @@ pass "menu: Machines is one row that says how many, what runs and what is wrong,
 # Hogs: a red memory chip on the row while a memory hog is among them.
 menu="$(plugin "$(runs 21)"$'\n'"$(printf 'memg\ton\t42\t8388608\t25165824\t0\t-\t-\t-\t0\nhog\t77\tnode\t600\t5.0\t5.0\t9000000\t0\tS77\t-\tme\t-\t-\tnode x\t-\n')")"
 [[ "$menu" == *$'\n'"Hogs (1) · node | sfimage=memorychip $RED refresh=true symbolize=false"$'\n'"--node · 8.5G memory | "* ]] || fail "a memory hog's row: $(printf '%s\n' "$menu" | grep -A1 '^Hogs')"
-pass "menu: Hogs is one row naming them, red while a memory hog is among them"
+# Memory held outside every agent tree (the row's 12th field is mem): the
+# same rows, plain; beside a memory hog in an agent tree, only that one is red.
+menu="$(plugin "$(runs 21)"$'\n'"$(printf 'memg\ton\t42\t8388608\t25165824\t0\t-\t-\t-\t0\nhog\t78\tIntelliJ IDEA\t600\t5.0\t5.0\t9000000\t0\tS78\t-\tme\tmem\t-\t/Applications/IntelliJ IDEA.app/Contents/MacOS/idea\t-\n')")"
+[[ "$menu" == *$'\n'"Hogs (1) · IntelliJ IDEA | sfimage=memorychip refresh=true symbolize=false"$'\n'"--IntelliJ IDEA · 8.5G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* ]] || fail "an app's memory row: $(printf '%s\n' "$menu" | grep -A1 '^Hogs')"
+[[ "$(printf '%s\n' "$menu" | sed -n '/^Hogs/,/^---$/p')" != *"$RED"* ]] || fail "an app holding memory is red: $(printf '%s\n' "$menu" | sed -n '/^Hogs/,/^---$/p')"
+[[ "$(printf '%s\n' "$menu" | head -1)" == "$(plugin "$(runs 21)" | head -1)" ]] || fail "an app holding memory changed the title: $(printf '%s\n' "$menu" | head -1)"
+menu="$(plugin "$(runs 21)"$'\n'"$(printf 'memg\ton\t42\t8388608\t25165824\t0\t-\t-\t-\t0\nhog\t77\tnode\t600\t5.0\t5.0\t9000000\t0\tS77\t-\tme\t21\t-\tnode x\t-\nhog\t78\tIntelliJ IDEA\t600\t5.0\t5.0\t9000000\t0\tS78\t-\tme\tmem\t-\t/Applications/IntelliJ IDEA.app/Contents/MacOS/idea\t-\n')")"
+[[ "$menu" == *$'\n'"Hogs (2) · node, IntelliJ IDEA | sfimage=memorychip $RED refresh=true symbolize=false"$'\n'"--node · 8.5G memory | refresh=true symbolize=false sfimage=memorychip $RED"$'\n'* \
+   && "$menu" == *$'\n'"--IntelliJ IDEA · 8.5G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* ]] || fail "a memory hog in an agent tree beside an app: $(printf '%s\n' "$menu" | grep -A8 '^Hogs')"
+pass "menu: Hogs is one row naming them, red while a memory hog in an agent tree is among them, plain for memory held outside every one"
 
 # A stalled memory guard says so, with Restart; one read inside a sandbox is unknown, not "not set up".
 menu="$(plugin "$(runs 21)"$'\n'"$(printf 'memg\tstalled\t42\t5033164\t8388608\t0\t-\t-\t-\t0\n')")"

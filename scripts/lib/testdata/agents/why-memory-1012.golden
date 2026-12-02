@@ -1,0 +1,14 @@
+hog · pid 1012@Wed_Oct_14_08:58:05_2026
+  web.test
+
+verdict: check first — web.test holds 9.0G of memory
+confidence: medium
+
+evidence:
+  99% CPU now · 96% on average over 1m · owned by me
+  holds 9.0G of memory (agents mem shows the guard's warning and stop sizes)
+
+next:
+  quit it normally if you can; agents term 1012@Wed_Oct_14_08:58:05_2026 sends it SIGTERM
+  auto-reap never stops this: it is not an agent leftover
+[rc=0]

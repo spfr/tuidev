@@ -130,7 +130,9 @@ function parked_line(   oldest, i, p, s, dot) {
     if (cnt["parked"]) s = gl("parked") " " cnt["parked"] " parked" (oldest >= 0 ? (narrow ? dot "oldest " : ", oldest ") rough(oldest) : "")
     if (!narrow) {
         s = s (s == "" ? "" : dot)
-        s = s (ns ? WARN "! " ns " stale: agents stale" e DIM : "no stale") dot (nh ? WARN "! " nh " " plural(nh, "hog") ": agents hogs" e DIM : "no hogs")
+        # Memory held outside every agent tree (nq: an app, a browser) gets
+        # a plain word when there is no hog to flag, and none below 72 columns.
+        s = s (ns ? WARN "! " ns " stale: agents stale" e DIM : "no stale") dot (nh ? WARN "! " nh " " plural(nh, "hog") ": agents hogs" e DIM : nq ? nq " holding memory: agents hogs" : "no hogs")
     } else {
         if (ns) s = s (s == "" ? "" : dot) WARN "! " ns " stale" e DIM
         if (nh) s = s (s == "" ? "" : dot) WARN "! " nh " " plural(nh, "hog") e DIM
@@ -158,7 +160,7 @@ $1 == "desk" && NF >= 11 {
     next
 }
 $1 == "stale" && NF >= 14 { ns++; next }
-$1 == "hog" && NF >= 14 { nh++; next }
+$1 == "hog" && NF >= 14 { if ($12 == "mem") nq++; else nh++; next }
 END {
     na2 = 0
     for (i = 1; i <= na; i++) {

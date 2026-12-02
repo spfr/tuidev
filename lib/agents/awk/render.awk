@@ -92,13 +92,19 @@ END {
     }
     if (has("hogs") && (nh || !quiet)) {
         if (printed) print ""
-        printf "%sHOGS (%d)%s%s\n", (nh ? ENVIRON["NEED"] ENVIRON["B"] : ENVIRON["B"]), nh, e, (nh ? ENVIRON["DIM"] "  CPU% now / lifetime average, or memory: agents term PID · agents mem" e : "")
+        # A hog's 12th field (classify.sh): mem, memory held outside every
+        # agent tree, is listed plainly (no color here, none on the heading
+        # when there is nothing else); cpu, a CPU hog there, never reads as
+        # a memory hog.
+        nq = 0
+        for (i = 1; i <= nh; i++) { split(h[i], f, "\t"); if (f[12] == "mem") nq++ }
+        printf "%sHOGS (%d)%s%s\n", (nh > nq ? ENVIRON["NEED"] ENVIRON["B"] : ENVIRON["B"]), nh, e, (nh ? ENVIRON["DIM"] "  CPU% now / lifetime average, or memory: agents term PID · agents mem" e : "")
         if (nh) printf "%s  %-7s %-12s %7s %6s %6s %6s  %s%s\n", ENVIRON["DIM"], "PID", "USER", "AGE", "NOW%", "AVG%", "MEM", "PROCESS", e
         for (i = 1; i <= nh; i++) {
             split(h[i], f, "\t")
-            mw = (ENVIRON["MEMWARN"] + 0 > 0 && f[7] + 0 >= ENVIRON["MEMWARN"] + 0)
+            mw = (f[12] != "cpu" && f[12] != "mem" && ENVIRON["MEMWARN"] + 0 > 0 && f[7] + 0 >= ENVIRON["MEMWARN"] + 0)
             line = sprintf("  %-7s %-12s %7s %6.1f %6.1f %s%6s%s  ", f[2], substr(f[11], 1, 12), age(f[4]), f[5], f[6], (mw ? ENVIRON["NEED"] ENVIRON["B"] : ""), mem(f[7]), (mw ? e : ""))
-            print line cut(f[3] (mw ? " (memory)" : ""), w - 58)
+            print line cut(f[3] (mw ? " (memory)" : f[12] == "mem" ? " (memory, outside agent sessions)" : ""), w - 58)
         }
         if (!nh) print "  none"
     }
