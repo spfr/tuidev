@@ -102,11 +102,10 @@ tuidev_cask_binary() {
 # Honors TUIDEV_APP_DIRS (colon-separated) for testing; defaults to /Applications:~/Applications.
 tuidev_cask_find_app() {
     local app dir dirs="${TUIDEV_APP_DIRS:-/Applications:$HOME/Applications}"
+    local -a dir_list=()
     app="$(tuidev_cask_app "$1")"
-    local old_ifs="$IFS"
-    IFS=:
-    for dir in $dirs; do
-        IFS="$old_ifs"
+    IFS=: read -r -a dir_list <<<"$dirs"
+    for dir in ${dir_list[@]+"${dir_list[@]}"}; do
         [[ -n "$dir" ]] || continue
         # Contents/Info.plist: an emptied leftover directory is not an app.
         if [[ -f "$dir/$app.app/Contents/Info.plist" ]]; then
@@ -114,7 +113,6 @@ tuidev_cask_find_app() {
             return 0
         fi
     done
-    IFS="$old_ifs"
     return 1
 }
 
