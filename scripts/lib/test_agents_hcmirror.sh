@@ -818,10 +818,18 @@ kill -0 "$wpid" 2>/dev/null || fail "the wait ended before any hangup"
 kill -HUP -- "-$mpid" 2>/dev/null || fail "no process group to hang up"
 n=0; while kill -0 "$wpid" 2>/dev/null && (( n++ < 150 )); do sleep 0.1; done
 ! kill -0 "$wpid" 2>/dev/null || { kill "$wpid" 2>/dev/null; fail "herdr agent wait outlived the mirror's hangup"; }
-# Up to 15 s: a loaded CI runner took more than 2 s to end the follower once.
+# A file still here after 15 s is a follower that never ended, not a slow
+# runner: with a bare `wait` in its trap it spun in bash 5.3.0 to 5.3.9, one
+# run in some on a loaded Linux runner (_agents_hm_follow_end says why).
 n=0; while ls "$AGENTS_RUN_DIR"/hc-mirror.wait/* >/dev/null 2>&1 && (( n++ < 150 )); do sleep 0.1; done
 ls "$AGENTS_RUN_DIR"/hc-mirror.wait/* >/dev/null 2>&1 && fail "the follower left its file: $(ls -R "$AGENTS_RUN_DIR")"
-pass "the attach takes the mirror's process; the follower's file is the pane's; the hangup of its group ends the follower and its herdr agent wait, and no file is left"
+# That race cannot be had on demand, so the code is read: the trap is the one
+# that waits by pid, and nothing of the follower's waits without one.
+follow_src="$(declare -f _agents_hm_follow _agents_hm_follow_end _agents_hm_pause)"
+[[ "$follow_src" == *"trap '_agents_hm_follow_end' HUP TERM"* ]] || fail "the follower's HUP and TERM trap is not _agents_hm_follow_end"
+bare_wait="$(grep -E '(^|[;&|{[:space:]])wait[[:space:]]*(;|$)' <<<"$follow_src" || true)"
+[[ -z "$bare_wait" ]] || fail "the follower has a bare wait: $bare_wait"
+pass "the attach takes the mirror's process; the follower's file is the pane's; the hangup of its group ends the follower and its herdr agent wait, and no file is left; its trap waits by pid"
 # A follower in a pause (Herdr did not answer) ends with the hangup at once,
 # its sleep with it: the pause is a job, as the wait is.
 reset; echo 100 > "$FAKE/pane.fail"; _AGENTS_HM_RETRY=30

@@ -707,7 +707,7 @@ _agents_hm_follow() {
     local pane="$1" owner="${2:-}" out cur="" agent="" s args wp back=0 again=false h="${HERDR_BIN_PATH:-}"
     [[ -n "$h" && -x "$h" ]] || h="$(command -v herdr 2>/dev/null)" || return 0
     _AGENTS_HM_OUT="$(_agents_hm_wait_dir)/$(_agents_hm_file_name "$pane")"
-    trap 'kill $(jobs -p) 2>/dev/null; wait; rm -f "$_AGENTS_HM_OUT"; exit 0' HUP TERM
+    trap '_agents_hm_follow_end' HUP TERM
     [[ -z "$_AGENTS_HM_BASE" ]] || trap '_agents_hm_resized "$pane"' WINCH
     while :; do
         if [[ "$again" == true ]]; then
@@ -742,6 +742,25 @@ _agents_hm_follow() {
         _agents_hm_tell "$cur" "$agent" "$(jq -r '.result.agent.terminal_title_stripped // empty' "$_AGENTS_HM_OUT" 2>/dev/null)" || break
     done
     rm -f "$_AGENTS_HM_OUT"
+}
+
+# _agents_hm_follow_end — the follower's HUP and TERM trap: end its job (the
+# wait, or a pause), wait for it, remove the pane's file and exit. Each job
+# is waited for by pid, never with a bare `wait`: the terminal's hangup ends
+# herdr's wait in the instant it reaches the follower, and a follower that
+# runs only after that (a busy machine) gets the dead wait from waitpid with
+# the hangup right behind it. bash then leaves `wait PID` for the trap
+# without noting the death, so the job stays "running" with no process left,
+# and a bare `wait` in bash 5.3.0 to 5.3.9 never returns from that
+# (bash53-010 fixes it): the follower spun and its file stayed. By pid, such
+# a job is "not a child of this shell" and the wait is over.
+_agents_hm_follow_end() {
+    local p pids
+    pids="$(jobs -p)"
+    for p in $pids; do kill "$p" 2>/dev/null || true; done
+    for p in $pids; do wait "$p" 2>/dev/null || true; done
+    rm -f "$_AGENTS_HM_OUT"
+    exit 0
 }
 
 # _agents_hm_later — a pause before the follower's next try: _AGENTS_HM_RETRY
