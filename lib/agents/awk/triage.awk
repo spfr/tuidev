@@ -98,6 +98,17 @@ function judge(r,   f, t, h, a) {
     if ((f[2] in tools) || f[5] + 0 >= busy) emit(f[2], "run", f[4] + 0, doing(f[2]))
     else emit(f[2], "unknown", "-", "no signal")
 }
+function judge_desk(r,   f, key, st, since, upd, lbl, a) {
+    split(r, f, "\t")
+    key = f[2]; st = f[5]; since = f[6]; upd = f[7]; lbl = f[11]
+    a = (since ~ /^[0-9]+$/) ? now - since : (upd ~ /^[0-9]+$/) ? now - upd : "-"
+    if (a != "-" && a < 0) a = 0
+    if (st == "blocked") emit(key, "need", a, (lbl != "" && lbl != "-") ? lbl : "approval")
+    else if (st == "working") emit(key, "run", a, (lbl != "" && lbl != "-") ? lbl : "working")
+    else if (st == "done") rested(key, a)
+    else if (st == "idle") emit(key, "parked", a, "idle")
+    else emit(key, "unknown", a, (lbl != "" && lbl != "-") ? lbl : "no signal")
+}
 BEGIN {
     FS = "\t"; now += 0; PARKED_S += 0; fresh += 0
     while ((getline ln < wf) > 0)
@@ -109,6 +120,10 @@ BEGIN {
 }
 $1 == "hstate" { HQ[$2] = $3; next }
 $1 == "agent" && NF >= 14 && $3 != "daemon" { ag[++na] = $0; next }
+$1 == "desk" && NF >= 11 { dk[++nd] = $0; next }
 $1 == "act" && $3 == "tool" { tl[++nt] = $0; tools[$11] = 1; next }
 $1 == "job" && $10 == "own" { ujob[$11] = $3; next }
-END { for (i = 1; i <= na; i++) judge(ag[i]) }
+END {
+    for (i = 1; i <= na; i++) judge(ag[i])
+    for (i = 1; i <= nd; i++) judge_desk(dk[i])
+}

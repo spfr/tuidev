@@ -77,6 +77,17 @@ function activity(r, tcpu, trss,   i, f, cs, ct, cm, co, rt, rm, ro, n, nm, mo, 
     return sprintf("{\"cpu\":{\"self\":%s,\"tools\":%s,\"mcp\":%s,\"other\":%s},\"rss_kib\":{\"self\":%d,\"tools\":%d,\"mcp\":%d,\"other\":%d},\"mcp\":[",
         c1(cs), c1(ct), c1(cm), c1(co), (trss - rt - rm - ro > 0 ? trss - rt - rm - ro : 0), rt, rm, ro) mn "],\"tools\":[" tl "],\"child_sessions\":[" sl "]}"
 }
+function desk_json(   i, f, o, s) {
+    o = ""
+    for (i = 1; i <= ndk; i++) {
+        split(dk[i], f, "\t")
+        s = sprintf("{\"id\":%s,\"kind\":%s,\"app\":%s,\"status\":%s,\"since_epoch\":%s,\"updated_epoch\":%s,\"cwd\":%s,\"project\":%s,\"title\":%s,\"observe_only\":true",
+            js(f[2]), js(f[3]), js(f[4]), js(f[5]), num(f[6]), num(f[7]), opt(f[8]), opt(f[9]), opt(f[10]))
+        if (f[2] in tri) s = s ",\"triage\":" tri[f[2]]
+        o = o (i > 1 ? "," : "") s "}"
+    }
+    return o
+}
 $1 == "need" { nd[$2] = $0; next }
 $1 == "evid" {
     if ($3 == "fact") evf[$2] = evf[$2] (evf[$2] == "" ? "" : ",") js($4)
@@ -89,6 +100,7 @@ $1 == "triage" { tri[$2] = sprintf("{\"state\":%s,\"age_s\":%s,\"label\":%s}", j
 $1 == "ident" && NF >= 4 { ipane[$2] = $3; isid[$2] = $4; next }   # agents_enrich's join key
 $1 == "act" { x[++nx] = $0; next }
 $1 == "agent" && NF >= 14 { ag[++na] = $0; next }
+$1 == "desk" && NF >= 11 { dk[++ndk] = $0; next }
 $1 == "job" && NF >= 14 { jobrow(); next }
 NF >= 14 { orw[++nor] = $0 }      # built at the end, once the job rows are in
 END {
@@ -107,7 +119,7 @@ END {
             ",\"herdr_pane\":" opt(ipane[f[2]]) ",\"session_id\":" opt(isid[f[2]]) ((f[2] in tri) ? ",\"triage\":" tri[f[2]] : "") "}"
     }
     # Lists are joined, not passed through %s: mawk caps one sprintf/printf at 8 KiB.
-    print "{\"schema_version\":1,\"agents\":[" o["agent"] "],\"stale\":[" o["stale"] "],\"hogs\":[" o["hog"] "],\"top\":[" o["top"] "],\"jobs\":[" jobs_json() "],\"system\":" sys ",\"awake\":" aw ",\"lid\":" ENVIRON["LID"] \
+    print "{\"schema_version\":1,\"agents\":[" o["agent"] "],\"desktop\":[" desk_json() "],\"stale\":[" o["stale"] "],\"hogs\":[" o["hog"] "],\"top\":[" o["top"] "],\"jobs\":[" jobs_json() "],\"system\":" sys ",\"awake\":" aw ",\"lid\":" ENVIRON["LID"] \
         sprintf(",\"thermal\":{\"level\":%s,\"name\":%s},\"powermode\":%s,\"sampled_at\":%s}", (ENVIRON["TH"] == "" ? "null" : ENVIRON["TH"] + 0), js(ENVIRON["TH_NAME"]), js(ENVIRON["PM"]),
             (ENVIRON["SAMPLED"] ~ /^[0-9]+$/ ? ENVIRON["SAMPLED"] : "null"))
 }

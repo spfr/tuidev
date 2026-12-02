@@ -528,5 +528,20 @@ agents_collect() {
     [[ -z "$feed" || -z "$runs" ]] || _agents_runs_feed "$enr" "$recs" "$pids"
     _agents_watch_info "$watch"     # "watched" rows: the evidence agents_assess reads
     printf '%s' "$where"
+    # Desktop app conversations (desktop.sh), less the Codex threads a live
+    # codex CLI session in the same directory already shows.
+    if [[ "${AGENTS_DESKTOP:-1}" == 1 ]]; then
+        local codex_cwds="" desk="" dtype dkind _df dcwd _drest
+        if [[ -n "$enr" ]]; then
+            while IFS=$'\t' read -r dtype _df dkind _df _df _df _df _df _df _df _df _df dcwd _drest; do
+                if [[ "$dtype" == agent && "$dkind" == codex && -n "$dcwd" && "$dcwd" != - ]]; then
+                    [[ ${#dcwd} -gt 1 ]] && dcwd="${dcwd%/}"
+                    codex_cwds+="${codex_cwds:+$'\n'}$dcwd"
+                fi
+            done <<<"$enr"
+        fi
+        desk="$(_agents_desktop_rows "$codex_cwds")"
+        [[ -z "$desk" ]] || printf '%s\n' "$desk"
+    fi
     printf 'probe\tlisten\t%s\n' "$lprobe"
 }

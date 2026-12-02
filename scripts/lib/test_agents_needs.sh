@@ -143,6 +143,87 @@ pass "assessed: stale trees and stuck, long or dup commands; plain waiting loops
 [[ "$(ev 6100 auto)" == "auto-reap never stops this: it listens on a port"* ]] || fail "listener auto note: $(ev 6100 auto)"
 pass "stale: a helper of an ended session is safe to stop (auto); a server it left behind is check first (never auto)"
 
+# A stale listener whose program lives in a temp directory is a leaked test or
+# scratch server: safe to stop (temp-orphan), for agents reap, never for
+# auto-reap. Where the program lives: its executable or the script its
+# interpreter runs, never an option's value or a bare name's cwd.
+(
+    export AGENTS_DATA_DIR="$tmp/data-temp" TMPDIR="$tmp/scratch"
+    mkdir -p "$AGENTS_DATA_DIR"
+    T0="Wed_Oct_14_08:40:00_2026"
+    # A sample saw 7501 under an agent; never 7500.
+    printf '%s\n7501@%s\t1\t1\n7500@%s\t30\t0\n' "$now" "$T0" "$T0" > "$AGENTS_DATA_DIR/sample.state"
+    # srow PID CWD COMMAND — one stale listener on :50905.
+    srow() { printf 'stale\t%s\tserver\t1200\t0.0\t0.0\t2000\t0\t%s\t50905\tme\t-\t%s\t%s\t-\n' "$1" "$T0" "$2" "$3"; }
+    # tv PID CWD COMMAND — "ACTION CONF CODE AUTO" of its verdict.
+    tassess() { { srow "$@"; printf 'probe\tlisten\tok\n'; } | agents_assess; }
+    tv() { tassess "$@" | awk -F '\t' '$1 == "need" { print $5, $6, $7, $8 }'; }
+    proj="$HOME/work/app" fx=/var/folders/xx/tuidev-test.1
+
+    # A temp path in an option's value says nothing of where the program lives.
+    while IFS= read -r c; do
+        [[ "$(tv 7500 "$proj" "$c")" == "check medium server-orphan 0" ]] || fail "a temp path in an option made a temp-orphan: $c: $(tv 7500 "$proj" "$c")"
+    done <<EOF
+ssh -fN -L 8080:localhost:80 -o ControlPath=/tmp/ssh-%C devbox
+python3 -m http.server 8000 --directory /tmp/share
+node server.js --log-file /tmp/app.log
+redis-server --unixsocket /tmp/redis.sock
+node $proj/node_modules/.bin/vite --cacheDir=/var/folders/xx/T/vite
+node --cacheDir=/var/folders/xx/T/vite $proj/node_modules/.bin/vite
+node --require /tmp/hook.js $proj/server.js
+node -r /tmp/hook.js server.js
+bash -c /tmp/run.sh
+/usr/local/bin/app --data /private/tmp/app-data
+EOF
+    # Nor does the directory a program found on PATH was started in.
+    for c in "ssh -fN -L 8080:localhost:80 devbox" "python3 -m http.server 8000" "redis-server"; do
+        [[ "$(tv 7500 /private/tmp/claude-501/scratch "$c")" == "check medium server-orphan 0" ]] || fail "a temp cwd alone made a temp-orphan: $c"
+    done
+    # Home is where projects live, even when it is under a temp root itself (as
+    # here); only a $TMPDIR inside it is scratch.
+    [[ "$(tv 7500 "$proj" "node $proj/srv.js")" == "check medium server-orphan 0" ]] || fail "a project under home counted as temp: $(tv 7500 "$proj" "node $proj/srv.js")"
+    [[ "$(TMPDIR="$HOME/tmp/" tv 7500 "$proj" "node $HOME/tmp/fx/srv.js")" == "stop medium temp-orphan 0" ]] || fail "\$TMPDIR inside home is scratch"
+    [[ "$(TMPDIR=/opt/scratch tv 7500 - "node /opt/scratch/fx/srv.js")/$(tv 7500 - "node /opt/scratch/fx/srv.js")" == "stop medium temp-orphan 0/check medium server-orphan 0" ]] \
+        || fail "a script under \$TMPDIR, and the same path when it is not: $(TMPDIR=/opt/scratch tv 7500 - "node /opt/scratch/fx/srv.js")"
+
+    # The program itself in a temp directory: an interpreter's script, an
+    # executable, a relative script under a temp cwd; flags with no value are
+    # stepped over.
+    while IFS= read -r c; do
+        [[ "$(tv 7500 "$proj" "$c")" == "stop medium temp-orphan 0" ]] || fail "not a temp-orphan: $c: $(tv 7500 "$proj" "$c")"
+    done <<EOF
+perl $fx/srv.pl close $fx/port.close
+python3 -u /tmp/fixture/srv.py --port 50905
+node --inspect --max-old-space-size=512 /private/tmp/claude-501/s/srv.js
+bun run /tmp/fixture/srv.ts
+/private/var/folders/xx/T/go-build1/b001/web.test -test.run Serve
+EOF
+    [[ "$(tv 7500 /tmp/fixture "node srv.js")" == "stop medium temp-orphan 0" ]] || fail "a relative script under a temp cwd"
+    [[ "$(tv 7500 /tmp/fixture "./srv --port 50905")" == "stop medium temp-orphan 0" ]] || fail "a relative executable under a temp cwd"
+    [[ "$(tv 7500 - "node srv.js")" == "check medium server-orphan 0" ]] || fail "a relative script with no cwd known"
+
+    # No sample saw it under an agent: medium, as for session-ended. Seen: high.
+    tn="$(tassess 7500 "$proj" "perl $fx/srv.pl close $fx/port.close")"
+    [[ "$(printf '%s\n' "$tn" | awk -F '\t' '$1 == "need" { print $4, $5, $6, $7, $8, $11 }')" \
+        == "stale stop medium temp-orphan 0 safe to stop — a temporary/test server on :50905, probably left by an agent session that ended" ]] || fail "temp-orphan, unproven: $tn"
+    printf '%s\n' "$tn" | awk -F '\t' '$1 == "evid" && $3 == "fact" { print $4 }' | grep -q 'temporary directory' || fail "temp-orphan: no temporary directory evidence: $tn"
+    [[ "$(printf '%s\n' "$tn" | awk -F '\t' '$1 == "evid" && $3 == "auto" { print $4 }')" == "auto-reap never stops this: it listens on a port, and no sample saw it under an agent" ]] \
+        || fail "temp-orphan auto note, unproven: $tn"
+    [[ "$(printf '%s\n' "$tn" | awk -F '\t' '($1 == "need" && NF != 20) || ($1 == "evid" && NF != 4)')" == "" ]] || fail "temp-orphan row shape: $tn"
+    tp="$(tassess 7501 "$proj" "perl $fx/srv.pl close $fx/port.close")"
+    [[ "$(printf '%s\n' "$tp" | awk -F '\t' '$1 == "need" { print $4, $5, $6, $7, $8, $11 }')" \
+        == "stale stop high temp-orphan 0 safe to stop — a temporary/test server on :50905, left behind when its session ended" ]] || fail "temp-orphan, seen under an agent: $tp"
+    [[ "$(printf '%s\n' "$tp" | awk -F '\t' '$1 == "evid" && $3 == "auto" { print $4 }')" == "auto-reap never stops this: it listens on a port" ]] || fail "temp-orphan auto note, proven: $tp"
+
+    # agents reap takes both; auto-reap neither, on or off: it never stops a listener.
+    for t in "$tn" "$tp"; do
+        [[ "$(printf '%s\n' "$t" | agents_reap_items false false | cut -f1,3)" == "take"$'\t'"stale" ]] || fail "agents reap did not select a temp-orphan: $(printf '%s\n' "$t" | agents_reap_items false false)"
+        [[ -z "$(printf '%s\n' "$t" | agents_auto_tokens)" ]] || fail "a temp-orphan marked for auto-reap"
+    done
+    [[ -z "$({ srow 7501 "$proj" "perl $fx/srv.pl"; printf 'probe\tlisten\tok\n'; } | AGENTS_AUTO_REAP=1 agents_assess | agents_auto_tokens)" ]] || fail "AGENTS_AUTO_REAP=1 would stop a listening temp-orphan"
+) || exit 1
+pass "stale temp-orphan: only a program that lives in a temp directory (not an option's value, not a cwd); medium unless a sample saw it; agents reap takes it, auto-reap never"
+
 # Stuck loops: a completion marker in the watched file, a quiet file, no file,
 # a gone file.
 [[ "$(v 5010)" == "stuck stop high finished 1" ]] || fail "stuck on a finished task: $(v 5010)"

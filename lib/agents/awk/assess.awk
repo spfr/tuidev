@@ -52,11 +52,55 @@ function proven(tok,   line, f) {
     }
     return (tok in seenp)
 }
+# temp_dir(p): the absolute path p is under a temp directory, by the menu's
+# rule (in_tmp, agents.10s.sh): home is where projects live, so under it only
+# a $TMPDIR inside it is scratch; elsewhere /tmp, macOS's /var/folders and
+# $TMPDIR (lsof names them under /private).
+function temp_dir(p) {
+    if (substr(p, 1, 1) != "/") return 0
+    if (home != "" && index(p, home "/") == 1) return (tmpd != "" && index(tmpd, home "/") == 1 && index(p, tmpd "/") == 1)
+    if (p ~ /^(\/private)?\/(tmp|var\/folders)\//) return 1
+    return (tmpd != "" && (index(p, tmpd "/") == 1 || (tmpd ~ /^\/(tmp|var)\// && index(p, "/private" tmpd "/") == 1)))
+}
+# abspath(w, cwd): the word w as an absolute path: under cwd when it is
+# relative and cwd is known, "" when it is not.
+function abspath(w, cwd) {
+    if (substr(w, 1, 1) == "/") return w
+    return (w != "" && substr(cwd, 1, 1) == "/") ? cwd "/" w : ""
+}
+# prog_temp(cmd, cwd): the program itself lives in a temp directory: its
+# executable (a path, never a bare name found on PATH) or, for an interpreter
+# (node, python, ruby, perl, a shell, bun, deno, uv run), the script it runs;
+# a relative one is under cwd. Never an option's value: --log-file
+# /tmp/app.log, ssh's ControlPath=/tmp/x and --cacheDir=/var/folders/x say
+# nothing of where the program lives. So only the few flags that take no value
+# in every one of them are stepped over; any other one without "=" (it may
+# take the next word: -m, -c, -e, -r, -I) ends the search with "not temp",
+# and what follows the script is never read.
+function prog_temp(cmd, cwd,   n, a, i, b, w) {
+    n = split(cmd, a, " ")
+    if (n < 1) return 0
+    b = a[1]
+    if (index(b, "/") && temp_dir(abspath(b, cwd))) return 1
+    sub(/.*\//, "", b)
+    if (b !~ /^(node|nodejs|python[0-9.]*|ruby|perl|bun|deno|uv|sh|bash|zsh|dash)$/) return 0
+    i = 2
+    if (b ~ /^(bun|deno|uv)$/ && a[2] == "run") i = 3      # bun run x.ts, deno run -A x.ts, uv run x.py
+    else if (b == "uv") return 0
+    for (; i <= n; i++) {
+        w = a[i]
+        if (w == "--") { i++; break }
+        if (substr(w, 1, 1) != "-") break
+        if (index(w, "=") || w ~ /^-[uvqxwBbPA]+$/ || w ~ /^--(inspect|inspect-brk|watch|hot|quiet|silent|verbose|enable-source-maps|trace-warnings|no-[a-z0-9-]+)$/) continue
+        return 0
+    }
+    return (i <= n && temp_dir(abspath(a[i], cwd)))
+}
 function fact(s) { facts = facts "evid\t" P "\tfact\t" s "\n" }
 function hint(s) { facts = facts "evid\t" P "\tnext\t" s "\n" }
 function verdict(a, c, code, text) { ACT = a; CONF = c; CODE = code; TEXT = text }
 # judge(f) — fills the verdict for one record (split into f) and prints it.
-function judge(f,   t, cls, fl, ports, root, cwd, w, have, rd, hv, quiet, last, mk, stuck2, nope, lbl, tok, pa, pv) {
+function judge(f,   t, cls, fl, ports, root, cwd, w, have, rd, hv, quiet, last, mk, stuck2, nope, lbl, tok, pa, pv, is_temp) {
     t = f[1]; P = f[2]; facts = ""; AUTO = 0; nope = ""
     ports = (f[10] == "" ? "-" : f[10]); cwd = (f[13] == "" ? "-" : f[13])
     tok = f[2] "@" f[9]; quiet = "-"; last = "-"; mk = "-"; w = "-"; OWN = "-"
@@ -66,11 +110,24 @@ function judge(f,   t, cls, fl, ports, root, cwd, w, have, rd, hv, quiet, last, 
         fact("running " age(f[4]) " \302\267 " int(f[5] + 0.5) "% CPU")
         if (ports != "-") fact("listens on " plist(ports))
         if (cwd != "-") fact("in " shortp(cwd))
+        is_temp = prog_temp(f[14], cwd)
+        if (is_temp) fact("its program lives in a temporary directory (likely a leaked test or scratch fixture)")
         if (ports != "-") {
             split(ports, pa, ",")
-            verdict("check", "medium", "server-orphan", "check first \342\200\224 a server on " plist(ports) ", left behind when its session ended")
-            hint("leave it if you still use it (http://localhost:" pa[1] "); otherwise stop it")
-            nope = "it listens on a port, and a server an agent started for you may still be wanted"
+            if (is_temp) {
+                # Safe to stop by hand (agents reap), never by auto-reap: it listens on a port.
+                pv = proven(tok)
+                if (pv) {
+                    fact("ran under an agent session before it ended (agents sample saw it)")
+                    verdict("stop", "high", "temp-orphan", "safe to stop \342\200\224 a temporary/test server on " plist(ports) ", left behind when its session ended")
+                } else verdict("stop", "medium", "temp-orphan", "safe to stop \342\200\224 a temporary/test server on " plist(ports) ", probably left by an agent session that ended")
+                hint("its program lives in a temp directory, not in a project: agents reap stops it")
+                nope = "it listens on a port" (pv ? "" : ", and no sample saw it under an agent" (hist ? "" : " (AGENTS_HISTORY=0 records none)"))
+            } else {
+                verdict("check", "medium", "server-orphan", "check first \342\200\224 a server on " plist(ports) ", left behind when its session ended")
+                hint("leave it if you still use it (http://localhost:" pa[1] "); otherwise stop it")
+                nope = "it listens on a port, and a server an agent started for you may still be wanted"
+            }
         } else if (!lsok) {
             verdict("check", "medium", "ports-unknown", "check first \342\200\224 its session ended, but the port check was unavailable")
             fact("listening ports could not be listed (no lsof or ss, or it failed)")
@@ -190,6 +247,7 @@ BEGIN {
     now = ENVIRON["NOW"] + 0; home = ENVIRON["HOME"]; target = ENVIRON["AGENTS_TARGET"]
     stuck = 60 * ENVIRON["AGENTS_WAIT_STUCK"]; autoon = (ENVIRON["AGENTS_AUTO_REAP"] == 1)
     hist = (ENVIRON["AGENTS_HISTORY"] == 1); lsok = 1
+    tmpd = ENVIRON["TMPDIR"]; sub(/\/+$/, "", tmpd)
 }
 $1 == "probe" && $2 == "listen" { lsok = ($3 != "fail"); next }
 $1 == "watched" { wpath[$2] = $3; wm[$2] = $4; wl[$2] = $5; wrd[$2] = ($6 != "exists"); next }

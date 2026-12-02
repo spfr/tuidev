@@ -20,8 +20,9 @@ REPO_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-test.XXXXXX")"
 bg=""
+srv=""
 drop_tmp=""
-trap '[[ -z "$bg" ]] || kill $bg 2>/dev/null; rm -rf "$tmp"; [[ -z "$drop_tmp" ]] || rm -rf "$drop_tmp"' EXIT
+trap '[[ -z "$bg" ]] || kill $bg 2>/dev/null; [[ -z "$srv" ]] || kill $srv 2>/dev/null; rm -rf "$tmp"; [[ -z "$drop_tmp" ]] || rm -rf "$drop_tmp"' EXIT
 for v in XDG_CONFIG_HOME XDG_STATE_HOME TUIDEV_STATE_DIR AGENTS_HISTORY AGENTS_LINK; do unset "$v"; done
 export HOME="$tmp/home" NO_COLOR=1 TZ=UTC AGENTS_CONF="$tmp/none.conf" AGENTS_DATA_DIR="$tmp/data" AGENTS_RUN_DIR="$tmp/run"
 export AGENTS_TESTING=1 AGENTS_NO_HERDR=1 AGENTS_REMOTE_HOSTS="devbox workbox"
@@ -333,6 +334,7 @@ EOF
     [[ "$(cat "$tmp/port.hold.got")" == 0 ]] || fail "the probe sent something: $(cat "$tmp/port.hold.got")"
     # shellcheck disable=SC2086  # a list of pids
     { kill $srv; wait $srv || true; } 2>/dev/null
+    srv=""
     _agents_forward_held "$(cat "$tmp/port.close")" || fail "the probe: nothing to connect to was not counted as served"
 else
     echo "SKIP: the real probe (no perl for a loopback server)"

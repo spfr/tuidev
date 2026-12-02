@@ -17,7 +17,7 @@
 # match its shape, and anything else is reported and ignored.
 AGENTS_CONF="${AGENTS_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agents.conf}"
 _AGENTS_CONF_KEYS="AGENTS_HOG_PCT AGENTS_HOG_MIN AGENTS_HOG_NOW AGENTS_HOG_SUSTAIN AGENTS_HOG_TOP AGENTS_GRACE"
-_AGENTS_CONF_KEYS+=" AGENTS_AWAKE_POLL AGENTS_NAMES AGENTS_NO_HERDR AGENTS_TERMINAL AGENTS_BAR_TITLE"
+_AGENTS_CONF_KEYS+=" AGENTS_AWAKE_POLL AGENTS_NAMES AGENTS_DESKTOP AGENTS_NO_HERDR AGENTS_TERMINAL AGENTS_BAR_TITLE"
 _AGENTS_CONF_KEYS+=" AGENTS_BAR_SECTIONS AGENTS_BAR_ICON AGENTS_BAR_TOP AGENTS_BAR_REFRESH"
 _AGENTS_CONF_KEYS+=" AGENTS_TOOL_LONG AGENTS_LS_TOOLS AGENTS_WAIT_STUCK"
 _AGENTS_CONF_KEYS+=" AGENTS_LID AGENTS_LID_MAX AGENTS_LID_MIN_BATTERY"
@@ -59,7 +59,7 @@ _agents_conf_valid() {
         AGENTS_HOG_PCT|AGENTS_HOG_MIN|AGENTS_HOG_NOW|AGENTS_HOG_SUSTAIN|AGENTS_HOG_TOP|AGENTS_GRACE|AGENTS_AWAKE_POLL|AGENTS_BAR_TOP|AGENTS_TOOL_LONG|AGENTS_LS_TOOLS|AGENTS_WAIT_STUCK)
             [[ "$2" =~ ^[0-9]+$ ]] ;;
         AGENTS_NAMES)       [[ "$2" =~ ^[A-Za-z0-9._\ -]+$ ]] ;;
-        AGENTS_NO_HERDR)    [[ "$2" =~ ^[01]?$ ]] ;;
+        AGENTS_DESKTOP|AGENTS_NO_HERDR)    [[ "$2" =~ ^[01]?$ ]] ;;
         AGENTS_TERMINAL)    [[ "$2" =~ ^(auto|ghostty|iterm|terminal|wezterm|kitty)$ ]] ;;
         AGENTS_LID|AGENTS_HISTORY|AGENTS_AUTO_REAP|AGENTS_LINK|AGENTS_HERDR_NAMES|AGENTS_HC_MIRROR|AGENTS_HC_MIRROR_FIT|AGENTS_HC_UP|AGENTS_HC_AUTO) [[ "$2" =~ ^[01]?$ ]] ;;
         AGENTS_REMOTE_HOSTS) [[ -z "$2" || "$2" =~ ^[A-Za-z0-9][A-Za-z0-9._@:/-]*(\ +[A-Za-z0-9][A-Za-z0-9._@:/-]*)*$ ]] ;;
@@ -247,6 +247,8 @@ _agents_job_env() {
 }
 _agents_job_env
 AGENTS_NAMES="${AGENTS_NAMES:-claude codex agy grok cursor-agent}"  # argv[0] basenames that are agents
+AGENTS_DESKTOP="${AGENTS_DESKTOP:-1}"         # 1 watches Codex Desktop & Antigravity IDE conversations; 0 turns it off
+_agents_env_check AGENTS_DESKTOP 1
 AGENTS_TERMINAL="${AGENTS_TERMINAL:-auto}"    # where open-term opens windows
 # Menu bar (SwiftBar plugin): what the title shows, which sections the menu
 # has (in this order), its icon, how many top CPU processes the system

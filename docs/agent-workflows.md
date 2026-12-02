@@ -251,7 +251,7 @@ cpu 27% · mem 59% free · thermal nominal · awake while agents run
 
 | State | Means | Comes from |
 |-------|-------|------------|
-| `▲` needs you | blocked: waiting for your answer | Herdr says `blocked`; outside Herdr, Claude Code's hooks. A notification names why (`permission`, `auto mode`) |
+| `▲` needs you | blocked: waiting for your answer | Herdr says `blocked`; outside Herdr, Claude Code's hooks. A notification names why (`permission`) |
 | `◆` to review | finished, not looked at, for under `AGENTS_PARKED_MIN` minutes (60) | Herdr says `done`; outside Herdr, the idle prompt's hook |
 | `●` running | working | Herdr says `working`; with neither Herdr nor a hook, a session running a command or using 3% of a core |
 | `○` parked | finished longer ago, or looked at and left | `done` past the threshold, or Herdr's `idle` |
@@ -260,6 +260,11 @@ cpu 27% · mem 59% free · thermal nominal · awake while agents run
 Ages come from the once-a-minute samples (`waits.now` in the data directory), so they are good to about a minute; a session whose age can't be established stays to review rather than skip it on a guess. A flagged command shows under its session. Empty groups disappear. Below 72 columns the view folds to a narrow form without headers or the system line, and it never uses more than 80 columns. Without a UTF-8 locale the shapes are `^`, `*`, `o`, `.` and `?`.
 
 **Agents** are processes named `claude`, `codex`, `agy`, `grok` or `cursor-agent` (`AGENTS_NAMES`): one row per tree, with its project (the directory's name, or `repo/name` for a worktree under `.claude/worktrees/`), CPU, memory, children, cwd, listening ports and, under Herdr, its pane's status and task title. The pane is exact: `agents` reads `HERDR_PANE_ID` from each session's environment, so two sessions in one directory each get their own pane. Herdr's answer is cached for ten seconds in `~/.config/tuidev/run/`. The Codex app-server daemon (`codex app-server … --managed-daemon`) is long-lived by design: it gets a `daemon` row and is never stale.
+
+**Desktop apps** (`AGENTS_DESKTOP=1`, the default) are monitored while active or recently finished (`To review` for 30 minutes, capped by `AGENTS_PARKED_MIN`) when their local data directories exist, and never fill `Parked` with old chat history:
+- **Codex Desktop:** active or recently finished rollout threads (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` whose `originator` is `Codex Desktop`, using inner turn `started_at`/`completed_at` timestamps and `UserMessage` prompts, excluding internal subagents and threads matching a live `codex` CLI directory) appear as watch-only entries in `agents`, `agents watch`, `agents ls`, `agents json`, and the SwiftBar menu (`working`, `done`, or recent `quiet`/`unknown`; Codex does not log pending approvals locally).
+- **Antigravity Desktop:** active or recently finished top-level, non-killed conversations (`~/.gemini/antigravity/conversation_summaries.db` and `conversations/<id>.db`, queried from lock-free copies in `~/.config/tuidev/run/sqlsnap.*` that are removed as soon as they are read; one a killed scan left is swept after five minutes) appear with `blocked` (pending approval step), `working` (including active background work), or recent `done` status.
+- **Claude Desktop:** Code-tab sessions spawn local `claude` trees under `Claude.app` and are already tracked as regular `claude` rows. Clicking a desktop row in SwiftBar runs `agents jump --app <App>` to bring the app forward (`open -a`, which also starts the app when it is not running), and its submenu also exposes `Copy path` and `Open in Finder` when a project directory is present.
 
 **What sessions run.** Under each session, `agents ls` lists its MCP servers on one line and its busiest commands (`AGENTS_LS_TOOLS`); `agents ps PID` lists them all:
 
@@ -444,8 +449,8 @@ A flag says why an item is listed, not that it should be killed:
 
 Every item gets a verdict, made by one function (`agents_assess`) for every surface: `agents why`, `json`, the menu, the board, `agents reap` and auto-reap. Its evidence is the owner (the session's kind, pid, project and Herdr status, or that its session ended), age and CPU, listening ports, directory and, for a polling loop, the file it watches, that file's last line and how long it has been quiet. The last line is read from the last 2 KB of a regular file, never a symlink or a file under the [credential paths](sandboxing.md), with control characters removed. The verdicts:
 
-- **safe to stop** (high confidence): a helper whose session ended and that a sample saw running under an agent (`safe to stop — its session ended`); medium when no sample saw that (`probably left by an agent session that ended`), since a `nohup npx …` of your own looks the same. A stuck loop whose watched file ends in a completion marker (`[exited with code N]`, `ok`, `PASS`, `FAIL`, `--- FAIL`, a pytest or cargo summary, `done`, `error`): `safe to stop — what it waits for already finished ([exited with code 0], 5h0m ago)`. A stuck loop whose file nothing has written to since.
-- **check first** (medium): anything listening on a port (`check first — dev server on :3000, its session is still active`; `a server on :5173, left behind when its session ended`); a stale tree whose ports couldn't be listed; a stuck loop judged by age alone, whose file is gone, or that only tests whether a file exists; duplicates; hogs (`check first — Messages holds 9.0G of memory` for a memory hog).
+- **safe to stop** (high confidence): a helper whose session ended and that a sample saw running under an agent (`safe to stop — its session ended`); medium when no sample saw that (`probably left by an agent session that ended`), since a `nohup npx …` of your own looks the same. A stale server whose program lives in a temp directory (`temp-orphan`: its executable or the script its interpreter runs is under `/tmp`, `/var/folders` or `$TMPDIR`, as a leaked test fixture's is; a temp path in an option such as `--log-file /tmp/app.log` or the directory it was started in doesn't count) is also `safe to stop`, medium when no sample saw it under an agent: `agents reap` stops it and leaves project dev servers alone, and auto-reap never does, because it listens on a port. A stuck loop whose watched file ends in a completion marker (`[exited with code N]`, `ok`, `PASS`, `FAIL`, `--- FAIL`, a pytest or cargo summary, `done`, `error`): `safe to stop — what it waits for already finished ([exited with code 0], 5h0m ago)`. A stuck loop whose file nothing has written to since.
+- **check first** (medium): any other server listening on a port (`check first — dev server on :3000, its session is still active`; `a server on :5173, left behind when its session ended`); a stale tree whose ports couldn't be listed; a stuck loop judged by age alone, whose file is gone, or that only tests whether a file exists; duplicates; hogs (`check first — Messages holds 9.0G of memory` for a memory hog).
 - **leave it**: a loop whose watched file changed recently, so whatever writes it is alive.
 - **informational**: a long command that is none of the above (`informational — running 25m; its session is still active`), and a loop that has not waited `AGENTS_WAIT_STUCK` yet.
 
@@ -834,7 +839,7 @@ The shipped `~/.claude/settings.json` (`--pack ai-clis`) runs these. Every `agen
 
 | Event | Runs | For |
 |-------|------|-----|
-| `Notification` (permission, idle, question), `TeammateIdle`, `PermissionDenied` | `notify.sh` | [Notifications](#notifications) |
+| `Notification` (permission, idle, question), `TeammateIdle` | `notify.sh` | [Notifications](#notifications) |
 | `Notification`, `PermissionRequest` | `agents hook wait-start` | [Waits outside Herdr](#waits-outside-herdr) |
 | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` | `agents hook wait-end`, only while this session has a wait open | the same |
 | `UserPromptSubmit`, `Stop`, `SessionEnd` | `agents bar poke`, only while SwiftBar runs the plugin and no refresh went out in the last 2 s | the [menu bar](#menu-bar-swiftbar-macos) |
@@ -885,7 +890,7 @@ The `PermissionRequest` hook prints nothing and exits 0, so it never answers the
 
 ## Notifications
 
-Don't watch panes. `~/.local/bin/notify.sh` (from `scripts/notify.sh`) is called by the Claude Code hooks, and optionally by Codex's `notify`. Its channels:
+Don't watch panes. `~/.local/bin/notify.sh` (from `scripts/notify.sh`) is called by the Claude Code hooks, and optionally by Codex's `notify`. Claude Code notifies when it needs your approval, waits for your input, or a teammate goes idle. A tool call auto mode denies raises nothing: the agent carries on, and `agents report --view denials` lists them. Its channels:
 
 1. A Herdr toast, inside a Herdr pane
 2. The tmux status line, inside tmux
@@ -930,6 +935,12 @@ The menu bar's own notifications (kills, reaps, lid mode, a failed jump) use ter
       "child_sessions": [{"pid", "start", "start_epoch", "token", "depth" ("direct"|"nested"), "age_s", "cpu", "rss_kib", "command", "job"}]
     }
   }],
+  "desktop": [{
+    "id" ("codex:<thread>"|"agy:<conv>"), "kind" ("codex"|"agy"), "app" ("Codex"|"Antigravity"),
+    "status" ("blocked"|"working"|"done"|"unknown"), "since_epoch" (or null), "updated_epoch",
+    "cwd" (or null), "project" (or null), "title", "observe_only": true,
+    "triage": {"state" ("need"|"review"|"run"|"parked"|"unknown"), "age_s" (or null), "label"}
+  }],
   "stale": [same fields as an agent, without activity, plus "verdict" and "evidence"; "job" is the tree root's], "hogs": [...], "top": [...],
   "jobs": [{"job", "cpu", "rss_kib", "processes", "sessions": [{"pid" (the root), "project", "kind" (null: a stale tree), "cpu", "rss_kib"}]}],
   "system": {"cpu_pct", "load1", "cores", "mem_free_pct", "mem_pressure", "battery_pct", "battery_state"},
@@ -946,7 +957,7 @@ A stale tree, and a command flagged `stuck`, `long` or `dup`, also carry the [ve
 
 ```
 "verdict":  {"action" ("stop"|"check"|"leave"|"info"), "short" ("safe to stop"|…), "text", "confidence" ("high"|"medium"|"low"),
-             "code" ("session-ended"|"server-orphan"|"finished"|"quiet"|"age-only"|"gone"|"server"|"long"|"dup"|…),
+             "code" ("session-ended"|"server-orphan"|"temp-orphan"|"finished"|"quiet"|"age-only"|"gone"|"server"|"long"|"dup"|…),
              "auto_reap" (true when auto-reap may stop it), "auto_reap_note"},
 "evidence": {"flag", "session_ended", "owner" ({"pid", "kind", "project"} or null), "age_s", "cpu", "ports": [n],
              "watched" (path or null), "watched_quiet_s", "last_line", "completion_marker" (true|false|null),
@@ -963,6 +974,7 @@ The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf)
 |-----|---------|---------|
 | **Sessions and flags** | | |
 | `AGENTS_NAMES` | `claude codex agy grok cursor-agent` | Process names that count as agent sessions. Cursor's CLI also counts when it runs as `agent` from its own install; Antigravity's `agy --bg-updater` is not a session |
+| `AGENTS_DESKTOP` | `1` | Watch recent local desktop app conversations (Codex Desktop, Antigravity IDE) when their data directories exist; `0` turns desktop watching off |
 | `AGENTS_PARKED_MIN` | `60` | Minutes a finished session stays to review before it counts as parked, in `agents`, the menu and the waits report |
 | `AGENTS_TOOL_LONG` | `20` | Minutes before a session's command is flagged `long` |
 | `AGENTS_LS_TOOLS` | `5` | Commands listed under each session in `agents ls`; `agents ps` lists all |

@@ -26,6 +26,8 @@ _agents_footer() {
 # a dim last row. Under each session: its MCP servers on one line, then its
 # commands (busiest first, AGENTS_LS_TOOLS of them) and nested sessions.
 agents_render() {
-    AGENTS_SECTIONS="$1" W="${AGENTS_WIDTH:-120}" HOME="$HOME" \
+    local now
+    _agents_now now
+    AGENTS_SECTIONS="$1" W="${AGENTS_WIDTH:-120}" HOME="$HOME" NOW="$now" \
     LS_TOOLS="$AGENTS_LS_TOOLS" MEMWARN=$((AGENTS_MEM_WARN * 1048576)) FOCUS="${AGENTS_FOCUS:-}" _agents_awk_colored "lib_fmt render" -F '\t'
 }

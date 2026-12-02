@@ -11,6 +11,10 @@
 # passes only such tokens, never a path: paths are resolved here, at click time.
 agents_token_cwd() {
     local pid start now c
+    if [[ "${1:-}" =~ ^(codex|agy):[A-Za-z0-9_-]{1,64}$ ]]; then
+        _agents_desktop_cwd "$1"
+        return
+    fi
     _agents_token "${1:-}" || { echo "usage: agents cwd PID@START" >&2; return 2; }
     pid="${BASH_REMATCH[1]}" start="${BASH_REMATCH[3]}"
     now="$(_agents_start "$pid")"

@@ -121,8 +121,9 @@ _agents_tty() {
     return 0
 }
 
-# _agents_app_front APP — bring APP forward (macOS: open -a, which only
-# activates a running app). False where that can't be done.
+# _agents_app_front APP — bring APP forward (macOS: open -a, which activates a
+# running app and starts one that is not running). False where that can't be
+# done.
 _agents_app_front() {
     [[ -n "$1" && "$1" != - ]] || return 1
     [[ "${OSTYPE:-}" == darwin* ]] && command -v open >/dev/null 2>&1 || return 1
@@ -269,16 +270,40 @@ _agents_jump_to() {
     _agents_term_focus "$app" "$tty" || true
 }
 
-# agents_jump [--notify] PID[@START] — go to where PID runs, so you can
-# answer it: its Herdr pane or tmux pane (focused), then the window or tab of
-# the terminal app that shows it; else that app. With --notify (the menu,
+# agents_jump [--notify] (--app Codex|Antigravity|Claude | PID[@START]) — go
+# to where PID runs, so you can answer it: its Herdr pane or tmux pane
+# (focused), then the window or tab of the terminal app that shows it; else that
+# app. With --app APP, bring that desktop app forward. With --notify (the menu,
 # which has no terminal) a failure is a notification.
 agents_jump() {
-    local notify="" a token="" pid snap msg rc=0
+    local notify="" app="" want_app="" a token="" pid snap msg rc=0
     for a in "$@"; do
-        case "$a" in --notify) notify=1 ;; -*) echo "agents: unknown option $a" >&2; return 2 ;; *) token="$a" ;; esac
+        if [[ -n "$want_app" ]]; then app="$a"; want_app=""; continue; fi
+        case "$a" in
+            --notify) notify=1 ;;
+            --app)    want_app=1 ;;
+            -*)       echo "agents: unknown option $a" >&2; return 2 ;;
+            *)        token="$a" ;;
+        esac
     done
-    _agents_pid_token pid "$token" "agents jump [--notify] PID[@START]" || return
+    if [[ -n "$want_app" || ( -n "$app" && -n "$token" ) ]]; then
+        echo "usage: agents jump [--notify] (--app Codex|Antigravity|Claude | PID[@START])" >&2; return 2
+    fi
+    if [[ -n "$app" ]]; then
+        case "$app" in
+            Codex|Antigravity|Claude) ;;
+            *) echo "agents: unknown desktop app '$app' (expected Codex, Antigravity or Claude)" >&2; return 2 ;;
+        esac
+        if _agents_app_front "$app"; then
+            echo "$app"
+            return 0
+        fi
+        msg="could not open $app"
+        echo "agents: $msg" >&2
+        [[ -z "$notify" ]] || AGENTS_NOTIFY=true _agents_notify "$msg"
+        return 1
+    fi
+    _agents_pid_token pid "$token" "agents jump [--notify] (--app Codex|Antigravity|Claude | PID[@START])" || return
     snap="$(agents_snapshot)"
     msg="$(_agents_jump_to "$pid" "$snap")" || rc=1
     if [[ $rc -eq 0 ]]; then echo "pid $pid: $msg"; else echo "agents: $msg" >&2; fi

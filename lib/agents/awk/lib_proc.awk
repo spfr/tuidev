@@ -2,7 +2,8 @@
 # program that reads an agents_snapshot record (pid ppid uid user %cpu rss
 # time etime lstart(5 words) args):
 #   secs, base, pname, critical, agent_kind, interactive_shell, supervisor,
-#   hosts, argv, lstart, ancestors; and, from a cwd, projname and printable.
+#   hosts, argv, lstart, ancestors; and, from a cwd, projname and printable;
+#   for display text, clip.
 # Reads ENVIRON: AGENTS_NAMES, AGENTS_SUPERVISOR_NAMES, AGENTS_SHELL_NAMES,
 # AGENTS_DAEMON_PATTERN, AGENTS_CRITICAL_NAMES, AGENTS_CRITICAL_PATH, HOME.
 
@@ -98,6 +99,15 @@ function ancestors(p,   d) {
 # printable(s): s without control characters (a terminal escape, a tab in a
 # directory's name), so a name never moves the cursor or breaks a TSV row.
 function printable(s) { gsub(/[[:cntrl:]]/, "", s); return s }
+# clip(s, nb): s in at most nb bytes, the last three "..." when it was
+# longer. LC_ALL=C counts bytes, so the cut can fall inside a multi-byte
+# character: its lead byte and what is left of it go too (as assess.awk's
+# tidy does), or the text would no longer be UTF-8.
+function clip(s, nb) {
+    if (length(s) <= nb) return s
+    s = substr(s, 1, nb - 3); sub(/[\300-\377][\200-\277]*$/, "", s)
+    return s "..."
+}
 # projname(c): the short name a session goes by, from its cwd c: the
 # directory's name, REPO/NAME for a worktree under REPO/.claude/worktrees/NAME,
 # "~" for $HOME, "-" for none; printable. The one rule: agents_project

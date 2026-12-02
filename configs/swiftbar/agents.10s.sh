@@ -285,7 +285,25 @@ ROW="refresh=true"
 # separator). cl TEXT sets REPLY to it made safe, and $HOME shortened to ~.
 cl() { local s="${1//|/¦}" t='~'; s="${s#"${s%%[!-[:space:]]*}"}"; REPLY="${s/#"$HOME"/$t}"; }
 # sh60 TEXT — cl, then at most 60 characters.
-sh60() { cl "$1"; [[ ${#REPLY} -le 60 ]] || REPLY="${REPLY:0:57}..."; }
+sh60() { cl "$1"; [[ ${#REPLY} -le 60 ]] || { REPLY="${REPLY:0:57}"; utf8_whole; REPLY+="..."; }; }
+# utf8_whole — REPLY without a UTF-8 character cut short at its end. Only where
+# this shell counts bytes (U8_BYTES: no UTF-8 locale, as when SwiftBar starts
+# the plugin without LANG), so a cut by length can fall inside a character: a
+# session's task or a conversation's title is often not ASCII.
+U8_BYTES=$'\303\251'; [[ ${#U8_BYTES} -eq 2 ]] || U8_BYTES=""
+utf8_whole() {
+    [[ -n "$U8_BYTES" ]] || return 0
+    local n=${#REPLY} i b need
+    for ((i = 1; i <= 4 && i <= n; i++)); do
+        printf -v b '%d' "'${REPLY:n-i:1}"; b=$((b & 255))
+        [[ $b -ge 128 ]] || return 0                  # ASCII: nothing was cut
+        [[ $b -ge 192 ]] || continue                  # a continuation byte: its lead byte is before it
+        need=2; [[ $b -lt 224 ]] || need=3; [[ $b -lt 240 ]] || need=4
+        [[ $i -ge $need ]] || REPLY="${REPLY:0:n-i}"
+        return 0
+    done
+    return 0
+}
 # in_tmp PATH — is it under a temp directory (a build's scratch, $TMPDIR)?
 in_tmp() {
     # Home is where projects live; only a $TMPDIR inside it makes part of it scratch.
@@ -639,6 +657,29 @@ session_submenu() {   # PID START KIND AGE KIDS PORTS CWD [STATUS]
     SUB+="--Copy PID | $CALLBACK param1=copy param2=$pid sfimage=number"$'\n'
 }
 
+# desk_submenu DKEY APP STATUS UPDATED CWD PROJECT — submenu for a watch-only
+# desktop conversation (no PID, no Kill; click opens the app). Sets SUB.
+desk_submenu() {
+    local dkey="$1" app="$2" status="$3" upd="$4" cwd="$5" proj="$6" s=""
+    SUB="--Open $app | $NOREF param1=jump param2=--notify param3=--app param4=$app sfimage=arrow.up.forward.app"$'\n'
+    if [[ "$cwd" != - ]]; then cl "$cwd"; SUB+="--$REPLY | symbolize=false"$'\n'; fi
+    cl "${proj:--}"; s="$REPLY · $app"
+    if [[ "$status" == blocked ]]; then s+=" · blocked: waiting for you"
+    elif [[ -n "$status" && "$status" != - ]]; then cl "$status"; s+=" · $REPLY"; fi
+    if num "$upd"; then
+        [[ -n "${NOW_S:-}" ]] || NOW_S="$(date +%s)"
+        local dt=$((NOW_S - upd)); [[ $dt -ge 0 ]] || dt=0
+        agev "$dt"; s+=" · updated ${REPLY} ago"
+    fi
+    SUB+="--$s | symbolize=false"$'\n'
+    SUB+="--Watch-only: desktop conversation | size=11"$'\n'
+    if [[ "$cwd" != - && "$dkey" =~ ^(codex|agy):[A-Za-z0-9_-]{1,64}$ ]]; then
+        SUB+="-----"$'\n'
+        SUB+="--Copy path | $NOREF param1=copy-path param2=$dkey sfimage=doc.on.doc"$'\n'
+        SUB+="--Open in Finder | $NOREF param1=reveal param2=$dkey sfimage=folder"$'\n'
+    fi
+}
+
 # --- Flagged items: verdicts ----------------------------------------------------------
 # `agents tsv` starts with a verdict for each flagged item (need rows,
 # from agents_assess) and its evidence (evid rows), kept here in N_<what>_<pid>
@@ -721,6 +762,7 @@ n_auto=0 BAR_AUTO=0 BAR_SERVICE="" BAR_REFRESH=1m
 # brings the next refresh forward (bar_next_in).
 n_tools=0 n_unhooked=0
 agent_rows=()
+desk_rows=()
 while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user herdr cwd args project aflags adup; do
     case "$type" in
         # palette NAME NEED DONE RUN WARN ACCENT BG: first, before anything tinted
@@ -728,8 +770,12 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
         # glyph KIND GLYPH: the mark of a kind of session
         glyph)   glyph_set "$pid" "$kind" ;;
         # triage PID STATE AGE LABEL: what the session is, as `agents` says it
-        triage) num "$pid" || continue
-                printf -v "T_state_$pid" '%s' "$kind"; printf -v "T_age_$pid" '%s' "$age_s"; printf -v "T_label_$pid" '%s' "$pcpu" ;;
+        triage) if num "$pid"; then
+                    printf -v "T_state_$pid" '%s' "$kind"; printf -v "T_age_$pid" '%s' "$age_s"; printf -v "T_label_$pid" '%s' "$pcpu"
+                elif [[ "$pid" =~ ^(codex|agy):[A-Za-z0-9_-]+$ ]]; then
+                    dk="d_${pid//[!A-Za-z0-9_]/_}"
+                    printf -v "T_state_$dk" '%s' "$kind"; printf -v "T_age_$dk" '%s' "$age_s"; printf -v "T_label_$dk" '%s' "$pcpu"
+                fi ;;
         swap)   num "$pid" && { swap_pct="$pid"; swap_used="$kind"; swap_total="$age_s"; swap_bar="$pcpu"; } ;;
         waitsum) num "$pid" && wait_blocked="$pid" ;;   # waitsum BLOCKED_S FRESH_S PARKED_S
         need)   # need PID START FLAG ACTION CONF CODE AUTO OWNER SHORT VERDICT …
@@ -744,6 +790,7 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
             cl "$age_s"; aadd ev "$pid" "--$REPLY | symbolize=false"$'\n'
             ;;
         agent) agent_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$rss"$'\t'"$kids"$'\t'"$start"$'\t'"$ports"$'\t'"$herdr"$'\t'"$cwd"$'\t'"$project") ;;
+        desk)  desk_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$avg"$'\t'"$rss"$'\t'"$kids"$'\t'"$start"$'\t'"$ports"$'\t'"$user") ;;
         act)   # act PID CLASS AGE CPU AVG RSS KIDS START PORTS ROOT LABEL CWD CMD ORIGIN FLAGS DUPS
             r="$user"; { num "$r" && num "$pid"; } || continue
             printf -v "U_start_$pid" '%s' "$start"      # an MCP server's token (Where the CPU goes)
@@ -1020,6 +1067,62 @@ for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
         running_extra+="${WT[i]} | sfimage=${WS[i]} ${WD[i]} $ROW symbolize=false"$'\n'"${WB[i]}"
         i=$((i + 1))
     done
+done
+
+# Desktop app conversations (watch-only: Codex Desktop, Antigravity IDE).
+for row in ${desk_rows[@]+"${desk_rows[@]}"}; do
+    IFS=$'\t' read -r dkey kind app status _ upd cwd project title dlabel <<<"$row"
+    case "$app" in
+        Codex|Antigravity|Claude) ;;
+        *) continue ;;
+    esac
+    dk="d_${dkey//[!A-Za-z0-9_]/_}"
+    v="T_state_$dk"; state="${!v-}"
+    v="T_age_$dk"; tage="${!v-}"
+    v="T_label_$dk"; cl "${!v-}"; label="$REPLY"
+    if [[ -z "$state" ]]; then
+        tage=-
+        case "$status" in
+            blocked) state=need label=approval ;;
+            "done")  state=review label="done" ;;
+            idle)    state=parked label=idle ;;
+            working) state=run label=working ;;
+            *)       state=unknown label="${dlabel:-no signal}" ;;
+        esac
+    fi
+    [[ "$state" != parked ]] || continue
+    n_agents=$((n_agents + 1))
+    glyph_of "$kind"; mark="$REPLY"
+    cl "${project:--}"; name="$REPLY"; [[ "$name" == - || -z "$name" ]] && name="$app"
+    who="$name"
+    if [[ -n "$title" && "$title" != - ]]; then
+        if [[ "$name" != "$app" && "${title#"$name"}" == "$title" ]]; then
+            sh60 "$name · $title"
+        else
+            sh60 "$title"
+        fi
+        who="$REPLY"
+    fi
+    click="$NOREF param1=jump param2=--notify param3=--app param4=$app"
+    desk_submenu "$dkey" "$app" "$status" "$upd" "$cwd" "$project"; sub="$SUB"
+    case "$state" in
+        need)
+            n_blocked=$((n_blocked + 1))
+            t=""; if num "$tage"; then agev "$tage"; t=" · $REPLY"; fi
+            needs_menu+="$mark$who · $label$t | sfimage=exclamationmark.circle.fill $TINT_NEED $click symbolize=false"$'\n'"$sub" ;;
+        review)
+            n_review=$((n_review + 1))
+            t=""; if num "$tage"; then agev "$tage"; t=" $REPLY"; fi
+            review_menu+="$mark$who · $label$t | sfimage=checkmark.circle $TINT_DONE $click symbolize=false"$'\n'"$sub" ;;
+        unknown)
+            n_unknown=$((n_unknown + 1))
+            unknown_menu+="$mark$who · $label · $app | sfimage=questionmark.circle $TINT_IDLE $click symbolize=false"$'\n'"$sub" ;;
+        *)
+            n_running=$((n_running + 1))
+            n_unhooked=$((n_unhooked + 1))
+            v="$mark$who · $label · $app | sfimage=circle.fill $TINT_RUN $click symbolize=false"$'\n'"$sub"
+            running_menu+="$v"; run_plain+="$v" ;;
+    esac
 done
 
 # Sleep disabled with no guard to restore it (a reboot killed it): a Mac in a

@@ -45,7 +45,8 @@ function activity(r, full,   i, j, k, f, g, nm, mp, mr, nt, tl, ns, ss, no, oth,
         printf "%s      %-7s %s · %s · %d%% · %s%s\n", ENVIRON["DIM"], f[2], f[3], cut(f[14], w - 50), f[5] + 0.5, mem(f[7]), e
     }
 }
-BEGIN { home = ENVIRON["HOME"]; w = ENVIRON["W"] + 0; want = " " ENVIRON["AGENTS_SECTIONS"] " "; e = ENVIRON["N"] }
+BEGIN { home = ENVIRON["HOME"]; w = ENVIRON["W"] + 0; now = ENVIRON["NOW"] + 0; want = " " ENVIRON["AGENTS_SECTIONS"] " "; e = ENVIRON["N"] }
+$1 == "desk" && NF >= 11 { if (ENVIRON["FOCUS"] == "") dk[++ndk] = $0; next }
 NF >= 14 {
     if ($1 == "act") x[++nx] = $0
     else if ($1 == "agent") { if (ENVIRON["FOCUS"] != "" && $2 != ENVIRON["FOCUS"]) next; if ($3 == "daemon") d[++nd] = $0; else a[++na] = $0 }
@@ -55,8 +56,8 @@ NF >= 14 {
 END {
     quiet = has("quiet"); printed = 0
     if (has("agents")) {
-        printf "%sAGENTS (%d)%s%s\n", ENVIRON["B"], na, e, (nd ? ENVIRON["DIM"] " + codex daemon" e : "")
-        if (na + nd) printf "%s  %-7s %-7s %-8s %7s %6s %6s %4s  %-11s %-22s %s%s\n", ENVIRON["DIM"], "PID", "KIND", "STATUS", "AGE", "CPU%", "MEM", "KIDS", "PORTS", "PROJECT", "CWD", e
+        printf "%sAGENTS (%d)%s%s%s\n", ENVIRON["B"], na, e, (nd ? ENVIRON["DIM"] " + codex daemon" e : ""), (ndk ? ENVIRON["DIM"] " + " ndk " desktop" e : "")
+        if (na + nd + ndk) printf "%s  %-7s %-7s %-8s %7s %6s %6s %4s  %-11s %-22s %s%s\n", ENVIRON["DIM"], "PID", "KIND", "STATUS", "AGE", "CPU%", "MEM", "KIDS", "PORTS", "PROJECT", "CWD", e
         for (i = 1; i <= na + nd; i++) {
             split(i <= na ? a[i] : d[i - na], f, "\t")
             c = f[12] == "blocked" ? ENVIRON["NEED"] ENVIRON["B"] : f[12] == "working" ? ENVIRON["RUN"] : f[12] == "done" ? ENVIRON["DONE"] : ""
@@ -65,7 +66,15 @@ END {
             print line cut(tilde(f[13]), w - 101) (pre == "" ? "" : e)
             if (i <= na) activity(f[2], has("detail"))
         }
-        if (!na) print "  no claude or codex session is running"
+        for (i = 1; i <= ndk; i++) {
+            split(dk[i], f, "\t")
+            c = f[5] == "blocked" ? ENVIRON["NEED"] ENVIRON["B"] : f[5] == "working" ? ENVIRON["RUN"] : f[5] == "done" ? ENVIRON["DONE"] : ""
+            ag = (f[6] ~ /^[0-9]+$/ && now > 0) ? now - f[6] : (f[7] ~ /^[0-9]+$/ && now > 0) ? now - f[7] : -1
+            if (ag >= 0) ag_s = age(ag); else ag_s = "-"
+            line = sprintf("  %-7s %-7s %s%-8s%s %7s %6s %6s %4s  %-11s %-22s ", "desktop", f[3], c, f[5], (c == "" ? "" : e), ag_s, "-", "-", "-", cut(f[4], 11), cut(f[9], 22))
+            print line cut(tilde(f[8]), w - 101)
+        }
+        if (!na && !ndk) print "  no claude or codex session is running"
         printed = 1
     }
     if (quiet && !ns && !nh && (has("stale") || has("hogs"))) { print ""; print ENVIRON["DIM"] "no stale processes · no hogs" e; exit }

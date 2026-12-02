@@ -18,7 +18,10 @@ function row(p, st,   a, rest, r, title, room, ca, cb, o, k, gap) {
     r = " " gl(st) " " lc(dcut(nm[p], pw), pw)
     title = (p in ti) ? ti[p] : ""
     rest = ""
-    if (st == "need") { rest = narrow ? "" : "agents show " p }
+    if (p in isdesk) {
+        if (st == "need" || st == "review") rest = narrow ? "" : dapp[p]
+        else if (st == "run" || st == "unknown") rest = dapp[p]
+    } else if (st == "need") { rest = narrow ? "" : "agents show " p }
     else if (st == "run" || st == "unknown") {
         ca = sprintf("%.1f", cpu[p] / 100); cb = mem(rss[p])
         rest = narrow ? ca "c " cb : ca " cores  " cb
@@ -147,9 +150,23 @@ $1 == "agent" && NF >= 14 && $3 != "daemon" {
     order[++na] = $2; nm[$2] = ($15 == "" || $15 == "-") ? $3 : $15; cpu[$2] = $5 + 0; rss[$2] = $7 + 0
     next
 }
+$1 == "desk" && NF >= 11 {
+    order[++na] = $2; isdesk[$2] = 1; dapp[$2] = $4
+    nm[$2] = ($9 != "" && $9 != "-") ? $9 : $4
+    cpu[$2] = 0; rss[$2] = 0
+    if ($10 != "" && $10 != "-") ti[$2] = $10
+    next
+}
 $1 == "stale" && NF >= 14 { ns++; next }
 $1 == "hog" && NF >= 14 { nh++; next }
 END {
+    na2 = 0
+    for (i = 1; i <= na; i++) {
+        p = order[i]
+        if ((p in isdesk) && state[p] == "parked") continue
+        order[++na2] = p
+    }
+    na = na2
     pw = narrow ? 8 : 10
     for (i = 1; i <= na; i++) {
         p = order[i]; cnt[state[p]]++
