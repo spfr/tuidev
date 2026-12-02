@@ -17,10 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **No banner when auto mode denies a tool call**: the shipped Claude Code settings drop the `PermissionDenied` `notify.sh` hook (nothing to act on; the approval and input banners stay), and a migration removes it from an edited `~/.claude/settings.json`. [Notifications](docs/agent-workflows.md#notifications)
+- **An app that only holds memory is no longer flagged**: a process past `AGENTS_MEM_WARN` outside every agent tree (an IDE, a browser, a system service) is listed last and plainly among the hogs: nothing red, not counted in `agents`, no board warning, no memory-guard notification or incident, and the menu still idles. `agents json`'s hogs gain `agent_pid` and `quiet`; in an agent tree nothing changes. [Agent workflows](docs/agent-workflows.md#what-runs-agents---pack-monitoring)
 
 ### Fixed
 
 - **A phone mirror's follower ends with its terminal under bash 5.3.0 to 5.3.9**: its hangup trap waits for `herdr agent wait` by pid, where a bare `wait` could spin forever and leave the pane's file. [Phone](docs/remote.md#herdrs-phone-app-agents-hc)
+- **No Script Editor banner on top of a Herdr toast, and a failing terminal-notifier is reported**: `notify.sh` falls back to `osascript` only when nothing else showed the notification, and records a terminal-notifier that fails (macOS has its notifications turned off) for `tuidev check`, which warns with the fix. [Notifications](docs/agent-workflows.md#notifications)
 
 ## [3.29.0] - 2026-12-01
 
