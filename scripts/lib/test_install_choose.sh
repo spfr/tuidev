@@ -2,7 +2,8 @@
 # Tests for install.sh's first-run question: `--choose` (asks, prints the flags,
 # installs nothing), the menu on stderr and the flags alone on stdout, the
 # no-terminal default, and that a choice made on a terminal gives the same
-# dry-run plan as the same flags typed; and --help (the header as help).
+# dry-run plan as the same flags typed; --suggest-key (the flag, the question,
+# what is recorded and exported, the zsh widget); and --help (the header as help).
 # Run: bash scripts/lib/test_install_choose.sh  -> exit 0 on pass (also under /bin/bash).
 #
 # shellcheck disable=SC2015,SC2016,SC2034  # `a && b || fail` checks; install.sh state set for its functions
@@ -151,7 +152,7 @@ wo_choose $'1+\nherdr\n' --without herdr
 pass "--without on the command line: carried into a preset's flags and the wizard's starting set; checking it again drops it"
 
 # --- 2d. the command line: missing values, =VALUE, repeats, cancels -------------------
-for f in --without --profile --pack; do
+for f in --without --profile --pack --suggest-key; do
     rc=0; out="$("$SH" "$INSTALL" "$f" --dry-run < /dev/null 2>&1)" || rc=$?
     [[ "$rc" == 1 && "$out" == *"$f: missing "* && "$out" != *"unknown"* ]] || fail "$f --dry-run: rc=$rc $out"
     rc=0; out="$("$SH" "$INSTALL" --dry-run "$f" < /dev/null 2>&1)" || rc=$?
@@ -312,6 +313,156 @@ out="$(dry)"
 rm -rf "$ST"
 pass "no flags and no terminal: the recorded profile (and its exclusions) or packs, said in one line"
 
+# --- 2g. --suggest-key: the key that accepts zsh's grey suggestion ---------------------
+ASK="Accept the grey command suggestion"
+# The flag: both forms, a bad value, --help. A dry run says what it would
+# record and which key the quick-start names, and writes nothing.
+for form in "--suggest-key tab" "--suggest-key=tab"; do
+    # shellcheck disable=SC2086
+    out="$(dry --profile minimal $form)" || fail "'$form': $out"
+    [[ "$out" == *"(suggest_key): tab"* && "$out" == *"Grey suggestion: "*"Tab"*"accepts it"*"tuidev install --suggest-key right"* ]] \
+        || fail "'$form' not read: $(grep -E 'suggest|Grey' <<<"$out")"
+done
+out="$(dry --profile minimal --suggest-key=right)"
+[[ "$out" == *"(suggest_key): right"* && "$out" == *"Right arrow"*"accepts it, Tab completes"*"tuidev install --suggest-key tab"* ]] \
+    || fail "--suggest-key=right: $(grep -E 'suggest|Grey' <<<"$out")"
+out="$(dry --profile minimal)"
+[[ "$out" == *"(suggest_key): none (right, the default)"* && "$out" == *"Right arrow"*"accepts it, Tab completes"* && "$out" != *"$ASK"* ]] \
+    || fail "no --suggest-key, nothing recorded: $(grep -E 'suggest|Grey' <<<"$out")"
+[[ "$(grep -c 'Grey suggestion:' <<<"$out")" == 1 ]] || fail "the suggestion key is not named in exactly one line: $(grep 'Grey' <<<"$out")"
+for bad in bogus TAB ""; do
+    rc=0; out="$("$SH" "$INSTALL" --profile minimal "--suggest-key=$bad" --dry-run < /dev/null 2>&1)" || rc=$?
+    if [[ -n "$bad" ]]; then want="unknown suggest key: $bad  (use right|tab)"; else want="--suggest-key: missing value (right|tab)"; fi
+    [[ "$rc" == 1 && "$out" == *"$want"* && "$out" != *"Configuring the shell"* ]] || fail "--suggest-key=$bad: rc=$rc $out"
+done
+out="$("$SH" "$INSTALL" --help)"
+[[ "$out" == *"[--suggest-key right|tab]"* && "$out" == *"--suggest-key right|tab"*"grey inline suggestion"* ]] || fail "--help does not list --suggest-key: $out"
+[[ ! -e "$ST/profile" && ! -e "$ST/env" ]] || fail "a dry run with --suggest-key wrote a record: $(ls "$ST")"
+pass "--suggest-key: VALUE and =VALUE, a bad or missing value is an error, in --help; a dry run names the key in one line and writes nothing"
+
+# The question itself (install.sh's own functions): Enter is right, and no
+# answer is no choice. It is never put to a pipe, --yes or a dry run.
+for f in _write_env _ask_suggest_key _resolve_suggest_key; do
+    body="$(sed -n "/^$f() {/,/^}/p" "$INSTALL")"
+    [[ -n "$body" ]] || fail "install.sh has no $f"
+    eval "$body"
+done
+ask() {  # ask INPUT — OUT is the answer (or "none"), ERR the prompt
+    OUT="$(printf '%s' "$1" | { if _ask_suggest_key 2> "$tmp/err"; then echo "$REPLY"; else echo none; fi; })"
+    ERR="$(cat "$tmp/err")"
+}
+for pair in $'\n:right' $'1\n:right' $'right\n:right' $'2\n:tab' $'tab\n:tab' $' 2 \n:tab' '2:tab' $'x\n2\n:tab' ':none' $'x\ny\nz\n2\n:none'; do
+    ask "${pair%:*}"
+    [[ "$OUT" == "${pair##*:}" ]] || fail "the question answered '${pair%:*}' gave '$OUT', want '${pair##*:}'"
+    [[ "$ERR" == *"$ASK with: [1] Right arrow (Tab keeps completing)  [2] Tab (completes only when no suggestion shows)"*"Choice [1]"* ]] \
+        || fail "the question's wording: $ERR"
+done
+resolve() {  # resolve FLAG RECORDED — stdin is a pipe that answers 2; prints RECORD:ACTIVE, a prompt would go to $tmp/err
+    printf '2\n' | ( SUGGEST_KEY="$1" REC_SUGGEST_KEY="$2" YES=false DRY_RUN=false
+                     _resolve_suggest_key 2> "$tmp/err"; echo "$SUGGEST_KEY_RECORD:$SUGGEST_KEY_ACTIVE" )
+}
+for t in ":::right" ":tab:tab:tab" "tab::tab:tab" "right:tab:right:right" ":right:right:right"; do
+    IFS=: read -r flag rec want_rec want_act <<<"$t"
+    [[ "$(resolve "$flag" "$rec")" == "$want_rec:$want_act" ]] || fail "flag '$flag' over recorded '$rec': $(resolve "$flag" "$rec"), want $want_rec:$want_act"
+    [[ ! -s "$tmp/err" ]] || fail "the suggestion key was asked with no terminal: $(cat "$tmp/err")"
+done
+out="$(printf '2\n' | "$SH" "$INSTALL" --profile minimal --dry-run 2>&1)"
+[[ "$out" != *"$ASK"* && "$out" == *"(suggest_key): none"* ]] || fail "a pipe on stdin was asked the suggestion key: $(grep -E 'suggest|Accept' <<<"$out")"
+pass "the suggestion key: Enter or 1 is right, 2 is tab, no answer chooses nothing; a pipe is never asked and gets the flag, the recorded key or right"
+
+# What is written: a chosen key is recorded and exported, and stays on a
+# re-run without the flag, a profile switch, a pack-only run and an edit of
+# extra_packs (a migration); a machine that never chose records nothing and
+# exports right.
+written() {  # written KEY PROFILE "EXTRA_PACKS" WANT_LINE WANT_EXPORT — one run that chose KEY (or nothing)
+    ( SUGGEST_KEY_RECORD="$1"; write_run "$2" "$3"
+      TUIDEV_ENV_FILE_DEFAULT="$ST/env"; _write_env >/dev/null
+      if [[ -n "$4" ]]; then grep -qx "suggest_key=$4" "$ST/profile"; else ! grep -q '^suggest_key=' "$ST/profile"; fi \
+          && grep -qx "export TUIDEV_SUGGEST_KEY=\"$5\"" "$ST/env" && grep -q '^export TUIDEV_PROFILE="' "$ST/env" \
+          || { cat "$ST/profile" "$ST/env" >&2; exit 1; }
+    ) || fail "suggest_key after a run that chose '${1:-nothing}' (--profile ${2:-none}, packs '$3'): want '${4:-no line}', exported $5"
+}
+record full "$FULL_EXTRA" ""
+written ""    full    "$FULL_EXTRA" ""    right   # never chosen
+written tab   full    "$FULL_EXTRA" tab   tab     # --suggest-key tab, or the answer 2
+written ""    full    "$FULL_EXTRA" tab   tab     # a re-run without the flag
+written ""    desktop ""            tab   tab     # a profile switch
+written ""    ""      "nvim"        tab   tab     # a pack-only run
+# shellcheck source=profile.sh disable=SC1091
+( . "$SCRIPT_DIR/profile.sh"; tuidev_profile_remove_pack nvim "$ST/profile" ) && grep -qx 'suggest_key=tab' "$ST/profile" \
+    || fail "editing extra_packs (a migration) dropped suggest_key: $(cat "$ST/profile")"
+written right full    "$FULL_EXTRA" right right   # --suggest-key right is recorded too
+written tab   full    "$FULL_EXTRA" tab   tab
+before="$(cat "$ST/profile" "$ST/env")"
+out="$(dry)"
+[[ "$out" == *"recorded profile: --profile full"* && "$out" == *"(suggest_key): tab"* && "$out" == *"Tab"*"accepts it (and completes"* ]] \
+    || fail "no flags over a record with suggest_key=tab: $(grep -E 'suggest|Grey|re-running' <<<"$out")"
+out="$(dry --profile desktop)"
+[[ "$out" == *"(suggest_key): tab"* ]] || fail "a profile switch (dry) lost the recorded key: $(grep -E 'suggest' <<<"$out")"
+out="$(dry --suggest-key right)"
+[[ "$out" == *"no profile or pack named — re-running this machine's recorded profile: --profile full"* && "$out" == *"(suggest_key): right"* ]] \
+    || fail "--suggest-key alone over a record: $(grep -E 'suggest|re-running|defaulting' <<<"$out")"
+[[ "$(cat "$ST/profile" "$ST/env")" == "$before" ]] || fail "a dry run changed the record or the env file"
+printf 'profile=full\ncore=true\nsuggest_key=bogus\n' > "$ST/profile"
+out="$(dry)"
+[[ "$out" == *"(suggest_key): none (right, the default)"* && "$out" == *"Right arrow"*"accepts it, Tab completes"* ]] \
+    || fail "an unknown recorded suggest_key is not read as right: $(grep -E 'suggest|Grey' <<<"$out")"
+rm -rf "$ST"
+pass "suggest_key: recorded and exported (TUIDEV_SUGGEST_KEY) once chosen, kept on a re-run, a profile switch, a pack-only run and a pack edit; unknown reads as right; a dry run writes nothing"
+
+# The zsh side: the block in configs/zsh/.zshrc, against a stubbed plugin.
+ZSHRC="$REPO_DIR/configs/zsh/.zshrc"
+if ! command -v zsh >/dev/null 2>&1; then
+    echo "SKIP: no zsh (the Tab widget checks)"
+else
+    zsh -n "$ZSHRC" || fail ".zshrc is not valid zsh"
+    sed -n '/^_tuidev_suggest_key() {/,/^unfunction _tuidev_suggest_key/p' "$ZSHRC" > "$tmp/suggest.zsh"
+    [[ -s "$tmp/suggest.zsh" ]] || fail ".zshrc has no _tuidev_suggest_key block"
+    # The block sits after the plugin is sourced and before ~/.zshrc.local.
+    awk '/zsh-autosuggestions\.zsh"$/ { a = NR } /^_tuidev_suggest_key$/ { b = NR } /source ~\/\.zshrc\.local/ { c = NR } END { exit !(a && b && c && a < b && b < c) }' "$ZSHRC" \
+        || fail "the Tab block is not between the plugin and ~/.zshrc.local"
+    zrun() {  # zrun KEY SETUP — the block under `zsh -f` after SETUP: Tab's widget, ours, what it falls back to, the ignore list
+        env -u TUIDEV_SUGGEST_KEY ${1:+TUIDEV_SUGGEST_KEY="$1"} zsh -fc "$2"'
+            source "$1" || exit 1
+            print -r -- "tab=${${(z)"$(bindkey "^I")"}[2]} widget=${widgets[tuidev-tab-accept]:-none} falls=${_tuidev_tab_complete:-none} ignored=${ZSH_AUTOSUGGEST_IGNORE_WIDGETS[(r)tuidev-tab-accept]:-no} setup=$+functions[_tuidev_suggest_key]"' _ "$tmp/suggest.zsh" 2>&1
+    }
+    stub='zle -N autosuggest-accept true;'
+    fzf="$stub zle -N fzf-completion true; bindkey '^I' fzf-completion;"
+    [[ "$(zrun tab "$stub")" == "tab=tuidev-tab-accept widget=user:_tuidev_tab_accept falls=expand-or-complete ignored=tuidev-tab-accept setup=0" ]] \
+        || fail "TUIDEV_SUGGEST_KEY=tab: $(zrun tab "$stub")"
+    [[ "$(zrun tab "$fzf")" == "tab=tuidev-tab-accept widget=user:_tuidev_tab_accept falls=fzf-completion ignored=tuidev-tab-accept setup=0" ]] \
+        || fail "tab over fzf's Tab: $(zrun tab "$fzf")"
+    for key in "" right bogus; do
+        [[ "$(zrun "$key" "$stub")" == "tab=expand-or-complete widget=none falls=none ignored=no setup=0" ]] || fail "TUIDEV_SUGGEST_KEY='$key' changed Tab: $(zrun "$key" "$stub")"
+    done
+    [[ "$(zrun tab "")" == "tab=expand-or-complete widget=none falls=none ignored=no setup=0" ]] || fail "tab without the plugin changed Tab: $(zrun tab "")"
+    # Sourced twice (`reload`): the fallback is not the widget itself. Back to
+    # right: Tab as it was. The completion menu has a Tab of its own.
+    out="$(TUIDEV_SUGGEST_KEY=tab zsh -fc "$fzf"'
+        source "$1"; source "$1"; print -r -- "$_tuidev_tab_complete ${#ZSH_AUTOSUGGEST_IGNORE_WIDGETS}"
+        zmodload zsh/complist; bindkey -M menuselect "^I"
+        TUIDEV_SUGGEST_KEY=right; source "$1"; bindkey "^I"' _ "$tmp/suggest.zsh" 2>&1)"
+    [[ "$out" == $'fzf-completion 1\n"^I" complete-word\n"^I" fzf-completion' ]] || fail "sourced again, the menu's own Tab, then back to right: $out"
+    # The widget: accepts with a suggestion showing and the cursor at the end, else completes.
+    out="$(TUIDEV_SUGGEST_KEY=tab zsh -fc "$stub"' source "$1"
+        zle() { print -r -- "zle $*"; }
+        POSTDISPLAY=" status" BUFFER=git CURSOR=3; _tuidev_tab_accept
+        POSTDISPLAY=""        BUFFER=git CURSOR=3; _tuidev_tab_accept
+        POSTDISPLAY=" status" BUFFER=git CURSOR=1; _tuidev_tab_accept' _ "$tmp/suggest.zsh" 2>&1)"
+    [[ "$out" == $'zle autosuggest-accept\nzle expand-or-complete\nzle expand-or-complete' ]] || fail "what Tab runs: $out"
+    # Where the plugin itself is installed: it wraps expand-or-complete, as
+    # every widget, and leaves ours alone (a wrapped one sees no suggestion).
+    for d in /opt/homebrew/share /usr/local/share /home/linuxbrew/.linuxbrew/share /usr/share; do
+        plugin="$d/zsh-autosuggestions/zsh-autosuggestions.zsh"
+        [[ -f "$plugin" ]] || continue
+        out="$(TUIDEV_SUGGEST_KEY=tab zsh -fc 'source "$2"; source "$1"; _zsh_autosuggest_bind_widgets
+            print -r -- "$widgets[tuidev-tab-accept] ${widgets[expand-or-complete]%%_bound_*}"' _ "$tmp/suggest.zsh" "$plugin" 2>&1)"
+        [[ "$out" == "user:_tuidev_tab_accept user:_zsh_autosuggest" ]] || fail "zsh-autosuggestions ($plugin) wraps the Tab widget: $out"
+        break
+    done
+    pass "zsh: with TUIDEV_SUGGEST_KEY=tab and the plugin, Tab is a widget the plugin ignores that accepts or runs what Tab ran (fzf's too); unset, right or no plugin: untouched; the menu keeps its own Tab"
+fi
+
 # --- 3. --choose installs nothing ---------------------------------------------------
 choose $'1\n'
 [[ -z "$(find "$HOME" -type f 2>/dev/null | head -1)" ]] || fail "--choose wrote into HOME: $(find "$HOME" -type f | head -3)"
@@ -411,6 +562,34 @@ $(plan "$tmp/flag.out")"
     awk '/Selected: core/ { n++ } /herdr: Herdr agent-aware/ { if (n == 2) a = 1 } /Ignoring unknown selection: bogus/ { if (n == 3) b = 1 } END { exit !(a && b) }' <<<"$clean" \
         || fail "'? NAME' and unknown names are not shown below the redrawn list: $clean"
     pass "on a terminal: --without survives the menu, [p]review and [t]oggle; answers show under the redrawn list"
+
+    # The suggestion key on a terminal: asked once when nothing is recorded
+    # and no flag gave it (never under --yes or a dry run); --suggest-key alone
+    # over a record changes that setting without the menu.
+    {
+        printf '. "%s/scripts/lib/ui.sh"\n' "$REPO_DIR"
+        sed -n '/^_ask_suggest_key() {/,/^}/p;/^_resolve_suggest_key() {/,/^}/p' "$INSTALL"
+        printf '%s\n' 'SUGGEST_KEY="$1" REC_SUGGEST_KEY="$2" YES="$3" DRY_RUN="$4"' '_resolve_suggest_key' \
+            'echo "RESULT=$SUGGEST_KEY_RECORD:$SUGGEST_KEY_ACTIVE"'
+    } > "$tmp/resolve.sh"
+    tty_resolve() {  # tty_resolve ANSWER FLAG RECORDED YES DRY — the screen, with RESULT=RECORD:ACTIVE
+        TTY_INPUT="$1" with_tty "$SH" "$tmp/resolve.sh" "$2" "$3" "$4" "$5" 2>&1 | tr -d '\r'
+    }
+    out="$(tty_resolve $'2\n' "" "" false false)"
+    [[ "$out" == *"$ASK"* && "$out" == *"RESULT=tab:tab"* ]] || fail "a terminal answering 2: $out"
+    out="$(tty_resolve $'\n' "" "" false false)"
+    [[ "$out" == *"$ASK"* && "$out" == *"RESULT=right:right"* ]] || fail "a terminal answering Enter: $out"
+    for t in "tab::false:false:tab:tab" ":tab:false:false:tab:tab" "::true:false::right" "::false:true::right"; do
+        IFS=: read -r flag rec yes dry want_rec want_act <<<"$t"
+        out="$(tty_resolve $'2\n' "$flag" "$rec" "$yes" "$dry")"
+        [[ "$out" != *"$ASK"* && "$out" == *"RESULT=$want_rec:$want_act"* ]] || fail "a terminal with flag '$flag', recorded '$rec', yes=$yes, dry=$dry was asked or chose wrong: $out"
+    done
+    record full "$FULL_EXTRA" ""
+    TTY_INPUT='' with_tty "$SH" "$INSTALL" --suggest-key tab --dry-run > "$tmp/tty.out" 2>&1 || fail "--suggest-key alone on a terminal: $(tail -3 "$tmp/tty.out")"
+    grep -q "What should this machine get" "$tmp/tty.out" && fail "--suggest-key alone over a record was asked what to install"
+    grep -q "recorded profile: --profile full" "$tmp/tty.out" && grep -q "(suggest_key): tab" "$tmp/tty.out" || fail "--suggest-key alone over a record: $(grep -E 'suggest|re-running' "$tmp/tty.out")"
+    rm -rf "$ST"
+    pass "on a terminal: the suggestion key is asked once (not with a flag, a record, --yes or a dry run); --suggest-key alone over a record skips the menu"
 fi
 
 # --- --help: the header as help, for a clone and for the one-line install -----------

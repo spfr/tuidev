@@ -19,6 +19,7 @@
 #                                     minus excluded_packs
 #   tuidev_is_excluded NAME           NAME is in excluded_packs (--without)
 #   tuidev_is_valid_profile NAME / tuidev_is_valid_pack NAME
+#   tuidev_is_valid_suggest_key VALUE right or tab (--suggest-key)
 #
 # Globals populated (always reset, even on missing manifest):
 #   TUIDEV_PROFILE_NAME      "minimal" | "desktop" | "remote" | ""
@@ -31,6 +32,9 @@
 #   TUIDEV_EXTRA_PACKS_ARR   array form of the above
 #   TUIDEV_EXCLUDED_PACKS    space-separated string of packs opted out (--without)
 #   TUIDEV_EXCLUDED_PACKS_ARR array form of the above
+#   TUIDEV_PROFILE_SUGGEST_KEY   "right" | "tab" | "" — the key that accepts
+#                            zsh's grey suggestion; "" (no line, or a value
+#                            that is neither) means right, and never asked
 #   TUIDEV_PROFILE_INSTALLED_AT  ISO 8601 timestamp from installer
 #   TUIDEV_PROFILE_REPO      repo path recorded at install time
 #   TUIDEV_PROFILE_FOUND     true if the manifest file was read
@@ -47,6 +51,8 @@
 #   extras=false
 #   extra_packs=herdr tmux
 #   excluded_packs=cooling       (only when a run used --without)
+#   suggest_key=tab              (only once chosen: --suggest-key, or the
+#                                installer's question at a terminal)
 #   installed_at=2026-04-14T18:51:20Z
 #   repo=/path/to/mactui_setup
 
@@ -213,6 +219,7 @@ load_tuidev_profile() {
     TUIDEV_EXTRA_PACKS_ARR=()
     TUIDEV_EXCLUDED_PACKS=""
     TUIDEV_EXCLUDED_PACKS_ARR=()
+    TUIDEV_PROFILE_SUGGEST_KEY=""
     TUIDEV_PROFILE_INSTALLED_AT=""
     TUIDEV_PROFILE_REPO=""
     TUIDEV_PROFILE_FOUND=false
@@ -270,6 +277,10 @@ load_tuidev_profile() {
                 TUIDEV_EXCLUDED_PACKS="${value//,/ }"
                 # shellcheck disable=SC2206
                 TUIDEV_EXCLUDED_PACKS_ARR=($TUIDEV_EXCLUDED_PACKS)
+                ;;
+            suggest_key)
+                # An unknown value reads as none recorded (right, the default).
+                ! tuidev_is_valid_suggest_key "$value" || TUIDEV_PROFILE_SUGGEST_KEY="$value"
                 ;;
             installed_at)  TUIDEV_PROFILE_INSTALLED_AT="$value" ;;
             repo)
@@ -344,6 +355,13 @@ tuidev_is_valid_pack() {
     return 1
 }
 
+# True if VALUE names a key for --suggest-key / suggest_key=: what accepts the
+# grey inline suggestion in zsh (configs/zsh/.zshrc reads TUIDEV_SUGGEST_KEY).
+tuidev_is_valid_suggest_key() {
+    case "$1" in right|tab) return 0 ;; esac
+    return 1
+}
+
 # tuidev_profile_write [PATH]
 # Writes the globals load_tuidev_profile populates back out, in the canonical
 # key order. Callers load (or reset), adjust the globals, then write. Atomic
@@ -366,6 +384,7 @@ tuidev_profile_write() {
         echo "extras=$TUIDEV_PACK_EXTRAS"
         echo "extra_packs=$TUIDEV_EXTRA_PACKS"
         [[ -z "$TUIDEV_EXCLUDED_PACKS" ]] || echo "excluded_packs=$TUIDEV_EXCLUDED_PACKS"
+        [[ -z "${TUIDEV_PROFILE_SUGGEST_KEY:-}" ]] || echo "suggest_key=$TUIDEV_PROFILE_SUGGEST_KEY"
         echo "installed_at=$TUIDEV_PROFILE_INSTALLED_AT"
         echo "repo=$TUIDEV_PROFILE_REPO"
     } > "$tmp" && mv "$tmp" "$file"

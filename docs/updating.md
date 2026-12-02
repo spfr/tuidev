@@ -165,7 +165,10 @@ ui, extras) on, and keeps the recorded profile name unless you pass
 `--profile` again. `excluded_packs=` lists the packs a run left out with
 `--without` or by unchecking them in the toggle wizard; it applies to later
 runs of the same profile until `--pack NAME` names a pack again, and `tuidev
-check` and `tuidev update` skip those packs. When an update finds packs that
+check` and `tuidev update` skip those packs. `suggest_key=` is the key that
+accepts zsh's grey suggestion (`--suggest-key right|tab`,
+[profiles.md](profiles.md)); it is there once chosen, and every later run and
+update keeps it. When an update finds packs that
 the profile gained since your install, it prints `Add them anytime: tuidev
 install --pack a --pack b`; that run names only those packs, so exclusions stay
 as they are.

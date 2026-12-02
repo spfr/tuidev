@@ -269,5 +269,39 @@ fi
 [[ "$(tuidev_pack_blurb herdr-core)" == *"monitoring pack"* ]] || fail "herdr-core blurb names the wrong dependency: $(tuidev_pack_blurb herdr-core)"
 pass "tuidev_extra_packs / tuidev_active_packs skip excluded packs (remote's tmux too)"
 
+# suggest_key (--suggest-key): right or tab is read and written back in its
+# place; no line or an unknown value reads as none (right, the default) and
+# writes no line; a missing file and the next load reset it; an edit of
+# extra_packs keeps the line.
+if ! tuidev_is_valid_suggest_key right || ! tuidev_is_valid_suggest_key tab; then fail "right/tab should be valid suggest keys"; fi
+for v in "" Tab TAB left "tab right" bogus; do
+    if tuidev_is_valid_suggest_key "$v"; then fail "'$v' should not be a valid suggest key"; fi
+done
+for v in tab right; do
+    printf 'profile=desktop\ncore=true\nextra_packs=tmux\nexcluded_packs=herdr\nsuggest_key=%s\nrepo=/tmp/fake-repo\n' "$v" > "$tmp/sk"
+    load_tuidev_profile "$tmp/sk"
+    [[ "$TUIDEV_PROFILE_SUGGEST_KEY" == "$v" ]] || fail "suggest_key=$v read as '$TUIDEV_PROFILE_SUGGEST_KEY'"
+    tuidev_profile_write "$tmp/sk-written" >/dev/null
+    [[ "$(grep -n '^suggest_key=' "$tmp/sk-written")" == "9:suggest_key=$v" ]] \
+        || fail "suggest_key=$v not written back after excluded_packs: $(cat "$tmp/sk-written")"
+done
+tuidev_profile_remove_pack tmux "$tmp/sk" || fail "remove should report a change"
+tuidev_profile_add_pack hunk "$tmp/sk" || fail "add should report a change"
+grep -qx 'suggest_key=right' "$tmp/sk" || fail "an extra_packs edit dropped suggest_key: $(cat "$tmp/sk")"
+for v in bogus TAB ""; do
+    printf 'profile=desktop\ncore=true\nsuggest_key=%s\n' "$v" > "$tmp/sk"
+    load_tuidev_profile "$tmp/sk"
+    [[ -z "$TUIDEV_PROFILE_SUGGEST_KEY" ]] || fail "suggest_key='$v' should read as none, got '$TUIDEV_PROFILE_SUGGEST_KEY'"
+    tuidev_profile_write "$tmp/sk-written" >/dev/null
+    ! grep -q '^suggest_key=' "$tmp/sk-written" || fail "an unknown suggest_key was written back: $(cat "$tmp/sk-written")"
+done
+printf 'profile=desktop\nsuggest_key=tab\n' > "$tmp/sk"; load_tuidev_profile "$tmp/sk"
+load_tuidev_profile "$tmp/desktop"
+[[ -z "$TUIDEV_PROFILE_SUGGEST_KEY" ]] || fail "a profile without suggest_key kept the last one loaded"
+TUIDEV_PROFILE_SUGGEST_KEY=tab
+load_tuidev_profile "$tmp/does-not-exist" && fail "a missing profile loaded"
+[[ -z "$TUIDEV_PROFILE_SUGGEST_KEY" ]] || fail "a missing profile left suggest_key set"
+pass "suggest_key: right/tab round-trip in place, unknown or absent reads as none and writes no line, pack edits keep it"
+
 echo ""
 echo "All profile-lib tests passed."

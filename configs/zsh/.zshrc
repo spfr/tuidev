@@ -1,7 +1,8 @@
 # tuidev's shipped zsh config, installed as the managed block `tuidev-zshrc`.
 # Your own lines go outside the block or in ~/.zshrc.local, which is sourced last.
 
-# tuidev env: written by install.sh, exports TUIDEV_REPO and TUIDEV_PROFILE.
+# tuidev env: written by install.sh, exports TUIDEV_REPO, TUIDEV_PROFILE and
+# TUIDEV_SUGGEST_KEY (the key that accepts the grey suggestion, see below).
 # Kept at the top so every downstream block (update helpers, pack fragments)
 # can rely on these.
 _tuidev_state="${XDG_CONFIG_HOME:-$HOME/.config}/tuidev"
@@ -123,7 +124,8 @@ autoload -Uz compinit
   fi
 }
 
-zstyle ':completion:*' menu select                              # arrow-key menu
+zstyle ':completion:*' menu select                              # a menu: Tab / Shift-Tab or arrows
+zmodload zsh/complist 2>/dev/null && bindkey -M menuselect '^[[Z' reverse-menu-complete   # Shift-Tab goes back
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*'  # case-insensitive, then partial words
 zstyle ':completion:*' use-cache on
 zstyle ':completion:*' cache-path "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompcache"
@@ -210,6 +212,45 @@ unset _tuidev_plugin_dirs _tuidev_dir _tuidev_brew_prefix
 # Autosuggestion behavior
 ZSH_AUTOSUGGEST_STRATEGY=(history completion)
 ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=20
+
+# The key that accepts the grey suggestion. Right-arrow always does (the
+# plugin's default). With TUIDEV_SUGGEST_KEY=tab (the env file sourced at the
+# top; `tuidev install --suggest-key right|tab` sets it) Tab does too: with a
+# suggestion showing and the cursor at the end of the line it takes it,
+# otherwise it runs what Tab ran until here (fzf-completion when fzf's key
+# bindings took it above, else expand-or-complete). An open completion menu
+# reads its own keymap (menuselect), so Tab and Shift-Tab still move in it.
+# The widget goes on the plugin's ignore list: wrapped like any other widget,
+# the plugin would clear $POSTDISPLAY before the widget could look at it.
+# Nothing happens without the plugin, or with the variable unset or `right`.
+# Bound in the keymap in effect here (emacs): after `bindkey -v` in
+# ~/.zshrc.local, add `bindkey '^I' tuidev-tab-accept` there.
+_tuidev_suggest_key() {
+  (( $+widgets[autosuggest-accept] )) || return 0
+  local was="${${(z)"$(bindkey '^I' 2>/dev/null)"}[2]}"
+  if [[ ${TUIDEV_SUGGEST_KEY:-right} != tab ]]; then
+    # Sourced again (`reload`) after a switch back to right: Tab as it was.
+    [[ $was != tuidev-tab-accept ]] || bindkey '^I' ${_tuidev_tab_complete:-expand-or-complete}
+    return 0
+  fi
+  case $was in
+    tuidev-tab-accept) ;;   # sourced again: what was saved the first time holds
+    ''|undefined-key)  typeset -g _tuidev_tab_complete=expand-or-complete ;;
+    *)                 typeset -g _tuidev_tab_complete=$was ;;
+  esac
+  _tuidev_tab_accept() {
+    if [[ -n $POSTDISPLAY ]] && (( CURSOR == $#BUFFER )); then
+      zle autosuggest-accept
+    else
+      zle ${_tuidev_tab_complete:-expand-or-complete}
+    fi
+  }
+  zle -N tuidev-tab-accept _tuidev_tab_accept
+  (( ${ZSH_AUTOSUGGEST_IGNORE_WIDGETS[(I)tuidev-tab-accept]} )) || ZSH_AUTOSUGGEST_IGNORE_WIDGETS+=(tuidev-tab-accept)
+  bindkey '^I' tuidev-tab-accept
+}
+_tuidev_suggest_key
+unfunction _tuidev_suggest_key
 
 # ============================================================================
 # Aliases - Modern TUI Tools

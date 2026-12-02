@@ -6,7 +6,7 @@
 # Usage:
 #   ./install.sh [--profile minimal|desktop|remote|full]
 #       [--core] [--remote] [--sandbox] [--ui] [--extras]
-#       [--pack NAME ...] [--without NAME ...]
+#       [--pack NAME ...] [--without NAME ...] [--suggest-key right|tab]
 #       [--no-overwrite] [--adopt-existing] [--dry-run] [--yes] [--no-check]
 #       [--list-packs]
 #
@@ -46,6 +46,11 @@
 #                          `--profile full --without herdr --without cooling`);
 #                          kept on later runs of the same profile until
 #                          `--pack NAME` (or --ui, --remote, ...) names it again
+#   --suggest-key right|tab
+#                          the key that accepts zsh's grey inline suggestion:
+#                          right (default; Tab completes) or tab (Tab accepts
+#                          a suggestion, and completes when none shows). Asked
+#                          once at a terminal, recorded, kept on later runs
 #   --list-packs           list every profile and pack with descriptions
 #   --yes, -y              skip interactive confirmation and bootstrap prompts
 #   --no-check             skip the automatic `tuidev check` at the end
@@ -119,6 +124,7 @@ PACKS_EXTRAS=false
 EXTRA_PACKS=()
 WITHOUT_PACKS=()
 EXPLICIT_PACKS=" "           # packs this run's flags name: --pack NAME, --remote/--sandbox/--ui/--extras
+SUGGEST_KEY=""               # --suggest-key right|tab; empty: the recorded value, the question, or right
 WRITE_MODE="managed-block"   # or "adopt-existing"
 CHOOSE_ONLY=false            # --choose: ask, print the flags, install nothing
 LIST_PACKS=false             # --list-packs: print profiles + packs, exit 0
@@ -127,15 +133,17 @@ NO_CHECK=false               # --no-check: skip post-install health check
 
 usage() { print_usage "$TUIDEV_REPO/install.sh" "tuidev install"; }
 
-# _set_flag FLAG VALUE — one value-taking flag (--profile, --pack, --without),
-# from `--flag VALUE` or `--flag=VALUE`. A missing value, or a next word that
-# is another flag, is reported as missing, never taken as the value.
+# _set_flag FLAG VALUE — one value-taking flag (--profile, --pack, --without,
+# --suggest-key), from `--flag VALUE` or `--flag=VALUE`. A missing value, or a
+# next word that is another flag, is reported as missing, never taken as the
+# value.
 _set_flag() {
     local flag="$1" val="$2"
     if [[ -z "$val" || "$val" == -* ]]; then
         case "$flag" in
             --profile) die "--profile: missing value (minimal|desktop|remote|full)" ;;
             --pack)    die "--pack: missing pack name (run --list-packs to see valid packs)" ;;
+            --suggest-key) die "--suggest-key: missing value (right|tab)" ;;
             *)         die "--without: missing pack name (run --list-packs to see packs)" ;;
         esac
     fi
@@ -149,6 +157,9 @@ _set_flag() {
             tuidev_is_excludable_pack "$val" \
                 || die "unknown --without pack: $val (valid: remote sandbox ui extras ${TUIDEV_VALID_PACKS[*]})"
             case " ${WITHOUT_PACKS[*]-} " in *" $val "*) ;; *) WITHOUT_PACKS+=("$val") ;; esac ;;
+        --suggest-key)
+            tuidev_is_valid_suggest_key "$val" || die "unknown suggest key: $val  (use right|tab)"
+            SUGGEST_KEY="$val" ;;
     esac
 }
 
@@ -157,9 +168,9 @@ _set_flag() {
 _parse_flags() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --profile|--pack|--without)
+            --profile|--pack|--without|--suggest-key)
                                _set_flag "$1" "${2-}"; shift 2 ;;
-            --profile=*|--pack=*|--without=*)
+            --profile=*|--pack=*|--without=*|--suggest-key=*)
                                _set_flag "${1%%=*}" "${1#*=}"; shift ;;
             --core)            PACKS_CORE=true; shift ;;
             --remote|--sandbox|--ui|--extras)
@@ -184,8 +195,9 @@ _parse_flags() {
     done
 }
 
-# _reset_selection — forget what to install (not how: --dry-run, --yes, ...),
-# before the flags of a menu answer are parsed in place of the old ones.
+# _reset_selection — forget what to install (not how: --dry-run, --yes,
+# --suggest-key, ...), before the flags of a menu answer are parsed in place
+# of the old ones.
 _reset_selection() {
     PROFILE=""
     PACKS_CORE=false PACKS_REMOTE=false PACKS_SANDBOX=false PACKS_UI=false PACKS_EXTRAS=false
@@ -251,14 +263,17 @@ if $LIST_PACKS; then
 fi
 
 # What this machine recorded (the profile file), read once before anything is
-# asked or written: the profile it ran and the packs it left out (--without).
+# asked or written: the profile it ran, the packs it left out (--without) and
+# the suggestion key it chose (empty: never chosen).
 REC_FOUND=false
 REC_PROFILE=""
 REC_EXCLUDED=""
+REC_SUGGEST_KEY=""
 if load_tuidev_profile 2>/dev/null; then
     REC_FOUND=true
     REC_PROFILE="$TUIDEV_PROFILE_NAME"
     REC_EXCLUDED="$TUIDEV_EXCLUDED_PACKS"
+    REC_SUGGEST_KEY="$TUIDEV_PROFILE_SUGGEST_KEY"
 fi
 
 # _rec_excluded_for PROFILE — " NAME ... ": the recorded exclusions that hold
@@ -884,9 +899,12 @@ if $CHOOSE_ONLY; then
     printf '%s\n' "$REPLY"
     exit 0
 fi
+# --suggest-key alone on a machine with a record changes that one setting: the
+# record says what to install (re-run below), so the menu is not shown.
+_setting_only() { [[ -n "$SUGGEST_KEY" ]] && $REC_FOUND; }
 CHOSE_INTERACTIVELY=false
 CHOSEN_FLAGS=""
-if _no_packs_named && [[ -t 0 ]] && [[ "$YES" != true ]]; then
+if _no_packs_named && [[ -t 0 ]] && [[ "$YES" != true ]] && ! _setting_only; then
     _choose_install || { print_info "nothing installed"; exit 0; }
     _menu_reply
     CHOSE_INTERACTIVELY=true
@@ -916,7 +934,7 @@ if $CHOSE_INTERACTIVELY && [[ "$DRY_RUN" != true ]] && [[ "$YES" != true ]] && [
                 ;;
             p|P)
                 # shellcheck disable=SC2086
-                "$TUIDEV_REPO/install.sh" $CHOSEN_FLAGS --dry-run < /dev/null || true
+                "$TUIDEV_REPO/install.sh" $CHOSEN_FLAGS ${SUGGEST_KEY:+--suggest-key "$SUGGEST_KEY"} --dry-run < /dev/null || true
                 ;;
             n|N|q|Q)
                 print_info "nothing installed"
@@ -934,9 +952,11 @@ fi
 # re-run what this machine recorded, exclusions included. A machine with no
 # record gets the default below.
 _REUSED_RECORD=false
+_NO_FLAGS="no flags given"
+[[ -z "$SUGGEST_KEY" ]] || _NO_FLAGS="no profile or pack named"
 if _no_packs_named && $REC_FOUND; then
     if tuidev_is_valid_profile "$REC_PROFILE"; then
-        print_info "no flags given — re-running this machine's recorded profile: --profile $REC_PROFILE"
+        print_info "$_NO_FLAGS — re-running this machine's recorded profile: --profile $REC_PROFILE"
         PROFILE="$REC_PROFILE"
     elif load_tuidev_profile 2>/dev/null && [[ -n "$(tuidev_active_packs)" ]]; then
         # A pack-only install (profile=custom): the packs it recorded. Those
@@ -956,7 +976,7 @@ if _no_packs_named && $REC_FOUND; then
             esac
             case "$_rec_ex" in *" $_p "*) ;; *) _flags="$_flags $_f" ;; esac
         done
-        print_info "no flags given — re-running this machine's recorded packs:$_flags"
+        print_info "$_NO_FLAGS — re-running this machine's recorded packs:$_flags"
         _REUSED_RECORD=true
         unset _p _f _flags _rec_ex
     fi
@@ -983,11 +1003,11 @@ case "$PROFILE" in
              if ! $PACKS_CORE && ! $PACKS_REMOTE && ! $PACKS_SANDBOX \
                 && ! $PACKS_UI && ! $PACKS_EXTRAS && [[ ${#EXTRA_PACKS[@]} -eq 0 ]]; then
                  if is_macos; then
-                     print_info "no flags given — defaulting to --profile desktop"
+                     print_info "$_NO_FLAGS — defaulting to --profile desktop"
                      PROFILE="desktop"
                      PACKS_CORE=true; PACKS_UI=true; PACKS_SANDBOX=true
                  else
-                     print_info "no flags given — defaulting to --profile minimal"
+                     print_info "$_NO_FLAGS — defaulting to --profile minimal"
                      PROFILE="minimal"
                      PACKS_CORE=true
                  fi
@@ -1087,12 +1107,53 @@ for pack in ${EXTRA_PACKS[@]+"${EXTRA_PACKS[@]}"}; do
         || die "unknown --pack: $pack  (valid: ${TUIDEV_VALID_PACKS[*]})"
 done
 
+# The key that accepts zsh's grey inline suggestion (configs/zsh/.zshrc reads
+# TUIDEV_SUGGEST_KEY from the env file): --suggest-key, else what this machine
+# recorded, else the question below, else right.
+
+# _ask_suggest_key — the question on stderr, the answer from stdin, right or
+# tab in REPLY. Enter takes right. False for no answer (end of input, or three
+# answers that are neither).
+_ask_suggest_key() {
+    local answer="" tries=0
+    printf '\n  Accept the grey command suggestion with: [1] Right arrow (Tab keeps completing)  [2] Tab (completes only when no suggestion shows)\n' >&2
+    while (( tries < 3 )); do
+        printf '  Choice [1] (to change it later: tuidev install --suggest-key right|tab): ' >&2
+        read -r answer || [[ -n "$answer" ]] || return 1
+        answer="${answer#"${answer%%[![:space:]]*}"}"
+        answer="${answer%"${answer##*[![:space:]]}"}"
+        case "$answer" in
+            ""|1|r|R|right) REPLY=right; return 0 ;;
+            2|t|T|tab)      REPLY=tab; return 0 ;;
+        esac
+        tries=$((tries + 1))
+    done
+    return 1
+}
+
+# _resolve_suggest_key — sets SUGGEST_KEY_RECORD, what the profile will hold
+# (empty on a machine that has not chosen), and SUGGEST_KEY_ACTIVE (right or
+# tab). The question is asked once, of a person: at a terminal, with nothing
+# recorded and no --suggest-key, never under --yes or --dry-run. Only a flag
+# or an answer is recorded, so a machine installed with no one there is still
+# asked the first time someone is.
+_resolve_suggest_key() {
+    SUGGEST_KEY_RECORD="${SUGGEST_KEY:-$REC_SUGGEST_KEY}"
+    if [[ -z "$SUGGEST_KEY_RECORD" && -t 0 && "$YES" != true && "$DRY_RUN" != true ]]; then
+        if _ask_suggest_key; then SUGGEST_KEY_RECORD="$REPLY"; fi
+    fi
+    SUGGEST_KEY_ACTIVE="${SUGGEST_KEY_RECORD:-right}"
+}
+
 # One install or update at a time (scripts/lib/lock.sh), until this exits.
 # A dry run changes nothing and takes none.
 if [[ "$DRY_RUN" != true ]]; then
     tuidev_update_lock || exit 1
     trap tuidev_update_unlock EXIT
 fi
+
+# Asked here: what to install is settled and valid, and no other install runs.
+_resolve_suggest_key
 
 # ----------------------------------------------------------------------------
 # Pre-flight & prerequisites
@@ -1376,6 +1437,7 @@ fi
 # exclusions that mean nothing now. A pack-only run keeps them all. A
 # --without is recorded only for a pack this run selected (_SELECTED): one
 # that left nothing out changes nothing.
+# suggest_key: kept as recorded unless this run chose one (_resolve_suggest_key).
 # A dry run says what it would record, and writes nothing.
 # shellcheck disable=SC2034  # profile.sh globals, read by tuidev_profile_write
 _write_profile() {
@@ -1424,23 +1486,29 @@ _write_profile() {
         case " $kept " in *" $p "*) ;; *) kept="${kept:+$kept }$p" ;; esac
     done
     TUIDEV_EXCLUDED_PACKS="$kept"
+    # The recorded suggestion key stays (the load above read it) unless this
+    # run chose one: a re-run, a profile switch and a pack-only run keep it.
+    [[ -z "${SUGGEST_KEY_RECORD:-}" ]] || TUIDEV_PROFILE_SUGGEST_KEY="$SUGGEST_KEY_RECORD"
     TUIDEV_PROFILE_INSTALLED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     TUIDEV_PROFILE_REPO="$TUIDEV_REPO"
     tuidev_profile_write
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[DRY RUN] packs it would record as left out (excluded_packs): ${kept:-none}"
+        print_info "[DRY RUN] suggestion key it would record (suggest_key): ${TUIDEV_PROFILE_SUGGEST_KEY:-none (right, the default)}"
     else
         print_success "profile manifest written: $TUIDEV_PROFILE_FILE_DEFAULT"
     fi
 }
 
 # Shell-sourceable env file: the zsh helpers (tui-update, …) read this to
-# locate the repo.
+# locate the repo, and the managed ~/.zshrc reads TUIDEV_SUGGEST_KEY from it.
+# Written from the profile just written, so the two never disagree.
 _write_env() {
     {
         echo "# Auto-generated by install.sh — do not edit by hand."
         echo "export TUIDEV_REPO=\"$TUIDEV_REPO\""
         echo "export TUIDEV_PROFILE=\"$TUIDEV_PROFILE_NAME\""
+        echo "export TUIDEV_SUGGEST_KEY=\"${TUIDEV_PROFILE_SUGGEST_KEY:-right}\""
     } > "$TUIDEV_ENV_FILE_DEFAULT"
     print_success "shell env written: $TUIDEV_ENV_FILE_DEFAULT"
 }
@@ -1625,6 +1693,12 @@ _print_next_steps() {
   - Restart your shell:  ${YELLOW}exec zsh -l${NC}
   - Command palette:     ${YELLOW}tuidev${NC}  (everything tuidev can do; ${YELLOW}tuidev update${NC} for new releases)
   - Verify & optimize:   ${YELLOW}tuidev check${NC}   |   ${YELLOW}tuidev perf --fix${NC}   |   ${YELLOW}tuidev disk --fix --pick${NC}"
+    # One line, always: which key takes zsh's grey suggestion, and the other one.
+    if [[ "${SUGGEST_KEY_ACTIVE:-right}" == tab ]]; then
+        printf '%b\n' "  - Grey suggestion:     ${YELLOW}Tab${NC} accepts it (and completes when none shows); Right arrow too   |   ${YELLOW}tuidev install --suggest-key right${NC}  gives Tab back to completion"
+    else
+        printf '%b\n' "  - Grey suggestion:     ${YELLOW}Right arrow${NC} accepts it, Tab completes   |   ${YELLOW}tuidev install --suggest-key tab${NC}  makes Tab accept it"
+    fi
     if _landed monitoring agents; then
         printf '%b\n' "  - Monitor agents:      ${YELLOW}agents${NC}   |   ${YELLOW}agents board${NC}   |   ${YELLOW}agents watch${NC}"
     fi

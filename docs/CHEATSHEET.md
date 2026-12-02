@@ -148,6 +148,8 @@ tmux turns `.` and `:` in session names into `_`. A window whose agent rings the
 
 | Keys | Action |
 |------|--------|
+| `Right` (or `End`) | Accept the grey suggestion (zsh-autosuggestions) |
+| `Tab` | Complete; a second `Tab` opens the menu, where `Tab` / `Shift+Tab` (or the arrows) go forward / back |
 | `Up` / `Down` | History entries that start with what you have typed |
 | `Ctrl+r` | atuin history search (zsh's own if atuin is absent) |
 | `Ctrl+t` / `Alt+c` | fzf: insert a file / cd into a directory |
@@ -155,7 +157,9 @@ tmux turns `.` and `:` in session names into `_`. A window whose agent rings the
 | `Ctrl+u` / `Ctrl+k` / `Ctrl+w` | Delete to start / to end / previous word |
 | `Alt+b` / `Alt+f` | Word back / forward (Option acts as Alt in Ghostty) |
 
-Emacs keymap; put `bindkey -v` in `~/.zshrc.local` for vi mode.
+**Tab can accept the suggestion instead.** The installer asks once, at a terminal, which key takes the grey suggestion, and `tuidev install --suggest-key tab` (or `right`, the default) changes it later; open a new shell (`exec zsh -l`) afterwards. With `tab`, `Tab` takes the suggestion when one shows and the cursor is at the end of the line, and completes as before when none shows (fzf's `**` completion included); `Right` still accepts, and inside the completion menu `Tab` and `Shift+Tab` still move. The choice is `suggest_key=` in `~/.config/tuidev/profile`, exported as `TUIDEV_SUGGEST_KEY`; a missing or unknown value means `right`. Your own `bindkey '^I' ...` in `~/.zshrc.local` wins over both. More in [Profiles](profiles.md).
+
+Emacs keymap; put `bindkey -v` in `~/.zshrc.local` for vi mode (and, with `--suggest-key tab`, `bindkey '^I' tuidev-tab-accept` after it).
 
 | Command | Runs |
 |---------|------|
