@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.29.1] - 2026-12-02
+
+### Added
+
+- **Desktop app monitoring in `agents` and SwiftBar**: watches active and recently finished local Codex Desktop and Antigravity Desktop conversations by default (`AGENTS_DESKTOP=1`, never cluttering `Parked`), surfacing them across `agents watch`, `agents ls`, `agents json` (`desktop`), and the SwiftBar menu with app-focus jump (`agents jump --app`) and directory actions (`Copy path`, `Open in Finder`). A stale server whose program lives in a temp directory (`temp-orphan`, a leaked test fixture) is `safe to stop`: `agents reap` stops it, auto-reap never does. [Agent workflows](docs/agent-workflows.md)
+- **`--suggest-key right|tab`: Tab can accept zsh's grey suggestion.** The installer asks once at a terminal (default: Right-arrow, as before), records `suggest_key=` in the profile and names the active key in its Quick-Start; with `tab`, Tab completes when no suggestion shows. Shift-Tab now goes back in the completion menu. [Cheatsheet](docs/CHEATSHEET.md#shell) · [Profiles](docs/profiles.md)
+
+### Changed
+
+- **No banner when auto mode denies a tool call**: the shipped Claude Code settings drop the `PermissionDenied` `notify.sh` hook (nothing to act on; the approval and input banners stay), and a migration removes it from an edited `~/.claude/settings.json`. [Notifications](docs/agent-workflows.md#notifications)
+
+### Fixed
+
+- **A phone mirror's follower ends with its terminal under bash 5.3.0 to 5.3.9**: its hangup trap waits for `herdr agent wait` by pid, where a bare `wait` could spin forever and leave the pane's file. [Phone](docs/remote.md#herdrs-phone-app-agents-hc)
+
 ## [3.29.0] - 2026-12-01
 
 ### Added
