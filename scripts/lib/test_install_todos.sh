@@ -167,7 +167,12 @@ chmod +x "$tmp/linux/uname"
 grep -q "sandbox (Tier 1 / Seatbelt) is macOS-only" "$tmp/linux.out" && grep -q "ui pack is macOS-only" "$tmp/linux.out" \
     && ! grep -q '⚠' "$tmp/linux.out" || fail "the platform skips are not said as information: $(strip < "$tmp/linux.out")"
 lx="$(PATH="$tmp/linux:$PATH" "$SH" "$INSTALL" --profile desktop --dry-run < /dev/null 2>&1 | strip)" || fail "desktop dry run on a faked Linux: $(tail -3 <<<"$lx")"
-[[ "$lx" == *"ℹ ui is macOS-only; skipping it on Linux"* && "$lx" == *"ℹ sandbox (Tier 1 / Seatbelt) is macOS-only"* && "$lx" != *"Packs with warnings"* ]] \
+# The core pack runs for real here and may warn on its own: a package this
+# machine's manager lacks, or no manager tuidev knows (Alpine). So the row is
+# either absent or names core alone, never sandbox or ui.
+warned="$(sed -n 's/^  - Packs with warnings ([0-9]*): *\(.*\) (scroll up.*/\1/p' <<<"$lx")"
+[[ "$lx" == *"ℹ ui is macOS-only; skipping it on Linux"* && "$lx" == *"ℹ sandbox (Tier 1 / Seatbelt) is macOS-only"* \
+    && ( "$lx" != *"Packs with warnings"* || "$warned" == core ) ]] \
     || fail "desktop on a faked Linux: $(grep -E 'macOS-only|Packs with warnings' <<<"$lx")"
 lx="$(PATH="$tmp/linux:$PATH" "$SH" "$INSTALL" --core --ui --dry-run < /dev/null 2>&1 | strip)" || fail "--ui dry run on a faked Linux"
 [[ "$lx" == *"⚠ --ui is macOS-only; skipping on Linux"* ]] || fail "a typed --ui off macOS is no longer a warning: $(grep -E 'macOS-only' <<<"$lx")"

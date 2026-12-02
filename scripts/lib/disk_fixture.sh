@@ -6,7 +6,7 @@
 #
 # Everything is a throwaway HOME with made-up caches, runtimes, transcripts
 # and git repos. The tools the audit asks (go, npm, pnpm, uv, pip3, brew, fnm,
-# podman, docker), du, ps and readlink are stubs on a PATH of their own, so
+# podman, docker, xcrun), du, ps and readlink are stubs on a PATH of their own, so
 # sizes and processes are exact and no real cache is touched. Sizes live in a
 # table beside the stubs ($tmp/state/sizes), never as files in the folders.
 # Each stub that would change something only appends its command line to
@@ -87,6 +87,8 @@ docker_stub='case "$1" in
 stub podman "$podman_stub"
 stub docker "$docker_stub"
 stub lsof 'cat "'"$tmp"'/state/cwds"'
+# The faked Mac has Xcode's xcrun, on a Linux runner too.
+stub xcrun "$log"
 stub touchme "$log"
 }
 kb() { mkdir -p "$1"; printf '%s\t%s\n' "$2" "$(cd "$1" && pwd -P)" >> "$tmp/state/sizes"; }
@@ -102,6 +104,16 @@ pass() { echo "PASS: $1"; }
 # shellcheck disable=SC2317,SC2329  # redefined on purpose, called by the lib
 as_macos() { is_macos() { return 0; }; is_linux() { return 1; }; }
 as_macos
+# The machine has the tools in $tmp/bin and no others: what this one ships in
+# /usr/bin (go on a CI runner, fzf in the Alpine image, xcrun on a Mac) is
+# installed for the lib only while a stub of that name is there, so a test
+# that removes a stub has staged a missing tool on any machine. timeout and
+# gtimeout are this machine's own.
+# shellcheck disable=SC2317,SC2329  # redefined on purpose, called by the lib
+command_exists() {
+    case "$1" in timeout|gtimeout) command -v "$1" >/dev/null 2>&1; return ;; esac
+    [[ -x "$tmp/bin/$1" ]]
+}
 out=""
 audit() { disk_collect; out="$(disk_report)"; }
 json=""

@@ -60,6 +60,9 @@ esac'
 # "1800 s" into 1801 and 400.0% into 399.8%. Seconds since the epoch are fixed;
 # every other use of date is the real one.
 stub date    'if [[ "$*" == "+%s" ]]; then echo 1800000000; else exec "'"$(command -v date)"'" "$@"; fi'
+# id -u: an ordinary user, whoever runs the harness (as root the fixes do not
+# go through sudo); $tmp/state/uid names another one.
+stub id      'if [[ "$*" == "-u" ]]; then cat "'"$tmp"'/state/uid" 2>/dev/null || echo 501; else exec "'"$(command -v id)"'" "$@"; fi'
 # tuidev: never the real one (with TUIDEV_REPO set it would run this
 # machine's update). Each call is recorded; `update --configs` adds the
 # shipped ulimit line to ~/.zshrc when $tmp/state/tuidev.adds exists.
@@ -88,6 +91,10 @@ yes_fn() { return 0; }
 as_macos() { is_macos() { return 0; }; is_linux() { return 1; }; }
 # shellcheck disable=SC2317,SC2329
 as_linux() { is_macos() { return 1; }; is_linux() { return 0; }; }
+# in_container yes|no — whether the Linux checks see a container, whatever
+# this machine is (the test image is one; a CI runner is not).
+# shellcheck disable=SC2317,SC2329  # redefined on purpose, called by the lib
+in_container() { if [[ "$1" == yes ]]; then _perf_in_container() { return 0; }; else _perf_in_container() { return 1; }; fi; }
 
 mkdir -p "$HOME/Library/pnpm/store/v11" "$HOME/go/pkg/mod" "$HOME/workspace" "$HOME/Documents"
 
@@ -320,11 +327,13 @@ pass "--brief prints only what to change"
 
 # --- Linux ------------------------------------------------------------------
 as_linux
+in_container no
 export PERF_PROC="$tmp/proc" PERF_ETC="$tmp/etc"
 mkdir -p "$PERF_PROC/sys/fs/inotify" "$PERF_ETC"
 
 # 12. inotify: the kernel's 128 instances are flagged with the drop-in; raised
-#     limits are fine. No macOS check runs.
+#     limits are fine. In a container the limits are the host's, so it is
+#     advice with no drop-in and nothing for --fix. No macOS check runs.
 echo 128 > "$PERF_PROC/sys/fs/inotify/max_user_instances"
 echo 65536 > "$PERF_PROC/sys/fs/inotify/max_user_watches"
 printf 'Filename Type Size Used Priority\n' > "$PERF_PROC/swaps"
@@ -335,6 +344,10 @@ audit
 [[ "$out" == *"⚠ No swap"* ]] || fail "missing swap not flagged: $out"
 [[ "$out" == *"ℹ locate: the nightly updatedb walks node_modules"* ]] || fail "updatedb not noted: $out"
 [[ "$out" != *"Spotlight"* && "$out" != *"Time Machine"* ]] || fail "a macOS check ran on Linux: $out"
+in_container yes; audit
+[[ "$out" == *"inotify: 128 instances and 65536 watches"*"fix: in a container, raise fs.inotify limits on the host (sysctl)"* \
+    && "$out" != *"zz-tuidev-inotify.conf"* && "$out" != *"heavy via '--fix --all'"* ]] || fail "inotify in a container offers the drop-in: $out"
+in_container no
 echo 1048576 > "$PERF_PROC/sys/fs/inotify/max_user_watches"; audit
 [[ "$out" == *"max_user_instances = 1024"* && "$out" != *"max_user_watches = "* ]] || fail "the drop-in would lower a raised watch limit: $out"
 echo 1024 > "$PERF_PROC/sys/fs/inotify/max_user_instances"
@@ -408,6 +421,11 @@ grep -q "sudo pmset -c lowpowermode 0" "$tmp/state/calls" || fail "Tier 2 perf_a
 echo 1 > "$tmp/state/powermode"; stub sudo 'echo "sudo $*" >> "'"$tmp"'/state/calls"'
 rc=0; out="$(_perf_fix_power 2>&1)" || rc=$?
 [[ "$rc" != 0 && "$out" == *"Low Power Mode is still on"* ]] || fail "an unchanged Low Power Mode was reported as fixed: $rc $out"
+# As root there is no sudo to go through: pmset runs as it is, and is checked.
+echo 0 > "$tmp/state/uid"; : > "$tmp/state/calls"
+rc=0; out="$(_perf_fix_power 2>&1)" || rc=$?
+[[ "$rc" != 0 && ! -s "$tmp/state/calls" && "$out" == *"Low Power Mode is still on"* ]] || fail "root went through sudo, or pmset was not checked: $rc $(cat "$tmp/state/calls") $out"
+rm "$tmp/state/uid"
 # A dry run runs nothing privileged, not even sudo -n true.
 : > "$tmp/state/calls"
 out="$(DRY_RUN=true _perf_fix_power 2>&1)"
