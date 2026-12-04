@@ -151,7 +151,19 @@ out="$(probe)"; want name before cd function:removed
 printf '%s\n' 'eval "$(zoxide init zsh --cmd cd)"' 'function cd { z "$@" }' > "$HOME/.zshrc.local"
 out="$(probe)"; [[ -z "$out" ]] || fail "zoxide as cd after the block is a finding: $out"
 rm -f "$HOME/.zshrc.local"
-pass "cd: alias cd=z, zoxide init --cmd cd and a cd function above the block are named with what happens to them; after the block or in ~/.zshrc.local they are not findings"
+# Of these, alias cd and zoxide --cmd cd are warnings: what that line does
+# changes, and `tuidev check --brief` after an update shows only warnings.
+for form in 'alias cd=z' 'eval "$(zoxide init zsh --cmd cd)"'; do
+    printf '%s\n' "$form" "alias gl='git log'" > "$HOME/.zshrc"
+    out="$(probe)"
+    [[ "$(printf '%s\n' "$out" | awk -F'\t' '$1 == "warn" { print $6 }')" == "$(sed -n 's/^alias cd=.*/cd/p; s/.*zoxide.*/zoxide/p' <<<"$form")" ]] \
+        || fail "'$form' is not the one warning: $out"
+    out="$(tuidev_shell_report check "$SRC" true 2>&1)"
+    [[ "$out" == *"~/.zshrc:1  "*"never jumps"* && "$out" != *"alias gl"* ]] || fail "check --brief does not show '$form': $out"
+done
+printf '%s\n' 'cd() { z "$@"; }' > "$HOME/.zshrc"
+out="$(probe)"; [[ "$out" == note$'\t'* ]] || fail "a cd function is no longer a note: $out"
+pass "cd: alias cd=z, zoxide init --cmd cd and a cd function above the block are named with what happens to them (the first two as warnings); after the block or in ~/.zshrc.local they are not findings"
 
 # After the block, and ~/.zshrc.local: yours win there, so only what is done
 # twice, or what stops the file, is a finding.
@@ -209,11 +221,9 @@ rm "$HOME/.zshrc"; ln -s dotfiles/missing "$HOME/.zshrc"
 out="$(probe)"; want target before dangling dotfiles/missing
 rm "$HOME/.zshrc"; printf '%s\n' "$B" 'half a block' > "$HOME/.zshrc"
 out="$(probe)"; want target before markers
-if [[ "$(id -u)" != 0 ]]; then
-    printf '%s\n' 'mine' > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
-    out="$(probe)"; want target before readonly
-    chmod 644 "$HOME/.zshrc"
-fi
+printf '%s\n' 'mine' > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
+out="$(probe)"; want target before readonly
+chmod 644 "$HOME/.zshrc"
 pass "the file: a link, a link to nothing, a read-only file and markers that do not pair up are findings"
 
 fresh
@@ -375,16 +385,31 @@ pass "a linked ~/.zshrc: said, the link kept, its target written with its mode, 
 
 LINE="$(tuidev_shell_source_line "$SRC")"
 [[ "$LINE" == "source \"$SRC\"" ]] || fail "the by-hand line: $LINE"
-if [[ "$(id -u)" != 0 ]]; then
+fresh
+printf '%s\n' 'mine' > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
+out="$(tuidev_shell_install "$SRC" managed-block 2>&1; print_todos)"
+[[ "$(cat "$HOME/.zshrc")" == mine && "$(file_mode "$HOME/.zshrc")" == 444 ]] || fail "a read-only ~/.zshrc was written"
+[[ "$out" == *"⚠ ~/.zshrc  is read-only: tuidev leaves it as it is."*"$LINE"* && "$out" == *"1. Load tuidev's shell setup"*"$LINE"* ]] \
+    || fail "a read-only ~/.zshrc: no warning or no to-do with the line: $out"
+[[ "$out" != *"managed block"* ]] || fail "a read-only ~/.zshrc: a write was attempted: $out"
+pass "a read-only ~/.zshrc: left byte for byte, with the one line to add as a to-do"
+
+# Read-only, and the block (or the by-hand line) already in it: kept, said
+# once as a note. No warning, no to-do (adding the line as well would load
+# the setup twice), and `tuidev check --brief` after an update says nothing.
+for kind in block line; do
     fresh
-    printf '%s\n' 'mine' > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
-    out="$(tuidev_shell_install "$SRC" managed-block 2>&1; print_todos)"
-    [[ "$(cat "$HOME/.zshrc")" == mine && "$(file_mode "$HOME/.zshrc")" == 444 ]] || fail "a read-only ~/.zshrc was written"
-    [[ "$out" == *"⚠ ~/.zshrc  is read-only: tuidev leaves it as it is."*"$LINE"* && "$out" == *"1. Load tuidev's shell setup"*"$LINE"* ]] \
-        || fail "a read-only ~/.zshrc: no warning or no to-do with the line: $out"
-    [[ "$out" != *"managed block"* ]] || fail "a read-only ~/.zshrc: a write was attempted: $out"
-    pass "a read-only ~/.zshrc: left byte for byte, with the one line to add as a to-do"
-fi
+    if [[ "$kind" == block ]]; then { printf '%s\n' 'mine' "$B"; cat "$SRC"; printf '%s\n' "$E"; } > "$HOME/.zshrc"
+    else printf '%s\n' 'mine' "$LINE" > "$HOME/.zshrc"; fi
+    chmod 444 "$HOME/.zshrc"; cp "$HOME/.zshrc" "$tmp/orig"
+    out="$(probe)"; want target before readonly-kept "$kind"; wantnot target before readonly
+    out="$(tuidev_shell_install "$SRC" managed-block 2>&1; echo "warns=$TUIDEV_SHELL_WARNS all=$TUIDEV_WARNINGS"; print_todos)"
+    cmp -s "$HOME/.zshrc" "$tmp/orig" && [[ "$(file_mode "$HOME/.zshrc")" == 444 ]] || fail "read-only with the $kind: the file changed"
+    [[ "$out" == *"~/.zshrc  is read-only"* && "$out" == *"warns=0 all=0"* && "$out" != *"⚠"* && "$out" != *"To do"* && "$out" != *"add this line"* ]] \
+        || fail "read-only with the $kind in place: a warning or a to-do: $out"
+    out="$(tuidev_shell_report check "$SRC" true 2>&1)"; [[ -z "$out" ]] || fail "check --brief, read-only with the $kind in place: $out"
+done
+pass "a read-only ~/.zshrc that already loads tuidev (the block or the line): a note, no warning, no to-do, nothing in check --brief"
 fresh
 ln -s nowhere/zshrc "$HOME/.zshrc"
 out="$(tuidev_shell_install "$SRC" managed-block 2>&1; print_todos)"

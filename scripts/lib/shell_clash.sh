@@ -231,7 +231,9 @@ function name(kind, nm, form) {
         }
         # A name the block only takes away (cd): an alias of yours goes, and
         # a function of yours goes when it is the kind the block removes.
-        else if (kind == "alias" && (nm in UN)) emit("note", "name", nm, "alias:removed")
+        # alias cd: what that line of yours does changes (cd stops jumping),
+        # so it is a warning, which `tuidev check --brief` after an update shows.
+        else if (kind == "alias" && (nm in UN)) emit(nm == "cd" ? "warn" : "note", "name", nm, "alias:removed")
         else if (kind == "function" && (nm in UF)) emit("note", "name", nm, "function:removed")
     } else if (kind == "function" && (nm in AL) && !(nm in UA)) emit("warn", "name", nm, form ":alias")
 }
@@ -287,7 +289,7 @@ inb { next }
     # not a finding.
     if (s ~ /zoxide[ \t]+init/) {
         if (s !~ /--cmd[ \t=]+("|\047)?cd([^A-Za-z0-9_-]|$)/) emit("note", "init", "zoxide")
-        else if (bef) emit("note", "init", "zoxide", "cmd-cd")
+        else if (bef) emit("warn", "init", "zoxide", "cmd-cd")
     }
     if (s ~ /atuin[ \t]+init/) emit("note", "init", "atuin")
     if (s ~ /fzf[ \t]+--zsh|\.fzf\.zsh|fzf\/(shell|examples)\/(key-bindings|completion)\.zsh/) emit("note", "init", "fzf")
@@ -447,8 +449,16 @@ _tuidev_shell_target() {
     fi
     if [[ -e "$rc" && ! -f "$rc" ]]; then
         _tsc_f warn "$rc" notfile
-    elif [[ -f "$rc" && ! -w "$rc" ]]; then
-        _tsc_f warn "$rc" readonly
+    elif tuidev_file_read_only "$rc"; then
+        # Already in place: kept, said once as a note. Not a warning and not
+        # a to-do (adding the source line as well would load it twice).
+        if [[ "$(_tuidev_block_check "$rc" "$_TUIDEV_SHELL_BLOCK" 2>/dev/null)" == one ]]; then
+            _tsc_f note "$rc" readonly-kept block
+        elif _tuidev_shell_in_place; then
+            _tsc_f note "$rc" readonly-kept line
+        else
+            _tsc_f warn "$rc" readonly
+        fi
     elif [[ -f "$rc" ]] && ! state="$(_tuidev_block_check "$rc" "$_TUIDEV_SHELL_BLOCK" 2>/dev/null)"; then
         _tsc_f warn "$rc" markers "$state"
     fi
@@ -532,6 +542,12 @@ _tuidev_shell_say() {
                 dangling) REPLY="is a link to a file that is not there ($d): tuidev writes nothing. Fix or remove the link, then run tuidev install again" ;;
                 notfile)  REPLY="is not a regular file: tuidev writes nothing to it" ;;
                 readonly) REPLY="is read-only: tuidev leaves it as it is. To load tuidev's shell setup, add this line to it yourself: $(tuidev_shell_source_line "$src")" ;;
+                readonly-kept)
+                    if [[ "$d" == line ]]; then
+                        REPLY="is read-only, and loads tuidev's shell setup with its own source line: tuidev leaves it as it is"
+                    else
+                        REPLY="is read-only: the tuidev block in it is kept, but not refreshed. To have updates refresh it: chmod u+w ~/.zshrc"
+                    fi ;;
                 markers)  REPLY="tuidev's block has $d: tuidev leaves the file as it is until one begin marker is followed by one end marker" ;;
                 zdotdir)  REPLY="zsh reads this file, not ~/.zshrc (ZDOTDIR is $(tuidev_pretty_path "$d")). tuidev's block is in ~/.zshrc and loads only once this file has the line: source ~/.zshrc" ;;
                 zdotdir-ok) REPLY="zsh reads this file (ZDOTDIR), and it sources ~/.zshrc, so tuidev's block loads" ;;
@@ -735,7 +751,8 @@ _tuidev_shell_has() {
 # asks, so it is the same with and without a terminal; DRY_RUN is honoured by
 # the writers. A ~/.zshrc tuidev must not write (read-only, a link to a
 # missing file, not a file) is left alone and the line that loads the shipped
-# file from it becomes a to-do; so does the line a ZDOTDIR .zshrc needs.
+# file from it becomes a to-do; so does the line a ZDOTDIR .zshrc needs. A
+# read-only one that already loads it (the block, or that line) is only kept.
 # WRITE_MODE adopt-existing with a ~/.zshrc already there stays what it was:
 # the file is not touched, and nothing is reported about it.
 # shellcheck disable=SC2034  # as above
@@ -749,7 +766,9 @@ tuidev_shell_install() {
     fi
     tuidev_shell_report install "$src"
     f="$TUIDEV_SHELL_FINDINGS"
-    if _tuidev_shell_has "$f" target readonly dangling notfile; then
+    if _tuidev_shell_has "$f" target readonly-kept; then
+        tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$rc")"
+    elif _tuidev_shell_has "$f" target readonly dangling notfile; then
         tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$rc")"
         print_todo "Load tuidev's shell setup (tuidev did not write your ~/.zshrc): add this line to the file zsh reads: $(tuidev_shell_source_line "$src")"
     else
