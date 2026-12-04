@@ -1197,7 +1197,8 @@ run_perf_mode() {
         return 0
     fi
     perf_report
-    if (( PERF_AUTO_TOTAL > 0 )); then
+    # A CONFIRM fix alone is still offered: a terminal is asked about it.
+    if (( PERF_AUTO_TOTAL + PERF_CONFIRM_TOTAL > 0 )); then
         tuidev_manifest_enable
         # The shared fix flow (scripts/lib/fix.sh): a terminal is asked about
         # each fix; --yes applies the SAFE ones and nothing else.

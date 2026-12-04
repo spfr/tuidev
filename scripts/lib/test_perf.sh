@@ -313,11 +313,12 @@ stub tuidev 'echo "tuidev $*" >> "'"$tmp"'/state/tuidev.calls"; TUIDEV_STATE_DIR
     audit
     [[ "$out" == *"⚠ Open files"*"fix: tuidev update --configs, once this update has finished"* && "$out" != *"CONFIRM, --fix asks at a terminal): tuidev update"* ]] \
         || fail "inside an update the configs refresh is still offered: $out"
-    at_terminal; out="$(perf_apply 2>&1 <<< "y")"
-    [[ ! -s "$tmp/state/tuidev.calls" && "$out" != *"another tuidev update is running"* ]] \
-        || fail "inside an update the fix ran tuidev update --configs: $(cat "$tmp/state/tuidev.calls") $out"
+    at_terminal; applied="$(perf_apply 2>&1 <<< "y")"
+    [[ ! -s "$tmp/state/tuidev.calls" && "$applied" != *"another tuidev update is running"* ]] \
+        || fail "inside an update the fix ran tuidev update --configs: $(cat "$tmp/state/tuidev.calls") $applied"
     tuidev_update_unlock
 )
+# shellcheck disable=SC2016  # expands when the stub runs
 stub tuidev 'echo "tuidev $*" >> "'"$tmp"'/state/tuidev.calls"
   if [[ "$1 $2" == "update --configs" && -f "'"$tmp"'/state/tuidev.adds" ]]; then echo "  ulimit -n 65536" >> "$HOME/.zshrc"; fi'
 mv "$tmp/zshrc.keep" "$HOME/.zshrc"; : > "$tmp/state/tuidev.calls"
@@ -586,6 +587,30 @@ else
     [[ -e "$tmp/ahead.done" && ! -e "$tmp/ahead.yes" ]] || fail "a y typed during the audit answered the System Settings question"
     pass "typed ahead: a y typed during the audit does not open System Settings"
 fi
+
+# 18. tuidev update --perf offers the fixes whenever there is one to offer:
+#     a CONFIRM fix alone (no SAFE one) is still asked about. update.sh's
+#     run_perf_mode runs against stubs of the lib.
+(
+    eval "$(sed -n '/^run_perf_mode()/,/^}/p' "$SCRIPT_DIR/../update.sh")"
+    declare -F run_perf_mode >/dev/null || fail "run_perf_mode is not in update.sh"
+    # shellcheck disable=SC2317,SC2329  # stubs, called by run_perf_mode
+    { print_section() { :; }; perf_report() { :; }; tuidev_manifest_enable() { :; }; fix_begin() { :; }
+      perf_apply() { echo applied >> "$tmp/state/update-perf"; }; }
+    NON_INTERACTIVE=false
+    for totals in "0 0" "0 1" "1 0"; do
+        # shellcheck disable=SC2317,SC2329
+        perf_collect() { PERF_AUTO_TOTAL="${totals% *}"; PERF_CONFIRM_TOTAL="${totals#* }"; }
+        rm -f "$tmp/state/update-perf"
+        run_perf_mode < /dev/null > /dev/null
+        if [[ "$totals" == "0 0" ]]; then
+            [[ ! -e "$tmp/state/update-perf" ]] || fail "update --perf offered fixes with none to offer"
+        else
+            [[ -e "$tmp/state/update-perf" ]] || fail "update --perf did not offer the fixes (SAFE CONFIRM: $totals)"
+        fi
+    done
+)
+pass "update --perf: a CONFIRM fix alone is offered too; nothing is offered when there is no fix"
 
 echo ""
 echo "All perf lib tests passed."
