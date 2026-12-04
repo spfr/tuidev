@@ -409,33 +409,48 @@ out="$(tuidev_shell_install "$SRC" adopt-existing 2>&1)"
 pass "--adopt-existing: an existing ~/.zshrc is left as it is, as before, with nothing listed"
 
 # --- 6. --agent-merge ------------------------------------------------------------------
+# The hand-over is agent_handoff.sh's (test_agent_handoff.sh covers the lib):
+# a 0600 prompt under the state dir's handoff/, and `CLI "$(cat FILE)"` printed
+# for each agent CLI on PATH, with no flag. The installer starts nothing.
 fresh
 BIN="$tmp/bin"; mkdir -p "$BIN"
 stub() { printf '#!/bin/sh\necho "$0 $*" >> "%s/ran"\n' "$tmp" > "$BIN/$1"; chmod +x "$BIN/$1"; }
-PROMPT="$HOME/.config/tuidev/shell-merge.md"
-merge() { ( PATH="$BIN:/usr/bin:/bin"; DRY_RUN="${1:-false}"; tuidev_shell_agent_merge "$SRC" 2>&1; echo "cmd=$TUIDEV_SHELL_MERGE_CMD" ); }
+HANDOFF="$HOME/.config/tuidev/handoff"
+prompts() { ls "$HANDOFF"/shell-merge-*.md 2>/dev/null || true; }
+merge() { ( hash -r; PATH="$BIN:/usr/bin:/bin"; DRY_RUN="${1:-false}"; tuidev_shell_agent_merge "$SRC" 2>&1 <<< "y"; echo "cmd=$TUIDEV_SHELL_MERGE_CMD"; echo "file=$TUIDEV_SHELL_MERGE_FILE" ); }
 printf '%s\n' 'source $ZSH/oh-my-zsh.sh' "alias gl='git log'" 'export GITHUB_TOKEN=ghp_NOTAREALTOKEN' 'ZSH_THEME="theme-zzq"' 'prompt walterzzq' > "$HOME/.zshrc"
 tuidev_shell_install "$SRC" managed-block >/dev/null 2>&1
 found="$TUIDEV_SHELL_FINDINGS"
-out="$(merge)"
-[[ "$out" == *"no agent CLI on PATH (claude or codex), so nothing was handed over"*"cmd=" && ! -e "$PROMPT" ]] || fail "no agent CLI: $out"
 out="$(TUIDEV_SHELL_FINDINGS=""; merge)"
-[[ "$out" == *"nothing in your zsh startup files clashes"*"cmd=" && ! -e "$PROMPT" ]] || fail "nothing to merge: $out"
-pass "--agent-merge: no agent CLI, or nothing to merge: says so, writes nothing"
+[[ "$out" == *"nothing in your zsh startup files clashes"*"cmd="*"file=" && -z "$(prompts)" ]] || fail "nothing to merge: $out"
+out="$(merge true)"
+[[ "$out" == *"[DRY RUN] --agent-merge would write the prompt to ~/.config/tuidev/handoff/ and print its path (no agent CLI"*"cmd="*"file=" && -z "$(prompts)" ]] || fail "--agent-merge under --dry-run, no CLI: $out"
+pass "--agent-merge: nothing to merge says so and writes nothing; a dry run writes nothing"
+
+# No agent CLI: the prompt is still written, its path printed, no command.
+out="$(merge)"
+p1="$(prompts)"
+[[ -n "$p1" && "$out" == *"No agent CLI (claude, codex) is on PATH. The prompt is in:"*"$p1"*"cmd="$'\n'"file=$p1" ]] || fail "no agent CLI: $out"
+rm -f "$p1"
+pass "--agent-merge without an agent CLI: the prompt is written and its path printed; no command to run"
 
 stub codex
 out="$(merge)"
-[[ "$out" == *'cmd=codex --sandbox read-only --ask-for-approval on-request "$(cat ~/.config/tuidev/shell-merge.md)"' ]] || fail "codex command: $out"
-rm -f "$PROMPT"; stub claude
+p1="$(prompts)"
+[[ -n "$p1" && "$out" == *"cmd=codex \"\$(cat $p1)\""* ]] || fail "codex command: $out"
+rm -f "$p1"; stub claude
 out="$(merge true)"
-[[ "$out" == *"[DRY RUN] --agent-merge would write the prompt for claude"*"cmd=" && ! -e "$PROMPT" ]] || fail "--agent-merge under --dry-run wrote or handed over: $out"
+[[ "$out" == *"[DRY RUN] --agent-merge would write the prompt to ~/.config/tuidev/handoff/ and print the command that starts claude on it"*"cmd="$'\n'"file=" && -z "$(prompts)" ]] || fail "--agent-merge under --dry-run wrote or handed over: $out"
 out="$(merge)"
-[[ "$out" == *'cmd=claude --permission-mode plan "$(cat ~/.config/tuidev/shell-merge.md)"' && "$out" == *"tuidev starts nothing and sends nothing"* ]] || fail "claude command: $out"
-[[ "$out" != *bypass* && "$out" != *dangerously* && "$out" != *skip-permissions* && "$out" != *acceptEdits* && "$out" != *"never"* ]] || fail "the command skips the agent's questions: $out"
-[[ -f "$PROMPT" && "$(file_mode "$PROMPT")" == 600 ]] || fail "the prompt file: $(ls -l "$PROMPT" 2>&1)"
+PROMPT="$(prompts)"
+[[ -n "$PROMPT" && "$out" == *"claude \"\$(cat $PROMPT)\""*"codex \"\$(cat $PROMPT)\""* && "$out" == *"cmd=claude \"\$(cat $PROMPT)\""* ]] || fail "claude command: $out"
+[[ "$out" == *"tuidev starts nothing and sends nothing"*"usual mode, where it asks before it edits"* ]] || fail "the hand-over does not say how the agent starts: $out"
+[[ "$out" != *bypass* && "$out" != *dangerously* && "$out" != *skip-permissions* && "$out" != *acceptEdits* && "$out" != *--permission-mode* && "$out" != *--sandbox* && "$out" != *--ask-for-approval* && "$out" != *"never"* ]] || fail "the command carries a mode flag: $out"
+[[ -f "$PROMPT" && "$(file_mode "$PROMPT")" == 600 && "$(file_mode "$HANDOFF")" == 700 ]] || fail "the prompt file: $(ls -l "$PROMPT" 2>&1)"
 p="$(cat "$PROMPT")"
+[[ "$(head -n 1 "$PROMPT")" == "# Adapt my zsh startup files to tuidev's block" && "$(grep -c '^# Adapt' "$PROMPT")" == 1 ]] || fail "the prompt's title: $(head -n 3 "$PROMPT")"
 for must in "$B" "$E" "Never change anything between the two marker lines" "$SRC" "FILE.before-tuidev-merge" "# tuidev-merge: " \
-    "Leave secrets alone" "as a diff and wait for my yes" "no installs, no network, no git commands" "- $HOME/.zshrc" "- $HOME/.zshrc.local" \
+    "Leave secrets alone" "an .env file, a history file" "as a diff and wait for my yes" "no installs, no network, no git commands" "- $HOME/.zshrc" "- $HOME/.zshrc.local" \
     "~/.zshrc:1  oh-my-zsh loads before tuidev's block" "~/.zshrc:2  alias gl is defined here" "~/.zshrc:4  a theme is set here (ZSH_THEME)" \
     "~/.zshrc:5  a prompt theme is chosen here (the prompt command)"; do
     [[ "$p" == *"$must"* ]] || fail "the prompt lacks '$must': $p"
@@ -444,7 +459,16 @@ done
 [[ "$(grep -c "^- $HOME/.zshrc.local\$" <<<"$p")" == 1 ]] || fail "a file is listed twice: $p"
 [[ ! -e "$tmp/ran" ]] || fail "an agent CLI was started: $(cat "$tmp/ran")"
 [[ "$found" == "$TUIDEV_SHELL_FINDINGS" ]] || fail "the hand-over changed the findings"
-pass "--agent-merge: a 0600 prompt with the markers, the rules and each finding's place (never a line of the file), the command in a mode that asks, claude before codex, nothing started"
+pass "--agent-merge: a 0600 prompt with the markers, the rules and each finding's place (never a line of the file), agent_handoff's commands with no flag, claude first, nothing started"
+
+# A finding whose file names a credential path is withheld from the prompt.
+rm -f "$PROMPT"
+cred="$(printf '%s\n' "$found" | head -n 1 | awk -F'\t' -v OFS='\t' -v f="$HOME/.aws/zsh-extra" '{ $3 = f; print }')"
+out="$(TUIDEV_SHELL_FINDINGS="$cred"; merge)"
+p="$(cat "$(prompts)")"
+[[ "$p" != *".aws"* && "$p" == *"a line was withheld"* ]] || fail "a credential path reached the prompt: $p"
+rm -f "$(prompts)"
+pass "--agent-merge: a finding that names a credential path is withheld from the prompt (agent_handoff_scrub)"
 
 # --- 7. install.sh: the flag, and a dry run end to end ---------------------------------
 fresh
@@ -456,7 +480,7 @@ out="$(PATH="$BIN:$PATH" "$SH" "$REPO_DIR/install.sh" --profile minimal --dry-ru
     || fail "install.sh does not list the clashes before the write: $(sed -n '/Configuring the shell/,/starship/p' <<<"$out")"
 [[ "$out" == *"Your zshrc lines:    2 meet tuidev's block (listed above)"*"tuidev install --agent-merge"* ]] || fail "the offer of --agent-merge is missing: $(grep -n 'zshrc lines' <<<"$out")"
 out="$(PATH="$BIN:$PATH" "$SH" "$REPO_DIR/install.sh" --profile minimal --agent-merge --dry-run < /dev/null 2>&1)" || fail "install.sh --agent-merge --dry-run failed"
-[[ "$out" == *"[DRY RUN] --agent-merge would write the prompt for claude"* && "$out" != *"Your zshrc lines:"* ]] || fail "--agent-merge --dry-run: $(grep -n 'agent-merge\|zshrc lines' <<<"$out")"
+[[ "$out" == *"[DRY RUN] --agent-merge would write the prompt to "*"print the command that starts claude on it"* && "$out" != *"Your zshrc lines:"* ]] || fail "--agent-merge --dry-run: $(grep -n 'agent-merge\|zshrc lines' <<<"$out")"
 cmp -s "$HOME/.zshrc" "$tmp/orig" && [[ ! -e "$HOME/.config/tuidev" && ! -e "$tmp/ran" ]] || fail "a dry run of install.sh wrote something or started an agent: $(ls -A "$HOME")"
 rm -f "$HOME/.zshrc"
 out="$("$SH" "$REPO_DIR/install.sh" --profile minimal --dry-run < /dev/null 2>&1)"

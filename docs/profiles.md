@@ -138,14 +138,14 @@ It reads `~/.zshenv`, `.zprofile`, `.zshrc` (outside tuidev's markers) and `~/.z
 - **chezmoi** managing `~/.zshrc`: its next `chezmoi apply` would write its own copy back without the block, so the run says to `chezmoi re-add ~/.zshrc`.
 - A `~/.zshrc` that changes is copied to `~/.config/tuidev/backups/` first. `--adopt-existing` leaves an existing one untouched, as before, and lists nothing; `tuidev check` then does not ask for the block either (it names a missing block only where tuidev wrote one before).
 
-**`--agent-merge`** is opt-in, for when you would rather settle those lines with an agent than by hand. The install runs as usual first, so tuidev's own result is in place whatever happens next. Then it writes `~/.config/tuidev/shell-merge.md` (mode 600) and prints the command that hands it to Claude Code, or to Codex when `claude` is not on `PATH`:
+**`--agent-merge`** is opt-in, for when you would rather settle those lines with an agent than by hand. The install runs as usual first, so tuidev's own result is in place whatever happens next. Then it hands the lines over the way `tuidev perf --agent` does ([performance.md](performance.md#hand-off-to-an-agent)): it writes a prompt to `~/.config/tuidev/handoff/shell-merge-DATE-TIME.md` (mode 600, in a 700 folder) and prints the command for each agent CLI on your `PATH`, Claude Code first:
 
 ```bash
-claude --permission-mode plan "$(cat ~/.config/tuidev/shell-merge.md)"
-codex --sandbox read-only --ask-for-approval on-request "$(cat ~/.config/tuidev/shell-merge.md)"
+claude "$(cat ~/.config/tuidev/handoff/shell-merge-DATE-TIME.md)"
+codex "$(cat ~/.config/tuidev/handoff/shell-merge-DATE-TIME.md)"
 ```
 
-The prompt holds the findings as listed above (file, line and what clashes; never a line of your files or a value on one) and the rules: edit only your own lines outside tuidev's markers, and `~/.zshrc.local`; copy a file before its first edit; comment a line out instead of deleting it; leave secrets alone; show each change as a diff and wait for a yes. Both commands start the agent in a mode where it proposes and you approve. tuidev starts nothing and sends nothing: what the agent reads goes to its provider once you run the command. With neither CLI on `PATH`, or with nothing clashing, it says so and writes nothing, and so does `--dry-run`. `tuidev install --agent-merge` on its own re-runs what this machine recorded.
+The prompt holds the findings as listed above (file, line and what clashes; never a line of your files or a value on one, and a line that names a credential, history or `.env` path is left out) and the rules: edit only your own lines outside tuidev's markers, and `~/.zshrc.local`; copy a file before its first edit; comment a line out instead of deleting it; leave secrets alone; show each change as a diff and wait for a yes. The command adds no flag, so the agent starts in its usual mode, where it asks before it edits. The installer only prints: it starts nothing and sends nothing, and what the agent reads goes to its provider once you run the command. With neither CLI on `PATH` the prompt is still written and its path printed, to paste into the agent you use. With nothing clashing it says so and writes nothing, and `--dry-run` writes nothing. `tuidev install --agent-merge` on its own re-runs what this machine recorded.
 
 ## Git defaults
 

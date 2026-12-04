@@ -17,7 +17,9 @@
 #                                   written, the one line to add by hand)
 #   tuidev_shell_agent_merge SOURCE `tuidev install --agent-merge`: a prompt
 #                                   file and the command that hands it to an
-#                                   agent CLI. Sets TUIDEV_SHELL_MERGE_CMD
+#                                   agent CLI (agent_handoff.sh; printed, never
+#                                   started). Sets TUIDEV_SHELL_MERGE_CMD and
+#                                   TUIDEV_SHELL_MERGE_FILE
 #
 # SOURCE is the shipped configs/zsh/.zshrc: the names the block defines (its
 # aliases, functions and options) are read from it, so the probe follows the
@@ -58,6 +60,8 @@ _TUIDEV_SHELL_CLASH_LOADED=1
 . "$(dirname "${BASH_SOURCE[0]}")/ui.sh"
 # shellcheck source=./config_write.sh disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/config_write.sh"
+# shellcheck source=./agent_handoff.sh disable=SC1091
+declare -F agent_handoff_write >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/agent_handoff.sh"
 
 _TUIDEV_SHELL_BLOCK="tuidev-zshrc"
 # A sourced file larger than this is somebody's plugin, not a list of aliases.
@@ -769,14 +773,16 @@ tuidev_shell_install() {
 # --agent-merge
 # ---------------------------------------------------------------------------
 
-# _tuidev_shell_merge_prompt SOURCE FINDINGS — the prompt: what tuidev wrote,
-# what it found, and the rules an agent adapting the user's files must keep.
+# _tuidev_shell_merge_prompt SOURCE FINDINGS — the prompt body (its title,
+# _TUIDEV_SHELL_MERGE_TITLE, is what agent_handoff_write puts first): what
+# tuidev wrote, what it found, and the rules an agent adapting the user's files
+# must keep. The file list and the findings name paths of the user's, so they
+# go through agent_handoff_scrub; the rules do not (they name .env on purpose).
+_TUIDEV_SHELL_MERGE_TITLE="Adapt my zsh startup files to tuidev's block"
 _tuidev_shell_merge_prompt() {
     local src="$1" findings="$2" files level text
-    files="$(printf '%s\n-\t-\t%s\n' "$findings" "$HOME/.zshrc.local" | awk -F'\t' '$3 != "" && !seen[$3]++ { print "- " $3 }')"
+    files="$(printf '%s\n-\t-\t%s\n' "$findings" "$HOME/.zshrc.local" | awk -F'\t' '$3 != "" && !seen[$3]++ { print "- " $3 }' | agent_handoff_scrub)"
     cat <<EOF
-# Adapt my zsh startup files to tuidev's block
-
 tuidev (an agent-first terminal setup) keeps its zsh configuration in a managed
 block in ~/.zshrc, between these two lines:
 
@@ -820,54 +826,54 @@ EOF
     while IFS=$'\t' read -r level text; do
         [[ -n "$level" ]] || continue
         printf -- '- %s\n' "$text"
-    done <<EOF
+    done <<EOF | agent_handoff_scrub
 $(_tuidev_shell_lines "$findings" "$src")
 EOF
 }
 
 # tuidev_shell_agent_merge SOURCE — `tuidev install --agent-merge`, called
 # after tuidev_shell_install, so tuidev's own install is in place whatever
-# happens here. Everything about the hand-over is in this one function (which
-# agent CLI, the prompt file, the command), so a shared hand-off lib can take
-# its place: only _tuidev_shell_merge_prompt above is specific to the shell.
+# happens here. The hand-over is scripts/lib/agent_handoff.sh's, as for
+# `tuidev perf --agent`: agent_handoff_write puts the prompt in a 0600 file
+# under $TUIDEV_STATE_DIR/handoff, and agent_handoff_print prints the command
+# for each agent CLI on PATH (`CLI "$(cat FILE)"`, no flag), or the file's
+# path when there is none. The installer only prints: it never calls
+# agent_handoff_offer or agent_handoff_start, so it starts nothing and sends
+# nothing. The agent the person starts is in its usual mode, where it asks
+# before it edits, and the prompt tells it to show each diff and wait.
 #
-# It writes $TUIDEV_STATE_DIR/shell-merge.md and sets TUIDEV_SHELL_MERGE_CMD
-# to the command that starts the agent on it, for install.sh to print. It
-# starts nothing and sends nothing: the user runs the command. The command
-# starts the agent in a mode where it proposes and the user approves: Claude
-# Code in plan mode, Codex in its read-only sandbox, which it leaves only by
-# asking. Never a flag that skips permissions.
-# With nothing to merge, or no agent CLI on PATH, it says so and does nothing.
-# shellcheck disable=SC2034  # TUIDEV_SHELL_MERGE_CMD is install.sh's to print
+# TUIDEV_SHELL_MERGE_CMD is the first command printed (empty without an agent
+# CLI) and TUIDEV_SHELL_MERGE_FILE the prompt file, for install.sh's Next
+# steps. With nothing to merge it says so and writes nothing; under DRY_RUN it
+# says what it would do and writes nothing.
+# shellcheck disable=SC2034  # TUIDEV_SHELL_MERGE_CMD/_FILE are install.sh's to print
 tuidev_shell_agent_merge() {
-    local src="$1" findings="${TUIDEV_SHELL_FINDINGS:-}" cli="" cmd file="$TUIDEV_STATE_DIR/shell-merge.md" shown
+    local src="$1" findings="${TUIDEV_SHELL_FINDINGS:-}" clis first f handoff
     TUIDEV_SHELL_MERGE_CMD=""
+    TUIDEV_SHELL_MERGE_FILE=""
     if [[ -z "$findings" ]]; then
         print_info "--agent-merge: nothing in your zsh startup files clashes with tuidev's block, so there is nothing to merge"
         return 0
     fi
-    if command_exists claude; then cli=claude
-    elif command_exists codex; then cli=codex
-    fi
-    if [[ -z "$cli" ]]; then
-        print_info "--agent-merge: no agent CLI on PATH (claude or codex), so nothing was handed over. tuidev's own install above stands; tuidev check lists the clashes"
+    clis="$(agent_handoff_clis)"
+    first="${clis%%$'\n'*}"
+    handoff="$(tuidev_pretty_path "${TUIDEV_STATE_DIR:-$HOME/.config/tuidev}/handoff")"
+    if [[ "${DRY_RUN:-false}" == true ]]; then
+        if [[ -n "$first" ]]; then
+            print_info "[DRY RUN] --agent-merge would write the prompt to $handoff/ and print the command that starts $first on it (nothing is started)"
+        else
+            print_info "[DRY RUN] --agent-merge would write the prompt to $handoff/ and print its path (no agent CLI, claude or codex, is on PATH)"
+        fi
         return 0
     fi
-    shown="$(tuidev_pretty_path "$file")"
-    case "$cli" in
-        claude) cmd="claude --permission-mode plan \"\$(cat $shown)\"" ;;
-        codex)  cmd="codex --sandbox read-only --ask-for-approval on-request \"\$(cat $shown)\"" ;;
-    esac
-    if [[ "$DRY_RUN" == true ]]; then
-        print_info "[DRY RUN] --agent-merge would write the prompt for $cli to $shown and print the command that starts it: $cmd"
+    if ! f="$(_tuidev_shell_merge_prompt "$src" "$findings" | agent_handoff_write shell-merge "$_TUIDEV_SHELL_MERGE_TITLE")" || [[ -z "$f" ]]; then
+        print_warning "--agent-merge: could not write the prompt to $handoff/, so nothing was handed over"
         return 0
     fi
-    if ! { mkdir -p "$TUIDEV_STATE_DIR" && (umask 077 && _tuidev_shell_merge_prompt "$src" "$findings" > "$file"); }; then
-        print_warning "--agent-merge: could not write $shown, so nothing was handed over"
-        return 0
-    fi
-    TUIDEV_SHELL_MERGE_CMD="$cmd"
-    print_success "--agent-merge: the prompt for $cli is in $shown (the clashes above, and the rules: outside tuidev's markers only, a copy first, comment out, no secrets, a diff and your yes before each edit)"
-    print_info "tuidev starts nothing and sends nothing. To go through it with $cli, run:  $cmd"
+    TUIDEV_SHELL_MERGE_FILE="$f"
+    [[ -z "$first" ]] || TUIDEV_SHELL_MERGE_CMD="$(agent_handoff_command "$first" "$f")"
+    print_success "--agent-merge: the prompt is in $(tuidev_pretty_path "$f") (the clashes above, and the rules: outside tuidev's markers only, a copy first, comment out, no secrets, a diff and your yes before each edit)"
+    agent_handoff_print "$f"
+    print_info "tuidev starts nothing and sends nothing. The agent starts in its usual mode, where it asks before it edits, and the prompt has it show each change as a diff and wait for your yes"
     return 0
 }

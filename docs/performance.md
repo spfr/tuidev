@@ -108,7 +108,7 @@ There is no flag that starts an agent unattended, and none that skips its permis
 
 The rules the prompt gives the agent: ask before each deletion or change, one at a time; never delete a worktree, branch or repo folder with uncommitted, untracked, stashed or unpushed work, and check with git first; prefer each tool's own cleanup command over `rm`; no `sudo`; read no `.env`, credential or history file and print no file contents; leave container volumes, databases and documents alone; measure again after each change and say what it freed.
 
-The mechanism is `scripts/lib/agent_handoff.sh`, which other tuidev features can use for their own prompts.
+The mechanism is `scripts/lib/agent_handoff.sh`, which other tuidev features use for their own prompts: `install.sh --agent-merge` writes its zshrc prompt the same way and prints the same commands, without the question ([profiles.md](profiles.md#an-existing-zshrc)).
 
 ## Memory
 
