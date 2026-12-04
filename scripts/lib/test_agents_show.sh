@@ -242,16 +242,18 @@ out="$(agents_jump 980)" || fail "jump to Rex failed: $out"
 [[ -z "$(log open)" ]] || fail "Rex was opened as a plain app after its session was shown: $(log open)"
 # Rex's AppleScript does not answer (not allowed, an older Rex): the app's Go
 # to Session action, on the app that shows the session, then Rex forward.
+# (An app is brought forward with macOS's open: nowhere else.)
+front=""; [[ "${OSTYPE:-}" != darwin* ]] || front="-a Rex"
 clear_logs; stub osascript 'echo none'
 agents_jump 980 >/dev/null || fail "jump to Rex without its AppleScript failed"
 [[ "$(log rex)" == *$'\n'"--autostart=false --timeout 2s -S unix:///h/rex/server.sock -C client:0-app do session.select session_id=session:0a1-b2" ]] \
     || fail "Rex's Go to Session was not asked of the app showing the session: $(log rex)"
-[[ "$(log open)" == "-a Rex" ]] || fail "Rex is not brought forward: $(log open)"
+[[ "$(log open)" == "$front" ]] || fail "Rex is not brought forward: $(log open)"
 # A terminal whose environment names no pane, or no Rex session at all.
 clear_logs; out="$(REX_ENV=$'session:0a1-b2\t-\t-' agents_jump 980)"
 [[ "$(log rex)" != *focus* && "$(log rex)" == *"-C client:0-app do session.select"* && "$(log rex)" != *"-S "* ]] || fail "a Rex session without a pane: $(log rex)"
 clear_logs; out="$(REX_ENV="" agents_jump 980)" || fail "jump to a Rex terminal without REX_SESSION failed"
-[[ -z "$(log rex)$(log osascript)" && "$(log open)" == "-a Rex" && "$out" == "pid 980: Rex" ]] || fail "a Rex terminal without REX_SESSION: $out / $(log rex) / $(log open)"
+[[ -z "$(log rex)$(log osascript)" && "$(log open)" == "$front" && "$out" == "pid 980: Rex" ]] || fail "a Rex terminal without REX_SESSION: $out / $(log rex) / $(log open)"
 stub osascript 'echo ok'
 pass "jump: a Rex terminal by its session and pane (rex focus, then Rex's AppleScript; else Go to Session), else Rex itself"
 
