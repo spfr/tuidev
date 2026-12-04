@@ -9,10 +9,25 @@
 #
 # Source after ui.sh and manifest.sh. Honors DRY_RUN.
 
+# _tuidev_git_global_has KEY — one of the global files git reads sets KEY
+# (includes followed). `git config --global --get` reads only ~/.gitconfig
+# while it exists, so a key in git's XDG file would look unset and tuidev's
+# default, written to ~/.gitconfig, would then win over yours.
+_tuidev_git_global_has() {
+    local f
+    if [[ -n "${GIT_CONFIG_GLOBAL:-}" ]]; then
+        [[ -n "$(git config --global --includes --get "$1" 2>/dev/null)" ]]; return
+    fi
+    for f in "$HOME/.gitconfig" "${XDG_CONFIG_HOME:-$HOME/.config}/git/config"; do
+        [[ -f "$f" && -n "$(git config --file "$f" --includes --get "$1" 2>/dev/null)" ]] && return 0
+    done
+    return 1
+}
+
 # tuidev_git_default KEY VALUE
 tuidev_git_default() {
     local key="$1" value="$2"
-    [[ -n "$(git config --global --includes --get "$key" 2>/dev/null)" ]] && return 0
+    _tuidev_git_global_has "$key" && return 0
     run_cmd git config --global "$key" "$value" || return 0
     tuidev_manifest_record gitconfig "$key" "$value"
     [[ "${DRY_RUN:-false}" == true ]] || print_success "git $key = $value"

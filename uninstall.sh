@@ -168,9 +168,24 @@ _remove_block "$HOME/.config/herdr/config.toml" tuidev-sidebar
 _unset_git_record() {
     local key="${1%% *}" value="${1#* }"
     command_exists git || return 0
-    [[ "$(git config --global --no-includes --get "$key" 2>/dev/null)" == "$value" ]] || return 0
-    run_cmd git config --global --unset "$key"
-    done_msg "unset git $key"
+    # Each global file on its own: tuidev's value may sit in git's XDG file
+    # (written there when ~/.gitconfig did not exist), which --global --get
+    # does not read once ~/.gitconfig does. Only a single value that is still
+    # tuidev's goes.
+    local f files=()
+    if [[ -n "${GIT_CONFIG_GLOBAL:-}" ]]; then
+        files=("$GIT_CONFIG_GLOBAL")
+    else
+        files=("$HOME/.gitconfig")
+        f="${XDG_CONFIG_HOME:-$HOME/.config}/git/config"
+        [[ "$f" -ef "${files[0]}" ]] || files+=("$f")
+    fi
+    for f in "${files[@]}"; do
+        [[ -f "$f" ]] || continue
+        [[ "$(git config --file "$f" --no-includes --get-all "$key" 2>/dev/null)" == "$value" ]] || continue
+        run_cmd git config --file "$f" --unset "$key" || continue
+        done_msg "unset git $key"
+    done
 }
 each_line "$M_GIT" _unset_git_record
 

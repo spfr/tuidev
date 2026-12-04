@@ -63,5 +63,20 @@ tuidev_git_defaults >/dev/null
 [[ "$(cat "$HOME/.gitconfig")" == "$before" ]] || fail "second run changed ~/.gitconfig"
 pass "re-run is a no-op"
 
+# 5. A value in git's XDG file counts as set while ~/.gitconfig exists too:
+#    `git config --global --get` does not read it then, and a default written
+#    to ~/.gitconfig would win over it.
+xdg="$HOME/.config/git/config"
+mkdir -p "${xdg%/*}"
+git config --global --unset fetch.prune 2>/dev/null || true
+tuidev_manifest_drop gitconfig fetch.prune true 2>/dev/null || true
+git config --file "$xdg" fetch.prune false
+tuidev_git_default fetch.prune true >/dev/null
+[[ -z "$(git config --file "$HOME/.gitconfig" --get fetch.prune 2>/dev/null)" ]] || fail "a default was written over a value in git's XDG file"
+[[ "$(git config --get fetch.prune)" == false ]] || fail "the XDG value no longer wins: $(git config --get fetch.prune)"
+! tuidev_manifest_has gitconfig "fetch.prune true" || fail "a key tuidev did not set was recorded"
+rm -f "$xdg"
+pass "a value in git's XDG file is yours, beside a ~/.gitconfig too"
+
 echo ""
 echo "All gitconfig lib tests passed."
