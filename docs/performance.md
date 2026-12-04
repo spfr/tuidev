@@ -68,7 +68,7 @@ For `tuidev perf`:
 | Time Machine skips a package store | `tmutil addexclusion PATH` | SAFE | No |
 | `core.untrackedCache` while it is unset | `git config --global core.untrackedCache true` | SAFE | No |
 | A global `core.fsmonitor` that is on | `git config --global --unset core.fsmonitor` | SAFE | No |
-| An open-files limit that is still the system's, when `~/.zshrc` has tuidev's block | `tuidev update --configs` | CONFIRM | No |
+| An open-files limit that is still the system's, when `~/.zshrc` has tuidev's block | `tuidev update --configs` (inside `tuidev update --perf` or the update menu, which hold the update lock, it is advice for after the run) | CONFIRM | No |
 | Local Time Machine snapshots, when free disk is below 10% | `tmutil thinlocalsnapshots / 10000000000 4` | CONFIRM | No |
 | Low Power Mode on the charger (macOS) | `sudo pmset -c lowpowermode 0` | NEVER: printed | Yes |
 | Low inotify limits (Linux, not in a container) | a drop-in `/etc/sysctl.d/zz-tuidev-inotify.conf`, then `sudo sysctl --system` | NEVER: printed | Yes |

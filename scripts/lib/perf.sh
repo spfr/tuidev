@@ -308,6 +308,12 @@ _perf_nofile_profile() {
     return 1
 }
 
+# _perf_in_update — whether this process is a tuidev update that holds the
+# update lock (scripts/lib/lock.sh): `tuidev update --perf` and the update
+# menu run the fix flow in-process, and a `tuidev update --configs` started
+# from there could only find its own lock taken.
+_perf_in_update() { [[ -n "${_TUIDEV_LOCK_HELD:-}" ]]; }
+
 # The fix refreshes the tuidev-zshrc block, which only `tuidev update
 # --configs` does, and only where the block already is: an older block
 # without the ulimit line. It runs without --yes, so the migrations and
@@ -315,6 +321,10 @@ _perf_nofile_profile() {
 # read again, and it fails when no line raises the limit yet.
 _perf_fix_nofile() {
     local f
+    if _perf_in_update; then
+        print_info "this tuidev update holds the update lock, so it cannot start 'tuidev update --configs': run it once this update has finished"
+        return 1
+    fi
     if [[ "$DRY_RUN" == true ]]; then
         run_cmd tuidev update --configs
         return 0
@@ -339,8 +349,13 @@ _perf_check_nofile() {
         _perf_add ok "Open files: your shell raises the limit ($(_perf_tilde "$f"))"
         return 0
     fi
-    # A fix only where it can work: tuidev on PATH, and its block in ~/.zshrc.
-    if command_exists tuidev && [[ -f "$HOME/.zshrc" ]] && grep -qF '# >>> tuidev managed (tuidev-zshrc) >>>' "$HOME/.zshrc" 2>/dev/null; then
+    # A fix only where it can work: tuidev on PATH, its block in ~/.zshrc, and
+    # not inside a tuidev update (which holds the lock the fix would need).
+    if command_exists tuidev && [[ -f "$HOME/.zshrc" ]] && grep -qF '# >>> tuidev managed (tuidev-zshrc) >>>' "$HOME/.zshrc" 2>/dev/null \
+        && _perf_in_update; then
+        _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
+            "tuidev update --configs, once this update has finished   (this run holds the update lock; it refreshes the tuidev-zshrc block in ~/.zshrc, whose current version raises it to 65536)"
+    elif command_exists tuidev && [[ -f "$HOME/.zshrc" ]] && grep -qF '# >>> tuidev managed (tuidev-zshrc) >>>' "$HOME/.zshrc" 2>/dev/null; then
         _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
             "tuidev update --configs   (refreshes the tuidev-zshrc block in ~/.zshrc, whose current version raises it to 65536)" \
             _perf_fix_nofile "" "your previous ~/.zshrc is in $(_perf_tilde "$TUIDEV_STATE_DIR/backups")" confirm \

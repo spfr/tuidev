@@ -297,6 +297,31 @@ audit
 rm "$tmp/state/tuidev.adds"; mv "$tmp/zshrc.keep" "$HOME/.zshrc"; : > "$tmp/state/tuidev.calls"
 pass "open files: fixed only through an existing tuidev block, at a terminal only, and checked again after"
 
+# 7b2. Inside a tuidev update (--perf, the menu), which holds the update
+#      lock: a 'tuidev update --configs' started from there would find the
+#      lock taken by its own parent. It is advice for after the run, never
+#      offered, and nothing says another update is running. (The tuidev stub
+#      here takes the lock as the real one does.)
+mv "$HOME/.zshrc" "$tmp/zshrc.keep"
+printf '# >>> tuidev managed (tuidev-zshrc) >>>\nexport A=1\n# <<< tuidev managed (tuidev-zshrc) <<<\n' > "$HOME/.zshrc"
+stub tuidev 'echo "tuidev $*" >> "'"$tmp"'/state/tuidev.calls"; TUIDEV_STATE_DIR="'"$TUIDEV_STATE_DIR"'" bash -c ". \"'"$SCRIPT_DIR"'/lock.sh\"; tuidev_update_lock"'
+(
+    # shellcheck source=./lock.sh disable=SC1091
+    . "$SCRIPT_DIR/lock.sh"
+    tuidev_update_lock >/dev/null || fail "the test could not take the update lock"
+    audit
+    [[ "$out" == *"⚠ Open files"*"fix: tuidev update --configs, once this update has finished"* && "$out" != *"CONFIRM, --fix asks at a terminal): tuidev update"* ]] \
+        || fail "inside an update the configs refresh is still offered: $out"
+    at_terminal; out="$(perf_apply 2>&1 <<< "y")"
+    [[ ! -s "$tmp/state/tuidev.calls" && "$out" != *"another tuidev update is running"* ]] \
+        || fail "inside an update the fix ran tuidev update --configs: $(cat "$tmp/state/tuidev.calls") $out"
+    tuidev_update_unlock
+)
+stub tuidev 'echo "tuidev $*" >> "'"$tmp"'/state/tuidev.calls"
+  if [[ "$1 $2" == "update --configs" && -f "'"$tmp"'/state/tuidev.adds" ]]; then echo "  ulimit -n 65536" >> "$HOME/.zshrc"; fi'
+mv "$tmp/zshrc.keep" "$HOME/.zshrc"; : > "$tmp/state/tuidev.calls"
+pass "open files inside a tuidev update: advice for after the run, never started against the update's own lock"
+
 # 7c. npm makes the cache folder it names whenever it runs, so it is asked
 #     only when ~/.npm is there; the audit creates nothing.
 # shellcheck disable=SC2016
