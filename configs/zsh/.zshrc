@@ -146,8 +146,10 @@ zstyle ':completion:*:descriptions' format '%F{blue}-- %d --%f'
 # ~/.zshrc.local for vi.
 bindkey -e
 
-# Starship Prompt (replaces oh-my-zsh themes)
-_cache_init starship starship init zsh --print-full-init
+# Starship Prompt (replaces oh-my-zsh themes). Once per shell: its init wraps
+# the zle-keymap-select widget again on every run, and from the third run (a
+# `starship init` line of your own, then `reload`) the wrapper calls itself.
+(( $+functions[prompt_starship_precmd] )) || _cache_init starship starship init zsh --print-full-init
 
 # fzf - Fuzzy Finder
 # `fzf --zsh` needs fzf >= 0.48 (Homebrew); Debian/Ubuntu ship older builds
@@ -452,6 +454,12 @@ command -v tokei &>/dev/null && alias loc='tokei'
 # Functions
 # ============================================================================
 
+# The functions from here on are written `name() {`, which zsh refuses when
+# `name` is an alias ("defining function based on alias") and then reads no
+# further in this file. So an alias with one of their names, set above this
+# block, is dropped first, as for cat and ls; one in ~/.zshrc.local stays.
+unalias fcd fif mkcd fshow mdp bench tui-update tui-check ts-status ts-ip remote-status 2>/dev/null
+
 # Quick directory navigation with fzf
 fcd() {
   local dir
@@ -626,8 +634,10 @@ remote-status() {
 # History Configuration
 # ============================================================================
 
-HISTSIZE=50000
-SAVEHIST=50000
+# Raised, never lowered: a SAVEHIST below a larger one set above this block
+# would cut the history file down to it when the shell exits.
+(( HISTSIZE >= 50000 )) || HISTSIZE=50000
+(( SAVEHIST >= 50000 )) || SAVEHIST=50000
 HISTFILE=~/.zsh_history
 
 setopt EXTENDED_HISTORY          # Write timestamp to history
@@ -684,7 +694,10 @@ bindkey '^[[3~' delete-char
 if (( $+commands[fnm] )); then
   # --shell zsh: fnm otherwise infers the shell from its parent processes, and
   # fails ("can't infer your shell") under launchd, a sandbox or an agent's shell.
-  eval "$(fnm env --use-on-cd --shell zsh)"
+  # Once per shell (the hook it defines says it ran here): each run makes a new
+  # per-shell link and PATH entry, so a second one (`reload`, an fnm line of
+  # your own) would leave the first behind.
+  (( $+functions[_fnm_autoload_hook] )) || eval "$(fnm env --use-on-cd --shell zsh)"
   if [[ -n "$FNM_DIR" && -d "$FNM_DIR/aliases/default/bin" ]]; then
     _fnm_i=${path[(i)$FNM_MULTISHELL_PATH/bin]}
     path[_fnm_i+1,_fnm_i]=("$FNM_DIR/aliases/default/bin")

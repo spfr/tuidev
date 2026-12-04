@@ -127,7 +127,7 @@ Set up tuidev (https://github.com/spfr/tuidev) on this machine.
 
 ## What it changes on your machine
 
-- `~/.zshrc`, `~/.config/starship.toml` and `~/.ssh/config` get `# >>> tuidev managed (...) >>>` blocks. Everything outside the markers is yours.
+- `~/.zshrc`, `~/.config/starship.toml` and `~/.ssh/config` get `# >>> tuidev managed (...) >>>` blocks. Everything outside the markers is yours, and before it writes `~/.zshrc` the installer lists what in your own lines clashes with its block and which of the two wins ([docs/profiles.md](docs/profiles.md#an-existing-zshrc)).
 - AI CLI settings (`~/.claude/settings.json`, `~/.codex/config.toml`) are placed only where absent or unmodified. An edited `~/.claude/settings.json` gets new shipped settings merged in, and your values win ([docs/updating.md](docs/updating.md#shipped-configs-you-may-have-edited)).
 - Anything tuidev replaces is backed up to `~/.config/tuidev/backups/` first.
 - `~/.config/tuidev/manifest` records what was installed. `tuidev uninstall` removes only those records: a `ripgrep` you already had survives, and so do CLI logins and session state.

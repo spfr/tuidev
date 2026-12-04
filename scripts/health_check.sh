@@ -60,6 +60,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/manifest.sh"
 # shellcheck source=lib/lock.sh disable=SC1091
 . "$SCRIPT_DIR/lib/lock.sh"
+# shellcheck source=lib/shell_clash.sh disable=SC1091
+. "$SCRIPT_DIR/lib/shell_clash.sh"
 
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -403,6 +405,23 @@ check_zshrc_compinit() {
     print_header "Shell"
     print_warning "compinit runs $total times per new shell ($where): remove the ones an installer added after tuidev's, which already runs it once (each costs 20 to 100 ms; this check never edits the file)"
     OPT_WARN=$((OPT_WARN + 1))
+}
+
+# ---------------------------------------------------------------------------
+# Category: shell: your own startup lines beside tuidev's block
+# ---------------------------------------------------------------------------
+
+# The list the installer printed before it wrote ~/.zshrc, again: what in
+# your zsh startup files clashes with tuidev's block and which of the two
+# wins (scripts/lib/shell_clash.sh: read with awk, never run, never edited).
+# A line that keeps the block or your own file from loading is a warning;
+# the rest are notes, left out of --brief. A second compinit is counted by
+# check_zshrc_compinit below, not here.
+check_shell_clashes() {
+    local src="$REPO_DIR/configs/zsh/.zshrc"
+    [[ -f "$src" ]] || return 0
+    tuidev_shell_report check "$src" "$BRIEF"
+    OPT_WARN=$((OPT_WARN + TUIDEV_SHELL_WARNS))
 }
 
 # ---------------------------------------------------------------------------
@@ -1406,6 +1425,7 @@ run_checks() {
     # Extras + packs are never required (excluded packs are not listed).
     check_group extras check_extras
     check_packs
+    check_shell_clashes
     check_zshrc_compinit
     check_power
     check_runtime

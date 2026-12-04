@@ -42,6 +42,8 @@ Short answers: first to what people ask before they install, then to what they h
 
 ## Shell and terminal
 
+**I already have a `~/.zshrc` (oh-my-zsh, powerlevel10k, my own aliases). What happens to it?** Your lines stay. tuidev appends its block and, before it writes, lists what in your startup files clashes with it and which of the two wins: later in the file wins, so the block wins over lines above it and `~/.zshrc.local` wins over the block. `tuidev install --dry-run` shows the list without changing anything, `tuidev check` shows it again, and `tuidev install --agent-merge` writes a prompt for Claude Code or Codex to settle the lines with you. See [profiles.md](profiles.md#an-existing-zshrc).
+
 **Where did Ruby, jenv, RVM and the Android SDK go?** Out of the shipped `.zshrc` (since 3.21), as personal toolchains. `tuidev update --configs` moved the ones it found into a marked section of `~/.zshrc.local`; on a new machine, set up the ones you use there.
 
 **Up arrow doesn't open atuin.** By design: Up recalls history entries that start with what you have typed. `Ctrl+r` opens atuin.
