@@ -79,6 +79,9 @@ export AGENTS_SSH="$tmp/ssh" AGENTS_OPEN="$tmp/open" AGENTS_BUSY_PORTS=""
 
 # shellcheck source=../../bin/agents disable=SC1091
 . "$REPO_DIR/bin/agents"
+# Never a real banner on the machine that runs this: a refused click notifies
+# when no terminal reads its stderr, which is how a harness runs.
+_agents_notify() { :; }
 
 opened() { cat "$FAKE/opened" 2>/dev/null || true; }
 reset() { rm -f "$FAKE/opened" "$FAKE/ssh.log"; }
