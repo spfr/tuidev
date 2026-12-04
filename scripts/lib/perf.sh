@@ -367,7 +367,22 @@ _perf_check_nofile() {
     fi
 }
 
-_perf_fix_git() { tuidev_git_default "$1" true; }
+# _perf_fix_git KEY — set KEY to true while it is unset, as
+# tuidev_git_default does, but with git's own exit status (that one is 0
+# whatever happens): the manifest line, which uninstall acts on, and the
+# success line only after git said yes.
+_perf_fix_git() {
+    local key="$1" rc=0
+    if [[ -n "$(git config --global --includes --get "$key" 2>/dev/null)" ]]; then
+        print_info "git $key is already set: left as it is"
+        return 0
+    fi
+    run_cmd git config --global "$key" true || rc=$?
+    (( rc == 0 )) || return "$rc"
+    [[ "$DRY_RUN" != true ]] || return 0
+    tuidev_manifest_record gitconfig "$key" true
+    print_success "git $key = true"
+}
 _perf_fix_git_unset() { run_cmd git config --global --unset "$1"; }
 
 _perf_check_git() {

@@ -344,6 +344,21 @@ tuidev_manifest_enable
 with_yes; perf_apply >/dev/null
 [[ "$(get core.untrackedCache)" == true ]] || fail "--fix --yes did not set core.untrackedCache"
 tuidev_manifest_values gitconfig | grep -q '^core.untrackedCache true$' || fail "the fix was not recorded"
+# A git that cannot write its global config (here: its folder is missing):
+# the fix fails, is said and logged as failed, is not counted as applied,
+# and nothing is recorded for uninstall.
+git config --global --unset core.untrackedCache
+m_before="$(tuidev_manifest_values gitconfig | grep -c . || true)"
+export GIT_CONFIG_GLOBAL="$tmp/no-such-dir/gitconfig"
+audit
+with_yes; out="$(perf_apply 2>&1)"
+unset GIT_CONFIG_GLOBAL
+[[ "$out" == *"could not apply (exit "*"): git config --global core.untrackedCache true"* && "$out" != *" applied; each is in"* && "$out" == *"Nothing applied."* ]] \
+    || fail "a git fix that failed was reported as applied: $out"
+[[ "$out" != *"✓ git core.untrackedCache = true"* ]] || fail "a failed git fix printed a success line: $out"
+grep -qE "	perf	git	git config --global core.untrackedCache true	[1-9][0-9]*	" "$TUIDEV_STATE_DIR/disk.log" || fail "the failed git fix was not logged with its exit: $(cat "$TUIDEV_STATE_DIR/disk.log")"
+[[ "$(tuidev_manifest_values gitconfig | grep -c . || true)" == "$m_before" ]] || fail "a failed git fix was recorded for uninstall"
+git config --global core.untrackedCache true
 git config --global core.fsmonitor true; audit
 [[ "$out" == *"core.fsmonitor is on globally"* && "$out" == *"✓ git: core.untrackedCache is set"* ]] || fail "fsmonitor not flagged: $out"
 with_yes; perf_apply >/dev/null
