@@ -81,7 +81,9 @@ pass "a run that installs ai-clis does not ask for it"
 
 if [[ "$(uname)" == Darwin ]]; then
     full="$(tail_of --profile full)"
-    printf '%s\n' "$full" | grep -q 'Open SwiftBar once' || fail "full: the SwiftBar step is missing: $full"
+    printf '%s\n' "$full" | grep -q 'Click the terminal icon in the menu bar' || fail "full: the menu bar step is missing: $full"
+    # SwiftBar starts by itself (the pack's login job): no manual step for it.
+    printf '%s\n' "$full" | grep -qi 'Launch at login' && fail "full: still asks you to turn on Launch at login: $full"
     printf '%s\n' "$full" | grep -q 'Agent multiplexer:' || fail "full: tailored herdr quick-start missing: $full"
     printf '%s\n' "$full" | grep -q 'Monitor agents:' || fail "full: tailored agents quick-start missing: $full"
     [[ "$full" != "$min" ]] || fail "minimal and full ended with the same text"

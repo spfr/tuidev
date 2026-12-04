@@ -1,8 +1,9 @@
 #!/bin/bash
 # Tests for the jobs scripts/install/packs/monitoring.sh installs beside
 # agents: the sampler (`agents sample --scheduled` once a minute) and the
-# memory guard, as LaunchAgents on macOS (with the link watcher) and as
-# systemd user units on Linux; `tuidev check`'s probe for them; and
+# memory guard, as LaunchAgents on macOS (with the link watcher, and the job
+# that starts SwiftBar at login) and as systemd user units on Linux; `tuidev
+# check`'s probe for them; the menu plugin's record and Welcome mark; and
 # uninstall.sh stopping and removing them. A throwaway HOME; stand-in
 # launchctl, systemctl, loginctl and uname that log their calls; is_macos
 # stubbed per case. Only the jobs' own functions run: nothing real is loaded,
@@ -31,11 +32,19 @@ LOG="$tmp/launchctl.log"; export LOG
 AGENTS_DIR="$HOME/Library/LaunchAgents"
 SAMPLE_PLIST="$AGENTS_DIR/dev.tuidev.sample.plist"
 
-# launchctl: logs "args"; `print` answers success only when LOADED=1.
+# launchctl: logs "args"; `print` of a job answers success only when
+# LOADED=1, and of the login's own domain (gui/UID) unless GUI=0 (an SSH
+# session on a Mac nobody is logged in to).
 cat > "$tmp/stub/launchctl" <<'EOF2'
 #!/bin/sh
 echo "$*" >> "$LOG"
-if [ "$1" = print ]; then [ "${LOADED:-0}" = 1 ]; exit $?; fi
+if [ "$1" = print ]; then
+    case "$2" in
+        gui/*/*) [ "${LOADED:-0}" = 1 ] ;;
+        *)       [ "${GUI:-1}" = 1 ] ;;
+    esac
+    exit $?
+fi
 exit 0
 EOF2
 chmod +x "$tmp/stub/launchctl"
@@ -236,7 +245,84 @@ grep -qx -- "--user daemon-reload" "$SCTL_LOG" || fail "no daemon-reload after t
 grep -qx "bootout gui/$(id -u)/dev.tuidev.sample" "$LOG" || fail "the sampler not booted out: $(cat "$LOG")"
 pass "uninstall disables and removes the sampler's and the guard's units, reloads systemd, boots out and removes the sampler's LaunchAgent"
 
-# 11. Sourcing runs and prints nothing; the file never exits.
+# 11. SwiftBar at login: a LaunchAgent of the pack's own (one run of `agents
+# bar start --login`), only where SwiftBar is installed; placed without being
+# loaded where there is no desktop login; the plugin's record and the menu's
+# one-time Welcome mark; uninstall.sh boots the job out and removes it.
+reset
+LOGIN_PLIST="$AGENTS_DIR/dev.tuidev.swiftbar.plist"
+export TUIDEV_APP_DIRS="$tmp/apps"
+DRY_RUN=true run true _monitoring_login
+[[ ! -e "$HOME/Library" && ! -e "$TUIDEV_MANIFEST_FILE" ]] || fail "login: dry run wrote files"
+if grep -qv '^print ' "$LOG"; then fail "login: dry run ran launchctl: $(cat "$LOG")"; fi
+grep -q "installing SwiftBar at login (LaunchAgent)" <<< "$out" || fail "login: dry run has no plan: $out"
+grep -q "DRY RUN.*launchctl bootstrap gui/$(id -u) $LOGIN_PLIST" <<< "$out" || fail "login: dry run does not show the bootstrap: $out"
+: > "$LOG"
+run true _monitoring_login
+[[ ! -e "$LOGIN_PLIST" && ! -s "$LOG" ]] || fail "login: a job installed with no SwiftBar to start"
+grep -q "SwiftBar is not installed" <<< "$out" || fail "login: nothing said without SwiftBar: $out"
+mkdir -p "$tmp/apps/SwiftBar.app/Contents"; : > "$tmp/apps/SwiftBar.app/Contents/Info.plist"
+run true _monitoring_login
+[[ -f "$LOGIN_PLIST" ]] || fail "login: the job was not installed"
+if grep -q '@[A-Z]*@' "$LOGIN_PLIST"; then fail "login: unfilled placeholder: $(grep '@[A-Z]*@' "$LOGIN_PLIST")"; fi
+if command -v plutil >/dev/null 2>&1; then plutil -lint "$LOGIN_PLIST" >/dev/null || fail "login: plutil -lint failed"; fi
+grep -qxF "file $LOGIN_PLIST" "$TUIDEV_MANIFEST_FILE" || fail "login: the job is not in the manifest"
+grep -qx "bootstrap gui/$(id -u) $LOGIN_PLIST" "$LOG" || fail "login: the job was not loaded (that is what starts SwiftBar now): $(cat "$LOG")"
+f="$(flat "$LOGIN_PLIST")"
+case "$f" in *"<array><string>/bin/bash</string><string>$HOME/.local/bin/agents</string><string>bar</string><string>start</string><string>--login</string></array>"*) ;; *) fail "login: program arguments: $f" ;; esac
+case "$f" in *"<key>RunAtLoad</key><true/>"*) ;; *) fail "login: the job does not run at load" ;; esac
+case "$f" in *"<key>KeepAlive</key>"*|*"<key>StartInterval</key>"*) fail "login: the job would start SwiftBar again after you quit it" ;; esac
+grep -q "AGENTS_BAR_LOGIN=0" <<< "$out" || fail "login: no off switch printed: $out"
+grep -q "starts now and at every login" <<< "$out" || fail "login: not said: $out"
+# shellcheck source=../install/packs/monitoring.sh disable=SC1091
+jobs_now="$(PATH="$SAFE_PATH"; . "$PACK"; printf '%s\n' "${MONITORING_JOBS[@]}")"
+if grep -q "dev.tuidev.swiftbar" <<< "$jobs_now"; then
+    fail "login: the job is one tuidev check requires (a Mac without SwiftBar would fail the check)"
+fi
+# You turned it off: the job stays (its run does nothing), and the pack says so.
+mkdir -p "$HOME/.config"; printf 'AGENTS_BAR_LOGIN=0\n' > "$HOME/.config/agents.conf"
+run true _monitoring_login
+grep -q "you turned SwiftBar at login off" <<< "$out" || fail "login: AGENTS_BAR_LOGIN=0 not respected in what is said: $out"
+[[ "$(cat "$HOME/.config/agents.conf")" == "AGENTS_BAR_LOGIN=0" ]] || fail "login: the pack changed your agents.conf"
+rm -f "$HOME/.config/agents.conf"
+# No desktop login (SSH): placed and recorded, not loaded.
+reset
+GUI=0 run true _monitoring_login
+[[ -f "$LOGIN_PLIST" ]] || fail "login without a desktop: the job was not placed"
+grep -qxF "file $LOGIN_PLIST" "$TUIDEV_MANIFEST_FILE" || fail "login without a desktop: not in the manifest"
+if grep -q "^bootstrap" "$LOG"; then fail "login without a desktop: bootstrapped: $(cat "$LOG")"; fi
+grep -q "next login" <<< "$out" || fail "login without a desktop: not said: $out"
+pass "SwiftBar at login: a one-run LaunchAgent (bar start --login, never KeepAlive), only with SwiftBar installed, recorded, loaded where there is a desktop login; AGENTS_BAR_LOGIN=0 is said and left alone; dry run writes nothing"
+
+# The plugin's record, and the Welcome mark: once.
+reset
+# shellcheck disable=SC2329  # run by name
+record() { _monitoring_plugin_record "$HOME/plugins/agents.1m.sh"; echo "new=$_MONITORING_MENU_NEW"; }
+DRY_RUN=true run true record
+[[ ! -e "$TUIDEV_STATE_DIR" ]] || fail "plugin record: dry run wrote it"
+[[ "$out" == *"new=true"* ]] || fail "plugin record: a first dry run is not new: $out"
+run true record
+IFS=$'\t' read -r rec_v rec_p < "$TUIDEV_STATE_DIR/bar.plugin"
+[[ "$rec_v" == "$(cat "$REPO_DIR/VERSION")" && "$rec_p" == "$HOME/plugins/agents.1m.sh" ]] || fail "plugin record: $(cat "$TUIDEV_STATE_DIR/bar.plugin")"
+[[ -e "$TUIDEV_STATE_DIR/run/bar.welcome" && "$out" == *"new=true"* ]] || fail "plugin record: no Welcome mark on the first install"
+rm -f "$TUIDEV_STATE_DIR/run/bar.welcome"
+run true record
+[[ ! -e "$TUIDEV_STATE_DIR/run/bar.welcome" && "$out" == *"new=false"* ]] || fail "plugin record: the Welcome mark came back on a second run"
+pass "the plugin's record (version and path) is written at each install; the Welcome mark only the first time; dry run writes neither"
+
+# uninstall.sh: the login job booted out and removed.
+reset
+mkdir -p "$AGENTS_DIR"; cp "$REPO_DIR/configs/agents/dev.tuidev.swiftbar.plist" "$LOGIN_PLIST"
+for t in brew sudo; do printf '#!/bin/sh\nexit 1\n' > "$tmp/stub/$t"; chmod +x "$tmp/stub/$t"; done
+u_out="$(cd "$tmp" && PATH="$SAFE_PATH" bash "$REPO_DIR/uninstall.sh" --all --dry-run </dev/null 2>&1)" || fail "uninstall.sh --dry-run: $(tail -20 <<< "$u_out")"
+[[ -f "$LOGIN_PLIST" && ! -s "$LOG" ]] || fail "uninstall --dry-run removed the login job or ran launchctl: $(cat "$LOG")"
+u_out="$(cd "$tmp" && PATH="$SAFE_PATH" bash "$REPO_DIR/uninstall.sh" --all </dev/null 2>&1)" || fail "uninstall.sh: $(tail -20 <<< "$u_out")"
+rm -f "$tmp/stub/brew" "$tmp/stub/sudo"
+[[ ! -e "$LOGIN_PLIST" ]] || fail "uninstall left the login job's plist"
+grep -qx "bootout gui/$(id -u)/dev.tuidev.swiftbar" "$LOG" || fail "the login job was not booted out: $(cat "$LOG")"
+pass "uninstall boots out and removes the login job; its dry run touches nothing"
+
+# 12. Sourcing runs and prints nothing; the file never exits.
 # shellcheck source=../install/packs/monitoring.sh disable=SC1091
 src_out="$(PATH="$SAFE_PATH"; . "$PACK" 2>&1)" || fail "sourcing failed"
 [[ -z "$src_out" ]] || fail "sourcing printed: $src_out"
