@@ -421,7 +421,7 @@ safe="$(reap_set "$tmp/big.tsv")"
 [[ "$safe" == " 60829@Wed_Oct_14_08:23:56_2026 60831@Wed_Oct_14_08:23:56_2026 27681@Wed_Oct_14_09:13:19_2026 6000@Wed_Oct_14_08:10:00_2026 200@Wed_Oct_14_08:10:00_2026" ]] \
     || fail "the recorded snapshot's safe set changed: $safe"
 reap="$(printf '%s\n' "$m" | grep '^--Reap safe to stop')"
-[[ "$reap" == "--Reap safe to stop (5) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4="*" sfimage=trash" && "$(row_tokens "$reap")" == "$safe" ]] \
+[[ "$reap" == "--Reap safe to stop (5) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5="*" sfimage=trash" && "$(row_tokens "$reap")" == "$safe" ]] \
     || fail "the one-click reap is not exactly the safe set ($safe): $reap"
 has $'\n'"--Reap all stale (7)… | $VIEW param3=reap param4=--all sfimage=trash"$'\n' "every stale tree: agents reap --all, in a terminal"
 [[ "$(printf '%s\n' "$m" | grep -c '^--Reap ')" == 2 ]] || fail "not the two reap rows: $(printf '%s\n' "$m" | grep '^--Reap ')"
@@ -462,7 +462,7 @@ for p in 31 32 33 34; do has "--Kill tree… | $VIEW param3=kill param4=$p@S$p s
 # All safe: the one click takes them all, and there is nothing left to ask about.
 m="$(menu_v "$(need_row 41 stop 'safe to stop')" "$(need_row 42 stop 'safe to stop')" "$(stale_row 41)" "$(stale_row 42)" "$SYS")"
 [[ -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")" ]] || fail "all safe: $(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")"
-has $'\n'"--Reap safe to stop (2) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=41@S41 param5=42@S42 sfimage=trash"$'\n' "all safe"
+has $'\n'"--Reap safe to stop (2) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=41@S41 param6=42@S42 sfimage=trash"$'\n' "all safe"
 hasnt "Reap all stale" "all safe: no second row"
 # A verdict for another process of the same pid cannot lend its "stop": the
 # first need row of a pid is its verdict, and a stale tree whose verdict is
@@ -470,6 +470,36 @@ hasnt "Reap all stale" "all safe: no second row"
 m="$(menu_v "$(need_row 51 check 'check first')" "$(need_row 51 stop 'safe to stop')" $'need\t52\tS52\tstuck\tstop\thigh\tx\t0\t-\tsafe to stop\tsafe to stop — x\t-\t-\t1\t0\t-\t-\t-\t-\t-' "$(stale_row 51)" "$(stale_row 52)" "$SYS")"
 [[ -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")" ]] || fail "a later or foreign verdict made a tree one click: $(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")"
 pass "stopping from the menu: check first, leave it, informational and no verdict are never one click; all safe is one row; a later verdict for the same pid changes nothing"
+
+# The one-click reap at the click (kill -y --if-safe): the verdicts are taken
+# again, and only a listed tree still safe to stop is stopped. One now to
+# check first, or gone, is skipped and counted; one safe now that the menu
+# did not list is never touched.
+# reap_click TOKEN... — the click over the verdicts in $verdicts: what was
+# stopped (killed) and said (notified).
+reap_click() {
+    rm -f "$tmp/killed" "$tmp/notified"
+    (
+        agents_collect() { echo "recs"; }
+        agents_assess() { cat >/dev/null; printf '%s\n' "$verdicts"; }
+        agents_kill_tokens() { echo "$* |${_AGENTS_KILL_TELL:-}" > "$tmp/killed"; }
+        _agents_notify() { echo "$1" >> "$tmp/notified"; }
+        agents_main kill -y --notify --if-safe "$@" >/dev/null 2>&1
+    )
+}
+verdicts="$(need_row 41 stop 'safe to stop')"$'\n'"$(need_row 42 check 'check first')"$'\n'"$(need_row 44 stop 'safe to stop')"
+reap_click 41@S41 42@S42 43@S43
+[[ "$(cat "$tmp/killed" 2>/dev/null)" == "true 41@S41 |; 2 skipped: no longer safe to stop (agents reap --all asks about them)" ]] \
+    || fail "the click did not stop only the listed tree still safe to stop: $(cat "$tmp/killed" 2>/dev/null)"
+reap_click 42@S42
+[[ ! -e "$tmp/killed" ]] || fail "a tree now to check first was stopped: $(cat "$tmp/killed")"
+[[ "$(cat "$tmp/notified" 2>/dev/null)" == "Nothing reaped: 1 skipped: no longer safe to stop (agents reap --all asks about them)" ]] \
+    || fail "skipping every listed tree is not said: $(cat "$tmp/notified" 2>/dev/null)"
+reap_click 41@S41
+[[ "$(cat "$tmp/killed" 2>/dev/null)" == "true 41@S41 |" ]] || fail "a click whose trees are all still safe: $(cat "$tmp/killed" 2>/dev/null)"
+rc=0; ( agents_main reap --if-safe 41@S41 >/dev/null 2>&1 ) || rc=$?
+[[ $rc == 2 ]] || fail "--if-safe is taken by reap: exit $rc"
+pass "the one-click reap takes the verdicts again at the click: a listed tree now to check first or gone is skipped and counted; one not listed is never stopped"
 
 # --- 7. No row only redraws the menu ---------------------------------------------------------------------------
 # A row with refresh=true and no action of its own looks like a button and

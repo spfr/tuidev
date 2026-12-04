@@ -1935,18 +1935,20 @@ section_limits() {
 # Stale: one row that names them (`Stale (3) · web.test, vite`), which opens
 # `agents stale`; its submenu the processes, each as it has always read, then
 # the two ways to reap:
-#   Reap safe to stop (N)   one click, no question: `agents kill -y` with
-#                           exactly the listed trees flagged "safe to stop"
-#                           (stale_safe), which is what `agents reap` takes
-#                           without --all. Never one flagged "check first",
-#                           and not whatever is stale at click time.
+#   Reap safe to stop (N)   one click, no question: `agents kill -y
+#                           --if-safe` with exactly the listed trees flagged
+#                           "safe to stop" (stale_safe), which is what `agents
+#                           reap` takes without --all. Verdicts are taken
+#                           again at the click: a listed tree that is now to
+#                           "check first" (or gone) is skipped, and the answer
+#                           says how many. Never one the menu did not list.
 #   Reap all stale (M)…     only while some are not safe to stop: `agents reap
 #                           --all` in your terminal, which prints every tree
 #                           with its verdict and asks y/N.
 section_stale() {
     [[ $n_stale -gt 0 ]] || return 0
     OUT+="$stale_menu"
-    local params="param1=kill param2=-y param3=--notify" i=4 tk
+    local params="param1=kill param2=-y param3=--notify param4=--if-safe" i=5 tk
     put "---"
     if [[ $n_stale_safe -gt 0 ]]; then
         for tk in $stale_safe; do params+=" param$i=$tk"; i=$((i + 1)); done

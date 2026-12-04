@@ -73,7 +73,7 @@ agents_main() {
         return
     fi
     AGENTS_DRY_RUN=false AGENTS_YES=false AGENTS_CONFIRM_GUI=false AGENTS_NOTIFY=false AGENTS_STUCK=false
-    AGENTS_AUTO=false AGENTS_THROTTLE=false AGENTS_ALL=false
+    AGENTS_AUTO=false AGENTS_THROTTLE=false AGENTS_ALL=false AGENTS_IF_SAFE=false
     _agents_colors
     if [[ -t 1 ]]; then AGENTS_WIDTH="${COLUMNS:-$(_agents_term_cols)}"; else AGENTS_WIDTH=160; fi
     case "$cmd" in
@@ -90,6 +90,8 @@ agents_main() {
                     -y|--yes)      AGENTS_YES=true ;;
                     --confirm-gui) AGENTS_CONFIRM_GUI=true ;;
                     --notify)      AGENTS_NOTIFY=true ;;
+                    --if-safe)     [[ "$cmd" == kill ]] || { echo "agents: --if-safe is a kill option" >&2; return 2; }
+                                   AGENTS_IF_SAFE=true ;;
                     --stuck)       [[ "$cmd" == reap ]] || { echo "agents: --stuck is a reap option" >&2; return 2; }
                                    AGENTS_STUCK=true ;;
                     --auto|--throttle|--all)
@@ -129,6 +131,7 @@ agents_main() {
                   printf '%s\n' "$r" | agents_render "$cmd" ;;
         watch)    agents_watch "$@" ;;
         kill)     [[ $# -gt 0 ]] || { echo "usage: agents kill [-n] [-y] PID..." >&2; return 2; }
+                  if [[ "$AGENTS_IF_SAFE" == true ]]; then agents_reap_listed "$@"; return; fi
                   _AGENTS_EV_KIND="kill" agents_kill_tokens true "$@" ;;
         term)     [[ $# -gt 0 ]] || { echo "usage: agents term [-n] [-y] PID..." >&2; return 2; }
                   _AGENTS_EV_KIND="kill" agents_kill_tokens false "$@" ;;

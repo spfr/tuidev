@@ -532,7 +532,7 @@ Stale (7) · chrome-devtools-mcp, example-agent-mcp, … | sfimage=xmark.bin bas
 ----Copy details | bash="@TMP@/menu-agents" terminal=false param1=why param2=--copy param3=200@Wed_Oct_14_08:10:00_2026 sfimage=doc.on.doc
 ----Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=200@Wed_Oct_14_08:10:00_2026 sfimage=info.circle
 -----
---Reap safe to stop (5) | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=60829@Wed_Oct_14_08:23:56_2026 param5=60831@Wed_Oct_14_08:23:56_2026 param6=27681@Wed_Oct_14_09:13:19_2026 param7=6000@Wed_Oct_14_08:10:00_2026 param8=200@Wed_Oct_14_08:10:00_2026 sfimage=trash
+--Reap safe to stop (5) | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=60829@Wed_Oct_14_08:23:56_2026 param6=60831@Wed_Oct_14_08:23:56_2026 param7=27681@Wed_Oct_14_09:13:19_2026 param8=6000@Wed_Oct_14_08:10:00_2026 param9=200@Wed_Oct_14_08:10:00_2026 sfimage=trash
 --Reap all stale (7)… | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=reap param4=--all sfimage=trash
 Hogs (2) · Messages, yes | sfimage=flame bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=hogs symbolize=false
 --Messages · 116% now · 117% avg | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=why param4=41198@Wed_Sep_30_16:57:15_2026 symbolize=false sfimage=flame

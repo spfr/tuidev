@@ -132,6 +132,8 @@ _agents_kill_message() {
 }
 
 # agents_kill_tokens TREE(true|false) TOKEN... — the kill/reap/term engine.
+# The caller's _AGENTS_KILL_TELL ends the result's notification (the menu's
+# reap: how many it skipped).
 agents_kill_tokens() {
     local tree="$1" snap plan="" roots="" desc="" one token pid start name n left extra waited=0 errf refused cwd proj; shift
     snap="$(agents_snapshot)"
@@ -155,7 +157,7 @@ agents_kill_tokens() {
     plan="${plan%$'\n'}"; roots="${roots%$'\n'}"
     if [[ -z "$plan" ]]; then
         echo "nothing to signal"
-        _agents_notify "Nothing killed${refused:+: $refused}"
+        _agents_notify "Nothing killed${refused:+: $refused}${_AGENTS_KILL_TELL:-}"
         return 1
     fi
     n="$(printf '%s\n' "$plan" | grep -c .)"
@@ -207,8 +209,8 @@ agents_kill_tokens() {
     echo "done"
     IFS=$'\t' read -r pid name _ <<<"$desc"
     if [[ "$(printf '%s\n' "$roots" | grep -c .)" -eq 1 ]]; then
-        _agents_notify "Killed $name$proj (pid $pid)$([[ $n -gt 1 ]] && echo " and $((n - 1)) child processes")"
+        _agents_notify "Killed $name$proj (pid $pid)$([[ $n -gt 1 ]] && echo " and $((n - 1)) child processes")${_AGENTS_KILL_TELL:-}"
     else
-        _agents_notify "Killed $n processes in $(printf '%s\n' "$roots" | grep -c .) trees"
+        _agents_notify "Killed $n processes in $(printf '%s\n' "$roots" | grep -c .) trees${_AGENTS_KILL_TELL:-}"
     fi
 }
