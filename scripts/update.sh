@@ -137,6 +137,7 @@ done
 confirm() {
     if [[ "$NON_INTERACTIVE" == true ]]; then return 0; fi
     local reply
+    tuidev_drain_input   # keys typed while the step before ran are not an answer
     read -r -p "  $1 (y/N) " -n 1 reply
     echo ""
     [[ "$reply" =~ ^[Yy]$ ]]

@@ -67,6 +67,7 @@ done
 # yes_no "question" — true when the answer is y; no answer (EOF) is no.
 yes_no() {
     local reply=""
+    tuidev_drain_input   # keys typed earlier are not an answer
     read -r -p "$1 (y/N) " -n 1 reply || reply=""
     echo ""
     [[ $reply =~ ^[Yy]$ ]]

@@ -449,6 +449,8 @@ cmd_update() {
             echo "Updating fetches the release, runs its migrations and re-applies tuidev's"
             echo "configs. Your own lines and edited files are kept. Packages are not touched"
             echo "(tuidev update --packages)."
+            # Keys typed while the release was looked up are not an answer.
+            if [[ -t 0 ]]; then perl -MPOSIX=tcflush,TCIFLUSH -e 'tcflush(0, TCIFLUSH)' 2>/dev/null || true; fi
             printf 'Update now? [y/N] '
             read -r reply || reply=""
             case "$reply" in y|Y) exec "$repo/scripts/update.sh" --self ;; esac
