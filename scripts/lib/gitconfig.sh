@@ -51,7 +51,9 @@ tuidev_git_defaults() {
     tuidev_git_default rebase.updateRefs true
 
     tuidev_git_default push.autoSetupRemote true
-    tuidev_git_default push.followTags true
+    # Not push.followTags: a plain `git push` would then push annotated tags
+    # too, and where a pushed tag is a release (this repo) that releases by
+    # accident. Migration 202612041200 unsets the one earlier installs set.
     tuidev_git_default fetch.prune true
 
     # Status on a large tree: git remembers which directories hold no untracked

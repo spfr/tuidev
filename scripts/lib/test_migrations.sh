@@ -589,6 +589,75 @@ else
     echo "SKIP: banner migration tests (jq not installed)"
 fi
 
+# 14n. push.followTags leaves the global git config only where the manifest
+# says tuidev set it and the file still says `true`; the record goes either way.
+if command -v git >/dev/null 2>&1; then
+    ft_mig="$SCRIPT_DIR/../migrations/202612041200_unset_push_followtags.sh"
+    ft_home="$tmp/ft-home"
+    ft_manifest="$ft_home/.config/tuidev/manifest"
+    ft_env() { env -u GIT_CONFIG_GLOBAL -u XDG_CONFIG_HOME HOME="$ft_home" GIT_CONFIG_NOSYSTEM=1 "$@"; }
+    ft_run() { ft_env TUIDEV_STATE_DIR='' TUIDEV_MANIFEST_FILE='' bash "$ft_mig" 2>&1; }
+    ft_git() { ft_env git config --global "$@"; }
+    ft_get() { ft_git --get push.followTags 2>/dev/null || true; }
+    # ft_fixture VALUE RECORDED — a global config with push.followTags VALUE
+    # ("" leaves it unset) beside another key tuidev set, and a manifest that
+    # records both (RECORDED=yes) or only the other one.
+    ft_fixture() {
+        rm -rf "$ft_home"; mkdir -p "$ft_home/.config/tuidev"
+        ft_git fetch.prune true
+        [[ -z "$1" ]] || ft_git push.followTags "$1"
+        printf '# manifest\ngitconfig fetch.prune true\n' > "$ft_manifest"
+        [[ "$2" != yes ]] || printf 'gitconfig push.followTags true\n' >> "$ft_manifest"
+        printf 'file %s/.local/bin/notify.sh\n' "$ft_home" >> "$ft_manifest"
+    }
+    ft_recorded() { grep -qx 'gitconfig push.followTags true' "$ft_manifest"; }
+
+    # Recorded and still true: unset, said, the record dropped, nothing else.
+    ft_fixture true yes
+    out="$(DRY_RUN=true ft_run)" || fail "followTags migration failed (dry run)"
+    [[ "$(ft_get)" == true && "$out" == *"DRY RUN"*"would unset git push.followTags"* ]] || fail "followTags migration: a dry run unset the key or said nothing: $out"
+    ft_recorded || fail "followTags migration: a dry run dropped the record"
+    out="$(ft_run)" || fail "followTags migration failed: $out"
+    [[ "$(ft_get)" == "" ]] || fail "followTags migration left tuidev's push.followTags set"
+    [[ "$out" == *"unset git push.followTags"* && "$out" == *"git config --global push.followTags true"* ]] \
+        || fail "followTags migration did not say what it did and how to get it back: $out"
+    ft_recorded && fail "followTags migration kept the record of a key it unset"
+    [[ "$(ft_git --get fetch.prune)" == true ]] || fail "followTags migration touched another key"
+    [[ "$(grep -c '' "$ft_manifest")" == 3 && "$(grep -cx 'gitconfig fetch.prune true' "$ft_manifest")" == 1 ]] \
+        || fail "followTags migration changed other manifest records: $(cat "$ft_manifest")"
+    before="$(cat "$ft_home/.gitconfig" "$ft_manifest")"
+    out="$(ft_run)" || fail "followTags migration not re-runnable"
+    [[ -z "$out" && "$(cat "$ft_home/.gitconfig" "$ft_manifest")" == "$before" ]] || fail "followTags migration: a rerun changed something: $out"
+    pass "followTags migration unsets the key tuidev set, says how to get it back, drops the record, idempotently"
+
+    # A value the user changed stays (the record goes: the key is theirs).
+    ft_fixture false yes
+    out="$(ft_run)" || fail "followTags migration failed (changed value)"
+    [[ "$(ft_get)" == false && "$out" == *"left as it is"* ]] || fail "followTags migration touched a value the user changed: $out"
+    ft_recorded && fail "followTags migration kept the record of a key the user took over"
+    # A true the user set themselves (no record) stays, silently: with the
+    # record gone, so does one set after the migration ran.
+    ft_fixture true no
+    before="$(cat "$ft_home/.gitconfig" "$ft_manifest")"
+    out="$(ft_run)" || fail "followTags migration failed (no record)"
+    [[ -z "$out" && "$(cat "$ft_home/.gitconfig" "$ft_manifest")" == "$before" ]] || fail "followTags migration unset a key tuidev never set: $out"
+    # The same without a manifest at all.
+    rm -f "$ft_manifest"
+    out="$(ft_run)" || fail "followTags migration failed (no manifest)"
+    [[ -z "$out" && "$(ft_get)" == true && ! -e "$ft_manifest" ]] || fail "followTags migration acted without a manifest: $out"
+    # Recorded, and the true comes from an [include]d file: --unset could not
+    # reach it, and the global file itself has no line of tuidev's.
+    ft_fixture "" yes
+    ft_env git config --file "$ft_home/.gitconfig.inc" push.followTags true
+    ft_git include.path "$ft_home/.gitconfig.inc"
+    out="$(ft_run)" || fail "followTags migration failed (included value)"
+    [[ "$(ft_env git config --global --includes --get push.followTags)" == true && "$out" == *"left as it is"* ]] \
+        || fail "followTags migration touched an [include]d value: $out"
+    pass "followTags migration leaves a changed value, an unrecorded one, an [include]d one and a machine without a manifest alone"
+else
+    echo "SKIP: followTags migration tests (git not installed)"
+fi
+
 # ---------------------------------------------------------------------------
 # manifest.sh
 # ---------------------------------------------------------------------------

@@ -59,6 +59,47 @@ _herdr_install_sidebar() {
     install_config "$dest" "$src" --managed-block tuidev-sidebar || true
 }
 
+# _herdr_ghostty_own_key FILE — does the Ghostty config FILE bind Cmd+P
+# itself, in a line outside tuidev's managed blocks (`keybind = cmd+p=unbind`
+# counts)? Then the key is the user's to decide.
+_herdr_ghostty_own_key() {
+    [[ -f "$1" ]] || return 1
+    awk '
+        index($0, "# >>> tuidev managed (") == 1 { inside = 1; next }
+        index($0, "# <<< tuidev managed (") == 1 { inside = 0; next }
+        inside { next }
+        /^[ \t]*keybind[ \t]*=[ \t]*([a-z_]+:)*(cmd|command|super)\+(p|key_p)[ \t]*[=>]/ { found = 1 }
+        END { exit !found }' "$1"
+}
+
+# Cmd+P in Ghostty opens the palette in one press (configs/ghostty/herdr-keys:
+# the key types Herdr's prefix and "a"). It is this pack's, not the ui pack's,
+# because it only means that inside Herdr: without Herdr the program in front
+# would get a literal ctrl+b. A managed block of its own, and only in a
+# Ghostty config tuidev already manages (the ui pack's block is there). A
+# Cmd+P line of yours outside tuidev's blocks wins: the block is not written,
+# and one an earlier run wrote is removed, wherever your line stands.
+_herdr_install_ghostty_key() {
+    local src="$REPO_ROOT/configs/ghostty/herdr-keys" dest="$HOME/.config/ghostty/config" was=""
+    [[ -f "$src" ]] || return 0
+    if [[ "${TUIDEV_GHOSTTY_MANAGED:-false}" != true ]] \
+        && ! grep -qxF "$(tuidev_block_begin tuidev-ghostty)" "$dest" 2>/dev/null; then
+        return 0
+    fi
+    if _herdr_ghostty_own_key "$dest"; then
+        print_info "Ghostty: your config binds Cmd+P itself, so tuidev's palette key is left out"
+        remove_managed_block "$dest" tuidev-ghostty-herdr || true
+        return 0
+    fi
+    print_step "Ghostty: Cmd+P opens the palette inside Herdr (managed block)"
+    [[ ! -f "$dest" ]] || was="$(cksum < "$dest")"
+    install_config "$dest" "$src" --managed-block tuidev-ghostty-herdr
+    # Ghostty reads its config at start.
+    if [[ -f "$dest" && "$(cksum < "$dest")" != "$was" ]]; then
+        print_info "Ghostty: Cmd+P works once Ghostty reloads its config (Cmd+Shift+,); outside Herdr it types a literal ctrl+b and \"a\""
+    fi
+}
+
 # tuidev's Herdr plugin (configs/herdr/plugins/tuidev-link): a Ctrl-click on a
 # localhost or file link opens on the machine you sit at, and a Ports popup.
 # Copied to $TUIDEV_LIB_DIR and linked from there, so it runs without the
@@ -147,6 +188,7 @@ herdr_install() {
 
     _herdr_install_config
     _herdr_install_plugin
+    _herdr_install_ghostty_key
     print_info "Run 'herdr' to attach."
     [[ "$HERDR_INSTALLED_NOW" == true ]] && _herdr_first_run_hints
     if [[ -n "$(herdr_systemd_units)" ]]; then

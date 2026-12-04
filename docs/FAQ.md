@@ -38,7 +38,7 @@ Short answers: first to what people ask before they install, then to what they h
 
 **Where are my backups?** `~/.config/tuidev/backups/` (or `$XDG_CONFIG_HOME/tuidev/backups/`). tuidev backs up a file there before it overwrites or removes it, and keeps the most recent copies of each.
 
-**How do I undo everything?** Run `tuidev uninstall`, or `tuidev uninstall --dry-run` to see first. It removes only what `~/.config/tuidev/manifest` records: the managed blocks, `~/.local/bin` helpers, the git defaults tuidev set (while they still hold tuidev's value) and, if you agree, the configs and Homebrew packages tuidev installed. CLI auth and session state are never touched. See [updating.md](updating.md#uninstall).
+**How do I undo everything?** Run `tuidev uninstall`, or `tuidev uninstall --dry-run` to see first. It removes only what `~/.config/tuidev/manifest` records: the managed blocks, `~/.local/bin` helpers, the git defaults tuidev set (while they still hold tuidev's value) and, if you agree, the configs and Homebrew packages tuidev installed. CLI auth and session state are never touched. Your login shell stays zsh: uninstall prints the `chsh` command that puts back the one you had. See [updating.md](updating.md#uninstall).
 
 ## Shell and terminal
 

@@ -28,6 +28,58 @@ UI_CASKS=(
     rectangle
 )
 
+# _ui_ghostty_block_has FILE REGEX — does tuidev's Ghostty block in FILE, as
+# it stands, have a line matching REGEX?
+_ui_ghostty_block_has() {
+    local block
+    [[ -f "$1" ]] || return 1
+    # Read whole, then matched: under pipefail a `| grep -q` that stops at
+    # the first match can end the reader with SIGPIPE and read as "no".
+    block="$(read_managed_block "$1" tuidev-ghostty 2>/dev/null)" || return 1
+    grep -qE "$2" <<< "$block"
+}
+
+# Ghostty config (terminal emulator), a managed block. Two keys left the
+# block: Cmd+P, which the herdr pack now writes, and the global quick-terminal
+# key, which is opt-in. The run that takes one out of a block on disk says so,
+# once, with the line that brings it back.
+_ui_install_ghostty() {
+    local ghostty_src="$REPO_ROOT/configs/ghostty/config"
+    if [[ ! -f "$ghostty_src" ]]; then
+        print_warning "Ghostty config missing in repo: $ghostty_src"
+        return 0
+    fi
+    print_step "installing Ghostty config (managed block)"
+    local ghostty_dest="$HOME/.config/ghostty/config" ghostty_was=""
+    local palette_re='^keybind = cmd\+p=text:' quick_re='^keybind = global:[^=]*=toggle_quick_terminal'
+    local had_palette=false had_quick=false
+    [[ ! -f "$ghostty_dest" ]] || ghostty_was="$(cksum < "$ghostty_dest")"
+    ! _ui_ghostty_block_has "$ghostty_dest" "$palette_re" || had_palette=true
+    ! _ui_ghostty_block_has "$ghostty_dest" "$quick_re" || had_quick=true
+    install_config "$ghostty_dest" "$ghostty_src" --managed-block tuidev-ghostty
+    # For the herdr pack, later in this run: tuidev manages this Ghostty
+    # config (in the dry run of a first install the block is not on disk).
+    # shellcheck disable=SC2034  # read by scripts/install/packs/herdr.sh
+    TUIDEV_GHOSTTY_MANAGED=true
+    if [[ "$had_palette" == true ]] && ! grep -qE "$palette_re" "$ghostty_src"; then
+        print_info "Ghostty: Cmd+P (the palette in Herdr) left this block: outside Herdr it typed a literal ctrl+b and an \"a\"."
+        print_info "  --pack herdr keeps it, in a block of its own. Without Herdr, to bind it yourself add outside tuidev's blocks:"
+        # print_info is `echo -e`: four backslashes print one.
+        print_info "    keybind = cmd+p=text:\\\\x02a"
+    fi
+    if [[ "$had_quick" == true ]] && ! grep -qE "$quick_re" "$ghostty_src"; then
+        print_info "Ghostty: Ctrl+\` no longer opens the quick terminal: a global key is taken from every app (it is VS Code's toggle-terminal)."
+        print_info "  To keep it, add outside tuidev's blocks:"
+        print_info "    keybind = global:ctrl+grave_accent=toggle_quick_terminal"
+    fi
+    # Ghostty reads its config at start: an open one keeps the old keys.
+    if [[ -f "$ghostty_dest" && "$(cksum < "$ghostty_dest")" != "$ghostty_was" ]] \
+        && pgrep -xq ghostty 2>/dev/null; then
+        print_info "Ghostty's config changed: press Cmd+Shift+, in Ghostty to reload it"
+        print_todo "Reload Ghostty's config: press Cmd+Shift+, in Ghostty"
+    fi
+}
+
 ui_install() {
     print_header "Pack: ui"
 
@@ -37,22 +89,7 @@ ui_install() {
         return 0
     fi
 
-    # Ghostty config (terminal emulator).
-    local ghostty_src="$REPO_ROOT/configs/ghostty/config"
-    if [[ -f "$ghostty_src" ]]; then
-        print_step "installing Ghostty config (managed block)"
-        local ghostty_dest="$HOME/.config/ghostty/config" ghostty_was=""
-        [[ ! -f "$ghostty_dest" ]] || ghostty_was="$(cksum < "$ghostty_dest")"
-        install_config "$ghostty_dest" "$ghostty_src" --managed-block tuidev-ghostty
-        # Ghostty reads its config at start: an open one keeps the old keys.
-        if [[ -f "$ghostty_dest" && "$(cksum < "$ghostty_dest")" != "$ghostty_was" ]] \
-            && pgrep -xq ghostty 2>/dev/null; then
-            print_info "Ghostty's config changed: press Cmd+Shift+, in Ghostty to reload it"
-            print_todo "Reload Ghostty's config: press Cmd+Shift+, in Ghostty"
-        fi
-    else
-        print_warning "Ghostty config missing in repo: $ghostty_src"
-    fi
+    _ui_install_ghostty
 
     # Desktop utility casks. Without Homebrew the configs above are
     # still written; already-installed apps are recognized cleanly and only

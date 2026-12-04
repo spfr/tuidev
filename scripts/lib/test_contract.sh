@@ -23,10 +23,11 @@ INSTALL_IDS="$(grep -hE -- '--managed-block' "$REPO_DIR/install.sh" "$REPO_DIR/s
     | awk '{print $2}' | sort -u)"
 
 for id in $INSTALL_IDS; do
-    # Pack-owned blocks (Ghostty, SSH) are re-applied by re-running their
-    # pack, not by update.sh's cross-cutting drift list.
+    # Pack-owned blocks (Ghostty, the herdr pack's Cmd+P in it, SSH) are
+    # re-applied by re-running their pack, not by update.sh's cross-cutting
+    # drift list.
     case "$id" in
-        tuidev-ghostty|tuidev-remote) continue ;;
+        tuidev-ghostty|tuidev-ghostty-herdr|tuidev-remote) continue ;;
     esac
     if ! grep -qF "|$id\"" "$REPO_DIR/scripts/update.sh"; then
         fail "install.sh writes managed-block '$id' but update.sh MANAGED_BLOCKS doesn't list it"

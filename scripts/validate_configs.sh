@@ -248,7 +248,6 @@ echo ""
 # ============================================================================
 print_step "Ghostty"
 
-ghostty_config="$REPO_DIR/configs/ghostty/config"
 ghostty_bin=$(first_cmd ghostty || true)
 if [[ -z "$ghostty_bin" && -x /Applications/Ghostty.app/Contents/MacOS/ghostty ]]; then
     ghostty_bin=/Applications/Ghostty.app/Contents/MacOS/ghostty
@@ -265,28 +264,41 @@ ghostty_checks=(
     'keybind\s*=.*=open_scrollback_editor :: open_scrollback_editor is invalid (use write_scrollback_file:open)'
     '^notify-on-command-finish-after\s*=\s*[0-9]+(\s*#.*)?$ :: notify-on-command-finish-after needs a unit (e.g. 10s)'
 )
+# The block every Mac with the ui pack gets binds no key that fires outside
+# the context it was made for: a global key is taken from every other app,
+# and a key that types Herdr's prefix is a literal ctrl+b without Herdr.
+ghostty_base_checks=(
+    '^keybind\s*=\s*([a-z_]+:)*global: :: a global key is opt-in: ship it as a commented example'
+    '^keybind\s*=.*=text:\\x02 :: a key that types Herdr'"'"'s prefix belongs in configs/ghostty/herdr-keys (--pack herdr)'
+)
 
-if [[ ! -f "$ghostty_config" ]]; then
-    fail "ghostty/config - file not found"
-else
+# ghostty/config is the ui pack's block; ghostty/herdr-keys the herdr pack's.
+for ghostty_name in config herdr-keys; do
+    ghostty_config="$REPO_DIR/configs/ghostty/$ghostty_name"
+    if [[ ! -f "$ghostty_config" ]]; then
+        fail "ghostty/$ghostty_name - file not found"
+        continue
+    fi
     ghostty_ok=true
-    for check in "${ghostty_checks[@]}"; do
+    ghostty_file_checks=("${ghostty_checks[@]}")
+    [[ "$ghostty_name" != config ]] || ghostty_file_checks+=("${ghostty_base_checks[@]}")
+    for check in "${ghostty_file_checks[@]}"; do
         if grep -qE "${check%% :: *}" "$ghostty_config"; then
-            fail "ghostty/config - ${check#* :: }"
+            fail "ghostty/$ghostty_name - ${check#* :: }"
             ghostty_ok=false
         fi
     done
-    [[ "$ghostty_ok" == true ]] && pass "ghostty/config - static checks"
+    [[ "$ghostty_ok" == true ]] && pass "ghostty/$ghostty_name - static checks"
 
     # Ghostty's own parser: unknown keys, bad values and bad keybinds all fail.
     if [[ -z "$ghostty_bin" ]]; then
-        print_info "ghostty/config - Ghostty not installed, full parse skipped"
+        print_info "ghostty/$ghostty_name - Ghostty not installed, full parse skipped"
     elif err=$("$ghostty_bin" +validate-config --config-file="$ghostty_config" 2>&1); then
-        pass "ghostty/config - ghostty +validate-config"
+        pass "ghostty/$ghostty_name - ghostty +validate-config"
     else
-        fail "ghostty/config - $err"
+        fail "ghostty/$ghostty_name - $err"
     fi
-fi
+done
 echo ""
 
 # ============================================================================

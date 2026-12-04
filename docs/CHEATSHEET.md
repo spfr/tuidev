@@ -85,12 +85,12 @@ With `AGENTS_HC_AUTO=1`, a `claude` typed in a Herdr pane is hosted in herdr-cor
 
 ## Herdr (`--pack herdr`)
 
-Prefix `Ctrl+b`.
+Prefix `Ctrl+b`: press it, release, then the key. `Ctrl+b Ctrl+b` sends a literal `Ctrl+b` to the program in the pane, which is how Claude Code's `Ctrl+b` (run in the background) is typed inside Herdr.
 
 | Keys | Action |
 |------|--------|
 | `prefix+space` / `prefix+shift+space` | The board as a popup / as a tab |
-| `prefix+a` | The palette (Ghostty: `Cmd+P`) |
+| `prefix+a` | The palette (Ghostty with the ui pack's config: `Cmd+P`) |
 | `prefix+u` | Updates |
 | `prefix+m` | The map: what runs where, on every machine |
 | `prefix+shift+o` | Ports |
@@ -227,9 +227,13 @@ Details: [secrets.md](secrets.md).
 |------|--------|
 | `Ctrl+Alt+←` / `→` / `↑` / `↓` | Snap window to a half (Rectangle) |
 | `Ctrl+Alt+Return` | Maximize (Rectangle) |
-| ``Ctrl+` `` | Ghostty quick terminal (global) |
-| `Cmd+P` | tuidev palette in Herdr (sends `ctrl+b a`; `keybind = cmd+p=unbind` turns it off) |
+| `Cmd+P` | Ghostty, with `--pack herdr` only: the tuidev palette in Herdr. It types `ctrl+b a`, so outside Herdr the program in front gets a literal `Ctrl+b` (readline: cursor left; Claude Code: run in the background) and an `a` |
 | `Ctrl+Shift+T` / `W` / `D` / `N` / `C` / `V` | Ghostty: new tab / close / split / new window / copy / paste (beside its macOS defaults) |
+
+Two Ghostty keys are yours to decide, in `~/.config/ghostty/config`, outside tuidev's blocks (`Cmd+Shift+,` reloads it):
+
+- `keybind = cmd+p=unbind` turns `Cmd+P` off, if you also run agents in Ghostty outside Herdr; the next update then leaves tuidev's `Cmd+P` block out. Without `--pack herdr`, `keybind = cmd+p=text:\x02a` binds it.
+- `keybind = global:ctrl+grave_accent=toggle_quick_terminal` gives ``Ctrl+` `` Ghostty's quick terminal, a dropdown terminal from any app. tuidev does not bind it: a global key is taken from every other app, and ``Ctrl+` `` is VS Code's toggle-terminal key. Pick another key if you use both.
 
 ## Neovim (`--pack nvim`)
 
