@@ -49,6 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`_ZO_ECHO` goes only to `zoxide init`** and is no longer exported to child shells. [Moving between directories](docs/CHEATSHEET.md#moving-between-directories)
 - **`agents` views say when they cannot read the process table** and exit 1, instead of printing nothing and exiting 0 ([agent-workflows.md](docs/agent-workflows.md#what-runs-agents---pack-monitoring)).
 
+## [3.30.1] - 2026-12-04
+
+### Fixed
+
+- **A fan daemon that could not be reinstalled**: `tuidev-fan install` started the new daemon while the old one was still stopping, and `launchctl` refused it; it now waits for the old one. The next `tuidev update` rebuilds the root daemon and asks for your password once ([docs/agent-workflows.md](docs/agent-workflows.md#fans---pack-cooling)).
+- **A false "can't hand the fans back"**: a fan macOS already runs can read mode 3, and the daemon's hand-back wrote to it and reported the SMC's refusal; only a fan that reads manual is written now.
+
 ## [3.30.0] - 2026-12-04
 
 ### Added
