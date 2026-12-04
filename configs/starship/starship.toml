@@ -105,8 +105,11 @@ detect_folders = []
 symbol = " "
 format = "via [$symbol($version )]($style)"
 style = "bold green"
-detect_extensions = ["js", "mjs", "cjs", "ts"]
-detect_files = ["package.json", ".node-version"]
+# Only in a Node project: a .js or .ts file alone says nothing about the
+# runtime (Deno, Bun, a browser bundle), and Bun and Deno projects are not Node's.
+detect_extensions = []
+detect_files = ["package.json", ".node-version", ".nvmrc", "!bunfig.toml", "!bun.lock", "!bun.lockb", "!deno.json", "!deno.jsonc", "!deno.lock"]
+detect_folders = []
 
 [rust]
 symbol = " "
