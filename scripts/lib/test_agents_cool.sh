@@ -41,7 +41,7 @@ status() {
 }
 
 # --- 1. Not installed ------------------------------------------------------------------
-[[ "$(agents_cool_state)" == "absent${T}-${T}-${T}-${T}-${T}-${T}-${T}-" ]] || fail "absent state: $(agents_cool_state)"
+[[ "$(agents_cool_state)" == "absent${T}-${T}-${T}-${T}-${T}-${T}-${T}-${T}-" ]] || fail "absent state: $(agents_cool_state)"
 out="$(agents_cool 2>&1)" && fail "agents cool succeeded without the daemon"
 [[ "$out" == *"--pack cooling"* ]] || fail "absent: no install hint: $out"
 [[ -z "$(_agents_cool_row)" ]] || fail "a cool row without the pack: $(_agents_cool_row)"
@@ -50,7 +50,7 @@ pass "not installed: absent, no tsv row, and agents cool says how to install it"
 # --- 2. Running, and stopped ---------------------------------------------------------------
 touch "$AGENTS_FAN_PLIST"
 status $((NOW - 3)) tuidev
-[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}tuidev${T}3502,3484${T}60${T}95${T}0" ]] || fail "on state: $(agents_cool_state)"
+[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}tuidev${T}3502,3484${T}60${T}95${T}0${T}-" ]] || fail "on state: $(agents_cool_state)"
 out="$(agents_cool status)" || fail "status failed: $out"
 [[ "$out" == *"tuidev holds them · mode auto (60–95 °C)"* && "$out" == *"SoC: 78 °C"* && "$out" == *"fan 1: 3484 rpm"* ]] || fail "status text: $out"
 status $((NOW - 45)) tuidev
@@ -61,10 +61,34 @@ rm -f "$AGENTS_FAN_DIR/status"
 [[ "$(agents_cool_state)" == "stale${T}"* ]] || fail "installed with no status file is not stale"
 pass "running: mode, SoC, fans; a status older than 30 s (or none) is stale"
 
+# --- 2b. The daemon can't take the fans -----------------------------------------------------
+# Its status file says why (an `error` line); agents cool repeats it and fails.
+REFUSED="fan control failed 3 times, retrying in 5 min: F1Md: the SMC took the write, but it still reads 0 (macOS kept the fan)"
+status $((NOW - 3)) macos
+printf '%s\n' "error${T}$REFUSED" >> "$AGENTS_FAN_DIR/status"
+[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}macos${T}3502,3484${T}60${T}95${T}0${T}$REFUSED" ]] || fail "error state: $(agents_cool_state)"
+rc=0; out="$(agents_cool status)" || rc=$?
+[[ $rc -eq 1 ]] || fail "a daemon that can't take the fans reported as fine ($rc)"
+[[ "$out" == *"macOS runs them · mode auto"* && "$out" == *"the daemon can't run the fans: $REFUSED"* ]] || fail "error text: $out"
+[[ "$(_agents_cool_row)" == "cool${T}on${T}auto${T}"*"${T}$REFUSED" ]] || fail "error not in the tsv row: $(_agents_cool_row)"
+# An error with the fans still tuidev's is a hand-back that failed: never
+# "macOS runs them".
+STUCK="release failed: F0Md: IOKit error 0xe00002c2"
+status $((NOW - 3)) tuidev
+printf '%s\n' "error${T}$STUCK" >> "$AGENTS_FAN_DIR/status"
+rc=0; out="$(agents_cool status)" || rc=$?
+[[ $rc -eq 1 ]] || fail "a daemon that can't hand the fans back reported as fine ($rc)"
+[[ "$out" == *"tuidev holds them"* && "$out" == *"the daemon can't hand the fans back to macOS: $STUCK"* && "$out" != *"can't run the fans"* ]] \
+    || fail "hand-back error text: $out"
+pass "refused: agents cool says why the daemon doesn't hold the fans (or can't hand them back), and fails"
+
 # --- 3. Switching the mode -------------------------------------------------------------------
 printf 'auto\n' > "$AGENTS_FAN_DIR/mode"
-agents_cool max >/dev/null || fail "max failed"
+out="$(agents_cool max)" || fail "max failed"
 [[ "$(cat "$AGENTS_FAN_DIR/mode")" == max ]] || fail "max not written"
+# The switch is asked for, not confirmed: the daemon may be refused the fans.
+[[ "$out" == *"Fans: full speed"* && "$out" == *"agents cool shows whether the fans follow"* && "$out" != *"applies it"* ]] \
+    || fail "the switch promises what only the daemon knows: $out"
 agents_cool quiet >/dev/null || fail "quiet failed"
 [[ "$(cat "$AGENTS_FAN_DIR/mode")" == quiet ]] || fail "quiet not written"
 agents_cool off >/dev/null || fail "off failed"
@@ -102,12 +126,34 @@ m="$(menu)"
 [[ "$(printf '%s\n' "$m" | head -1)" == *":thermometer.medium: 78°"* ]] || fail "temp title token: $(printf '%s\n' "$m" | head -1)"
 printf '%s\n' "$sys" "cool${T}on${T}auto${T}55${T}macos${T}1350,1458${T}60${T}95${T}0" > "$tmp/tsv"
 [[ "$(menu)" == *"Fans 1458 rpm · SoC 55 °C · balanced (macOS below 60 °C)"* ]] || fail "auto below the curve"
+# The same row with the ERROR field "-" (what agents writes) reads the same.
+printf '%s\n' "$sys" "cool${T}on${T}auto${T}55${T}macos${T}1350,1458${T}60${T}95${T}0${T}-" > "$tmp/tsv"
+m="$(menu)"
+[[ "$m" == *"Fans 1458 rpm · SoC 55 °C · balanced (macOS below 60 °C) | sfimage=fan"* && "$m" != *"not applied"* && "$m" != *"fan control failing"* ]] \
+    || fail "a healthy row with the ERROR field: $(printf '%s\n' "$m" | grep -i fan)"
+# The daemon can't take the fans: the mode is set and not applied, with why.
+printf '%s\n' "$sys" "cool${T}on${T}max${T}72${T}macos${T}1521,1642${T}60${T}95${T}0${T}$REFUSED | x" > "$tmp/tsv"
+m="$(menu)"
+[[ "$m" == *"Fans 1642 rpm · SoC 72 °C · max · not applied | sfimage=fan"* ]] || fail "refused Fans line: $(printf '%s\n' "$m" | grep -i fan)"
+[[ "$m" == *"--The daemon can't run the fans: macOS runs them | size=11"* && "$m" == *"--$REFUSED ¦ x | symbolize=false size=11"* ]] \
+    || fail "refused: no reason in the menu: $(printf '%s\n' "$m" | grep -i -A3 'not applied')"
+[[ "$m" == *"· fan control failing | sfimage=fan"* ]] || fail "refused: the System line doesn't say so: $(printf '%s\n' "$m" | grep CPU)"
+[[ "$m" == *"--Max: full speed | "*"checked=true"* ]] || fail "refused: the mode is no longer checked"
+printf '%s\n' "$sys" "cool${T}on${T}auto${T}72${T}macos${T}1521,1642${T}60${T}95${T}0${T}$REFUSED" > "$tmp/tsv"
+m="$(menu)"
+[[ "$m" == *"· SoC 72 °C · balanced · not applied | sfimage=fan"* && "$m" != *"macOS below"* ]] || fail "refused in auto: $(printf '%s\n' "$m" | grep -i fan)"
+# A hand-back that failed (the fans still tuidev's): not "macOS runs them".
+printf '%s\n' "$sys" "cool${T}on${T}off${T}48${T}tuidev${T}3500,3480${T}60${T}95${T}0${T}$STUCK" > "$tmp/tsv"
+m="$(menu)"
+[[ "$m" == *"Fans 3500 rpm · SoC 48 °C · macOS · not applied | sfimage=fan"* && "$m" == *"--The daemon can't hand the fans back to macOS | size=11"* \
+    && "$m" == *"--$STUCK | symbolize=false size=11"* && "$m" != *"can't run the fans"* ]] \
+    || fail "hand-back failure in the menu: $(printf '%s\n' "$m" | grep -i -A3 'not applied')"
 printf '%s\n' "$sys" "cool${T}stale${T}auto${T}-${T}-${T}-${T}60${T}95${T}-" > "$tmp/tsv"
 m="$(menu)"
 [[ "$m" == *"Fan control stopped"* && "$m" != *"--Balanced"* ]] || fail "stale menu: $m"
 printf '%s\n' "$sys" "cool${T}absent${T}-${T}-${T}-${T}-${T}-${T}-${T}-" > "$tmp/tsv"
 [[ "$(menu)" != *Fan* ]] || fail "a Fans line without the cooling pack"
-pass "menu: Fans line with Cool/Balanced/Quiet/Max/Off under System, stopped when stale, none without the pack; temp token"
+pass "menu: Fans line with Cool/Balanced/Quiet/Max/Off under System, not applied (with why) when the daemon can't take them or hand them back, stopped when stale, none without the pack; temp token"
 
 # --- 5. The curve (tuidev-fan curve) --------------------------------------------------------
 if [[ "$(uname)" == Darwin ]] && command -v swiftc >/dev/null 2>&1 \
