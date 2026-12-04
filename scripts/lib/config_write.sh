@@ -312,7 +312,11 @@ _tuidev_block_render() {
 # the existing block with matching BLOCK_ID; appends one if absent. A FILE
 # whose markers for BLOCK_ID do not pair up (see _tuidev_block_check) is left
 # byte-identical, with a warning on stderr, and this returns 1; so does a
-# failed backup or write. A FILE that changes is backed up first.
+# failed backup or write, and so does a FILE that exists and that this user
+# may not write (read-only, or a link to such a file): the rename below would
+# replace it all the same, and a file its owner made read-only is not ours
+# to change, on an install or on an update. A FILE that changes is backed up
+# first.
 write_managed_block() {
     local file="$1"
     local block_id="$2"
@@ -337,6 +341,10 @@ write_managed_block() {
     fi
     if [[ -e "$file" && ! -f "$file" ]]; then
         print_warning "$file is not a regular file, so no managed block was written to it" >&2
+        return 1
+    fi
+    if [[ -f "$file" && ! -w "$file" ]]; then
+        print_warning "$file is read-only, so it was left as it is: tuidev's managed block '${block_id}' was not written to it (once it is writable, tuidev update --configs writes it)" >&2
         return 1
     fi
     if [[ -f "$file" ]] && ! state="$(_tuidev_block_check "$file" "$block_id")"; then
