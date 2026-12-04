@@ -96,15 +96,16 @@ agents_cool() {
         return 1
     fi
     printf '%s\n' "$what" > "$file" || return 1
+    # What was asked for, not what the fans do: the daemon acts on it within
+    # a second, and whether macOS lets it have the fans shows only once it
+    # has tried (about 5 s a fan), in the status. The banner says the same.
     case "$what" in
-        cool)  text="Fans: cool (palms first: they start at 55 °C)" ;;
-        auto)  text="Fans: balanced (they follow the SoC's temperature)" ;;
-        quiet) text="Fans: quiet (they start at 70 °C)" ;;
-        max)  text="Fans: full speed until you switch back" ;;
-        off)  text="Fans: macOS runs them" ;;
+        cool)  text="Fans: asked for cool (palms first, from 55 °C)" ;;
+        auto)  text="Fans: asked for balanced (they follow the SoC's temperature)" ;;
+        quiet) text="Fans: asked for quiet (from 70 °C)" ;;
+        max)   text="Fans: asked for full speed until you switch back" ;;
+        off)   text="Fans: asked to leave them to macOS" ;;
     esac
-    # The daemon acts on it within a second; whether macOS lets it have the
-    # fans shows only once it has tried (up to 5 s a fan), in the status.
     echo "$text (the daemon acts on it at once; agents cool shows whether the fans follow)"
     [[ "$notify" == true ]] && _agents_notify "$text"
     return 0

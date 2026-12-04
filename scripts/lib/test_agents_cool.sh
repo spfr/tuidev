@@ -10,8 +10,9 @@
 # daemon plist and status file (AGENTS_FAN_PLIST, AGENTS_FAN_DIR): no SMC is
 # touched and nothing runs as root.
 
-# Tests change variables inside ( … ) on purpose; the stub's $1 is its own.
-# shellcheck disable=SC2030,SC2031,SC2034
+# Tests change variables inside ( … ) on purpose; the stub's $1 is its own;
+# a stand-in _agents_notify is called by agents_cool, not by name here.
+# shellcheck disable=SC2030,SC2031,SC2034,SC2329
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -119,8 +120,21 @@ printf 'auto\n' > "$AGENTS_FAN_DIR/mode"
 out="$(agents_cool max)" || fail "max failed"
 [[ "$(cat "$AGENTS_FAN_DIR/mode")" == max ]] || fail "max not written"
 # The switch is asked for, not confirmed: the daemon may be refused the fans.
-[[ "$out" == *"Fans: full speed"* && "$out" == *"agents cool shows whether the fans follow"* && "$out" != *"applies it"* ]] \
+[[ "$out" == "Fans: asked for full speed"* && "$out" == *"agents cool shows whether the fans follow"* && "$out" != *"applies it"* ]] \
     || fail "the switch promises what only the daemon knows: $out"
+# The banner (--notify) is posted before the daemon has tried: for every mode
+# it says what was asked, like the terminal line. A stand-in records it; no
+# real notification is posted.
+for mode in cool auto quiet max off; do
+    : > "$tmp/banner"
+    out="$( _agents_notify() { printf '%s\n' "$1" >> "$tmp/banner"; }; agents_cool "$mode" --notify )" || fail "$mode --notify failed"
+    banner="$(cat "$tmp/banner")"
+    [[ "$banner" == "Fans: asked "* && "$(printf '%s\n' "$banner" | wc -l)" -eq 1 && "$out" == "$banner (the daemon acts on it at once;"* ]] \
+        || fail "$mode: the banner announces what the daemon has not done yet: '$banner' (terminal: $out)"
+done
+[[ "$banner" == "Fans: asked to leave them to macOS" ]] || fail "off banner: $banner"
+: > "$tmp/banner"; ( _agents_notify() { echo x >> "$tmp/banner"; }; agents_cool max >/dev/null )
+[[ ! -s "$tmp/banner" ]] || fail "a banner without --notify"
 agents_cool quiet >/dev/null || fail "quiet failed"
 [[ "$(cat "$AGENTS_FAN_DIR/mode")" == quiet ]] || fail "quiet not written"
 agents_cool off >/dev/null || fail "off failed"
@@ -134,7 +148,7 @@ if [[ ! -w "$AGENTS_FAN_DIR/mode" ]]; then   # root writes anyway
     [[ "$out" == *"root:admin 0664"* ]] || fail "unwritable: $out"
 fi
 chmod 0644 "$AGENTS_FAN_DIR/mode"
-pass "cool|auto|quiet|max|off write the mode file; a bad mode or an unwritable file changes nothing"
+pass "cool|auto|quiet|max|off write the mode file and say what was asked (the banner too); a bad mode or an unwritable file changes nothing"
 
 # --- 4. The menu ---------------------------------------------------------------------------
 cat > "$tmp/agents-stub" <<EOF
