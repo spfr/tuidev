@@ -3,7 +3,8 @@
 # configs/zsh/.zshrc: the probe of the user's own zsh startup files (one
 # fixture per clash class), the installer's ~/.zshrc step (the block appended,
 # the user's lines kept, a backup, idempotent, a dry run writes nothing, a
-# link kept, a read-only file and a ZDOTDIR handled with the line to add),
+# link kept, a read-only file and a ZDOTDIR handled with the line to add, a
+# ZDOTDIR .zshrc that is ~/.zshrc itself, an editor's temporary ZDOTDIR),
 # --agent-merge (a prompt file and a command, nothing started), and the block
 # itself under zsh beside lines that used to break it.
 # Fixtures in a throwaway HOME; nothing of this machine's is read.
@@ -45,6 +46,9 @@ for n in ll gs gl gc; do [[ " $_TSC_ALIASES " == *" $n "* ]] || fail "alias $n n
 for n in cat ls mkcd tui-update; do [[ " $_TSC_FUNCS " == *" $n "* ]] || fail "function $n not read from the block: $_TSC_FUNCS"; done
 [[ " $_TSC_OPTS " == *" SHARE_HISTORY "* && " $_TSC_OPTS " != *" local_options "* ]] || fail "options read from the block: $_TSC_OPTS"
 [[ " $_TSC_FUNCS " != *" _cache_init "* ]] || fail "a private function is in the list: $_TSC_FUNCS"
+# cd is only taken away: its alias, and the function that hands over to z.
+[[ " $_TSC_UNALIAS " == *" cd "* && " $_TSC_FUNCS " != *" cd "* && " $_TSC_ALIASES " != *" cd "* ]] || fail "cd is not only unaliased by the block: unalias [$_TSC_UNALIAS] functions [$_TSC_FUNCS]"
+[[ "${_TSC_UNFUNC# }" == cd ]] || fail "the functions the block may remove are not just cd: [$_TSC_UNFUNC]"
 # Every function the block defines as `name() {` has its alias dropped first:
 # zsh stops reading the file at such a line when `name` is an alias.
 paren="$(sed -n 's/^\([A-Za-z][A-Za-z0-9_.:-]*\)() *{.*/\1/p' "$SRC")"
@@ -52,7 +56,7 @@ paren="$(sed -n 's/^\([A-Za-z][A-Za-z0-9_.:-]*\)() *{.*/\1/p' "$SRC")"
 for n in $paren; do
     [[ " $_TSC_UNALIAS " == *" $n "* ]] || fail "the block defines $n() without an unalias $n first: an alias $n above the block stops zsh reading ~/.zshrc"
 done
-pass "names: aliases, functions and options are read from the shipped block; every name() function is unaliased first"
+pass "names: aliases, functions, options and what the block takes away (cd) are read from the shipped block; every name() function is unaliased first"
 
 # --- 2. one fixture per clash class ----------------------------------------------------
 fresh
@@ -90,7 +94,7 @@ eval "$(pyenv init -)"
 EOF
 out="$(probe)"
 want framework before oh-my-zsh
-want prompt before "ZSH_THEME=robbyrussell" "set"
+want prompt before ZSH_THEME "set"
 want plugin before zsh-autosuggestions; want plugin before zsh-syntax-highlighting
 want compinit before compinit
 for t in starship zoxide fzf atuin fnm; do want init before "$t"; done
@@ -109,9 +113,45 @@ pass "before the block: framework, prompt, plugins, compinit, tool inits, names,
 printf '%s\n' 'source ~/powerlevel10k/powerlevel10k.zsh-theme' 'autoload -U promptinit; promptinit' 'prompt adam1' \
     'zinit light zsh-users/zsh-completions' 'antidote load' 'PROMPT="%~ %# "' > "$HOME/.zshrc"
 out="$(probe)"
-want prompt before powerlevel10k redraws; want prompt before "prompt adam1" "set"; want prompt before PROMPT "set"
+want prompt before powerlevel10k redraws; want prompt before prompt "set"; want prompt before PROMPT "set"
 want framework before zinit; want framework before antidote
-pass "prompts: one that redraws itself (powerlevel10k) is told apart from one that is set once; zinit and antidote are frameworks"
+said="$(_tuidev_shell_lines "$out" "$SRC")"
+[[ "$said" == *"~/.zshrc:3  a prompt theme is chosen here (the prompt command); tuidev's block starts Starship after it"* ]] || fail "the prompt command is not said: $said"
+printf '%s\n' 'ZSH_THEME="agnoster-mine"' 'export PS1="secret-prompt> "' > "$HOME/.zshrc"; printf '%s\n' 'prompt walters' "ZSH_THEME='later-theme'" > "$HOME/.zshrc.local"
+out="$(probe)"; said="$(_tuidev_shell_lines "$out" "$SRC")"
+want prompt before ZSH_THEME "set"; want prompt before PROMPT "set"; want prompt "local" prompt "set"
+[[ "$said" == *"~/.zshrc:1  a theme is set here (ZSH_THEME); tuidev's block starts Starship after it, which replaces that prompt"* \
+    && "$said" == *"~/.zshrc.local:1  a prompt theme is chosen here (the prompt command), after tuidev's block has started Starship"* ]] || fail "a theme is not said as a theme: $said"
+for v in agnoster secret-prompt walters later-theme robbyrussell adam1; do
+    [[ "$out$said" != *"$v"* ]] || fail "the value of a theme or prompt line is printed ($v): $out / $said"
+done
+rm -f "$HOME/.zshrc.local"
+pass "prompts: one that redraws itself (powerlevel10k) is told apart from one that is set once; which theme or prompt is never printed; zinit and antidote are frameworks"
+
+# cd: the block takes an alias cd away, and zoxide's cd function with it.
+printf '%s\n' 'alias cd=z' > "$HOME/.zshrc"
+out="$(probe)"; said="$(_tuidev_shell_lines "$out" "$SRC")"
+want name before cd alias:removed
+[[ "$said" == *"~/.zshrc:1  alias cd is set here; tuidev's block removes it: under the block, cd is the shell's own cd and never jumps. To keep yours, move this line to ~/.zshrc.local"* ]] || fail "alias cd=z above the block: $said"
+for form in 'eval "$(zoxide init zsh --cmd cd)"' 'eval "$(zoxide init --cmd=cd zsh)"' "source <(zoxide init zsh --cmd 'cd' --hook pwd)"; do
+    printf '%s\n' '# zoxide' "$form" > "$HOME/.zshrc"
+    out="$(probe)"; said="$(_tuidev_shell_lines "$out" "$SRC")"
+    want init before zoxide cmd-cd
+    [[ "$said" == *"~/.zshrc:2  zoxide is set up here as cd (--cmd cd)."*"cd is the shell's own cd and never jumps. To keep zoxide as cd, move this line to ~/.zshrc.local"* && "$said" != *harmless* ]] \
+        || fail "'$form' above the block: $said"
+done
+printf '%s\n' 'eval "$(zoxide init zsh --cmd cdx)"' 'eval "$(zoxide init zsh --cmd j)"' > "$HOME/.zshrc"
+out="$(probe)"; want init before zoxide; wantnot init before zoxide cmd-cd
+[[ "$(_tuidev_shell_lines "$out" "$SRC")" == *"zoxide is set up here and again in tuidev's block, which sets it up as z and zi"* ]] || fail "a plain zoxide init above the block: $(_tuidev_shell_lines "$out" "$SRC")"
+printf '%s\n' 'cd() { z "$@"; }' > "$HOME/.zshrc"
+out="$(probe)"; want name before cd function:removed
+[[ "$(_tuidev_shell_lines "$out" "$SRC")" == *"function cd is defined here. tuidev's block removes a cd function that hands over to z"*"leaves any other cd function as it is"* ]] || fail "a cd function above the block: $(_tuidev_shell_lines "$out" "$SRC")"
+# Below the block, or in ~/.zshrc.local, either one is how to keep zoxide as cd: not a finding.
+{ printf '%s\n' "$B" 'tuidev lines' "$E" 'alias cd=z'; } > "$HOME/.zshrc"
+printf '%s\n' 'eval "$(zoxide init zsh --cmd cd)"' 'function cd { z "$@" }' > "$HOME/.zshrc.local"
+out="$(probe)"; [[ -z "$out" ]] || fail "zoxide as cd after the block is a finding: $out"
+rm -f "$HOME/.zshrc.local"
+pass "cd: alias cd=z, zoxide init --cmd cd and a cd function above the block are named with what happens to them; after the block or in ~/.zshrc.local they are not findings"
 
 # After the block, and ~/.zshrc.local: yours win there, so only what is done
 # twice, or what stops the file, is a finding.
@@ -146,6 +186,21 @@ want name before gl alias:alias
 wantnot name before gco; wantnot name before gs; wantnot name before ga; wantnot name before gb; wantnot name before gp
 pass "sourced files: one level deep, a plain path under HOME; a secrets file, an .env, a computed path and a file outside HOME are never opened"
 
+# The names are looked for below HOME: a home under /private/..., or a user
+# called token, does not stop every sourced file being read.
+(
+    HOME="$tmp/private/Users/token-secret.history"; mkdir -p "$HOME/.zsh" "$HOME/.config/zsh"
+    printf '%s\n' "alias gl='git log'" > "$HOME/.zsh/aliases.zsh"
+    printf '%s\n' "alias gs='SECRETFILE'" > "$HOME/.config/zsh/secrets.zsh"
+    printf '%s\n' "alias ga='TOKENS'" > "$HOME/.zsh/Tokens.zsh"
+    printf '%s\n' 'source ~/.zsh/aliases.zsh' 'source ~/.config/zsh/secrets.zsh' 'source $HOME/.zsh/Tokens.zsh' > "$HOME/.zshrc"
+    out="$(probe)"
+    want name before gl alias:alias; wantnot name before gs; wantnot name before ga
+    _tuidev_shell_follow "$HOME/.zsh/aliases.zsh" || fail "a plain file under a home called private/token is not followed"
+    ! _tuidev_shell_follow "$HOME/.config/zsh/secrets.zsh" || fail "a secrets file is followed"
+) || exit 1
+pass "sourced files: 'private', 'token' or 'history' in the home directory's own path stops nothing; in the path below it, it still does"
+
 # --- 3. the file itself: a link, read-only, ZDOTDIR, chezmoi ---------------------------
 fresh
 mkdir -p "$HOME/dotfiles"; printf '%s\n' 'mine' > "$HOME/dotfiles/zshrc"; ln -s dotfiles/zshrc "$HOME/.zshrc"
@@ -164,21 +219,69 @@ pass "the file: a link, a link to nothing, a read-only file and markers that do 
 fresh
 zd() { tuidev_zsh_dir; printf '%s|%s\n' "$TUIDEV_ZSH_DIR" "$TUIDEV_ZSH_DIR_FROM"; }
 [[ "$(zd)" == "$HOME|" ]] || fail "no ZDOTDIR: $(zd)"
+mkdir -p "$tmp/zd" "$tmp/zd-empty"; : > "$tmp/zd/.zshrc"
 [[ "$(ZDOTDIR="$tmp/zd/" zd)" == "$tmp/zd|env" ]] || fail "ZDOTDIR in the environment: $(ZDOTDIR="$tmp/zd/" zd)"
 [[ "$(ZDOTDIR="$HOME" zd)" == "$HOME|" ]] || fail "ZDOTDIR=HOME is not a ZDOTDIR: $(ZDOTDIR="$HOME" zd)"
+[[ "$(ZDOTDIR="$HOME/" zd)" == "$HOME|" && "$(ZDOTDIR=/ zd)" == "$HOME|" ]] || fail "ZDOTDIR=HOME/ or /: $(ZDOTDIR="$HOME/" zd) $(ZDOTDIR=/ zd)"
+# One that cannot be the user's is passed over: no .zshrc in it and not what
+# ~/.zshenv sets, or under a temporary directory (an editor's terminal).
+[[ "$(ZDOTDIR="$tmp/zd-empty" zd)" == "$HOME|" ]] || fail "a ZDOTDIR without a .zshrc, not set in ~/.zshenv: $(ZDOTDIR="$tmp/zd-empty" zd)"
+[[ "$(ZDOTDIR="$tmp/nowhere" zd)" == "$HOME|" ]] || fail "a ZDOTDIR that is not there: $(ZDOTDIR="$tmp/nowhere" zd)"
+ED="$tmp/T/vscode-zsh"; mkdir -p "$ED"; printf '%s\n' 'source ~/.zshrc' > "$ED/.zshrc"
+[[ "$(TMPDIR="$tmp/T" ZDOTDIR="$ED" zd)" == "$HOME|" && "$(TMPDIR="$tmp/T/" ZDOTDIR="$ED/" zd)" == "$HOME|" ]] || fail "an editor's ZDOTDIR under TMPDIR: $(TMPDIR="$tmp/T" ZDOTDIR="$ED" zd)"
+[[ "$(TMPDIR="$tmp/elsewhere" ZDOTDIR="$ED" zd)" == "$ED|env" ]] || fail "the same directory when it is not under a temporary one: $(TMPDIR="$tmp/elsewhere" ZDOTDIR="$ED" zd)"
+( HOME=/nonexistent/home; unset TMPDIR
+  for d in /tmp/x /private/tmp/x/y /var/tmp/x /var/folders/ab/cd/T/vscode-zsh /private/var/folders/ab/T/x; do _tuidev_shell_is_temp "$d" || fail "$d is not seen as temporary"; done
+  for d in /nonexistent/home/.config/zsh /Users/NAME/.config/zsh /tmpx/zsh /var/foldersx; do ! _tuidev_shell_is_temp "$d" || fail "$d is seen as temporary"; done
+  HOME=/tmp/throwaway/home; ! _tuidev_shell_is_temp /tmp/throwaway/zd || fail "a temporary directory that HOME is under counts"
+) || exit 1
+out="$(TMPDIR="$tmp/T" ZDOTDIR="$ED" probe)"; [[ -z "$out" ]] || fail "an editor's temporary ZDOTDIR has findings: $out"
 for form in 'export ZDOTDIR="$HOME/.config/zsh"' 'ZDOTDIR=~/.config/zsh' 'export ZDOTDIR=${XDG_CONFIG_HOME:-$HOME/.config}/zsh  # mine' "  ZDOTDIR='\${HOME}/.config/zsh';"; do
     printf '%s\n' '# env' "$form" > "$HOME/.zshenv"
     [[ "$(zd)" == "$HOME/.config/zsh|zshenv:2" ]] || fail "ZDOTDIR from '$form': $(zd)"
 done
+# The environment's is taken when it is what ~/.zshenv sets (no .zshrc there
+# yet), and an editor's falls back to the line in ~/.zshenv.
+[[ "$(ZDOTDIR="$HOME/.config/zsh" zd)" == "$HOME/.config/zsh|env" ]] || fail "ZDOTDIR in the environment and in ~/.zshenv: $(ZDOTDIR="$HOME/.config/zsh" zd)"
+[[ "$(TMPDIR="$tmp/T" ZDOTDIR="$ED" zd)" == "$HOME/.config/zsh|zshenv:2" ]] || fail "an editor's ZDOTDIR with a ZDOTDIR line in ~/.zshenv: $(TMPDIR="$tmp/T" ZDOTDIR="$ED" zd)"
+[[ "$(ZDOTDIR="$tmp/zd-empty" zd)" == "$HOME/.config/zsh|zshenv:2" ]] || fail "a ZDOTDIR without a .zshrc, another in ~/.zshenv: $(ZDOTDIR="$tmp/zd-empty" zd)"
 printf '%s\n' 'export ZDOTDIR="$(somecmd)/zsh"' > "$HOME/.zshenv"
 [[ "$(zd)" == "$HOME|unknown:1" ]] || fail "a ZDOTDIR that would have to be run: $(zd)"
 out="$(probe)"; want target before zdotdir-unknown
+[[ "$(ZDOTDIR="$tmp/zd-empty" zd)" == "$tmp/zd-empty|env" ]] || fail "the environment has the value of a line that could not be read: $(ZDOTDIR="$tmp/zd-empty" zd)"
+[[ "$(TMPDIR="$tmp/T" ZDOTDIR="$ED" zd)" == "$HOME|unknown:1" ]] || fail "an editor's ZDOTDIR, an unreadable line in ~/.zshenv: $(TMPDIR="$tmp/T" ZDOTDIR="$ED" zd)"
 printf '%s\n' 'export ZDOTDIR="$HOME/.config/zsh"' > "$HOME/.zshenv"
 mkdir -p "$HOME/.config/zsh"; printf '%s\n' "alias gl='git log'" > "$HOME/.config/zsh/.zshrc"
 out="$(probe)"; want target before zdotdir "$HOME/.config/zsh"; want name before gl alias:alias
 printf '%s\n' '[[ -f ~/.zshrc ]] && source ~/.zshrc' >> "$HOME/.config/zsh/.zshrc"
 out="$(probe)"; want target before zdotdir-ok; wantnot target before zdotdir
-pass "ZDOTDIR: read from the environment or a plain line in ~/.zshenv (never run); its .zshrc is scanned, and warned about until it sources ~/.zshrc"
+pass "ZDOTDIR: read from the environment or a plain line in ~/.zshenv (never run); one that cannot be the user's (an editor's temporary directory, no .zshrc and not in ~/.zshenv) is passed over; its .zshrc is scanned, and warned about until it sources ~/.zshrc"
+
+# $ZDOTDIR/.zshrc and ~/.zshrc are one file (a link, either way round): the
+# home case. No zdotdir finding, no second scan (it would list tuidev's own
+# block as the user's lines), and nothing to add.
+for way in home-links zdotdir-links; do
+    fresh
+    printf '%s\n' 'export ZDOTDIR="$HOME/.config/zsh"' "alias gd='git diff --stat'" > "$HOME/.zshenv"; mkdir -p "$HOME/.config/zsh"
+    if [[ "$way" == home-links ]]; then
+        real="$HOME/.config/zsh/.zshrc"; ln -s .config/zsh/.zshrc "$HOME/.zshrc"; nfind=3   # the link, gl, gd
+    else
+        real="$HOME/.zshrc"; ln -s ../../.zshrc "$HOME/.config/zsh/.zshrc"; ln -s ../../.zshenv "$HOME/.config/zsh/.zshenv"; nfind=2   # gl, gd
+    fi
+    { printf '%s\n' "alias gl='git log'" "$B"; cat "$SRC"; printf '%s\n' "$E" 'bindkey -v'; } > "$real"
+    for env in "" "$HOME/.config/zsh"; do
+        out="$(ZDOTDIR="$env" probe)"
+        wantnot target before zdotdir; wantnot target before zdotdir-ok; wantnot target before zdotdir-unknown
+        want name before gl alias:alias; want name before gd alias:alias
+        [[ "$(grep -c . <<<"$out")" == "$nfind" ]] || fail "$way (ZDOTDIR in the environment: ${env:-no}): a line of tuidev's own block, or a file read twice, is a finding: $out"
+    done
+    cp "$real" "$tmp/orig"
+    out="$(tuidev_shell_install "$SRC" managed-block 2>&1; print_todos)"
+    [[ "$out" != *"source ~/.zshrc"* && "$out" != *"zsh reads this file"* && "$out" != *"To do by hand"* ]] || fail "$way: told to add 'source ~/.zshrc' to the file that is ~/.zshrc: $out"
+    cmp -s "$real" "$tmp/orig" && [[ -L "$HOME/.zshrc" || -L "$HOME/.config/zsh/.zshrc" ]] || fail "$way: the file changed on a re-run, or a link was replaced"
+    [[ "$out" == *"up to date"* ]] || fail "$way: the block was not found where it is: $out"
+done
+pass "a ZDOTDIR .zshrc that is ~/.zshrc itself (a link either way): the home case, tuidev's block is not read as the user's lines, and no 'source ~/.zshrc' to-do"
 
 fresh
 mkdir -p "$HOME/.local/share/chezmoi"; : > "$HOME/.local/share/chezmoi/private_dot_zshrc.tmpl"; : > "$HOME/.local/share/chezmoi/dot_zshrc.local"
@@ -237,11 +340,19 @@ out="$(tuidev_shell_report check "$SRC" true 2>&1)"; [[ -z "$out" ]] || fail "ch
 out="$(tuidev_shell_report check "$SRC" false 2>&1)"; [[ "$out" == *"nothing in your zsh startup files clashes"* ]] || fail "check with nothing to say: $out"
 printf '%s\n' 'compinit' >> "$HOME/.zshrc"
 out="$(tuidev_shell_report check "$SRC" false 2>&1)"; [[ "$out" == *"nothing in your zsh startup files clashes"* ]] || fail "check lists a second compinit, which check_zshrc_compinit counts: $out"
+# A block that is gone is named where tuidev wrote one (the manifest says
+# so). A ~/.zshrc kept as it was (--adopt-existing) has none on purpose.
 mkdir -p "$TUIDEV_STATE_DIR"; : > "$TUIDEV_STATE_DIR/profile"; printf '%s\n' 'mine' > "$HOME/.zshrc"
-out="$(tuidev_shell_report check "$SRC" false 2>&1)"; [[ "$out" == *"~/.zshrc  has no tuidev block"*"tuidev install --core"* ]] || fail "check on an install without the block: $out"
+out="$(tuidev_shell_report check "$SRC" false 2>&1)"
+[[ "$out" != *"no tuidev block"* && "$out" != *"tuidev install"* && "$out" == *"nothing in your zsh startup files clashes"* ]] || fail "check after --adopt-existing tells the user to write the block: $out"
+printf '%s\n' '# manifest' "block tuidev-starship $HOME/.config/starship.toml" "file $HOME/.zshrc" > "$TUIDEV_MANIFEST_FILE"
+out="$(tuidev_shell_report check "$SRC" false 2>&1)"; [[ "$out" != *"no tuidev block"* ]] || fail "check, no record of the zshrc block: $out"
+printf '%s\n' "block tuidev-zshrc $HOME/.zshrc" >> "$TUIDEV_MANIFEST_FILE"
+out="$(tuidev_shell_report check "$SRC" false 2>&1)"
+[[ "$out" == *"~/.zshrc  has no tuidev block, though tuidev wrote one into it before"*"tuidev install --core"* ]] || fail "check on an install whose block is gone: $out"
 printf '%s\n' "$(tuidev_shell_source_line "$SRC")" > "$HOME/.zshrc"
 out="$(tuidev_shell_report check "$SRC" false 2>&1)"; [[ "$out" != *"has no tuidev block"* ]] || fail "check does not see the by-hand source line: $out"
-pass "tuidev check: the same list, warnings only when brief, silent or 'nothing clashes' when clean, a missing block named"
+pass "tuidev check: the same list, warnings only when brief, silent or 'nothing clashes' when clean; a block that is gone is named, a ~/.zshrc that was adopted is not"
 
 # The list is capped for the installer, never for the check.
 fresh
@@ -303,7 +414,7 @@ BIN="$tmp/bin"; mkdir -p "$BIN"
 stub() { printf '#!/bin/sh\necho "$0 $*" >> "%s/ran"\n' "$tmp" > "$BIN/$1"; chmod +x "$BIN/$1"; }
 PROMPT="$HOME/.config/tuidev/shell-merge.md"
 merge() { ( PATH="$BIN:/usr/bin:/bin"; DRY_RUN="${1:-false}"; tuidev_shell_agent_merge "$SRC" 2>&1; echo "cmd=$TUIDEV_SHELL_MERGE_CMD" ); }
-printf '%s\n' 'source $ZSH/oh-my-zsh.sh' "alias gl='git log'" 'export GITHUB_TOKEN=ghp_NOTAREALTOKEN' > "$HOME/.zshrc"
+printf '%s\n' 'source $ZSH/oh-my-zsh.sh' "alias gl='git log'" 'export GITHUB_TOKEN=ghp_NOTAREALTOKEN' 'ZSH_THEME="theme-zzq"' 'prompt walterzzq' > "$HOME/.zshrc"
 tuidev_shell_install "$SRC" managed-block >/dev/null 2>&1
 found="$TUIDEV_SHELL_FINDINGS"
 out="$(merge)"
@@ -325,10 +436,11 @@ out="$(merge)"
 p="$(cat "$PROMPT")"
 for must in "$B" "$E" "Never change anything between the two marker lines" "$SRC" "FILE.before-tuidev-merge" "# tuidev-merge: " \
     "Leave secrets alone" "as a diff and wait for my yes" "no installs, no network, no git commands" "- $HOME/.zshrc" "- $HOME/.zshrc.local" \
-    "~/.zshrc:1  oh-my-zsh loads before tuidev's block" "~/.zshrc:2  alias gl is defined here"; do
+    "~/.zshrc:1  oh-my-zsh loads before tuidev's block" "~/.zshrc:2  alias gl is defined here" "~/.zshrc:4  a theme is set here (ZSH_THEME)" \
+    "~/.zshrc:5  a prompt theme is chosen here (the prompt command)"; do
     [[ "$p" == *"$must"* ]] || fail "the prompt lacks '$must': $p"
 done
-[[ "$p" != *ghp_* && "$p" != *"git log"* ]] || fail "the prompt carries a line of the user's file, not only its place: $p"
+[[ "$p" != *ghp_* && "$p" != *"git log"* && "$p" != *zzq* ]] || fail "the prompt carries a line of the user's file, not only its place: $p"
 [[ "$(grep -c "^- $HOME/.zshrc.local\$" <<<"$p")" == 1 ]] || fail "a file is listed twice: $p"
 [[ ! -e "$tmp/ran" ]] || fail "an agent CLI was started: $(cat "$tmp/ran")"
 [[ "$found" == "$TUIDEV_SHELL_FINDINGS" ]] || fail "the hand-over changed the findings"
@@ -384,6 +496,45 @@ else
     zrc 'prompt_starship_precmd() { : }' '_fnm_autoload_hook() { : }' >/dev/null
     [[ ! -e "$tmp/zran" ]] || fail "the block started starship or fnm again in a shell that has them: $(cat "$tmp/zran")"
     pass "zsh: Starship and fnm are started once per shell (not again after a line of yours, or a reload)"
+
+    # cd: what the probe says about `alias cd=z` and `zoxide init --cmd cd`
+    # is what the block does. Above the block both are undone; in
+    # ~/.zshrc.local both stay, through a reload too. A stand-in for zoxide
+    # that prints an init script of zoxide's shape (NAME and NAMEi over
+    # __zoxide_z and __zoxide_zi).
+    cat > "$ZB/zoxide" <<'STUB'
+#!/bin/sh
+[ "$1" = init ] || exit 0
+cmd=z
+while [ $# -gt 0 ]; do
+    case "$1" in --cmd) cmd="$2"; shift ;; --cmd=*) cmd="${1#--cmd=}" ;; esac
+    shift
+done
+printf '%s\n' 'function __zoxide_z() { \builtin cd -- "$@" }' 'function __zoxide_zi() { : }' \
+    "function ${cmd}() {" '    __zoxide_z "$@"' '}' "function ${cmd}i() {" '    __zoxide_zi "$@"' '}'
+STUB
+    chmod +x "$ZB/zoxide"
+    cdis() {  # cdis PRELUDE... — what cd and z are after PRELUDE, the block and ~/.zshrc.local, and after a reload
+        { printf '%s\n' "$@"; printf '%s\n' "$B"; cat "$SRC"; printf '%s\n' "$E"; } > "$HOME/.zshrc"
+        # What the other tools on this machine say while they start is not the point here.
+        PATH="$ZB:$PATH" zsh -fc 'source ~/.zshrc 2>/dev/null; print -r -- "cd=${$(whence -w cd)#cd: } alias=${aliases[cd]-} z=${$(whence -w z)#z: }"
+            source ~/.zshrc 2>/dev/null; print -r -- "reload: cd=${$(whence -w cd)#cd: } alias=${aliases[cd]-} zoxide=${${functions[cd]-}[(w)1]}"' < /dev/null 2>&1
+    }
+    rm -f "$HOME/.zshrc.local"
+    for above in 'alias cd=z' 'eval "$(zoxide init zsh --cmd cd)"' 'function cd { z "$@" }'; do
+        out="$(cdis "$above")"
+        [[ "$out" == "cd=builtin alias= z=function"$'\n'"reload: cd=builtin alias= zoxide=" ]] || fail "'$above' above the block is not undone (cd is not the shell's own): $out"
+    done
+    out="$(cdis 'function cd { builtin cd "$@" && print mine }')"
+    [[ "$out" == "cd=function alias= z=function"$'\n'"reload: cd=function alias= zoxide=builtin" ]] || fail "a cd function of the user's own, above the block, was removed: $out"
+    printf '%s\n' 'eval "$(zoxide init zsh --cmd cd)"' > "$HOME/.zshrc.local"
+    out="$(cdis)"
+    [[ "$out" == "cd=function alias= z=function"$'\n'"reload: cd=function alias= zoxide=__zoxide_z" ]] || fail "zoxide init --cmd cd in ~/.zshrc.local does not keep zoxide as cd: $out"
+    printf '%s\n' 'alias cd=z' > "$HOME/.zshrc.local"
+    out="$(cdis)"
+    [[ "$out" == "cd=alias alias=z z=function"$'\n'"reload: cd=alias alias=z zoxide=" ]] || fail "alias cd=z in ~/.zshrc.local does not stay: $out"
+    rm -f "$HOME/.zshrc.local"
+    pass "zsh: alias cd=z and zoxide init --cmd cd above the block are undone (cd is the shell's own), a cd function of your own stays; in ~/.zshrc.local both keep zoxide as cd, through a reload"
 fi
 
 echo "all shell clash tests passed"

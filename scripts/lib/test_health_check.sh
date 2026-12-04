@@ -23,6 +23,8 @@ mkdir -p "$HOME" "$TUIDEV_STATE_DIR"
 . "$LIB_DIR/ui.sh"
 # shellcheck source=config_write.sh disable=SC1091
 . "$LIB_DIR/config_write.sh"
+# shellcheck source=shell_clash.sh disable=SC1091
+. "$LIB_DIR/shell_clash.sh"
 eval "$(sed -n '/^check_zshrc_compinit() {/,/^}/p' "$LIB_DIR/../health_check.sh")"
 
 B="$(tuidev_block_begin tuidev-zshrc)"; E="$(tuidev_block_end tuidev-zshrc)"
@@ -57,12 +59,23 @@ before="$(printf '%s\n' 'compinit' 'compinit')"; printf '%s\n' "$before" > "$HOM
 [[ "$(cat "$HOME/.zshrc")" == "$before" ]] || fail "the check edited the file"
 pass "one call, no file: silent; the file is never edited"
 
+# ZDOTDIR: its .zshrc is counted beside ~/.zshrc and ~/.zshrc.local, once when
+# it is ~/.zshrc itself (a link), and not at all when it is an editor
+# terminal's temporary directory.
+block > "$HOME/.zshrc"; mkdir -p "$HOME/.config/zsh" "$tmp/T/vscode-zsh"
+printf '%s\n' 'compinit' 'source ~/.zshrc' > "$HOME/.config/zsh/.zshrc"
+out="$(ZDOTDIR="$HOME/.config/zsh" run)"; [[ "$out" == *"2 times"*"~/.config/zsh/.zshrc: 1, ~/.zshrc: 1"*"end 1" ]] || fail "a ZDOTDIR .zshrc with its own compinit: $out"
+printf '%s\n' 'compinit' 'compinit' 'source ~/.zshrc' > "$tmp/T/vscode-zsh/.zshrc"
+out="$(TMPDIR="$tmp/T" ZDOTDIR="$tmp/T/vscode-zsh" run)"; [[ "$out" == "end 0" ]] || fail "an editor's temporary ZDOTDIR is counted: $out"
+rm "$HOME/.config/zsh/.zshrc"; ln -s ../../.zshrc "$HOME/.config/zsh/.zshrc"
+out="$(ZDOTDIR="$HOME/.config/zsh" run)"; [[ "$out" == "end 0" ]] || fail "a ZDOTDIR .zshrc that is ~/.zshrc counted twice: $out"
+rm -rf "$HOME/.config/zsh" "$HOME/.zshrc"
+pass "ZDOTDIR: its .zshrc counts too, once when it is ~/.zshrc, never an editor's temporary one"
+
 # --- Your own startup lines beside the block (check_shell_clashes) ---------------------
 # The list the installer printed, again (scripts/lib/shell_clash.sh, which
 # test_shell_clash.sh covers): a warning counts, notes stay out of --brief,
 # and the second compinit is left to the count above.
-# shellcheck source=shell_clash.sh disable=SC1091
-. "$LIB_DIR/shell_clash.sh"
 eval "$(sed -n '/^check_shell_clashes() {/,/^}/p' "$LIB_DIR/../health_check.sh")"
 # shellcheck disable=SC2034  # REPO_DIR and BRIEF are the eval'd check's
 clash() { ( REPO_DIR="$LIB_DIR/../.." OPT_WARN=0 BRIEF="$1"; check_shell_clashes 2>&1; echo "end $OPT_WARN" ); }

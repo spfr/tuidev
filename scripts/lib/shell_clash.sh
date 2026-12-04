@@ -27,7 +27,12 @@
 # It reads ~/.zshenv, .zprofile, .zshrc (outside tuidev's markers) and
 # ~/.zshrc.local with awk, and one level of the files those `source` by a
 # plain path under $HOME, except ones whose name says secrets or history
-# (_tuidev_shell_follow). It prints names and line numbers, never a line.
+# (_tuidev_shell_follow). It prints a file, a line number and what it knew
+# there: a name from its own lists (a framework, a tool, a key, an option) or
+# one of the block's alias and function names. Never a line, and never a
+# value on one (which theme, what an alias runs). Three things of the user's
+# are printed as they are: where a linked ~/.zshrc points, the ZDOTDIR
+# directory, and the name of chezmoi's source file for ~/.zshrc.
 #
 # A finding is seven tab-separated fields, none empty (`-` stands for nothing):
 #   LEVEL   warn (something does not load, or stops loading) | note
@@ -63,20 +68,62 @@ _TUIDEV_SHELL_FOLLOW_MAX=262144
 # ---------------------------------------------------------------------------
 
 # tuidev_zsh_dir — TUIDEV_ZSH_DIR: the directory zsh reads .zshrc from. That
-# is $ZDOTDIR when this process has it, else a ZDOTDIR=... line in ~/.zshenv
-# whose value is plain enough to read ($HOME, ~ and XDG_CONFIG_HOME with its
-# default; anything else would have to be run), else $HOME.
+# is $ZDOTDIR when this process has one that can be the user's (below), else
+# a ZDOTDIR=... line in ~/.zshenv whose value is plain enough to read ($HOME,
+# ~ and XDG_CONFIG_HOME with its default; anything else would have to be
+# run), else $HOME.
 # TUIDEV_ZSH_DIR_FROM: empty ($HOME), `env`, `zshenv:LINE`, or
 # `unknown:LINE` for a value that could not be read (the directory is then
 # reported as $HOME, and the caller says so).
+#
+# A ZDOTDIR in the environment is not always the user's: the terminals of
+# VS Code, Cursor and other editors start zsh with ZDOTDIR set to a temporary
+# directory of their own, whose .zshrc loads the real one, and can leave it
+# set. So it is taken only when it is not under a temporary directory, and
+# either holds a .zshrc or is what ~/.zshenv sets (a line there that could
+# not be read counts: the environment then has its value). Otherwise it is
+# passed over, without a word, for what ~/.zshenv says.
 tuidev_zsh_dir() {
     TUIDEV_ZSH_DIR="$HOME" TUIDEV_ZSH_DIR_FROM=""
-    local hit n val pat rep
-    if [[ -n "${ZDOTDIR:-}" ]]; then
-        val="${ZDOTDIR%/}"
-        [[ "$val" == "$HOME" ]] || { TUIDEV_ZSH_DIR="$val"; TUIDEV_ZSH_DIR_FROM="env"; }
-        return 0
+    local env="${ZDOTDIR:-}"
+    env="${env%/}"
+    _tuidev_zshenv_zdotdir
+    if [[ -n "$env" ]]; then
+        [[ "$env" != "$HOME" ]] || return 0
+        if ! _tuidev_shell_is_temp "$env" \
+            && { [[ -e "$env/.zshrc" || -L "$env/.zshrc" || "$_TSC_ZE_DIR" == "$env" ]] || [[ "$_TSC_ZE_FROM" == unknown:* ]]; }; then
+            TUIDEV_ZSH_DIR="$env" TUIDEV_ZSH_DIR_FROM="env"
+            return 0
+        fi
     fi
+    case "$_TSC_ZE_FROM" in
+        unknown:*) TUIDEV_ZSH_DIR_FROM="$_TSC_ZE_FROM" ;;
+        zshenv:*)  [[ "$_TSC_ZE_DIR" == "$HOME" ]] || { TUIDEV_ZSH_DIR="$_TSC_ZE_DIR"; TUIDEV_ZSH_DIR_FROM="$_TSC_ZE_FROM"; } ;;
+    esac
+    return 0
+}
+
+# _tuidev_shell_is_temp DIR — is DIR under a temporary directory: $TMPDIR, or
+# one of the system's? A temporary directory that $HOME itself is under does
+# not count (a throwaway home, as in a container or a test).
+_tuidev_shell_is_temp() {
+    local d="$1" t
+    for t in "${TMPDIR:-}" /tmp /private/tmp /var/tmp /private/var/tmp /var/folders /private/var/folders; do
+        t="${t%/}"
+        [[ -n "$t" ]] || continue
+        case "$HOME/" in "$t"/*) continue ;; esac
+        case "$d/" in "$t"/*) return 0 ;; esac
+    done
+    return 1
+}
+
+# _tuidev_zshenv_zdotdir — what the last ZDOTDIR=... line of ~/.zshenv sets,
+# read as text. Sets _TSC_ZE_FROM: empty (no such line), `zshenv:LINE` with
+# the directory in _TSC_ZE_DIR, or `unknown:LINE` (a value that would have to
+# be run).
+_tuidev_zshenv_zdotdir() {
+    _TSC_ZE_DIR="" _TSC_ZE_FROM=""
+    local hit n val pat rep
     [[ -f "$HOME/.zshenv" && -r "$HOME/.zshenv" ]] || return 0
     hit="$(LC_ALL=C awk '
         { s = $0; sub(/^[ \t]+/, "", s) }
@@ -104,12 +151,12 @@ tuidev_zsh_dir() {
     val="${val%/}"
     case "$val" in
         /*) ;;
-        *)  TUIDEV_ZSH_DIR_FROM="unknown:$n"; return 0 ;;
+        *)  _TSC_ZE_FROM="unknown:$n"; return 0 ;;
     esac
     case "$val" in
-        *'$'*|*'`'*|*'('*|*'*'*) TUIDEV_ZSH_DIR_FROM="unknown:$n"; return 0 ;;
+        *'$'*|*'`'*|*'('*|*'*'*) _TSC_ZE_FROM="unknown:$n"; return 0 ;;
     esac
-    [[ "$val" == "$HOME" ]] || { TUIDEV_ZSH_DIR="$val"; TUIDEV_ZSH_DIR_FROM="zshenv:$n"; }
+    _TSC_ZE_DIR="$val" _TSC_ZE_FROM="zshenv:$n"
     return 0
 }
 
@@ -119,30 +166,34 @@ tuidev_zsh_dir() {
 
 # _tuidev_shell_names SOURCE — the names SOURCE defines, space-separated:
 # _TSC_ALIASES (alias NAME=), _TSC_FUNCS (function NAME / NAME() at the start
-# of a line; not the private _names), _TSC_UNALIAS (the aliases it removes
-# before defining a function of that name) and _TSC_OPTS (its top-level
-# setopt lines).
+# of a line; not the private _names), _TSC_UNALIAS (the aliases it removes:
+# before it defines a function of that name, or, for cd, so that the command
+# is the shell's own), _TSC_UNFUNC (the functions it may remove: `unfunction
+# NAME` anywhere in a line, the private _names apart) and _TSC_OPTS (its
+# top-level setopt lines).
 _tuidev_shell_names() {
     local out
-    _TSC_ALIASES="" _TSC_FUNCS="" _TSC_UNALIAS="" _TSC_OPTS=""
+    _TSC_ALIASES="" _TSC_FUNCS="" _TSC_UNALIAS="" _TSC_UNFUNC="" _TSC_OPTS=""
     [[ -f "$1" ]] || return 1
     out="$(LC_ALL=C awk '
         { s = $0; sub(/^[ \t]+/, "", s) }
         s == "" || s ~ /^#/ { next }
         {
             n = split(s, t, /[ \t]+/)
-            for (i = 1; i < n; i++)
+            for (i = 1; i < n; i++) {
                 if (t[i] == "alias" && (i == 1 || t[i-1] == "&&")) {
                     eq = index(t[i+1], "=")
                     if (eq > 1) a = a " " substr(t[i+1], 1, eq - 1)
                 }
+                if (t[i] == "unfunction" && t[i+1] ~ /^[A-Za-z]/) x = x " " t[i+1]
+            }
             if (t[1] == "function" && n >= 2 && t[2] !~ /^_/) { nm = t[2]; sub(/[({].*$/, "", nm); f = f " " nm }
             else if (s ~ /^[A-Za-z][A-Za-z0-9_.:-]*\(\)/) { nm = s; sub(/\(\).*$/, "", nm); f = f " " nm }
             else if (t[1] == "unalias") { for (i = 2; i <= n && t[i] !~ /^[0-9]*[<>&]/; i++) u = u " " t[i] }
             else if ($0 ~ /^setopt[ \t]/) { for (i = 2; i <= n && t[i] !~ /^#/; i++) o = o " " t[i] }
         }
-        END { print a; print f; print u; print o }' "$1")" || return 1
-    { IFS= read -r _TSC_ALIASES; IFS= read -r _TSC_FUNCS; IFS= read -r _TSC_UNALIAS; IFS= read -r _TSC_OPTS; } <<EOF
+        END { print a; print f; print u; print x; print o }' "$1")" || return 1
+    { IFS= read -r _TSC_ALIASES; IFS= read -r _TSC_FUNCS; IFS= read -r _TSC_UNALIAS; IFS= read -r _TSC_UNFUNC; IFS= read -r _TSC_OPTS; } <<EOF
 $out
 EOF
     return 0
@@ -154,7 +205,7 @@ EOF
 # One awk program, one pass, no state kept between files. Environment:
 # TSC_F (the path to print), TSC_B / TSC_E (tuidev's marker lines, or empty),
 # TSC_WHERE (before | local), TSC_STOPS (1: also look for a top-level return,
-# exit or exec), TSC_AL / TSC_FN / TSC_UN / TSC_OP (the names above).
+# exit or exec), TSC_AL / TSC_FN / TSC_UN / TSC_UF / TSC_OP (the names above).
 # A `src` record names a file the line sources: _tuidev_shell_scan follows it.
 # shellcheck disable=SC2016  # awk's own $0 and fields
 _TUIDEV_SHELL_SCAN_AWK='
@@ -174,6 +225,10 @@ function name(kind, nm, form) {
             if (kind == "function") emit("note", "name", nm, "function:function")
             else if (nm in UN) emit("note", "name", nm, "alias:function")
         }
+        # A name the block only takes away (cd): an alias of yours goes, and
+        # a function of yours goes when it is the kind the block removes.
+        else if (kind == "alias" && (nm in UN)) emit("note", "name", nm, "alias:removed")
+        else if (kind == "function" && (nm in UF)) emit("note", "name", nm, "function:removed")
     } else if (kind == "function" && (nm in AL) && !(nm in UA)) emit("warn", "name", nm, form ":alias")
 }
 BEGIN {
@@ -182,6 +237,7 @@ BEGIN {
     n = split(ENVIRON["TSC_AL"], x, " "); for (i = 1; i <= n; i++) AL[x[i]] = 1
     n = split(ENVIRON["TSC_FN"], x, " "); for (i = 1; i <= n; i++) FN[x[i]] = 1
     n = split(ENVIRON["TSC_UN"], x, " "); for (i = 1; i <= n; i++) UN[x[i]] = 1
+    n = split(ENVIRON["TSC_UF"], x, " "); for (i = 1; i <= n; i++) UF[x[i]] = 1
     n = split(ENVIRON["TSC_OP"], x, " ")
     for (i = 1; i <= n; i++) { k = toupper(x[i]); gsub(/_/, "", k); OP[k] = x[i] }
 }
@@ -212,15 +268,23 @@ inb { next }
     else if (s ~ /prompt[ \t]+pure|pure\.zsh|sindresorhus\/pure/) emit("note", "prompt", "pure", "redraws")
     else if (s ~ /oh-my-posh[ \t]+init/) emit("note", "prompt", "oh-my-posh", "redraws")
     else if (s ~ /spaceship(\.zsh|-prompt)/) emit("note", "prompt", "spaceship", "redraws")
+    # Which theme or prompt is yours to know: the subject is the kind of
+    # line, never the value on it.
     else if (s ~ /^(export[ \t]+)?ZSH_THEME=/) {
         v = s; sub(/^[^=]*=/, "", v); gsub(/"/, "", v); gsub(/\047/, "", v)
-        if (v != "") emit("note", "prompt", "ZSH_THEME=" v, "set")
+        if (v != "") emit("note", "prompt", "ZSH_THEME", "set")
     }
     else if (s ~ /^(export[ \t]+)?(PROMPT|PS1)=/) emit("note", "prompt", "PROMPT", "set")
-    else for (i = 1; i < n; i++) if (t[i] == "prompt" && cmdpos(i) && t[i+1] ~ /^[a-z]/) { emit("note", "prompt", "prompt " t[i+1], "set"); break }
+    else for (i = 1; i < n; i++) if (t[i] == "prompt" && cmdpos(i) && t[i+1] ~ /^[a-z]/) { emit("note", "prompt", "prompt", "set"); break }
 
     if (s ~ /starship[ \t]+init/) emit("note", "init", "starship")
-    if (s ~ /zoxide[ \t]+init/) emit("note", "init", "zoxide")
+    # zoxide as cd (--cmd cd): above the block it is undone, which is said;
+    # below it, or in ~/.zshrc.local, it is how to keep zoxide as cd, and is
+    # not a finding.
+    if (s ~ /zoxide[ \t]+init/) {
+        if (s !~ /--cmd[ \t=]+("|\047)?cd([^A-Za-z0-9_-]|$)/) emit("note", "init", "zoxide")
+        else if (bef) emit("note", "init", "zoxide", "cmd-cd")
+    }
     if (s ~ /atuin[ \t]+init/) emit("note", "init", "atuin")
     if (s ~ /fzf[ \t]+--zsh|\.fzf\.zsh|fzf\/(shell|examples)\/(key-bindings|completion)\.zsh/) emit("note", "init", "fzf")
     if (s ~ /fnm[ \t]+env/) emit("note", "init", "fnm")
@@ -311,12 +375,15 @@ _tuidev_shell_resolve() {
 # sources? Only a regular file under $HOME, of a size a person writes, that is
 # not one of the startup files themselves, not a framework's or a tool's own
 # script (the line that sources it is already a finding), and not named like
-# secrets, credentials or history: those are not the probe's to open.
+# secrets, credentials or history: those are not the probe's to open. The
+# names are looked for in the path below $HOME only: where the home directory
+# is (/private/..., a user called token) says nothing about the file. A path
+# outside $HOME is never followed, so it needs no name check.
 _tuidev_shell_follow() {
     local p="$1" low size
     case "$p" in "$HOME"/*) ;; *) return 1 ;; esac
     [[ -f "$p" && -r "$p" && ! -L "$p" ]] || return 1
-    low="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
+    low="$(printf '/%s' "${p#"$HOME"/}" | tr '[:upper:]' '[:lower:]')"
     case "$low" in
         *secret*|*token*|*credential*|*passw*|*private*|*history*|*.env|*.env.*|*/.ssh/*|*/.aws/*|*/.gnupg/*|*/.netrc) return 1 ;;
         */.zshrc|*/.zshrc.local|*/.zshenv|*/.zprofile|*/.zlogin|*/.config/tuidev/*) return 1 ;;
@@ -342,7 +409,7 @@ _tuidev_shell_scan() {
         fi
     fi
     out="$(TSC_F="$file" TSC_B="$b" TSC_E="$e" TSC_WHERE="$where" TSC_STOPS="$stops" \
-        TSC_AL="$_TSC_ALIASES" TSC_FN="$_TSC_FUNCS" TSC_UN="$_TSC_UNALIAS" TSC_OP="$_TSC_OPTS" \
+        TSC_AL="$_TSC_ALIASES" TSC_FN="$_TSC_FUNCS" TSC_UN="$_TSC_UNALIAS" TSC_UF="$_TSC_UNFUNC" TSC_OP="$_TSC_OPTS" \
         LC_ALL=C awk "$_TUIDEV_SHELL_SCAN_AWK" "$file" 2>/dev/null)" || return 0
     while IFS= read -r line; do
         case "$line" in
@@ -387,8 +454,14 @@ _tuidev_shell_target() {
         "") ;;
         *)
             zrc="$TUIDEV_ZSH_DIR/.zshrc"
+            # The same file as ~/.zshrc (one a link to the other, as dotfile
+            # setups have it): the block in it is the block zsh reads, and
+            # there is nothing to add. `source ~/.zshrc` in it would make it
+            # source itself.
             # shellcheck disable=SC2016  # a pattern for the text of a zsh line
-            if [[ -r "$zrc" ]] && grep -Eq '^[[:space:]]*([^#]*(&&|;)[[:space:]]*)?(source|\.)[[:space:]]+["'\'']?(~|\$HOME|\$\{HOME\})/\.zshrc["'\'']?[[:space:]]*($|;|#)' "$zrc"; then
+            if [[ "$zrc" -ef "$rc" ]]; then
+                :
+            elif [[ -r "$zrc" ]] && grep -Eq '^[[:space:]]*([^#]*(&&|;)[[:space:]]*)?(source|\.)[[:space:]]+["'\'']?(~|\$HOME|\$\{HOME\})/\.zshrc["'\'']?[[:space:]]*($|;|#)' "$zrc"; then
                 _tsc_f note "$zrc" zdotdir-ok "$TUIDEV_ZSH_DIR"
             else
                 _tsc_f warn "$zrc" zdotdir "$TUIDEV_ZSH_DIR"
@@ -411,7 +484,9 @@ _tuidev_shell_target() {
 
 # tuidev_shell_probe SOURCE — every finding, on stdout. Nothing is written
 # and nothing of the user's is run. Without SOURCE (not a file) it prints
-# nothing.
+# nothing. A file in $ZDOTDIR that is the same file as its namesake in $HOME
+# (a link) is read once, as the one in $HOME: for .zshrc that is the scan
+# that knows tuidev's markers.
 tuidev_shell_probe() {
     local src="$1" zdir
     _tuidev_shell_names "$src" || return 0
@@ -420,9 +495,9 @@ tuidev_shell_probe() {
     _tuidev_shell_target
     _tuidev_shell_scan "$HOME/.zshenv" before 0
     if [[ "$zdir" != "$HOME" ]]; then
-        _tuidev_shell_scan "$zdir/.zshenv" before 0
+        [[ "$zdir/.zshenv" -ef "$HOME/.zshenv" ]] || _tuidev_shell_scan "$zdir/.zshenv" before 0
         _tuidev_shell_scan "$zdir/.zprofile" before 0
-        _tuidev_shell_scan "$zdir/.zshrc" before 1
+        [[ "$zdir/.zshrc" -ef "$HOME/.zshrc" ]] || _tuidev_shell_scan "$zdir/.zshrc" before 1
     else
         _tuidev_shell_scan "$HOME/.zprofile" before 0
     fi
@@ -444,7 +519,7 @@ tuidev_shell_source_line() { printf 'source "%s"\n' "$1"; }
 # that says who wins: change it with the block.
 # shellcheck disable=SC2088  # ~ is said, not expanded
 _tuidev_shell_say() {
-    local class="$1" where="$2" s="$3" d="$4" src="$5" L='~/.zshrc.local'
+    local class="$1" where="$2" s="$3" d="$4" src="$5" L='~/.zshrc.local' what
     [[ "$d" != "-" ]] || d=""
     case "$class:$where" in
         target:*)
@@ -458,25 +533,38 @@ _tuidev_shell_say() {
                 zdotdir-ok) REPLY="zsh reads this file (ZDOTDIR), and it sources ~/.zshrc, so tuidev's block loads" ;;
                 zdotdir-unknown) REPLY="sets ZDOTDIR to a value tuidev does not work out (it never runs your files). zsh then reads \$ZDOTDIR/.zshrc, not ~/.zshrc, where tuidev's block is: that file needs the line: source ~/.zshrc" ;;
                 chezmoi)  REPLY="is managed by chezmoi ($d): its next 'chezmoi apply' writes its own copy back, without tuidev's block. After this run: chezmoi re-add ~/.zshrc" ;;
-                noblock)  REPLY="has no tuidev block, so new shells do not load tuidev's setup. Run: tuidev install --core" ;;
+                noblock)  REPLY="has no tuidev block, though tuidev wrote one into it before, so new shells do not load tuidev's setup. To put it back: tuidev install --core" ;;
                 *)        REPLY="$s" ;;
             esac ;;
         framework:before) REPLY="$s loads before tuidev's block. Both run; where both set the same thing (prompt, aliases, keys), tuidev's comes later and wins" ;;
         framework:*)      REPLY="$s loads after tuidev's block. Both run; where both set the same thing (prompt, aliases, keys), ${s}'s comes later and wins" ;;
         compinit:before)  REPLY="compinit runs here and again in tuidev's block, which first adds Homebrew's completion directories: 20 to 100 ms more per new shell. Remove this one" ;;
         compinit:*)       REPLY="compinit runs again after tuidev's block: 20 to 100 ms more per new shell. Remove this one" ;;
-        prompt:before)
-            if [[ "$d" == redraws ]]; then
-                REPLY="$s is set up here, and tuidev's block starts Starship after it. $s draws its prompt again before every command line, so the two fight over it: keep one (remove these lines for Starship)"
+        prompt:*)
+            # The kind of line, not what is on it: which theme is not said.
+            case "$s" in
+                ZSH_THEME) what="a theme is set here (ZSH_THEME)" ;;
+                prompt)    what="a prompt theme is chosen here (the prompt command)" ;;
+                PROMPT)    what="a prompt is set here (PROMPT or PS1)" ;;
+                *)         what="$s is set up here" ;;
+            esac
+            if [[ "$where" != before ]]; then
+                REPLY="$what, after tuidev's block has started Starship: yours shows, and Starship still runs behind it. Keep one"
+            elif [[ "$d" == redraws ]]; then
+                REPLY="$what, and tuidev's block starts Starship after it. $s draws its prompt again before every command line, so the two fight over it: keep one (remove these lines for Starship)"
             else
-                REPLY="$s sets a prompt here; tuidev's block starts Starship after it, which replaces it"
+                REPLY="$what; tuidev's block starts Starship after it, which replaces that prompt"
             fi ;;
-        prompt:*)         REPLY="$s sets the prompt after tuidev's block has started Starship: yours shows, and Starship still runs behind it. Keep one" ;;
         init:before)
             case "$s" in
                 starship) REPLY="Starship is started here. tuidev's block starts it once per shell, sees this one and leaves it alone. Remove this line to get tuidev's cached start" ;;
                 fnm)      REPLY="fnm env runs here and in tuidev's block (which skips its own only after one run with --use-on-cd): two per-shell links. Remove this line" ;;
-                zoxide)   REPLY="zoxide is set up here and again in tuidev's block: harmless, a few ms more per new shell. Remove this line" ;;
+                zoxide)
+                    if [[ "$d" == cmd-cd ]]; then
+                        REPLY="zoxide is set up here as cd (--cmd cd). tuidev's block sets zoxide up again as z and zi, and takes cd back: under the block, cd is the shell's own cd and never jumps. To keep zoxide as cd, move this line to $L"
+                    else
+                        REPLY="zoxide is set up here and again in tuidev's block, which sets it up as z and zi: a few ms more per new shell, and tuidev's wins. Remove this line"
+                    fi ;;
                 *)        REPLY="$s is set up here and again in tuidev's block: a few ms more per new shell, and tuidev's key bindings come later and win. Remove this line" ;;
             esac ;;
         init:*)
@@ -491,6 +579,18 @@ _tuidev_shell_say() {
         name:before)
             case "$d" in
                 alias:function) REPLY="alias $s is set here; tuidev's block removes it and defines its own function $s. To keep yours, move this line to $L" ;;
+                alias:removed)
+                    if [[ "$s" == cd ]]; then
+                        REPLY="alias cd is set here; tuidev's block removes it: under the block, cd is the shell's own cd and never jumps. To keep yours, move this line to $L"
+                    else
+                        REPLY="alias $s is set here; tuidev's block removes it, and $s is the command itself after it. To keep yours, move this line to $L"
+                    fi ;;
+                function:removed)
+                    if [[ "$s" == cd ]]; then
+                        REPLY="function cd is defined here. tuidev's block removes a cd function that hands over to z (zoxide), so that cd never jumps, and leaves any other cd function as it is. To keep one that runs z, move it to $L"
+                    else
+                        REPLY="function $s is defined here; tuidev's block may remove it. To keep yours, move it to $L"
+                    fi ;;
                 *:function)     REPLY="function $s is defined here, and tuidev's block defines its own after it: tuidev's runs. To keep yours, move it to $L" ;;
                 *)              REPLY="${d%%:*} $s is defined here, and tuidev's block sets its own alias $s after it: tuidev's runs. To keep yours, move this line to $L" ;;
             esac ;;
@@ -550,8 +650,11 @@ tuidev_shell_report() {
     if [[ "$mode" == check ]]; then
         all="$(printf '%s\n' "$all" | awk -F'\t' '$2 != "compinit"')"
         # In place, as far as a file can say: the block, or the line that
-        # sources the shipped file where the block could not be written.
-        if [[ -f "$TUIDEV_STATE_DIR/profile" ]] && ! _tuidev_shell_in_place "$src"; then
+        # sources the shipped file where the block could not be written. A
+        # missing block is a finding only where tuidev wrote one before: a
+        # ~/.zshrc kept as it was (--adopt-existing) has none on purpose,
+        # and a file tuidev must not write has its own warning.
+        if [[ -f "$TUIDEV_STATE_DIR/profile" ]] && _tuidev_shell_block_recorded && ! _tuidev_shell_in_place "$src"; then
             all="$(printf 'note\ttarget\t%s\t0\tbefore\tnoblock\t-\n%s\n' "$HOME/.zshrc" "$all")"
         fi
         max=100000
@@ -599,6 +702,13 @@ _tuidev_shell_in_place() {
     [[ -f "$rc" ]] || return 1
     grep -qxF "$(tuidev_block_begin "$_TUIDEV_SHELL_BLOCK")" "$rc" 2>/dev/null && return 0
     grep -Eq '^[[:space:]]*(source|\.)[[:space:]].*configs/zsh/\.zshrc' "$rc" 2>/dev/null
+}
+
+# _tuidev_shell_block_recorded — did tuidev write its block into a ~/.zshrc
+# on this machine? The manifest's `block tuidev-zshrc PATH` record says so:
+# it is written with the block, and never under --adopt-existing.
+_tuidev_shell_block_recorded() {
+    tuidev_manifest_values block 2>/dev/null | grep -q "^$_TUIDEV_SHELL_BLOCK "
 }
 
 # _tuidev_shell_has FINDINGS CLASS SUBJECT... — is one of them in FINDINGS?

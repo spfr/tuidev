@@ -385,11 +385,16 @@ check_extras() {
 # tuidev's. Counts the calls (a command word, not a comment or `autoload`) in
 # ~/.zshrc and ~/.zshrc.local; the tuidev block counts once however many
 # branches it has (it runs one). Warns only, with what to do; it never edits
-# the file. ZDOTDIR, when set, is where zsh reads them.
+# the file. With a ZDOTDIR (tuidev_zsh_dir: not an editor terminal's
+# temporary one), its .zshrc is counted too, once when it is ~/.zshrc itself.
 check_zshrc_compinit() {
-    local dir="${ZDOTDIR:-$HOME}" f n total=0 begin end where="" tilde='~'
+    local f n total=0 begin end where="" tilde='~'
+    local -a rcs
     begin="$(tuidev_block_begin tuidev-zshrc)"; end="$(tuidev_block_end tuidev-zshrc)"
-    for f in "$dir/.zshrc" "$dir/.zshrc.local"; do
+    tuidev_zsh_dir
+    rcs=("$HOME/.zshrc" "$HOME/.zshrc.local")
+    [[ "$TUIDEV_ZSH_DIR" == "$HOME" || "$TUIDEV_ZSH_DIR/.zshrc" -ef "$HOME/.zshrc" ]] || rcs=("$TUIDEV_ZSH_DIR/.zshrc" "${rcs[@]}")
+    for f in "${rcs[@]}"; do
         [[ -f "$f" ]] || continue
         n="$(LC_ALL=C awk -v b="$begin" -v e="$end" '
             $0 == b { inb = 1; if (!blk++) c++; next }
