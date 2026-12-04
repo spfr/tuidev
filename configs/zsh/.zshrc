@@ -35,13 +35,15 @@ _tuidev_state="${XDG_CONFIG_HOME:-$HOME/.config}/tuidev"
 # not cached (`brew shellenv` prints nothing when PATH already starts with its
 # prefix, as in a nested shell): there is nothing to source, and the next
 # shell asks again, so an empty cache never stands in for the real script.
-# Words of the form VAR=value before CMD are not run: they name settings CMD
-# reads from the environment when it prints the script (zoxide's _ZO_ECHO), so
+# Words of the form VAR=value before CMD are not run: they are settings CMD
+# reads from its environment when it prints the script (zoxide's _ZO_ECHO).
+# CMD gets them in its environment, this shell and what it starts do not, and
 # a change of one asks CMD again, like a change of its command line.
 _cache_init() {
   local name=$1; shift
   local bin cache line body tmp key=
-  while [[ $1 == [A-Za-z_]*=* && ${1%%=*} != *[^A-Za-z0-9_]* ]]; do key+="$1 "; shift; done
+  local -a vars
+  while [[ $1 == [A-Za-z_]*=* && ${1%%=*} != *[^A-Za-z0-9_]* ]]; do key+="$1 "; vars+=("$1"); shift; done
   # CMD may be an absolute path (a tool not on PATH yet, like brew before its
   # own shellenv ran), else it is looked up on PATH.
   if [[ $1 == /* ]]; then [[ -x $1 ]] && bin=$1; else bin=${commands[$1]}; fi
@@ -53,7 +55,7 @@ _cache_init() {
   if [[ $line != "# $key$bin $*" || -z $body || $bin -nt $cache ]]; then
     mkdir -p -- ${cache:h}
     tmp=$cache.$$
-    { { print -r -- "# $key$bin $*" && "$@" } >| $tmp 2>/dev/null } || { rm -f -- $tmp; return 1; }
+    { { print -r -- "# $key$bin $*" && ( (( ! $#vars )) || export "$vars[@]"; "$@" ) } >| $tmp 2>/dev/null } || { rm -f -- $tmp; return 1; }
     body=
     { read -r line; read -r body || [[ -n $body ]] && body=1 } < $tmp
     [[ -n $body ]] || { rm -f -- $tmp $cache; return 0; }
@@ -190,12 +192,15 @@ export FZF_ALT_C_OPTS="--preview 'eza --tree --level=2 --color=always {} | head 
 #   everything under the temp dirs, which would otherwise rank beside real
 #   projects. A list of globs with `:` between them; `/tmp/*` leaves /tmp.
 # A value you set wins. _ZO_ECHO has to be set before this block (above it in
-# ~/.zshrc, or in ~/.zshenv): zoxide reads it when it prints the init script,
-# which is why it is part of the cache key. _ZO_EXCLUDE_DIRS is read on every
-# directory change, so ~/.zshrc.local works for it too.
-export _ZO_ECHO="${_ZO_ECHO-1}"
+# ~/.zshrc, or in ~/.zshenv; exported or not): zoxide reads it once, when it
+# prints the init script, and the script it prints has the answer in it. So
+# `zoxide init` is given it, it is part of the cache key, and it is not
+# exported from here: a bash or another tool started from this shell keeps its
+# own zoxide setting. _ZO_EXCLUDE_DIRS is read by `zoxide add`, a process, on
+# every directory change: it has to be exported, and ~/.zshrc.local works for
+# it too.
 export _ZO_EXCLUDE_DIRS="${_ZO_EXCLUDE_DIRS-$HOME:/tmp/*:/private/tmp/*:/var/tmp/*:/var/folders/*:/private/var/folders/*}"
-_cache_init zoxide "_ZO_ECHO=$_ZO_ECHO" "_ZO_RESOLVE_SYMLINKS=${_ZO_RESOLVE_SYMLINKS-}" zoxide init zsh
+_cache_init zoxide "_ZO_ECHO=${_ZO_ECHO-1}" "_ZO_RESOLVE_SYMLINKS=${_ZO_RESOLVE_SYMLINKS-}" zoxide init zsh
 
 # atuin - Better shell history. Ctrl-R opens atuin's search; Up stays plain
 # prefix history (see Key Bindings) instead of opening the full-screen UI.
@@ -228,35 +233,45 @@ unset _tuidev_plugin_dirs _tuidev_dir _tuidev_brew_prefix
 
 # Autosuggestion behavior: the grey text is the newest history line that
 # starts with what is typed, else what completion would add. The history part
-# is the plugin's own strategy with one rule more: a `cd` or `pushd` line is
-# offered only when its directory exists from here, so the suggestion never
-# leads into a path that is somewhere else. `z` lines are offered as they are:
-# z matches by words, from anywhere. For the plugin's own behaviour, set
+# is the plugin's own strategy with one rule more: a `cd` or `pushd` line
+# whose directory can be read off the line, and is not there from here, is
+# not offered, so the suggestion does not lead into a path that is somewhere
+# else. Every other line is offered as the plugin offers it: a cd whose
+# target would have to be worked out by the shell, and `z` lines, which match
+# by words from anywhere. For the plugin's own behaviour, set
 # ZSH_AUTOSUGGEST_STRATEGY=(history completion) in ~/.zshrc.local.
 ZSH_AUTOSUGGEST_STRATEGY=(tuidev_history completion)
 ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=20
 
 # _tuidev_cd_target LINE — read the directory a `cd` or `pushd` line names,
-# without running anything in it. Pure zsh, no process. Returns
-#   0  REPLY is the target as a path: quotes removed, a leading ~, ~name or
-#      $VAR resolved. reply is the target as typed, then the word after it
-#      (empty, or what continues the line: `&&`, `;`, a redirection);
+# without running anything in it: no command substitution, no glob, no
+# process. A comment after the target is not part of it. Returns
+#   0  REPLY is the target as a path. Read are: a plain word; quotes and
+#      backslashes in it (`my\ dir`, 'my dir', "my dir"); a leading ~, ~name
+#      (a named directory or a user), $VAR or ${VAR}, also inside one pair of
+#      double quotes around the whole word ("$HOME/my dir"). reply is the
+#      target as typed, then the word after it (empty, or what continues the
+#      line: `&&`, `;`, a redirection);
 #   1  LINE is not a cd, or has nothing to check (no target, `-`, `+2`);
-#   2  a cd whose target only the shell could work out: a glob, a command
-#      substitution, an expansion in the middle, cd's two-argument form.
+#   2  a cd whose target is not read here: a command substitution, a glob or
+#      a brace, an expansion anywhere but at the start, `~-`, `~+1`, a ~name
+#      that is not known, a variable that is empty or not a string, cd's
+#      two-argument form.
 _tuidev_cd_target() {
   emulate -L zsh
   setopt extended_glob
-  local -a w match mbegin mend; w=(${(z)1})
+  local -a w match mbegin mend; w=(${(Z:C:)1})
   [[ $w[1] == (cd|pushd) ]] || return 1
-  local -i i=2
+  local -i i=2 dq=0
   while [[ $w[i] == -[LPqs]## ]]; do (( i++ )); done
   [[ $w[i] != -- ]] || (( i++ ))
   local t=$w[i] next=$w[i+1] sep='([;&|)]|[0-9]#[<>])*' base= name
   [[ -z $t || $t == $~sep || $t == [-+]<-># ]] && return 1
   [[ -z $next || $next == $~sep ]] || return 2
   reply=("$t" "$next")
-  if [[ $t == \~* ]]; then
+  # "..." around the whole word: all in it is literal, but for $, ` and \.
+  [[ $t != \"[^\"\\\`]#\" ]] || { t=${t[2,-2]}; dq=1; }
+  if (( ! dq )) && [[ $t == \~* ]]; then
     name=${${t#\~}%%/*}
     if [[ -z $name ]]; then base=$HOME
     elif (( $+nameddirs[$name] )); then base=$nameddirs[$name]
@@ -264,44 +279,73 @@ _tuidev_cd_target() {
     else return 2
     fi
     t=${t#\~$name}
-  elif [[ $t == (#b)\$([A-Za-z_][A-Za-z0-9_]#)(|/*) ]]; then
+  elif [[ $t == (#b)\$([A-Za-z_][A-Za-z0-9_]#)(|/*) || $t == (#b)\$\{([A-Za-z_][A-Za-z0-9_]#)\}(|/*) ]]; then
+    [[ ${(Pt)match[1]} == scalar* ]] || return 2
     base=${(P)match[1]} t=$match[2]
     [[ -n $base ]] || return 2
   fi
-  [[ $t != *[\$\`\*\?\[\{\<\(]* ]] || return 2
-  REPLY=$base${(Q)t}
+  if (( dq )); then
+    [[ $t != *\$* ]] || return 2
+    REPLY=$base$t
+  else
+    [[ $t != (=*|*[\$\`\*\?\[\{\<\(\~\^\#]*) ]] || return 2
+    REPLY=$base${(Q)t}
+  fi
 }
 
-# _tuidev_cd_line_ok LINE — false when LINE is a cd or pushd whose target is
-# not a directory from $PWD ($cdpath counts), or cannot be read (2 above);
-# true for every other line. A stat or two.
+# _tuidev_cd_line_ok LINE — false only when LINE is a cd or pushd whose
+# target was read (0 above) and is not a directory from $PWD ($cdpath
+# counts). True for every other line, a cd whose target was not read (2)
+# included: what is not known is offered, as the plugin would. True for any
+# line while `cd` is zoxide's (`zoxide init --cmd cd` or `alias cd=z` in
+# ~/.zshrc.local): that cd goes anywhere. A stat or two.
 _tuidev_cd_line_ok() {
   emulate -L zsh
   local REPLY dir; local -a reply
-  _tuidev_cd_target $1
-  case $? in 1) return 0 ;; 2) return 1 ;; esac
+  [[ ${aliases[cd]-} != (z|__zoxide_z) && ${functions[cd]-} != *'z "$@"'* ]] || return 0
+  _tuidev_cd_target $1 || return 0
   [[ -d $REPLY ]] && return 0
   [[ $REPLY != /* ]] || return 1
   for dir in $cdpath; do [[ -d $dir/$REPLY ]] && return 0; done
-  return 1
+  # `cd NAME` is `cd ~NAME` when ./NAME is not there and CDABLE_VARS is set
+  # (whether it was when the line ran is not known here): a named directory,
+  # or a variable that holds a path, may be what is meant, so it is offered.
+  dir=${REPLY%%/*}
+  [[ $dir == [A-Za-z_]* && $dir != *[^A-Za-z0-9_]* ]] && { (( $+nameddirs[$dir] )) || [[ ${(P)dir-} == /* ]] }
 }
 
-# The strategy. Usually one lookup, as in the plugin: the newest match is not
-# a cd, or its directory is there. Only when it is a cd into a missing
-# directory are the older matches walked, newest first, 100 at the most (a
-# few ms over a 50000-line history, in the plugin's background process).
+# The strategy. One lookup, as in the plugin, when the newest match is
+# offered (the usual case). When it is a cd into a directory that is not
+# here, the lines before it are read one by one, newest first, for the next
+# match that is offered. That walk has a budget, because a lookup of all the
+# older matches at once (`history[(R)...]`) copies every one of them: 11.6 ms
+# on a 50000-line history of cds, where the plugin's lookup takes 1.1 ms (and
+# 2.6 ms when nothing matches). The budget is a count, so the result is the
+# same on every machine: each line read costs its distance from the newest
+# line (zsh finds a line by its number by walking to it) plus 1500, each
+# different cd that is looked at and not offered 14000, and the walk ends at
+# 500000. That is 300 lines back from a recent line, fewer from an old one,
+# and 32 different cds at the most: about 1 ms more at the worst, under twice
+# the plugin's own lookup for the same keys. Past it nothing is offered from
+# history, and completion makes its own suggestion.
 _zsh_autosuggest_strategy_tuidev_history() {
   emulate -L zsh
   setopt extended_glob
   typeset -g suggestion=
   local pattern="${(b)1}*" line
+  local -a hit
   [[ -z $ZSH_AUTOSUGGEST_HISTORY_IGNORE ]] || pattern="($pattern)~($ZSH_AUTOSUGGEST_HISTORY_IGNORE)"
-  line=${history[(r)$pattern]}
+  hit=("${(@kv)history[(r)$pattern]}")
+  line=$hit[2]
   if [[ -z $line ]] || _tuidev_cd_line_ok $line; then suggestion=$line; return 0; fi
-  local -i n=0
-  for line in "${(@)history[(R)$pattern]}"; do
-    (( ++n > 100 )) && return 0
+  local -A seen; seen[$line]=1
+  local -i e=$hit[1] top=$hit[1] cost=0
+  (( HISTCMD > top )) && top=HISTCMD
+  while (( --e > 0 && (cost += top - e + 1500) < 500000 )); do
+    line=$history[$e]
+    [[ -n $line && $line == $~pattern && -z $seen[$line] ]] || continue
     if _tuidev_cd_line_ok $line; then suggestion=$line; return 0; fi
+    seen[$line]=1; (( cost += 14000 ))
   done
   return 0
 }
@@ -395,7 +439,16 @@ alias ....='cd ../../..'
 # jumps (zoxide, above), and zoxide still learns every directory: its chpwd
 # hook sees each change, whatever made it. Nothing stands in front of cd, so
 # its flags and its errors are the builtin's, for agents and scripts as well.
-# (cd used to be a function that ran `z`; a `reload` drops that one.)
+#
+# So that this holds whatever stands above this block, two things named cd
+# are taken away here: an alias `cd`, and a function `cd` that hands over to
+# z (`z "$@"` in its body, which `__zoxide_z "$@"` is too). That is the
+# function earlier versions of this block defined, which a `reload` would
+# keep, and the one `eval "$(zoxide init zsh --cmd cd)"` defines. Any other
+# cd function of yours stays. To have zoxide as cd, put that line, or
+# `alias cd=z`, in ~/.zshrc.local: it is read after this block, so it stays,
+# through a `reload` too, and the grey suggestion then offers every cd line.
+# The installer and `tuidev check` name either one they find above the block.
 unalias cd 2>/dev/null
 [[ ${functions[cd]-} != *'z "$@"'* ]] || unfunction cd
 

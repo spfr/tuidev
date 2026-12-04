@@ -1,9 +1,11 @@
 #!/bin/bash
 # Tests for directory navigation in the shipped zsh config (configs/zsh/.zshrc):
-# cd is the shell's own and never jumps, the hint after a typed cd that failed,
-# what zoxide is given (_ZO_ECHO, _ZO_EXCLUDE_DIRS, the init cache key) and the
-# history strategy that keeps a cd into a missing directory out of the grey
-# suggestion. The blocks are cut out of the .zshrc and run under `zsh -f -i`
+# cd is the shell's own and never jumps (and what of the user's own is taken
+# away for that), the hint after a typed cd that failed, what zoxide is given
+# (_ZO_ECHO for its init alone, _ZO_EXCLUDE_DIRS, the init cache key) and the
+# history strategy that keeps a cd into a directory that is not there out of
+# the grey suggestion, offers every line it cannot read, and walks a bounded
+# stretch of history. The blocks are cut out of the .zshrc and run under `zsh -f -i`
 # in a throwaway HOME against a stub zoxide; then against zoxide itself, the
 # zsh-autosuggestions plugin and a real prompt on a pty, where each exists.
 # Run: bash scripts/lib/test_zsh_nav.sh  -> exit 0 on pass (also under /bin/bash).
@@ -32,7 +34,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 REAL_ZOXIDE="$(command -v zoxide 2>/dev/null || true)"
 export HOME="$tmp/home"
-mkdir -p "$HOME/work/api" "$tmp/proj/src" "$tmp/proj/build" "$tmp/proj/my dir" "$tmp/else/deep" \
+mkdir -p "$HOME/work/api" "$HOME/Library/App Support" "$HOME/x" "$tmp/proj/src" "$tmp/proj/build" "$tmp/proj/my dir" "$tmp/else/deep" \
     "$tmp/bin" "$tmp/nobin" "$tmp/realbin"
 ln -s "$tmp/else" "$tmp/proj/link"
 : > "$tmp/proj/file"
@@ -40,13 +42,13 @@ ln -s "$tmp/else" "$tmp/proj/link"
 # --- the blocks under test, as shipped ------------------------------------------
 {
     sed -n '/^_cache_init() {/,/^}/p' "$ZSHRC"
-    sed -n '/^export _ZO_ECHO=/,/^_cache_init zoxide /p' "$ZSHRC"
+    sed -n '/^export _ZO_EXCLUDE_DIRS=/,/^_cache_init zoxide /p' "$ZSHRC"
     sed -n '/^ZSH_AUTOSUGGEST_STRATEGY=/p' "$ZSHRC"
     sed -n '/^_tuidev_cd_target() {/,/^}/p;/^_tuidev_cd_line_ok() {/,/^}/p' "$ZSHRC"
     sed -n '/^_zsh_autosuggest_strategy_tuidev_history() {/,/^}/p' "$ZSHRC"
     sed -n '/^unalias cd 2>/,/^fi$/p' "$ZSHRC"
 } > "$tmp/nav.zsh"
-for want in '^_cache_init() {' '^export _ZO_ECHO=' '^export _ZO_EXCLUDE_DIRS=' '^_cache_init zoxide ' \
+for want in '^_cache_init() {' '^export _ZO_EXCLUDE_DIRS=' '^_cache_init zoxide "_ZO_ECHO=' \
     '^ZSH_AUTOSUGGEST_STRATEGY=(tuidev_history completion)$' '^_tuidev_cd_target() {' '^_tuidev_cd_line_ok() {' \
     '^_zsh_autosuggest_strategy_tuidev_history() {' '^unalias cd 2>' 'add-zsh-hook precmd _tuidev_cd_hint'; do
     grep -q -- "$want" "$tmp/nav.zsh" || fail ".zshrc has no line matching: $want"
@@ -59,10 +61,12 @@ awk '/zsh-autosuggestions\.zsh"$/ { a = NR } /^ZSH_AUTOSUGGEST_STRATEGY=/ { b = 
 
 # A stand-in for zoxide. Every call is logged. `init zsh` prints a script of
 # zoxide's shape: the chpwd hook, __zoxide_cd with the echo when _ZO_ECHO=1,
-# and z. `query` answers from $STUB_DB, lines of "KEYWORD PATH".
+# __zoxide_z, and z (or the --cmd name) over it. `query` answers from
+# $STUB_DB, lines of "KEYWORD PATH".
 cat > "$tmp/bin/zoxide" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$STUB_LOG"
+[ -z "${STUB_ENVLOG:-}" ] || printf '%s echo=%s\n' "$1" "${_ZO_ECHO-unset}" >> "$STUB_ENVLOG"
 case "$1" in
     init)
         printf '%s\n' 'function __zoxide_hook() { \command zoxide add -- "$PWD" }' 'chpwd_functions+=(__zoxide_hook)'
@@ -71,7 +75,15 @@ case "$1" in
         else
             printf '%s\n' 'function __zoxide_cd() { \builtin cd -- "$@" }'
         fi
-        printf '%s\n' 'function z() { if [[ -d $1 ]]; then __zoxide_cd "$1"; else \builtin local r; r="$(\command zoxide query --exclude "$PWD" -- "$@")" && __zoxide_cd "$r"; fi }'
+        printf '%s\n' 'function __zoxide_z() { if [[ -d $1 ]]; then __zoxide_cd "$1"; else \builtin local r; r="$(\command zoxide query --exclude "$PWD" -- "$@")" && __zoxide_cd "$r"; fi }'
+        printf '%s\n' 'function __zoxide_zi() { \builtin local r; r="$(\command zoxide query --interactive -- "$@")" && __zoxide_cd "$r" }'
+        # --cmd NAME, as zoxide has it: NAME and NAMEi hand over to the two above.
+        cmd=z
+        while [ $# -gt 0 ]; do
+            case "$1" in --cmd) cmd="$2"; shift ;; --cmd=*) cmd="${1#--cmd=}" ;; esac
+            shift
+        done
+        printf '%s\n' "function ${cmd}() {" '    __zoxide_z "$@"' '}' "function ${cmd}i() {" '    __zoxide_zi "$@"' '}'
         ;;
     query)
         while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
@@ -97,7 +109,7 @@ zsh_i() {
     env -u _ZO_ECHO -u _ZO_EXCLUDE_DIRS -u _ZO_RESOLVE_SYMLINKS -u CDPATH -u ZDOTDIR \
         -u ZSH_AUTOSUGGEST_STRATEGY -u ZSH_AUTOSUGGEST_HISTORY_IGNORE \
         HOME="$HOME" XDG_CACHE_HOME="$tmp/cache" _ZO_DATA_DIR="$tmp/zdata" PATH="$ZBIN:$PATH" \
-        STUB_LOG="$LOG" STUB_DB="$tmp/zoxide.db" T="$tmp" \
+        STUB_LOG="$LOG" STUB_ENVLOG="$tmp/zoxide.env" STUB_DB="$tmp/zoxide.db" T="$tmp" \
         zsh -f "$ZMODE" -c "$pre"$'\n''source "$1" || exit 97; shift'$'\n'"$prog" _ "$tmp/nav.zsh" "$@" < /dev/null
 }
 calls() { grep -c -- "^$1" "$LOG" 2>/dev/null || true; }   # calls WORD — how often the stub ran `zoxide WORD`
@@ -105,14 +117,22 @@ calls() { grep -c -- "^$1" "$LOG" 2>/dev/null || true; }   # calls WORD — how 
 # --- 1. cd is the builtin ---------------------------------------------------------
 out="$(zsh_i '' 'print -r -- "$(whence -w cd) alias=${+aliases[cd]} $(whence -w z)"' 2>&1)"
 [[ "$out" == "cd: builtin alias=0 z: function" ]] || fail "cd is not the shell's own: $out"
-# A reload over a shell that still has the function earlier versions defined
-# drops it; a function of the user's own is left alone.
+# Taken away, whatever stands above the block: an alias cd, and a cd function
+# that hands over to z. That is the function earlier versions defined (a
+# reload would keep it), `alias cd=z`, and what `zoxide init --cmd cd` leaves.
+# Any other cd function of the user's is left alone.
 old='function cd { if [[ -t 1 && "${1:-}" != -?* ]] && (( $+functions[z] )); then z "$@"; else builtin cd "$@"; fi }'
-out="$(zsh_i "alias cd=z; $old" 'print -r -- "$(whence -w cd) alias=${+aliases[cd]}"' 2>&1)"
-[[ "$out" == "cd: builtin alias=0" ]] || fail "the old cd function or alias survived a reload: $out"
+for above in "alias cd=z; $old" 'alias cd=z' 'function cd() { __zoxide_z "$@" }' 'eval "$(zoxide init zsh --cmd cd)"' 'cd() { z "$@" }'; do
+    out="$(zsh_i "$above" 'print -r -- "$(whence -w cd) alias=${+aliases[cd]}"' 2>&1)"
+    [[ "$out" == "cd: builtin alias=0" ]] || fail "above the block, '$above' is not undone: $out"
+done
 out="$(zsh_i 'function cd { builtin cd "$@" && print mine }' 'whence -w cd' 2>&1)"
 [[ "$out" == "cd: function" ]] || fail "a cd function of the user's own was removed: $out"
-pass "cd is the builtin: no function, no alias; the old z-running function goes on a reload, a user's own stays"
+# After the block (as ~/.zshrc.local is), zoxide as cd stays, and a reload of
+# the block followed by that line again leaves it in place.
+out="$(zsh_i '' 'eval "$(zoxide init zsh --cmd cd)"; print -r -- "$(whence -w cd) $(whence -w cdi)"; source "$1"; print -r -- "$(whence -w cd)"; eval "$(zoxide init zsh --cmd cd)"; print -r -- "$(whence -w cd)"' "$tmp/nav.zsh" 2>&1)"
+[[ "$out" == $'cd: function cdi: function\ncd: builtin\ncd: function' ]] || fail "zoxide init --cmd cd after the block: $out"
+pass "cd is the builtin: no function, no alias; above the block an alias cd and a cd that hands over to z (the old function, zoxide's --cmd cd) are undone, another cd function stays; after the block zoxide as cd stays"
 
 # --- 2. a missing directory: an error, no jump, zoxide not asked ----------------------
 : > "$LOG"
@@ -164,6 +184,7 @@ done
 out="$(hint 'cd nomatch' 1)"
 [[ "$out" == "rc=0" && "$(calls query)" == 1 ]] || fail "a failed cd zoxide has no match for: $out / $(cat "$LOG")"
 out="$(hint 'cd -P api' 1)"; [[ "$out" == *"cd: z api would go to ~/work/api"* ]] || fail "the hint after 'cd -P api': $out"
+out="$(hint 'cd api   # the service' 1)"; [[ "$out" == *"cd: z api would go to ~/work/api"* ]] || fail "the hint after a cd with a comment: $out"
 out="$(hint 'cd api' 1 'path=($T/nobin)')"
 [[ "$out" == "rc=0" ]] || fail "a hint without zoxide: $out"
 # Once per line: an empty Enter runs precmd again with the old status.
@@ -175,10 +196,20 @@ pass "the hint: one line after a typed cd into nothing that zoxide has a match f
 
 # --- 5. what zoxide is given ---------------------------------------------------------------
 DEFAULT_EXCLUDE="$HOME:/tmp/*:/private/tmp/*:/var/tmp/*:/var/folders/*:/private/var/folders/*"
-out="$(zsh_i '' 'print -r -- "$_ZO_ECHO|$_ZO_EXCLUDE_DIRS"; sh -c "echo \"\$_ZO_ECHO|\$_ZO_EXCLUDE_DIRS\""' 2>&1)"
-[[ "$out" == "1|$DEFAULT_EXCLUDE"$'\n'"1|$DEFAULT_EXCLUDE" ]] || fail "the zoxide defaults, exported: $out"
-out="$(zsh_i '_ZO_ECHO=0; _ZO_EXCLUDE_DIRS=' 'print -r -- "$_ZO_ECHO|$_ZO_EXCLUDE_DIRS|"; sh -c "echo \"\$_ZO_ECHO|\${_ZO_EXCLUDE_DIRS-unset}|\""' 2>&1)"
-[[ "$out" == $'0||\n0||' ]] || fail "values set before the block were not kept (and exported): $out"
+# _ZO_EXCLUDE_DIRS is exported (`zoxide add` reads it on every cd). _ZO_ECHO
+# is not: zoxide reads it once, in `zoxide init`, which is given it; this
+# shell and what it starts (a bash, an agent, zoxide's own add and query) are
+# not.
+seen='print -r -- "${_ZO_ECHO-unset}|${_ZO_EXCLUDE_DIRS-unset}|"; sh -c "echo \"\${_ZO_ECHO-unset}|\${_ZO_EXCLUDE_DIRS-unset}|\""'
+rm -rf "$tmp/cache"; : > "$tmp/zoxide.env"
+out="$(zsh_i '' "$seen"'; builtin cd -q $T/proj; cd src; z api >/dev/null' 2>&1)"
+[[ "$out" == "unset|$DEFAULT_EXCLUDE|"$'\n'"unset|$DEFAULT_EXCLUDE|" ]] || fail "the zoxide defaults: _ZO_EXCLUDE_DIRS exported, _ZO_ECHO not set in the shell or its children: $out"
+[[ "$(sort -u "$tmp/zoxide.env" | tr '\n' ' ')" == "add echo=unset init echo=1 query echo=unset " ]] \
+    || fail "_ZO_ECHO=1 goes to zoxide init and to nothing else: $(sort -u "$tmp/zoxide.env" | tr '\n' ' ')"
+out="$(zsh_i '_ZO_ECHO=0; _ZO_EXCLUDE_DIRS=' "$seen" 2>&1)"
+[[ "$out" == $'0||\nunset||' ]] || fail "values set before the block: kept, an empty _ZO_EXCLUDE_DIRS exported, a _ZO_ECHO that was not exported still not: $out"
+out="$(zsh_i 'export _ZO_ECHO=0' "$seen" 2>&1)"
+[[ "$out" == "0|$DEFAULT_EXCLUDE|"$'\n'"0|$DEFAULT_EXCLUDE|" ]] || fail "a _ZO_ECHO the user exported is theirs to export: $out"
 # The init script is cached, and _ZO_ECHO is part of the key: zoxide reads it
 # when it prints the script.
 rm -rf "$tmp/cache"; : > "$LOG"
@@ -188,7 +219,7 @@ zsh_i '' ':' 2>&1; zsh_i '' ':' 2>&1
 [[ "$(head -1 "$cache")" == "# _ZO_ECHO=1 _ZO_RESOLVE_SYMLINKS= $tmp/bin/zoxide zoxide init zsh" ]] || fail "the cache header: $(head -1 "$cache")"
 grep -q 'pwd -L' "$cache" || fail "zoxide did not see _ZO_ECHO=1 when it printed the script: $(cat "$cache")"
 zsh_i '_ZO_ECHO=0' ':' 2>&1
-[[ "$(calls init)" == 2 ]] && ! grep -q 'pwd -L' "$cache" || fail "a changed _ZO_ECHO did not ask zoxide again: $(cat "$cache")"
+[[ "$(calls init)" == 2 ]] && ! grep -q 'pwd -L' "$cache" || fail "a changed _ZO_ECHO (set, not exported) did not ask zoxide again, or did not reach it: $(cat "$cache")"
 zsh_i 'export _ZO_RESOLVE_SYMLINKS=1' ':' 2>&1
 [[ "$(calls init)" == 3 ]] || fail "a changed _ZO_RESOLVE_SYMLINKS did not ask zoxide again"
 out="$(zsh_i '' '_cache_init plain zoxide init zsh; head -1 ${XDG_CACHE_HOME}/zsh/init-plain.zsh' 2>&1)"
@@ -197,18 +228,66 @@ out="$(zsh_i '' 'builtin cd -q $T/proj; z api; print -r -- "pwd=${PWD#$T/}"' 2>&
 [[ "$out" == "$HOME/work/api"$'\n'"pwd=home/work/api" ]] || fail "z does not say where it went: $out"
 out="$(zsh_i '_ZO_ECHO=0' 'builtin cd -q $T/proj; z api; print -r -- "pwd=${PWD#$T/}"' 2>&1)"
 [[ "$out" == "pwd=home/work/api" ]] || fail "_ZO_ECHO=0 set before the block is not honoured: $out"
-pass "zoxide: _ZO_ECHO=1 and the temp dirs in _ZO_EXCLUDE_DIRS by default, exported; a value set before wins; the init cache follows _ZO_ECHO and _ZO_RESOLVE_SYMLINKS; z says where it went"
+pass "zoxide: _ZO_ECHO=1 by default, given to zoxide init alone and not exported; the temp dirs in _ZO_EXCLUDE_DIRS, exported; a value set before wins; the init cache follows _ZO_ECHO and _ZO_RESOLVE_SYMLINKS; z says where it went"
 
-# --- 6. the grey suggestion: a cd is offered only into a directory that is here -------------
-# strat DIR BUFFER [PRE] — the suggestion for BUFFER in DIR, over one history
-# (oldest first, then $HIST_STALE lines `cd staleN`; the last line written is
-# the one zsh holds as current, outside $history).
+# --- 6. the grey suggestion: a cd into a directory that is not here is not offered -----------
+# The rule, line by line. ok LINE... prints, for each, `0` (offered) or `1`
+# (withheld), in proj, with ~pj a named directory, $pdir a variable holding a
+# path and a directory stack. Withheld is only a cd whose target was read off
+# the line and is not a directory; what is not read is offered.
+ok() {
+    zsh_i "${OK_PRE:-}" 'builtin cd -q $T/else; builtin cd -q $T/proj; pushd -q $T/else; builtin cd -q $T/proj
+        hash -d pj=$T/proj; pdir=$T/else; typeset -a parr; parr=(src build); typeset -i pint=3
+        for l; do _tuidev_cd_line_ok $l; print -rn -- "$? "; done' "$@" 2>&1
+}
+offered=('cd src' 'cd ./src/' 'cd src # a note' 'cd src && make' 'cd src; ls' 'cd -P link' 'cd -- src' 'pushd src' 'pushd -q build'
+    'cd my\ dir' "cd 'my dir'" 'cd "my dir"' 'cd "my dir" && ls' 'cd ..' "cd $tmp/else" 'cd ~' 'cd ~/work/api' 'cd ~pj/src' 'cd $HOME/work'
+    'cd "$HOME/Library/App Support"' 'cd ${HOME}/x' 'cd "${HOME}/Library/App Support"' 'cd "$HOME"' 'cd $pdir/deep' 'cd ${pdir}'
+    'cd' 'cd -' 'cd +1' 'cd -2' 'cd # home' 'echo cd gone' 'cdk gone' 'z gone' 'ls gone'
+    'cd ~-' 'cd ~+1' 'cd ~-/deep' 'cd ~nosuchuser_zz/x' 'cd "$(git rev-parse --show-toplevel)"' 'cd $(touch $T/pwned)' 'cd `touch $T/pwned`'
+    'cd "`touch $T/pwned`"' 'cd ${x:-$(touch $T/pwned)}' 'cd *(e:"touch $T/pwned":)' 'cd s*' 'cd {src,build}' 'cd sr?' 'cd $UNSET_ZZ/x' 'cd $parr/x'
+    'cd $pint' 'cd "$HOME"/work' 'cd gone/$pdir' 'cd "gone/$pdir"' 'cd =ls' 'cd src build' 'cd a b c' 'cd gone~x' 'cd ^gone'
+    'cd pj/src' 'cd pdir' 'cd pdir/deep')
+withheld=('cd gone' 'cd gone # a note' 'cd gone && make' 'cd gone; ls' 'cd ./gone' 'cd src/gone' 'cd -P gone' 'cd -- gone' 'pushd gone' 'cd file'
+    'cd my\ gone' "cd 'my gone'" 'cd "my gone"' 'cd /nonexistent_zz/x' 'cd ~/nope' 'cd ~pj/nope' 'cd $HOME/nope' 'cd ${HOME}/nope'
+    'cd "$HOME/Library/No Such"' 'cd "${HOME}/nope"' 'cd $pdir/nope' 'cd "~/work"' 'cd parr' 'cd pint' 'cd gone-zz/x' 'cd UNSET_ZZ' 'cd "a\"b"')
+out="$(ok "${offered[@]}")"
+[[ "$out" == "$(printf '0 %.0s' "${offered[@]}")" ]] || {
+    i=0; for r in $out; do [[ "$r" == 0 ]] || echo "withheld, should be offered: ${offered[$i]}" >&2; i=$((i + 1)); done
+    fail "a line that should be offered is withheld: $out"; }
+out="$(ok "${withheld[@]}")"
+[[ "$out" == "$(printf '1 %.0s' "${withheld[@]}")" ]] || {
+    i=0; for r in $out; do [[ "$r" == 1 ]] || echo "offered, should be withheld: ${withheld[$i]}" >&2; i=$((i + 1)); done
+    fail "a cd into a directory that is not there is offered: $out"; }
+[[ ! -e "$tmp/pwned" ]] || fail "reading a cd line ran a command substitution or a glob qualifier from it"
+out="$(OK_PRE='cdpath=($T/else)' ok 'cd deep' 'cd gone')"; [[ "$out" == "0 1 " ]] || fail "\$cdpath: $out"
+# With zoxide as cd (after the block, as ~/.zshrc.local sets it) cd goes anywhere: every line is offered.
+for pre in 'alias cd=z' 'eval "$(zoxide init zsh --cmd cd)"' 'function cd { z "$@" }'; do
+    out="$(zsh_i '' "$pre"'; builtin cd -q $T/proj; _tuidev_cd_line_ok "cd gone"; print -r -- $?' 2>&1)"
+    [[ "$out" == 0 ]] || fail "with '$pre' after the block, 'cd gone' is still withheld: $out"
+done
+# What was read: the path, the target as typed, and what follows it.
+out="$(zsh_i '' 'for l; do _tuidev_cd_target $l; print -r -- "$? [$REPLY] [$reply[1]] [$reply[2]]"; done' \
+    'cd "$HOME/Library/App Support"' 'cd ${HOME}/x # there' 'cd -P my\ dir && ls' 'cd ~-' 'ls' 2>&1)"
+[[ "$out" == "0 [$HOME/Library/App Support] [\"\$HOME/Library/App Support\"] []"$'\n'"0 [$HOME/x] [\${HOME}/x] []"$'\n'"0 [my dir] [my\\ dir] [&&]"$'\n'"2 "*$'\n'"1 "* ]] \
+    || fail "_tuidev_cd_target: $out"
+pass "a cd line: withheld only when its directory was read off the line and is not there (plain, quoted, ~, ~name, \$VAR, \${VAR}, one pair of double quotes, a comment after it, \$cdpath); a target that is not read (\$(...), a glob, ~-, ~+1, a variable in the middle, a named directory under CDABLE_VARS) is offered, and nothing in it is run; with zoxide as cd every line is offered"
+
+# The strategy over one history. strat DIR BUFFER [PRE] — the suggestion for
+# BUFFER in DIR. The history, oldest first: the lines below, then $HIST_PAD
+# lines that match nothing, then $HIST_STALE lines `cd staleN`, then
+# $HIST_DUP lines that are `cd staleA` and `cd staleB` in turn, then
+# $HIST_LAST if set (the last line written is the one zsh holds as current,
+# outside $history).
 strat() {
-    zsh_i "${3:-}" 'builtin cd -q $1; hash -d pj=$T/proj; fc -p; HISTSIZE=1000
+    zsh_i "${3:-}" 'builtin cd -q $1; hash -d pj=$T/proj; fc -p; HISTSIZE=5000
         for l in "cd src" "ls -la" "cd build && make" "git status" "cd deep" "cd gone/far" "cdk deploy" "cd $T/else" "z gone" \
-            "cd ~pj/src" "cd \$HOME/work" "cd ~/work/api" "cd ~/nope" "cd \$(touch \$T/pwned)" "cd \`touch \$T/pwned\`" "cd s*" \
-            "cd gone2" "pushd gone3" "cd \"my dir\"; ls" "cd \"my gone\""; do print -s -- $l; done
-        for (( i = 0; i < ${HIST_STALE:-0}; i++ )); do print -s -- "cd stale$i"; done; print -s true
+            "cd ~pj/src" "cd \$HOME/work" "cd ~/work/api" "cd ~/nope" "cd gone2" "pushd gone3" "cd \"my dir\"; ls" "cd \"my gone\""; do print -s -- $l; done
+        for (( i = 0; i < ${HIST_PAD:-0}; i++ )); do print -s -- "make target$i"; done
+        for (( i = 0; i < ${HIST_STALE:-0}; i++ )); do print -s -- "cd stale$i"; done
+        for (( i = 0; i < ${HIST_DUP:-0}; i++ )); do print -s -- "cd stale${${:-AB}[i % 2 + 1]}"; done
+        [[ -z ${HIST_LAST:-} ]] || print -s -- $HIST_LAST
+        print -s true
         suggestion=unset; _zsh_autosuggest_strategy_tuidev_history "$2"; print -r -- "[$suggestion]"' "$1" "$2" 2>&1
 }
 for t in 'cd |cd "my dir"; ls' 'cd g|' 'cd s|cd src' 'cd b|cd build && make' 'cd d|' 'c|cd "my dir"; ls' 'cd ~|cd ~/work/api' 'cd ~p|cd ~pj/src' \
@@ -217,17 +296,32 @@ for t in 'cd |cd "my dir"; ls' 'cd g|' 'cd s|cd src' 'cd b|cd build && make' 'cd
     [[ "$out" == "[${t#*|}]" ]] || fail "in proj, the suggestion for '${t%%|*}' is $out, want [${t#*|}]"
 done
 out="$(strat "$tmp/proj" "cd $tmp/")"; [[ "$out" == "[cd $tmp/else]" ]] || fail "an absolute path that exists: $out"
+# The newest match is offered as the plugin offers it when its target is not read: never run.
+for l in 'cd $(touch $T/pwned)' 'cd `touch $T/pwned`' 'cd s*' 'cd ~-' 'cd "$(git rev-parse --show-toplevel)"' 'cd src # from here' 'cd ${HOME}/x' 'cd "$HOME/Library/App Support"'; do
+    out="$(HIST_LAST="$l" strat "$tmp/proj" "${l:0:4}")"; [[ "$out" == "[$l]" ]] || fail "the newest line '$l' is not offered for '${l:0:4}': $out"
+done
 [[ ! -e "$tmp/pwned" ]] || fail "the strategy ran a command substitution from history"
+out="$(HIST_LAST='cd ${HOME}/nope' strat "$tmp/proj" 'cd $')"; [[ "$out" == '[cd $HOME/work]' ]] || fail "a \${VAR} path that is not there is offered, or hides the older one: $out"
 # The same history from another directory, and through $cdpath.
 out="$(strat "$tmp/else" 'cd s')"; [[ "$out" == "[]" ]] || fail "in else, 'cd s' offers a directory that is in proj: $out"
 out="$(strat "$tmp/else" 'cd d')"; [[ "$out" == "[cd deep]" ]] || fail "in else, 'cd d': $out"
 out="$(strat "$tmp/else" 'cd ')"; [[ "$out" == "[cd ~/work/api]" ]] || fail "in else, 'cd ': $out"
 out="$(strat "$tmp/proj" 'cd d' 'cdpath=($T/else)')"; [[ "$out" == "[cd deep]" ]] || fail "a directory reached through \$cdpath: $out"
 out="$(strat "$tmp/proj" 'cd s' 'ZSH_AUTOSUGGEST_HISTORY_IGNORE="cd src*"')"; [[ "$out" == "[]" ]] || fail "ZSH_AUTOSUGGEST_HISTORY_IGNORE is not honoured: $out"
-# Bounded: at most 100 older matches are looked at.
-out="$(HIST_STALE=60 strat "$tmp/proj" 'cd s')"; [[ "$out" == "[cd src]" ]] || fail "60 stale entries hid the one that exists: $out"
-out="$(HIST_STALE=140 strat "$tmp/proj" 'cd s')"; [[ "$out" == "[]" ]] || fail "the walk through older matches is not bounded: $out"
-pass "the suggestion: a cd or pushd from history is offered only when its directory exists from here (relative, absolute, ~, ~name, \$VAR, quoted, \$cdpath); z and other commands as before; nothing in a line is run; the walk is bounded"
+# The walk back from a cd that is not offered has a budget: 32 different cds
+# at the most, about 300 lines back, a line seen once counted once.
+out="$(HIST_STALE=20 strat "$tmp/proj" 'cd s')"; [[ "$out" == "[cd src]" ]] || fail "20 stale cds hid the one that exists: $out"
+out="$(HIST_STALE=60 strat "$tmp/proj" 'cd s')"; [[ "$out" == "[]" ]] || fail "the walk is not bounded by the cds it looks at: $out"
+out="$(HIST_DUP=200 strat "$tmp/proj" 'cd s')"; [[ "$out" == "[cd src]" ]] || fail "the same two stale cds, 200 times, hid the one that exists: $out"
+out="$(HIST_STALE=1 HIST_PAD=250 strat "$tmp/proj" 'cd s')"; [[ "$out" == "[cd src]" ]] || fail "250 other lines hid the cd that exists: $out"
+out="$(HIST_STALE=1 HIST_PAD=400 strat "$tmp/proj" 'cd s')"; [[ "$out" == "[]" ]] || fail "the walk is not bounded by the lines it reads: $out"
+out="$(HIST_STALE=1 HIST_PAD=700 strat "$tmp/proj" 'make target69')"; [[ "$out" == "[make target699]" ]] || fail "a line that is not a cd, far back: $out"
+# Odd lines in the way (as keys of what was seen, and as patterns).
+out="$(zsh_i '' 'builtin cd -q $T/proj; fc -p; HISTSIZE=100
+    for l in "cd src" "cd gone]x" "cd gone(r)x" "cd gone\\" "cd gone it'"'"'s" "cd gone \"open" "cd gone]x" "cd gone"; do print -s -- $l; done; print -s true
+    _zsh_autosuggest_strategy_tuidev_history "cd "; print -r -- "[$suggestion] $?"' 2>&1)"
+[[ "$out" == "[cd gone \"open] 0" || "$out" == "[cd src] 0" ]] || fail "odd history lines broke the walk: $out"
+pass "the suggestion: the newest match, unless it is a cd into a directory that is not here; then the next one back that is offered; z and other commands as before; nothing in a line is run; the walk back is bounded by lines and by different cds"
 
 # With the plugin itself, where it is installed: its fetch loop takes the
 # strategy by name, and the plugin's own `history` would have offered the miss.
@@ -262,6 +356,12 @@ else
         *)
             pass "zoxide itself: cd teaches it, a failed cd stays put with the hint, z jumps and prints the directory (TMPDIR is outside the default exclusions: those not checked)" ;;
     esac
+    # The function `zoxide init --cmd cd` defines is the one the block takes
+    # away above it and the strategy knows after it.
+    out="$(zsh_i 'eval "$(zoxide init zsh --cmd cd)"' 'print -r -- "$(whence -w cd)"; eval "$(zoxide init zsh --cmd cd)"; print -r -- "$(whence -w cd)"
+        builtin cd -q $T/proj; _tuidev_cd_line_ok "cd gone"; print -r -- "offered=$?"' 2>&1)"
+    [[ "$out" == $'cd: builtin\ncd: function\noffered=0' ]] || fail "zoxide's own --cmd cd: above the block it should go, after it stay and be known: $out"
+    pass "zoxide itself: its --cmd cd function is undone above the block, stays after it, and cd lines are then all offered"
     ZBIN="$tmp/bin"
 fi
 
