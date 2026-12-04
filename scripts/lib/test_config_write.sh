@@ -580,23 +580,24 @@ pass "a read-only file (owner's write bit off: root too): the block is neither a
 
 # 21. uninstall.sh: a read-only ~/.zshrc keeps its block, says to remove it
 #     by hand, and the uninstall goes on.
-(
-    for v in XDG_CONFIG_HOME XDG_STATE_HOME TUIDEV_MANIFEST_FILE TUIDEV_MANIFEST_ENABLED; do unset "$v"; done
-    export HOME="$tmp/ro home" TUIDEV_NO_COLOR=1 NO_COLOR=1 DRY_RUN=false
-    export TUIDEV_STATE_DIR="$HOME/.config/tuidev"
-    mkdir -p "$HOME/.config/app" "$TUIDEV_STATE_DIR" "$tmp/ro-stub"
-    for c in sudo brew launchctl defaults; do printf '#!/bin/sh\nexit 1\n' > "$tmp/ro-stub/$c"; done
-    chmod +x "$tmp/ro-stub"/*
-    printf 'mine\n' > "$HOME/.config/app/cfg"
-    printf 'keep\n%s\nold\n%s\n' "$B" "$E" > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
-    cp "$HOME/.zshrc" "$tmp/ro-zshrc"
-    { echo "file $HOME/.config/app/cfg"; echo "block um $HOME/.zshrc"; } > "$TUIDEV_STATE_DIR/manifest"
-    out="$(PATH="$tmp/ro-stub:/usr/bin:/bin:/usr/sbin:/sbin" TUIDEV_BACKUP_DIR="$tmp/ro-backups" bash "$SCRIPT_DIR/../../uninstall.sh" --all </dev/null 2>&1)" || fail "uninstall.sh failed: $(tail -5 <<< "$out")"
-    cmp -s "$HOME/.zshrc" "$tmp/ro-zshrc" && [[ "$(file_mode "$HOME/.zshrc")" == 444 ]] || fail "uninstall rewrote a read-only ~/.zshrc"
-    [[ "$out" == *"$HOME/.zshrc is read-only, so it was left as it is"*"Remove it by hand"* ]] \
-        || fail "uninstall: no 'remove it by hand' for a read-only ~/.zshrc: $out"
-    [[ ! -e "$HOME/.config/app/cfg" ]] || fail "uninstall stopped at the read-only ~/.zshrc"
-)
+#     The environment goes through env, not this shell, so test 19's
+#     subshell keeps its own.
+ru="$tmp/ro home"
+mkdir -p "$ru/.config/app" "$ru/.config/tuidev" "$tmp/ro-stub"
+for c in sudo brew launchctl defaults; do printf '#!/bin/sh\nexit 1\n' > "$tmp/ro-stub/$c"; done
+chmod +x "$tmp/ro-stub"/*
+printf 'mine\n' > "$ru/.config/app/cfg"
+printf 'keep\n%s\nold\n%s\n' "$B" "$E" > "$ru/.zshrc"; chmod 444 "$ru/.zshrc"
+cp "$ru/.zshrc" "$tmp/ro-zshrc"
+{ echo "file $ru/.config/app/cfg"; echo "block um $ru/.zshrc"; } > "$ru/.config/tuidev/manifest"
+out="$(env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u TUIDEV_MANIFEST_FILE -u TUIDEV_MANIFEST_ENABLED \
+    HOME="$ru" TUIDEV_STATE_DIR="$ru/.config/tuidev" TUIDEV_NO_COLOR=1 NO_COLOR=1 DRY_RUN=false \
+    PATH="$tmp/ro-stub:/usr/bin:/bin:/usr/sbin:/sbin" TUIDEV_BACKUP_DIR="$tmp/ro-backups" \
+    bash "$SCRIPT_DIR/../../uninstall.sh" --all </dev/null 2>&1)" || fail "uninstall.sh failed: $(tail -5 <<< "$out")"
+{ cmp -s "$ru/.zshrc" "$tmp/ro-zshrc" && [[ "$(file_mode "$ru/.zshrc")" == 444 ]]; } || fail "uninstall rewrote a read-only ~/.zshrc"
+[[ "$out" == *"$ru/.zshrc is read-only, so it was left as it is"*"Remove it by hand"* ]] \
+    || fail "uninstall: no 'remove it by hand' for a read-only ~/.zshrc: $out"
+[[ ! -e "$ru/.config/app/cfg" ]] || fail "uninstall stopped at the read-only ~/.zshrc"
 pass "uninstall: a read-only ~/.zshrc keeps its block with a 'remove it by hand', and the uninstall goes on"
 
 # 22. A copy of the block's lines outside it, from an install that predates
