@@ -654,6 +654,57 @@ if command -v git >/dev/null 2>&1; then
     [[ "$(ft_env git config --global --includes --get push.followTags)" == true && "$out" == *"left as it is"* ]] \
         || fail "followTags migration touched an [include]d value: $out"
     pass "followTags migration leaves a changed value, an unrecorded one, an [include]d one and a machine without a manifest alone"
+
+    # Several values, all tuidev's `true` (a plain --unset fails on those):
+    # every line goes, and the record with them. A `false` among them makes
+    # the key the user's: it stays, and so does nothing of the record.
+    ft_fixture true yes
+    ft_git --add push.followTags true
+    out="$(ft_run)" || fail "followTags migration failed (two values): $out"
+    [[ -z "$(ft_env git config --global --no-includes --get-all push.followTags)" && "$out" == *"unset git push.followTags"* ]] \
+        || fail "followTags migration left a multi-valued true: $out / $(cat "$ft_home/.gitconfig")"
+    ft_recorded && fail "followTags migration kept the record after unsetting both values"
+    ft_fixture true yes
+    ft_git --add push.followTags false
+    out="$(ft_run)" || fail "followTags migration failed (true and false): $out"
+    [[ "$(ft_env git config --global --no-includes --get-all push.followTags | paste -sd, -)" == true,false && "$out" == *"left as it is"* ]] \
+        || fail "followTags migration touched a key with a value of the user's: $out"
+    pass "followTags migration: several values that are all tuidev's go (--unset-all); one of the user's among them keeps them all"
+
+    # The XDG file (~/.config/git/config) beside ~/.gitconfig: git config
+    # --global reads only ~/.gitconfig then, so each file is read on its own.
+    ft_xdg="$ft_home/.config/git/config"
+    ft_fixture "" yes
+    mkdir -p "$(dirname "$ft_xdg")"; ft_env git config --file "$ft_xdg" push.followTags true
+    out="$(ft_run)" || fail "followTags migration failed (XDG file): $out"
+    [[ -z "$(ft_env git config --file "$ft_xdg" --get-all push.followTags)" && "$out" == *"unset git push.followTags in ~/.config/git/config"* ]] \
+        || fail "followTags migration missed the key in the XDG file beside ~/.gitconfig: $out"
+    { [[ "$(ft_git --get fetch.prune)" == true ]] && ! ft_recorded; } || fail "followTags migration (XDG file): another key changed, or the record stayed"
+    # In both files: both go. A false in one keeps that one.
+    ft_fixture true yes; mkdir -p "$(dirname "$ft_xdg")"; ft_env git config --file "$ft_xdg" push.followTags true
+    out="$(ft_run)" || fail "followTags migration failed (both files): $out"
+    [[ -z "$(ft_get)" && -z "$(ft_env git config --file "$ft_xdg" --get-all push.followTags)" ]] || fail "followTags migration (both files): $out"
+    ft_fixture true yes; mkdir -p "$(dirname "$ft_xdg")"; ft_env git config --file "$ft_xdg" push.followTags false
+    out="$(ft_run)" || fail "followTags migration failed (true and an XDG false): $out"
+    [[ -z "$(ft_get)" && "$(ft_env git config --file "$ft_xdg" --get push.followTags)" == false && "$out" == *"~/.config/git/config is not only what tuidev set"* ]] \
+        || fail "followTags migration (a false in the XDG file): $out"
+    pass "followTags migration: the key in ~/.config/git/config is found beside ~/.gitconfig, each file under the same rule"
+
+    # A failed unset says the command and keeps the record (the migration
+    # does not run again; uninstall still knows tuidev set the key). Root
+    # writes anyway, so not as root.
+    if [[ "$(id -u)" != 0 ]]; then
+        ft_fixture "" yes
+        mkdir -p "$(dirname "$ft_xdg")"; ft_env git config --file "$ft_xdg" push.followTags true
+        chmod 555 "$(dirname "$ft_xdg")"
+        out="$(ft_run)" || { chmod 755 "$(dirname "$ft_xdg")"; fail "followTags migration failed (a file it cannot write): $out"; }
+        chmod 755 "$(dirname "$ft_xdg")"
+        [[ "$out" == *"could not unset git push.followTags in ~/.config/git/config: do it yourself with git config --file ~/.config/git/config --unset-all push.followTags"* ]] \
+            || fail "followTags migration: a failed unset does not give the command: $out"
+        ft_recorded || fail "followTags migration dropped the record of a key it could not unset"
+        [[ "$out" != *"a rerun"* ]] || fail "followTags migration still promises a rerun: $out"
+        pass "followTags migration: a failed unset gives the command and keeps the record"
+    fi
 else
     echo "SKIP: followTags migration tests (git not installed)"
 fi
