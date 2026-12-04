@@ -672,7 +672,10 @@ _perf_check_spotlight() {
     return 0
 }
 
-_perf_fix_tm() { run_cmd tmutil addexclusion "$1" && print_success "Time Machine skips $(_perf_tilde "$1")"; }
+_perf_fix_tm() {
+    run_cmd tmutil addexclusion "$1" || return $?
+    [[ "$DRY_RUN" == true ]] || print_success "Time Machine skips $(_perf_tilde "$1")"
+}
 
 # Only when a backup destination is set up. A sticky exclusion is an attribute
 # on the folder: no root, and `tmutil removeexclusion` undoes it.

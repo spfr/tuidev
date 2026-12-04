@@ -155,6 +155,7 @@ dry; perf_apply > "$tmp/dry.txt"
 [[ ! -f "$tmp/state/tm.excluded" && ! -f "$TUIDEV_STATE_DIR/disk.log" ]] || fail "DRY_RUN excluded a folder or logged"
 grep -q "would log: .*	perf	tm	tmutil addexclusion" "$tmp/dry.txt" && grep -q "Dry run: nothing changed" "$tmp/dry.txt" \
     || fail "DRY_RUN did not print the log line: $(cat "$tmp/dry.txt")"
+! grep -q "Time Machine skips" "$tmp/dry.txt" || fail "a dry run said a store is excluded: $(cat "$tmp/dry.txt")"
 # Without a terminal and without --yes: the plan and the command to run; no
 # question is asked (stdin holds a yes that must not be read) and nothing runs.
 no_terminal; perf_apply > "$tmp/apply.txt" <<< "y"
