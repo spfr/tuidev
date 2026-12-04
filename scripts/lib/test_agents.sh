@@ -1277,7 +1277,7 @@ check_actions() {   # MENU
                         [[ $# -eq 1 && "$1" =~ ^[0-9]+@[A-Za-z0-9_:]+$ ]] || fail "$sub: expects one PID@START, got '$*'" ;;
                     # Settings: the file in your editor, or one of the menu's
                     # few switches, each a fixed key with a fixed value.
-                    config) [[ "$*" == --edit || "$*" =~ ^set\ AGENTS_MEM_GUARD\ (kill|warn|off)$ || "$*" =~ ^set\ AGENTS_(DESKTOP|AUTO_REAP|BAR_LOGIN)\ [01]$ ]] \
+                    config) [[ "$*" == --edit || "$*" =~ ^set\ AGENTS_MEM_GUARD\ (kill|warn|off)\ --notify$ || "$*" =~ ^set\ AGENTS_(DESKTOP|AUTO_REAP|BAR_LOGIN)\ [01]\ --notify$ ]] \
                                 || fail "config: unexpected '$*'" ;;
                     bar)    [[ "$*" =~ ^guide\ (menu|cheatsheet)(\ --welcome)?$ ]] || fail "bar: unexpected '$*'" ;;
                     why)    [[ "$*" =~ ^--copy\ [0-9]+@[A-Za-z0-9_:]+$ ]] || fail "why: expects --copy PID@START, got '$*'" ;;
