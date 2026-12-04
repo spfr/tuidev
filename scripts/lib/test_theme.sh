@@ -397,6 +397,88 @@ herdr_sane "$HERDR_CONF" || fail "Herdr config broken with no [theme] of its own
 pass "herdr: a [theme] of yours is left alone, with a hint; the other targets still themed"
 
 # ============================================================================
+# 12b. fzf + glow: the shell.d fragment
+# ============================================================================
+HOME="$(new_home zsh)"; export HOME
+FRAG="$HOME/.config/tuidev/shell.d/theme.zsh"
+
+"$THEME" apply tokyo-night --dry-run >/dev/null 2>&1 || fail "dry-run apply failed"
+[[ -e "$FRAG" || -e "$HOME/.config/tuidev/manifest" ]] && fail "dry-run wrote the shell fragment or manifest"
+pass "--dry-run writes no shell fragment"
+
+for t in tokyo-night catppuccin-mocha catppuccin-latte; do
+    rm -f "$FRAG"
+    "$THEME" apply "$t" >/dev/null 2>&1 || fail "apply $t failed"
+    [[ -s "$FRAG" ]] || fail "$t: no shell fragment written"
+    grep -qxF "file $FRAG" "$HOME/.config/tuidev/manifest" || fail "$t: fragment not in the manifest"
+    if command -v zsh >/dev/null 2>&1; then
+        zsh -n "$FRAG" || fail "$t: fragment is not valid zsh"
+    else
+        echo "SKIP: zsh not installed - $t fragment syntax not checked"
+    fi
+done
+pass "the fragment is written, recorded in the manifest and valid zsh for every theme"
+
+"$THEME" apply tokyo-night >/dev/null 2>&1
+want='--color=fg:#c0caf5,bg:#1a1b26,hl:#bb9af7,fg+:#c0caf5,bg+:#292e42,hl+:#7dcfff,info:#7aa2f7,prompt:#7dcfff,pointer:#7dcfff,marker:#9ece6a,spinner:#9ece6a,header:#9ece6a,border:#414868,gutter:#1a1b26'
+grep -qF "\" $want\"" "$FRAG" || fail "tokyo-night fzf colors differ from the expected string"
+# Same colors as the Tokyo Night block in the shipped .zshrc, except border
+# (#565f89 there, no palette key for it; ansi_bright_black here).
+zrc="$(tr -d '\n' < "$REPO_ROOT/configs/zsh/.zshrc" | sed -E 's/.*FZF_DEFAULT_OPTS=.([^'"'"']*)'"'"'.*/\1/' | tr -s ' ' | sed 's/^ //')"
+for kv in fg:#c0caf5 bg:#1a1b26 hl:#bb9af7 'fg+:#c0caf5' 'bg+:#292e42' 'hl+:#7dcfff' info:#7aa2f7 prompt:#7dcfff pointer:#7dcfff marker:#9ece6a spinner:#9ece6a header:#9ece6a gutter:#1a1b26; do
+    grep -qF "$kv" <<< "$zrc" || fail "the shipped .zshrc no longer has fzf color $kv (update the mapping)"
+    grep -qF "$kv" <<< "$want" || fail "fragment lacks fzf color $kv"
+done
+pass "tokyo-night fzf colors equal the shipped .zshrc's, border aside"
+
+"$THEME" apply catppuccin-latte >/dev/null 2>&1
+grep -qxF '  _TUIDEV_GLOW_STYLE=light' "$FRAG" || fail "latte did not get glow style light"
+"$THEME" apply catppuccin-mocha >/dev/null 2>&1
+grep -qxF '  _TUIDEV_GLOW_STYLE=dark' "$FRAG" || fail "mocha did not get glow style dark"
+# The fragment's glow takes the place of the shipped .zshrc's, which wraps at
+# the pane's width at a terminal: both must keep doing that.
+# shellcheck disable=SC2016  # the fragment's own text
+grep -qF '[[ -t 1 ]] && _w=(-w "${COLUMNS:-80}")' "$FRAG" || fail "the fragment's glow lost the pane-width wrap"
+# shellcheck disable=SC2016
+grep -qF 'command glow -w "${COLUMNS:-80}"' "$REPO_ROOT/configs/zsh/.zshrc" || fail "the shipped .zshrc's glow no longer wraps at COLUMNS: bring the fragment's in step"
+pass "glow style follows the palette (latte light, mocha dark), and wraps at the pane's width"
+
+if command -v zsh >/dev/null 2>&1; then
+    "$THEME" apply tokyo-night >/dev/null 2>&1
+    # shellcheck disable=SC2016  # the zsh program is meant to expand its own $1
+    got="$(env -u GLAMOUR_STYLE zsh -fc 'FZF_DEFAULT_OPTS="--height 50% --layout=reverse"; source "$1"; a=$FZF_DEFAULT_OPTS; source "$1"; [[ $a == $FZF_DEFAULT_OPTS ]] && print same; print -r -- $FZF_DEFAULT_OPTS' _ "$FRAG")"
+    [[ "$(head -n1 <<< "$got")" == same ]] || fail "sourcing the fragment twice changed FZF_DEFAULT_OPTS"
+    [[ "$(tail -n1 <<< "$got")" == "--height 50% --layout=reverse $want" ]] \
+        || fail "fzf options not preserved / colors not appended: $got"
+    # After a theme switch the old suffix goes, not piles up.
+    "$THEME" apply catppuccin-latte >/dev/null 2>&1
+    got="$(zsh -fc 'FZF_DEFAULT_OPTS="--height 50%"; source "$1"; "$2" apply tokyo-night >/dev/null 2>&1; source "$1"; print -r -- $FZF_DEFAULT_OPTS' _ "$FRAG" "$THEME")"
+    [[ "$(grep -o -- '--color=' <<< "$got" | wc -l)" -eq 1 ]] || fail "theme switch left two --color options: $got"
+    pass "fragment is idempotent and keeps the other fzf options"
+
+    # glow wrapper, against a stub that records its arguments.
+    mkdir -p "$tmp/bin"
+    printf '#!/bin/sh\necho "ARGS:$*"\n' > "$tmp/bin/glow"
+    chmod +x "$tmp/bin/glow"
+    "$THEME" apply catppuccin-latte >/dev/null 2>&1
+    # shellcheck disable=SC2016
+    gz() { PATH="$tmp/bin:$PATH" env -u GLAMOUR_STYLE "$@" zsh -fc 'source "$1"; shift; glow "$@"' _ "$FRAG" "${GZ_ARGS[@]}"; }
+    GZ_ARGS=(README.md);        [[ "$(gz)" == "ARGS:--style light README.md" ]] || fail "glow: default style not added: $(gz)"
+    GZ_ARGS=(-s dark README.md); [[ "$(gz)" == "ARGS:-s dark README.md" ]] || fail "glow: explicit -s overridden"
+    GZ_ARGS=(config);           [[ "$(gz)" == "ARGS:config" ]] || fail "glow: subcommand got a style"
+    GZ_ARGS=(README.md);        [[ "$(gz GLAMOUR_STYLE=dark)" == "ARGS:--style dark README.md" ]] || fail "glow: GLAMOUR_STYLE did not win"
+    mkdir -p "$HOME/.config/glow"; echo "style: pink" > "$HOME/.config/glow/glow.yml"
+    GZ_ARGS=(README.md);        [[ "$(gz)" == "ARGS:README.md" ]] || fail "glow: own glow.yml style overridden"
+    rm -rf "$HOME/.config/glow"
+    # Without glow on PATH the fragment defines nothing.
+    [[ "$(zsh -fc 'PATH=/usr/bin:/bin; source "$1"; whence -w glow' _ "$FRAG")" == *none* ]] \
+        || echo "NOTE: a glow on /usr/bin:/bin made the absent-glow check inconclusive"
+    pass "glow wrapper: adds the palette's style, yields to -s, subcommands, GLAMOUR_STYLE and glow.yml"
+else
+    echo "SKIP: zsh not installed - fragment idempotence and glow wrapper not run"
+fi
+
+# ============================================================================
 # 13. tmux actually loads theme.conf through the shipped tmux.conf
 # ============================================================================
 # A private server (socket under $TMUX_TMPDIR, scratch HOME) started from the
