@@ -111,6 +111,18 @@ _agents_conf_valid() {
     done
 }
 
+# _agents_conf_unquote RAW — REPLY: the value a line's RAW text after KEY=
+# stands for: inside its quotes, else up to a " #" comment, trailing blanks
+# cut. The one reading of a value, for agents_conf_load and `config set`.
+_agents_conf_unquote() {
+    REPLY="$1"
+    case "$REPLY" in
+        \"*\") REPLY="${REPLY#\"}"; REPLY="${REPLY%\"}" ;;
+        \'*\') REPLY="${REPLY#\'}"; REPLY="${REPLY%\'}" ;;
+        *)     REPLY="${REPLY%%[[:space:]]#*}"; REPLY="${REPLY%"${REPLY##*[![:space:]]}"}" ;;
+    esac
+}
+
 # agents_conf_load FILE — set each valid KEY=value the environment hasn't.
 agents_conf_load() {
     local file="$1" line key val n=0
@@ -122,12 +134,8 @@ agents_conf_load() {
         if [[ ! "$line" =~ ^([A-Z_]+)=(.*)$ ]]; then
             echo "agents: $file:$n: not KEY=value, ignored" >&2; continue
         fi
-        key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
-        case "$val" in
-            \"*\") val="${val#\"}"; val="${val%\"}" ;;
-            \'*\') val="${val#\'}"; val="${val%\'}" ;;
-            *)     val="${val%%[[:space:]]#*}"; val="${val%"${val##*[![:space:]]}"}" ;;
-        esac
+        key="${BASH_REMATCH[1]}"
+        _agents_conf_unquote "${BASH_REMATCH[2]}"; val="$REPLY"
         case " $_AGENTS_CONF_KEYS " in
             *" $key "*) ;;
             *) echo "agents: $file:$n: unknown key $key, ignored" >&2; continue ;;
@@ -585,10 +593,13 @@ _agents_conf_set() {
 # documents the key; else at the end. Written beside the file (its mode
 # kept), read back with the file's own reader, and only then renamed over
 # it: a reader never sees half a file, and a line that would not read back as
-# VALUE is never written. 3 when the file says VALUE already (nothing
-# written).
+# VALUE is never written. 3 when the file says VALUE already, however it is
+# written (quoted or not, with a comment after it): nothing written. A
+# trailing " # comment" on the line replaced is kept: on the line, or right
+# above it when the new value needs quotes (a comment after a quoted value
+# would not read back).
 _agents_conf_write() {
-    local key="$1" val="$2" file line new tmp t='~' n=0 i at=-1 doc=-1
+    local key="$1" val="$2" file line new tmp t='~' n=0 i at=-1 doc=-1 old cut note=""
     local lines=()
     _agents_conf_real; file="$REPLY"
     _agents_conf_create "$file" || return 1
@@ -601,9 +612,21 @@ _agents_conf_write() {
         elif [[ $doc -lt 0 && "$line" =~ ^[[:space:]]*#[[:space:]]*$key= ]]; then doc=$n; fi
         n=$((n + 1))
     done < "$file"
-    if [[ $at -ge 0 && "${lines[at]}" == "$new" ]]; then
-        printf '%s (already in %s)\n' "$new" "${file/#"$HOME"/$t}"
-        return 3
+    if [[ $at -ge 0 ]]; then
+        old="${lines[at]#*=}"
+        _agents_conf_unquote "$old"
+        if [[ "$REPLY" == "$val" ]]; then
+            printf '%s (already in %s)\n' "$new" "${file/#"$HOME"/$t}"
+            return 3
+        fi
+        case "$old" in
+            \"*\"|\'*\') ;;
+            *[[:space:]]#*)
+               cut="${old%%[[:space:]]#*}"; cut="${cut%"${cut##*[![:space:]]}"}"
+               note="${old#"$cut"}" ;;
+        esac
+        if [[ -n "$note" && "$new" == "$key=$val" ]]; then new+="$note"
+        elif [[ -n "$note" ]]; then new="${note#"${note%%[![:space:]]*}"}"$'\n'"$new"; fi
     fi
     tmp="$file.tmp.$$"
     # cp -p: the copy has the file's mode; then its new contents go into it.

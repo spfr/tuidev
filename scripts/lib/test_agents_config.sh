@@ -141,6 +141,21 @@ if ag config --nope >/dev/null 2>&1; then fail "config accepted an unknown optio
 [[ "$(cksum < "$CONF")" == "$sum" ]] || fail "a refused set changed the file"
 pass "config set refuses an unknown key, a value of the wrong shape and a newline, and changes nothing then; the same value twice is one write"
 
+# The value the line stands for decides "already", not how it is written; a
+# comment after an unquoted value stays with the line that replaces it.
+printf 'AGENTS_HOG_PCT=70   # mine: why 70\nAGENTS_DESKTOP="1"\nAGENTS_BAR_TITLE=triage # short\n' > "$CONF"
+sum="$(cksum < "$CONF")"
+out="$(ag config set AGENTS_HOG_PCT 70)"; out+=$'\n'"$(ag config set AGENTS_DESKTOP 1)"
+[[ "$(cksum < "$CONF")" == "$sum" ]] || fail "the value the file has, written another way, was rewritten: $(cat "$CONF")"
+[[ "$(grep -c "already in" <<<"$out")" == 2 ]] || fail "a value with a comment or quotes was not seen as already set: $out"
+ag config set AGENTS_HOG_PCT 55 >/dev/null
+grep -qxF 'AGENTS_HOG_PCT=55   # mine: why 70' "$CONF" || fail "the comment after the value was dropped: $(cat "$CONF")"
+ag config set AGENTS_BAR_TITLE "triage cpu" >/dev/null
+[[ "$(sed -n '3,4p' "$CONF")" == '# short'$'\n''AGENTS_BAR_TITLE="triage cpu"' ]] || fail "a quoted value's comment did not go above it: $(cat "$CONF")"
+[[ "$(ag config get AGENTS_HOG_PCT) $(ag config get AGENTS_BAR_TITLE)" == "55 triage cpu" ]] || fail "what set wrote with the comments kept does not read back"
+printf 'AGENTS_HOG_PCT=70\n' > "$CONF"
+pass "config set compares the value the line stands for; a trailing comment is kept"
+
 # A symlink (a file kept in your dotfiles) stays a link; its target changes.
 mkdir -p "$tmp/dot"; mv "$CONF" "$tmp/dot/agents.conf"; ln -s "$tmp/dot/agents.conf" "$CONF"
 ag config set AGENTS_HOG_PCT 60 >/dev/null
