@@ -28,10 +28,11 @@
 # The probe reads; it never sources, evaluates or runs a line of your files.
 # It reads ~/.zshenv, .zprofile, .zshrc (outside tuidev's markers) and
 # ~/.zshrc.local with awk, and one level of the files those `source` by a
-# plain path under $HOME, except ones whose name says secrets or history
-# (_tuidev_shell_follow). It prints a file, a line number and what it knew
-# there: a name from its own lists (a framework, a tool, a key, an option) or
-# one of the block's alias and function names. Never a line, and never a
+# plain path under $HOME (through a link, to a target under $HOME), except
+# ones whose name says secrets or history (_tuidev_shell_follow). It prints a
+# file, a line number and what it knew there: a name from its own lists (a
+# framework, a tool, a key, an option) or one of the block's alias and
+# function names. Never a line, and never a
 # value on one (which theme, what an alias runs). Three things of the user's
 # are printed as they are: where a linked ~/.zshrc points, the ZDOTDIR
 # directory, and the name of chezmoi's source file for ~/.zshrc.
@@ -260,6 +261,15 @@ b != "" && m == b { inb = 1; next }
 e != "" && m == e { inb = 0; where = "after"; next }
 inb { next }
 rc && where == "before" && $0 ~ rcx { where = "after"; next }
+# oh-my-zsh plugins=(...), on one line or several: a plugin that sets up a
+# tool the block sets up too counts as an init of that tool.
+inplug || /^[ \t]*plugins\+?=\(/ {
+    p = $0; sub(/#.*$/, "", p)
+    if (!inplug) sub(/^[ \t]*plugins\+?=\(/, "", p)
+    inplug = (p !~ /\)/); sub(/\).*$/, "", p)
+    k = split(p, pw, /[ \t"\047]+/)
+    for (i = 1; i <= k; i++) if (pw[i] == "fzf" || pw[i] == "zoxide") emit("note", "init", pw[i])
+}
 {
     s = $0; sub(/^[ \t]+/, "", s); ind = (s != $0)
     if (s == "" || s ~ /^#/) next
@@ -387,19 +397,37 @@ _tuidev_shell_resolve() {
     printf '%s\n' "$p"
 }
 
-# _tuidev_shell_follow PATH — may the probe read PATH, a file a startup file
-# sources? Only a regular file under $HOME, of a size a person writes, that is
-# not one of the startup files themselves, not a framework's or a tool's own
-# script (the line that sources it is already a finding), and not named like
-# secrets, credentials or history: those are not the probe's to open. The
-# names are looked for in the path below $HOME only: where the home directory
-# is (/private/..., a user called token) says nothing about the file. A path
-# outside $HOME is never followed, so it needs no name check.
+# _tuidev_shell_follow PATH — the file the probe reads for PATH, a file a
+# startup file sources, on stdout; fails where it may not. Only a regular file
+# under $HOME, of a size a person writes, that is not one of the startup files
+# themselves, not a framework's or a tool's own script (the line that sources
+# it is already a finding), and not named like secrets, credentials or
+# history: those are not the probe's to open. The names are looked for in the
+# path below $HOME only: where the home directory is (/private/..., a user
+# called token) says nothing about the file. A path outside $HOME is never
+# followed, so it needs no name check. A link (stow, a dotfiles repo) is
+# followed to its target, at most 40 links deep (a loop fails), and the
+# target must pass the same checks: it is what is read, and named.
 _tuidev_shell_follow() {
-    local p="$1" low size
-    case "$p" in "$HOME"/*) ;; *) return 1 ;; esac
-    [[ -f "$p" && -r "$p" && ! -L "$p" ]] || return 1
-    low="$(printf '/%s' "${p#"$HOME"/}" | tr '[:upper:]' '[:lower:]')"
+    local p="$1" home real dir
+    _tuidev_shell_follow_ok "$p" "$HOME" || return 1
+    if [[ -L "$p" ]]; then
+        real="$(_tuidev_real_path "$p")" || return 1
+        dir="$(cd "$(dirname "$real")" 2>/dev/null && pwd -P)" || return 1
+        home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 1
+        p="$dir/$(basename "$real")"
+        [[ ! -L "$p" ]] && _tuidev_shell_follow_ok "$p" "$home" || return 1
+    fi
+    [[ -f "$p" && -r "$p" ]] || return 1
+    printf '%s\n' "$p"
+}
+
+# _tuidev_shell_follow_ok PATH HOME — PATH's name and size, as above.
+_tuidev_shell_follow_ok() {
+    local p="$1" h="$2" low size
+    case "$p" in "$h"/*) ;; *) return 1 ;; esac
+    [[ -f "$p" && -r "$p" ]] || return 1
+    low="$(printf '/%s' "${p#"$h"/}" | tr '[:upper:]' '[:lower:]')"
     case "$low" in
         *secret*|*token*|*credential*|*passw*|*private*|*history*|*.env|*.env.*|*/.ssh/*|*/.aws/*|*/.gnupg/*|*/.netrc) return 1 ;;
         */.zshrc|*/.zshrc.local|*/.zshenv|*/.zprofile|*/.zlogin|*/.config/tuidev/*) return 1 ;;
@@ -438,7 +466,7 @@ _tuidev_shell_scan() {
 $line
 EOF
                 path="$(_tuidev_shell_resolve "$tok")" || continue
-                _tuidev_shell_follow "$path" || continue
+                path="$(_tuidev_shell_follow "$path")" || continue
                 _tuidev_shell_scan "$path" "$where" 0 1
                 ;;
             *) printf '%s\n' "$line" ;;

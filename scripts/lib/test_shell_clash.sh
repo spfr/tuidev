@@ -198,6 +198,32 @@ want name before gl alias:alias
 wantnot name before gco; wantnot name before gs; wantnot name before ga; wantnot name before gb; wantnot name before gp
 pass "sourced files: one level deep, a plain path under HOME; a secrets file, an .env, a computed path and a file outside HOME are never opened"
 
+# A sourced file that is a link (stow, a dotfiles repo) is followed to its
+# target, which is what is read and named, under the same rules; a loop, a
+# target outside HOME or named like secrets is not.
+fresh
+mkdir -p "$HOME/dotfiles/zsh" "$HOME/.zsh"
+printf '%s\n' "alias gl='git log'" > "$HOME/dotfiles/zsh/aliases.zsh"; ln -s ../dotfiles/zsh/aliases.zsh "$HOME/.zsh/aliases.zsh"
+printf '%s\n' "alias gs='SECRET'" > "$HOME/dotfiles/zsh/secrets.zsh"; ln -s ../dotfiles/zsh/secrets.zsh "$HOME/.zsh/keys.zsh"
+printf '%s\n' "alias gp='OUTSIDE'" > "$tmp/outside.zsh"; ln -s "$tmp/outside.zsh" "$HOME/.zsh/out.zsh"
+ln -s loop2.zsh "$HOME/.zsh/loop1.zsh"; ln -s loop1.zsh "$HOME/.zsh/loop2.zsh"
+ln -s ../../../../../../../../../../../../../../../etc/hosts "$HOME/.zsh/up.zsh"
+printf '%s\n' 'source ~/.zsh/aliases.zsh' 'source ~/.zsh/keys.zsh' 'source ~/.zsh/out.zsh' 'source ~/.zsh/loop1.zsh' 'source ~/.zsh/up.zsh' > "$HOME/.zshrc"
+out="$(probe)"
+want name before gl alias:alias; wantnot name before gs; wantnot name before gp
+[[ "$(printf '%s\n' "$out" | awk -F'\t' '$6 == "gl" { print $3 ":" $4 }')" == "$(cd "$HOME/dotfiles/zsh" && pwd -P)/aliases.zsh:1" ]] || fail "a linked sourced file: the finding does not name its target: $out"
+pass "sourced files: a link is followed to its target (named in the finding); a loop, a target outside HOME and one named like secrets are not"
+
+# oh-my-zsh plugins=(...): fzf and zoxide set those tools up, on one line or several.
+fresh
+printf '%s\n' 'plugins=(git fzf zoxide)' 'source $ZSH/oh-my-zsh.sh' > "$HOME/.zshrc"
+out="$(probe)"; want init before fzf; want init before zoxide; want framework before oh-my-zsh
+printf '%s\n' 'plugins=(' '  git' '  fzf   # keys' '  zsh-autosuggestions' ')' 'alias fzfx=1' > "$HOME/.zshrc"
+out="$(probe)"; want init before fzf; want plugin before zsh-autosuggestions; wantnot init before zoxide
+[[ "$(printf '%s\n' "$out" | awk -F'\t' '$2 == "init" && $6 == "fzf" { print $4 }')" == 3 ]] || fail "plugins on several lines: the fzf finding's line: $out"
+printf '%s\n' 'plugins=(git fzf-tab zoxided)' > "$HOME/.zshrc"
+out="$(probe)"; [[ -z "$out" ]] || fail "plugins named like fzf or zoxide are findings: $out"
+pass "oh-my-zsh plugins: fzf and zoxide count as those tools set up (one line or several); fzf-tab does not"
 
 # The names are looked for below HOME: a home under /private/..., or a user
 # called token, does not stop every sourced file being read.
@@ -209,8 +235,8 @@ pass "sourced files: one level deep, a plain path under HOME; a secrets file, an
     printf '%s\n' 'source ~/.zsh/aliases.zsh' 'source ~/.config/zsh/secrets.zsh' 'source $HOME/.zsh/Tokens.zsh' > "$HOME/.zshrc"
     out="$(probe)"
     want name before gl alias:alias; wantnot name before gs; wantnot name before ga
-    _tuidev_shell_follow "$HOME/.zsh/aliases.zsh" || fail "a plain file under a home called private/token is not followed"
-    ! _tuidev_shell_follow "$HOME/.config/zsh/secrets.zsh" || fail "a secrets file is followed"
+    _tuidev_shell_follow "$HOME/.zsh/aliases.zsh" >/dev/null || fail "a plain file under a home called private/token is not followed"
+    ! _tuidev_shell_follow "$HOME/.config/zsh/secrets.zsh" >/dev/null || fail "a secrets file is followed"
 ) || exit 1
 pass "sourced files: 'private', 'token' or 'history' in the home directory's own path stops nothing; in the path below it, it still does"
 
@@ -324,6 +350,28 @@ out="$(probe)"; want target before chezmoi private_dot_zshrc.tmpl
 rm "$HOME/.local/share/chezmoi/private_dot_zshrc.tmpl"
 out="$(probe)"; wantnot target before chezmoi
 pass "chezmoi: a ~/.zshrc it manages is a finding (its apply would drop the block); its other files are not"
+
+# --- canary: the probe only reads ------------------------------------------------------
+# Every place a line of the user's could be run, expanded or sourced holds a
+# command that leaves a file behind. None may appear: not from the probe, the
+# report, the check, the installer's dry run or the --agent-merge prompt.
+fresh
+CAN="$tmp/canary"; mkdir -p "$CAN" "$HOME/.zsh" "$HOME/dotfiles" "$HOME/.config/zsh"
+c() { printf '$(touch %s/%s)' "$CAN" "$1"; }
+bq() { printf '`touch %s/%s`' "$CAN" "$1"; }
+printf '%s\n' "alias gl=\"$(c alias)\"" "source ~/.zsh/$(c srcpath).zsh" "source $(bq srcbq)" ". \"\$HOME/.zsh/linked.zsh\"" \
+    "plugins=(git $(c plug) fzf)" "ZSH_THEME=\"$(c theme)\"" "eval \"$(c eval)\"" "HISTFILE=$(c hist)" "[[ -f $(bq test) ]] && return" > "$HOME/.zshrc"
+printf '%s\n' "alias gs=\"$(c linked)\"" "source ~/.zsh/$(c deeper)" > "$HOME/dotfiles/linked.zsh"; ln -s ../dotfiles/linked.zsh "$HOME/.zsh/linked.zsh"
+printf '%s\n' "export ZDOTDIR=\"$(c zdotdir)\"" "alias ga=$(bq zshenv)" > "$HOME/.zshenv"
+printf '%s\n' "eval \"$(c local)\"" > "$HOME/.zshrc.local"
+printf '%s\n' "$(c zprofile)" > "$HOME/.zprofile"
+mkdir -p "$TUIDEV_STATE_DIR"; : > "$TUIDEV_STATE_DIR/profile"
+probe >/dev/null
+tuidev_shell_report check "$SRC" false >/dev/null 2>&1
+( DRY_RUN=true; tuidev_shell_install "$SRC" managed-block >/dev/null 2>&1 )
+( PATH="/usr/bin:/bin"; tuidev_shell_install "$SRC" managed-block >/dev/null 2>&1; tuidev_shell_agent_merge "$SRC" >/dev/null 2>&1 )
+[[ -z "$(ls -A "$CAN")" ]] || fail "the probe ran a line of the user's: $(ls -A "$CAN")"
+pass "canary: no line of the user's is run or expanded (aliases, sourced paths, a linked sourced file, plugins, ZDOTDIR, eval, ~/.zshrc.local, .zprofile), by the probe, the check, the installer or --agent-merge"
 
 # --- 4. the installer's step: report, write, backup, idempotent ------------------------
 fresh
