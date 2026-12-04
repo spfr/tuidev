@@ -128,10 +128,13 @@ pass "legacy links are told apart from the user's own"
 
 # 2. Dry run writes nothing.
 rm -rf "$HOME/links" "$HOME/rel" "$HOME/dots"
-DRY_RUN=true orchestration_install >/dev/null
+out="$(DRY_RUN=true orchestration_install 2>&1)"
 wrote="$(find "$HOME" -type f)"
 [[ -z "$wrote" ]] || fail "dry run wrote files: $wrote"
-pass "dry run writes nothing"
+[[ "$out" == *"prompt only with --pack ai-clis"* ]] || fail "dry run without ai-clis: no hint: $out"
+out="$(DRY_RUN=true _PLANNED_PACKS=" core ai-clis orchestration " orchestration_install 2>&1)"
+[[ "$out" != *"prompt only with --pack ai-clis"* ]] || fail "a dry run that plans ai-clis still asks for it: $out"
+pass "dry run writes nothing; it asks for ai-clis only when this run does not plan it"
 
 # 3. A full install: legacy links go (and the user's pre-link file comes
 #    back), user links and text stay, nothing is written through a link.

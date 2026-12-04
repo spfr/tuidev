@@ -175,7 +175,10 @@ orchestration_install() {
     done
     _orchestration_install_skills
     _orchestration_check_codex_model
-    if [[ ! -f "$HOME/.codex/rules/tuidev.rules" ]]; then
+    # A dry run that plans ai-clis too has not written its rules file yet
+    # (_PLANNED_PACKS: install.sh's packs of this run).
+    if [[ ! -f "$HOME/.codex/rules/tuidev.rules" ]] \
+        && [[ "${DRY_RUN:-false}" != true || " ${_PLANNED_PACKS:-} " != *" ai-clis "* ]]; then
         print_info "git and gh writes prompt only with --pack ai-clis (Claude ask rules, Codex rules file)."
     fi
     print_success "orchestration pack complete"
