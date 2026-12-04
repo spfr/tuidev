@@ -209,7 +209,13 @@ EOF
 # One awk program, one pass, no state kept between files. Environment:
 # TSC_F (the path to print), TSC_B / TSC_E (tuidev's marker lines, or empty),
 # TSC_WHERE (before | local), TSC_STOPS (1: also look for a top-level return,
-# exit or exec), TSC_AL / TSC_FN / TSC_UN / TSC_UF / TSC_OP (the names above).
+# exit or exec), TSC_RC (1: a line that sources ~/.zshrc, which holds the
+# block, makes the lines after it `after`: a ZDOTDIR .zshrc), TSC_AL / TSC_FN
+# / TSC_UN / TSC_UF / TSC_OP (the names above).
+# Every line from a begin marker to the next end marker is tuidev's and is
+# skipped, whether or not the markers pair up (a marker line compared without
+# trailing blanks or a CR): with two blocks, or a begin with no end, tuidev's
+# own lines are still not read as the user's. An end marker starts `after`.
 # A `src` record names a file the line sources: _tuidev_shell_scan follows it.
 # shellcheck disable=SC2016  # awk's own $0 and fields
 _TUIDEV_SHELL_SCAN_AWK='
@@ -246,10 +252,14 @@ BEGIN {
     n = split(ENVIRON["TSC_UF"], x, " "); for (i = 1; i <= n; i++) UF[x[i]] = 1
     n = split(ENVIRON["TSC_OP"], x, " ")
     for (i = 1; i <= n; i++) { k = toupper(x[i]); gsub(/_/, "", k); OP[k] = x[i] }
+    rc = ENVIRON["TSC_RC"] + 0; q = sprintf("%c", 39)
+    rcx = "^[ \t]*([^#]*(&&|;)[ \t]*)?(source|[.])[ \t]+[\"" q "]?(~|[$]HOME|[$][{]HOME[}])/[.]zshrc[\"" q "]?[ \t]*($|;|#)"
 }
-b != "" && $0 == b { inb = 1; next }
-e != "" && $0 == e { inb = 0; where = "after"; next }
+{ m = $0; sub(/[ \t\r]+$/, "", m) }
+b != "" && m == b { inb = 1; next }
+e != "" && m == e { inb = 0; where = "after"; next }
 inb { next }
+rc && where == "before" && $0 ~ rcx { where = "after"; next }
 {
     s = $0; sub(/^[ \t]+/, "", s); ind = (s != $0)
     if (s == "" || s ~ /^#/) next
@@ -402,19 +412,21 @@ _tuidev_shell_follow() {
 }
 
 # _tuidev_shell_scan FILE WHERE STOPS [DEPTH] — FILE's findings on stdout.
-# WHERE is before, local, or split: before and after tuidev's block when FILE
-# has one whose markers pair up, else all before. At DEPTH 0 the files FILE
-# sources are scanned too, each with the position of the line that sources it.
+# WHERE is before, local, split (before and after tuidev's block, whose lines
+# are skipped; all before when FILE has none) or zdotdir (a $ZDOTDIR/.zshrc:
+# before, and after once a line sources ~/.zshrc, where the block is). At
+# DEPTH 0 the files FILE sources are scanned too, each with the position of
+# the line that sources it.
 _tuidev_shell_scan() {
-    local file="$1" where="$2" stops="$3" depth="${4:-0}" b="" e="" out line tok path
+    local file="$1" where="$2" stops="$3" depth="${4:-0}" b="" e="" rc=0 out line tok path
     [[ -f "$file" && -r "$file" ]] || return 0
-    if [[ "$where" == split ]]; then
-        where=before
-        if [[ "$(_tuidev_block_check "$file" "$_TUIDEV_SHELL_BLOCK" 2>/dev/null)" == one ]]; then
-            b="$(tuidev_block_begin "$_TUIDEV_SHELL_BLOCK")"; e="$(tuidev_block_end "$_TUIDEV_SHELL_BLOCK")"
-        fi
-    fi
-    out="$(TSC_F="$file" TSC_B="$b" TSC_E="$e" TSC_WHERE="$where" TSC_STOPS="$stops" \
+    case "$where" in
+        split)
+            where=before
+            b="$(tuidev_block_begin "$_TUIDEV_SHELL_BLOCK")"; e="$(tuidev_block_end "$_TUIDEV_SHELL_BLOCK")" ;;
+        zdotdir) where=before rc=1 ;;
+    esac
+    out="$(TSC_F="$file" TSC_B="$b" TSC_E="$e" TSC_WHERE="$where" TSC_STOPS="$stops" TSC_RC="$rc" \
         TSC_AL="$_TSC_ALIASES" TSC_FN="$_TSC_FUNCS" TSC_UN="$_TSC_UNALIAS" TSC_UF="$_TSC_UNFUNC" TSC_OP="$_TSC_OPTS" \
         LC_ALL=C awk "$_TUIDEV_SHELL_SCAN_AWK" "$file" 2>/dev/null)" || return 0
     while IFS= read -r line; do
@@ -511,7 +523,7 @@ tuidev_shell_probe() {
     if [[ "$zdir" != "$HOME" ]]; then
         [[ "$zdir/.zshenv" -ef "$HOME/.zshenv" ]] || _tuidev_shell_scan "$zdir/.zshenv" before 0
         _tuidev_shell_scan "$zdir/.zprofile" before 0
-        [[ "$zdir/.zshrc" -ef "$HOME/.zshrc" ]] || _tuidev_shell_scan "$zdir/.zshrc" before 1
+        [[ "$zdir/.zshrc" -ef "$HOME/.zshrc" ]] || _tuidev_shell_scan "$zdir/.zshrc" zdotdir 1
     else
         _tuidev_shell_scan "$HOME/.zprofile" before 0
     fi

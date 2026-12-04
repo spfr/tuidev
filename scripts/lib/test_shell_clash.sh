@@ -198,6 +198,7 @@ want name before gl alias:alias
 wantnot name before gco; wantnot name before gs; wantnot name before ga; wantnot name before gb; wantnot name before gp
 pass "sourced files: one level deep, a plain path under HOME; a secrets file, an .env, a computed path and a file outside HOME are never opened"
 
+
 # The names are looked for below HOME: a home under /private/..., or a user
 # called token, does not stop every sourced file being read.
 (
@@ -225,6 +226,23 @@ printf '%s\n' 'mine' > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
 out="$(probe)"; want target before readonly
 chmod 644 "$HOME/.zshrc"
 pass "the file: a link, a link to nothing, a read-only file and markers that do not pair up are findings"
+
+# Markers that do not pair up (a begin with no end, two blocks): tuidev's own
+# lines are still not the user's. Only the markers warning and the user's
+# own lines are findings, so the list (and the --agent-merge prompt) holds
+# nothing of the block's.
+for shape in no-end two-blocks trailing-space; do
+    fresh
+    case "$shape" in
+        no-end)     { printf '%s\n' "alias gl='git log'" "$B"; cat "$SRC"; } > "$HOME/.zshrc" ;;
+        two-blocks) { printf '%s\n' "alias gl='git log'" "$B"; cat "$SRC"; printf '%s\n' "$E" "$B"; cat "$SRC"; printf '%s\n' "$E"; } > "$HOME/.zshrc" ;;
+        trailing-space) { printf '%s\n' "alias gl='git log'" "$B "; cat "$SRC"; printf '%s\r\n' "$E"; } > "$HOME/.zshrc" ;;
+    esac
+    out="$(probe)"
+    want target before markers; want name before gl alias:alias
+    [[ "$(grep -c . <<<"$out")" == 2 ]] || fail "markers that do not pair up ($shape): tuidev's own lines are findings: $out"
+done
+pass "markers that do not pair up (no end, two blocks, a stray blank or CR): the markers warning and the user's lines, never the block's own"
 
 fresh
 zd() { tuidev_zsh_dir; printf '%s|%s\n' "$TUIDEV_ZSH_DIR" "$TUIDEV_ZSH_DIR_FROM"; }
@@ -265,7 +283,13 @@ mkdir -p "$HOME/.config/zsh"; printf '%s\n' "alias gl='git log'" > "$HOME/.confi
 out="$(probe)"; want target before zdotdir "$HOME/.config/zsh"; want name before gl alias:alias
 printf '%s\n' '[[ -f ~/.zshrc ]] && source ~/.zshrc' >> "$HOME/.config/zsh/.zshrc"
 out="$(probe)"; want target before zdotdir-ok; wantnot target before zdotdir
-pass "ZDOTDIR: read from the environment or a plain line in ~/.zshenv (never run); one that cannot be the user's (an editor's temporary directory, no .zshrc and not in ~/.zshenv) is passed over; its .zshrc is scanned, and warned about until it sources ~/.zshrc"
+# What a ZDOTDIR .zshrc does after it sources ~/.zshrc comes after the block:
+# its aliases and keys win there, and are not said to lose.
+printf '%s\n' "alias gl='git log'" 'source ~/.zshrc' "alias gs='git status'" 'bindkey -v' 'gc() { git commit; }' > "$HOME/.config/zsh/.zshrc"
+out="$(probe)"
+want target before zdotdir-ok; want name before gl alias:alias
+wantnot name before gs; wantnot key before "bindkey -v"; want name after gc function-paren:alias
+pass "ZDOTDIR: read from the environment or a plain line in ~/.zshenv (never run); one that cannot be the user's (an editor's temporary directory, no .zshrc and not in ~/.zshenv) is passed over; its .zshrc is scanned (after its 'source ~/.zshrc', as after the block), and warned about until it sources ~/.zshrc"
 
 # $ZDOTDIR/.zshrc and ~/.zshrc are one file (a link, either way round): the
 # home case. No zdotdir finding, no second scan (it would list tuidev's own
