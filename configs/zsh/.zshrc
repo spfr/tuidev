@@ -114,7 +114,7 @@ if [[ -n $_tuidev_brew_prefix ]]; then
 fi
 
 # The dump lives in $XDG_CACHE_HOME. The full fpath scan plus security audit
-# (-i: skip insecure dirs silently; `make fix-completions` repairs them) runs
+# (-i: skip insecure dirs silently; `tuidev check --fix` repairs them) runs
 # at most once a day; otherwise -C trusts the dump, saving ~100 ms per shell.
 # Run `rm "${XDG_CACHE_HOME:-$HOME/.cache}"/zsh/zcompdump-*` after
 # installing new completions to pick them up immediately.
