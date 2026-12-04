@@ -2171,14 +2171,16 @@ disk_findings() {
         [[ -n "$i" ]] || continue
         cls="$(_disk_class "$i")"; reason=""; cmd="${DISK_RECLAIM[$i]}"
         if _disk_offerable "$i"; then reason="$(_disk_fix_reason "$i")"; cmd="$(_disk_cmd_text "$i")"; fi
-        echo "- [$(fix_label "$cls")] ${DISK_LABEL[$i]} (${DISK_ID[$i]}), $(_disk_size "${DISK_KB[$i]}"), verdict ${DISK_VERDICT[$i]}"
+        # Labels, ids and commands carry names found on disk (a repo, a
+        # worktree, a spec repo): each is one line of plain text.
+        echo "- [$(fix_label "$cls")] $(agent_handoff_clean "${DISK_LABEL[$i]}") ($(agent_handoff_clean "${DISK_ID[$i]}")), $(_disk_size "${DISK_KB[$i]}"), verdict ${DISK_VERDICT[$i]}"
         echo "    path: $(_perf_tilde "${DISK_PATH[$i]}")"
         if [[ "$cls" == never ]]; then
             echo "    not automated because: $(_disk_fix_reason "$i")"
         elif [[ -n "$reason" ]]; then
             echo "    held back right now: $reason"
         fi
-        [[ -z "$cmd" ]] || echo "    command: $cmd"
+        [[ -z "$cmd" ]] || echo "    command: $(agent_handoff_clean "$cmd")"
     done <<< "$(_disk_order)"
     return 0
 }

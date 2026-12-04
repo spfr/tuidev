@@ -112,18 +112,20 @@ _perf_add() {
     return 0
 }
 
-# _perf_tilde PATH — PATH with $HOME written as ~, for display.
+# _perf_tilde PATH — PATH with $HOME written as ~, for display and for a
+# prompt: a control character in it is written as ? (agent_handoff_clean).
 # shellcheck disable=SC2088  # a literal ~ is the point
 _perf_tilde() {
     # $HOME as given, and with doubled slashes squeezed (a HOME built from a
     # TMPDIR that ends in / has one, and the paths found under it do not).
-    local h="$HOME" hs
+    local h="$HOME" hs p
     hs="$(printf '%s' "$HOME" | tr -s /)"
     case "$1" in
-        "$h"/*)  printf '~/%s\n' "${1#"$h"/}" ;;
-        "$hs"/*) printf '~/%s\n' "${1#"$hs"/}" ;;
-        *)       printf '%s\n' "$1" ;;
+        "$h"/*)  p="~/${1#"$h"/}" ;;
+        "$hs"/*) p="~/${1#"$hs"/}" ;;
+        *)       p="$1" ;;
     esac
+    agent_handoff_clean "$p"
 }
 
 # perf_log SOURCE ITEM COMMAND EXIT BYTES_BEFORE BYTES_AFTER UNDO — one line
@@ -1008,7 +1010,7 @@ perf_findings() {
     if (( ${#PERF_SPOTLIGHT_STORES[@]} > 0 )); then
         echo ""
         echo "Folders to add to System Settings > Spotlight > Search Privacy (no command exists for that list; walk me through it):"
-        for d in "${PERF_SPOTLIGHT_STORES[@]}"; do echo "  $d"; done
+        for d in "${PERF_SPOTLIGHT_STORES[@]}"; do echo "  $(_perf_tilde "$d")"; done
     fi
     return 0
 }

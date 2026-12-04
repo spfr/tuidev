@@ -126,6 +126,11 @@ audit
 [[ "$out" == *"Spotlight, by hand"*"System Settings > Spotlight > Search Privacy > +"*"Cmd-Shift-G"*$'\n'"      $HOME/Library/pnpm/store"$'\n'*"Only if you never search code with Spotlight:"$'\n'"      $HOME/workspace"$'\n'* ]] \
     || fail "no copy-paste list for Search Privacy: $out"
 [[ -z "$(find "$HOME" -name .metadata_never_index 2>/dev/null)" ]] || fail "the audit placed a never-index marker"
+# In the prompt for an agent the folders are written from ~, like every
+# other path there.
+findings="$(perf_findings)"
+[[ "$findings" == *"Search Privacy"*$'\n'"  ~/Library/pnpm/store"* && "$findings" != *"$HOME/"* ]] \
+    || fail "the findings name a Spotlight folder by its absolute path: $findings"
 pass "Spotlight: an indexed store is a warning, a repos folder a note; the fix is NEVER automated and the folders are listed to paste"
 
 # 2. Below the threshold, and once excluded, it reads as fine.

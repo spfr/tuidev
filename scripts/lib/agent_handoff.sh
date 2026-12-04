@@ -51,8 +51,16 @@
 #   agent_handoff_scrub           a filter (stdin to stdout): a line that
 #                                 names a credential, shell-history or .env
 #                                 path is replaced by one saying a line was
-#                                 withheld. For callers whose text carries
-#                                 paths they did not choose.
+#                                 withheld, and control characters other
+#                                 than tab and newline are dropped. For
+#                                 callers whose text carries paths they did
+#                                 not choose.
+#   agent_handoff_clean STRING    STRING with every control character
+#                                 (newline, escape, carriage return...)
+#                                 written as ?: for a path or name found on
+#                                 disk, before it goes into a prompt, so a
+#                                 file name cannot start a line of its own
+#                                 or hide text from the person reading it.
 #
 # Callers: scripts/lib/fix.sh (the cleanup hand-off of tuidev perf, mem, disk
 # and tune: agent_handoff_write and agent_handoff_offer) and
@@ -214,6 +222,11 @@ _agent_handoff_cred_names() {
 # agent_handoff_scrub — withhold every line that names a credential or
 # history path under the home folder (as ~/X, $HOME/X or the literal home), a
 # .env file (.env, .env.local, …; not .env.example), or a shell history file.
+agent_handoff_clean() {
+    local s="${1-}"
+    printf '%s\n' "${s//[[:cntrl:]]/?}"
+}
+
 agent_handoff_scrub() {
     local names
     names="$(_agent_handoff_cred_names)"
@@ -245,5 +258,5 @@ agent_handoff_scrub() {
         }
         named($0) { withheld++; print "[a line was withheld: it named a credential, history or .env path]"; next }
         { print }
-    '
+    ' | LC_ALL=C tr -d '\000-\010\013-\037\177'
 }
