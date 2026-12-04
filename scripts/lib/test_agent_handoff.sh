@@ -159,5 +159,23 @@ out="$(agent_handoff_scrub < "$tmp/in.txt")"
 [[ "$(printf '%s\n' "$out" | grep -c 'a line was withheld')" == 9 ]] || fail "withheld lines are not said: $out"
 pass "scrub: credential, history and .env paths are withheld, each said; lookalikes stay"
 
+# 8. The installer's hand-off (install.sh --agent-merge, shell_clash.sh): the
+#    same file and the same commands, printed only, with no flag; nothing is
+#    started, even with a yes waiting on stdin.
+rm -f "$tmp/started"
+out="$(
+    # shellcheck source=./shell_clash.sh disable=SC1091
+    . "$SCRIPT_DIR/shell_clash.sh"
+    printf '%s\n' 'source $ZSH/oh-my-zsh.sh' "alias gl='git log'" > "$HOME/.zshrc"
+    tuidev_shell_install "$SCRIPT_DIR/../../configs/zsh/.zshrc" managed-block >/dev/null 2>&1
+    DRY_RUN=false tuidev_shell_agent_merge "$SCRIPT_DIR/../../configs/zsh/.zshrc" 2>&1 <<< "y"
+    echo "cmd=$TUIDEV_SHELL_MERGE_CMD"
+)"
+[[ "$out" == *'claude "$(cat '*"/handoff/shell-merge-"*'codex "$(cat '* && "$out" == *'cmd=claude "$(cat '* ]] \
+    || fail "the installer does not print agent_handoff's commands: $out"
+! grep -Eq -- "$flags" <<< "$out" || fail "the installer's printed command has a flag: $out"
+[[ ! -e "$tmp/started" ]] || fail "the installer started an agent: $(cat "$tmp/started")"
+pass "installer: agent_handoff's file and commands, printed only, no flag, nothing started"
+
 echo ""
 echo "All agent_handoff lib tests passed."

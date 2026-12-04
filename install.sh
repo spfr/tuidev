@@ -59,8 +59,10 @@
 #   --agent-merge          after the normal install, write a prompt that lists
 #                          what in your own zsh startup files clashes with
 #                          tuidev's block, and print the command that hands it
-#                          to Claude Code or Codex. tuidev starts nothing and
-#                          sends nothing; the agent asks before each edit
+#                          to Claude Code or Codex (no flags: the agent starts
+#                          in its usual asking mode). tuidev starts nothing and
+#                          sends nothing; the prompt has the agent show each
+#                          edit as a diff and wait for your yes
 #   --dry-run, -d          preview the changes without mutating anything
 #
 # Config write policy:
@@ -1729,10 +1731,13 @@ _print_next_steps() {
         printf '%b\n' "  - Grey suggestion:     ${YELLOW}Right arrow${NC} accepts it, Tab completes   |   ${YELLOW}tuidev install --suggest-key tab${NC}  makes Tab accept it"
     fi
     # Lines of the user's own that clash with the block (listed under
-    # "Configuring the shell"): the command --agent-merge wrote a prompt for,
-    # else the offer of it. Never started from here.
+    # "Configuring the shell"): the command --agent-merge wrote a prompt for
+    # (or, with no agent CLI on PATH, the prompt file), else the offer of it.
+    # Never started from here (scripts/lib/agent_handoff.sh, print only).
     if [[ -n "${TUIDEV_SHELL_MERGE_CMD:-}" ]]; then
-        printf '%b\n' "  - Your zshrc lines:    ${YELLOW}${TUIDEV_SHELL_MERGE_CMD}${NC}  (it asks before each edit)"
+        printf '%b\n' "  - Your zshrc lines:    ${YELLOW}${TUIDEV_SHELL_MERGE_CMD}${NC}  (it starts in its usual asking mode; the prompt has it show each diff and wait for your yes)"
+    elif [[ -n "${TUIDEV_SHELL_MERGE_FILE:-}" ]]; then
+        printf '%b\n' "  - Your zshrc lines:    the prompt for an agent is in ${YELLOW}$(tuidev_pretty_path "$TUIDEV_SHELL_MERGE_FILE")${NC}  (no claude or codex on PATH: paste it into the agent you use)"
     elif [[ "${TUIDEV_SHELL_COUNT:-0}" -gt 0 && "${AGENT_MERGE:-false}" != true ]]; then
         printf '%b\n' "  - Your zshrc lines:    ${TUIDEV_SHELL_COUNT} meet tuidev's block (listed above)   |   ${YELLOW}tuidev install --agent-merge${NC}  writes a prompt for Claude Code or Codex to sort them out with you"
     fi

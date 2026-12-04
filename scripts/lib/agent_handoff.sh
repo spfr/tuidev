@@ -46,8 +46,9 @@
 #                                 paths they did not choose.
 #
 # Callers: scripts/lib/fix.sh (the cleanup hand-off of tuidev perf, mem, disk
-# and tune). Written to be reused: a caller needs agent_handoff_write and
-# agent_handoff_offer, and nothing else.
+# and tune: agent_handoff_write and agent_handoff_offer) and
+# scripts/lib/shell_clash.sh (install.sh --agent-merge: agent_handoff_write
+# and agent_handoff_print only, since the installer never starts an agent).
 
 _AGENT_HANDOFF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
