@@ -12,9 +12,11 @@ function paneinit(   n, t, i, f) {
 }
 # appname(a): the app a command line belongs to: the outermost .app bundle
 # on its path (Ghostty, iTerm, Terminal, Visual Studio Code, Claude), or a
-# Linux terminal emulator's own name; "" for neither.
+# Linux terminal emulator's own name; "" for neither. Rex's terminals run
+# under its server, a helper bundle ("Rex Server.app") launchd starts: the
+# app that shows them is Rex.
 function appname(a,   s, b) {
-    if (match(a, /\/[^\/]+\.app\//)) { s = substr(a, RSTART + 1, RLENGTH - 6); return s }
+    if (match(a, /\/[^\/]+\.app\//)) { s = substr(a, RSTART + 1, RLENGTH - 6); return s == "Rex Server" ? "Rex" : s }
     b = base(a)
     if (b ~ /^(gnome-terminal-server|konsole|xterm|alacritty|kitty|wezterm-gui|foot|tilix|terminator|xfce4-terminal|lxterminal|st|urxvt)$/) return b
     return ""

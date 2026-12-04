@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A memory warning is said once per process**: the guard forgot a process whose RSS fell out of its view (a VM or JVM whose memory is mostly compressed) and warned about it again each time it came back, and again at every crossing for one sitting at the warning size. It now keeps what it said while the process lives. [The memory guard](docs/agent-workflows.md#memory-guard-agents-mem)
+- **A click goes to a session in Rex**: `agents jump` (a clicked notification, the menu's rows) took a session in a Rex terminal for one in an app called "Rex Server" and opened nothing. It now selects the session's tab and pane with `rex focus` and brings Rex forward on that session. [One process in detail](docs/agent-workflows.md#one-process-in-detail-show-jump-peek-pick)
+
 ## [3.29.1] - 2026-12-02
 
 ### Added

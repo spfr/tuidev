@@ -15,7 +15,10 @@
 # known, the only agent of its kind in its directory), which tmux client,
 # and which window or tab of the terminal app shows
 # it (by tty, through the app's AppleScript: Ghostty 1.3 and later, iTerm2,
-# Terminal; any other app is only brought forward).
+# Terminal; any other app is only brought forward). A terminal of Rex is
+# found by the session and pane its environment names (REX_SESSION,
+# REX_BLOCK): `rex focus` selects its tab and pane, and Rex's AppleScript
+# shows that session.
 #
 # Owns: the tmux pane map, a process's place, the session a notification
 #   jumps to (`agents root-of`), `agents jump` and `agents peek`.
@@ -26,7 +29,8 @@
 #   (_agents_notify, _agents_jump_command);
 #   awk/lib_where.awk, awk/where.awk, awk/root.awk.
 # Public: _agents_tmux_up, _agents_panes, agents_where, agents_root_of,
-#   _agents_app_bundle, _agents_pid_token, agents_jump, agents_peek.
+#   _agents_app_bundle, _agents_pid_token, _agents_rex_env, agents_jump,
+#   agents_peek.
 
 # _agents_tmux_up — true when a tmux server runs: the socket of the one this
 # shell is in ($TMUX), or the default one, exists (no fork), and tmux is here.
@@ -90,7 +94,7 @@ _agents_app_name() {
 _agents_app_bundle() {
     case "$1" in
         Ghostty) echo com.mitchellh.ghostty ;; iTerm|iTerm2) echo com.googlecode.iterm2 ;;
-        Terminal) echo com.apple.Terminal ;; *) echo - ;;
+        Terminal) echo com.apple.Terminal ;; Rex) echo com.superlogical.rex ;; *) echo - ;;
     esac
 }
 
@@ -183,6 +187,99 @@ _agents_term_focus() {
     _agents_app_front "$app"
 }
 
+# _agents_rex_env PID — "SESSION<TAB>BLOCK<TAB>SERVER" for a process started
+# in a Rex terminal: REX_SESSION, REX_BLOCK and REX_SERVER from its
+# environment, which Rex sets in every pane ("-" for one that is missing or
+# not an id or an address). Nothing when it has no REX_SESSION. One read:
+# /proc/PID/environ on Linux, else one `ps -E` (macOS shows a process's
+# environment after its command line, so the last such word counts), given
+# 2s. Never under the test harness (AGENTS_TESTING): a test redefines it.
+_agents_rex_env() {
+    [[ "${1:-}" =~ ^[0-9]+$ && -z "${AGENTS_TESTING:-}" ]] || return 0
+    # Its own IFS: a caller reads the answer with IFS set to a tab, and that
+    # reaches a command substitution in the read's here-string.
+    local kv words=() s="" b="" srv="" IFS=$' \t\n'
+    if [[ -r /proc/self/environ ]]; then
+        while IFS= read -r -d '' kv; do words+=("$kv"); done 2>/dev/null < "/proc/$1/environ"
+    else
+        read -r -a words <<<"$(_agents_timeout 2 env LC_ALL=C ps -E -ww -o command= -p "$1" 2>/dev/null)"
+    fi
+    for kv in ${words[@]+"${words[@]}"}; do
+        case "$kv" in
+            REX_SESSION=*) s="${kv#*=}" ;; REX_BLOCK=*) b="${kv#*=}" ;; REX_SERVER=*) srv="${kv#*=}" ;;
+        esac
+    done
+    [[ "$s" =~ ^session:[A-Za-z0-9-]+$ ]] || return 0
+    [[ "$b" =~ ^block:[A-Za-z0-9-]+$ ]] || b=-
+    [[ "$srv" =~ ^[a-z][a-z0-9+]*://[A-Za-z0-9%/._:@-]+$ ]] || srv=-
+    printf '%s\t%s\t%s\n' "$s" "$b" "$srv"
+}
+
+# _agents_rex — the rex command: on PATH (Rex puts it there in its own
+# terminals), else where Rex.app keeps its server's (a menu or a clicked
+# notification runs outside any of them). Nothing when there is none.
+_agents_rex() {
+    local r
+    r="$(command -v rex 2>/dev/null)"
+    [[ "$r" == /* ]] || r="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+    [[ -x "$r" ]] && printf '%s\n' "$r"
+    return 0
+}
+
+# _agents_rex_show PID... — show the Rex session the first of PID... that
+# runs in a Rex terminal (_agents_rex_env) lives in, and bring Rex forward:
+#   1. `rex focus`, which asks Rex's server for that pane and its tab (what
+#      every app showing the session then shows); never starting a server;
+#   2. Rex's AppleScript `show`, which brings Rex forward on that session
+#      (the first time, macOS asks whether the caller may control Rex);
+#   3. when that did not work, the app's "Go to Session" action through the
+#      CLI, which Rex takes only with Remote Control on in its settings.
+# True when 2 showed it; else the caller brings Rex forward as any app.
+_agents_rex_show() {
+    local p sid="" blk srv rex opts=(--autostart=false --timeout 2s) client label=""
+    for p in "$@"; do
+        [[ "$p" =~ ^[0-9]+$ ]] || continue
+        IFS=$'\t' read -r sid blk srv <<<"$(_agents_rex_env "$p")"
+        [[ -z "$sid" ]] || break
+    done
+    [[ -n "$sid" ]] || return 1
+    rex="$(_agents_rex)"
+    [[ -z "$srv" || "$srv" == - ]] || opts+=(-S "$srv")
+    [[ -z "$rex" || -z "$blk" || "$blk" == - ]] || _agents_timeout 3 "$rex" "${opts[@]}" focus -s "$sid" "$blk" >/dev/null 2>&1 || true
+    # Rex's AppleScript: the session by its id as the server names it or
+    # without its "session:", as a session object, else as the text its show
+    # command looks up itself; then by its name, when one local session has it.
+    [[ -z "$rex" ]] || label="$(_agents_timeout 3 "$rex" "${opts[@]}" session inspect "$sid" --json 2>/dev/null | jq -r '.label // empty' 2>/dev/null)"
+    if command -v osascript >/dev/null 2>&1 && [[ "$(_agents_timeout 4 osascript -e 'on run argv
+            tell application "Rex"
+                set ss to (every session whose id contains (item 2 of argv))
+                if (count of ss) is 1 then
+                    show (item 1 of ss)
+                    activate
+                    return "ok id"
+                end if
+                if (item 3 of argv) is not "" then
+                    set ss to (every session whose name is (item 3 of argv) and remote is false)
+                    if (count of ss) is 1 then
+                        show (item 1 of ss)
+                        activate
+                        return "ok name"
+                    end if
+                end if
+            end tell
+            return "none"
+        end run' "$sid" "${sid#session:}" "$label" 2>/dev/null)" == ok* ]]; then
+        return 0
+    fi
+    [[ -n "$rex" ]] && command -v jq >/dev/null 2>&1 || return 1
+    client="$(_agents_timeout 3 "$rex" "${opts[@]}" client ls --json 2>/dev/null | jq -r --arg s "$sid" '
+        [.clients[]? | select(.info.kind == "app")]
+        | (map(select((.session_ids // []) | index($s) != null)) + .) | .[0].client_id // empty' 2>/dev/null)"
+    [[ "$client" =~ ^client:[A-Za-z0-9-]+$ ]] || return 1
+    _agents_timeout 3 "$rex" "${opts[@]}" -C "$client" "do" session.select "session_id=$sid" >/dev/null 2>&1 || true
+    return 1
+}
+
 # _agents_tmux_client — "PID<TAB>TTY" of the tmux client used last.
 _agents_tmux_client() {
     _agents_timeout 1 tmux list-clients -F '#{client_activity} #{client_pid} #{client_tty}' 2>/dev/null \
@@ -267,13 +364,16 @@ _agents_jump_to() {
         *)   echo "pid $pid runs in no terminal agents can find"; return 1 ;;
     esac
     [[ -n "$app" && "$app" != - ]] || app="$(_agents_app_name "$(agents_terminal)")"
+    # Rex: the session and pane of PID (or of the tmux or Herdr client that
+    # shows it), which no tty names.
+    [[ "$app" != Rex ]] || ! _agents_rex_show "${client:-$pid}" "$root" || return 0
     _agents_term_focus "$app" "$tty" || true
 }
 
 # agents_jump [--notify] (--app Codex|Antigravity|Claude | PID[@START]) — go
 # to where PID runs, so you can answer it: its Herdr pane or tmux pane
-# (focused), then the window or tab of the terminal app that shows it; else that
-# app. With --app APP, bring that desktop app forward. With --notify (the menu,
+# (focused), then the window or tab of the terminal app that shows it (in Rex:
+# its session, tab and pane); else that app. With --app APP, bring that desktop app forward. With --notify (the menu,
 # which has no terminal) a failure is a notification.
 agents_jump() {
     local notify="" app="" want_app="" a token="" pid snap msg rc=0

@@ -33,7 +33,8 @@ pass() { echo "PASS: $1"; }
 # Ghostty 500 runs claude 600 (a tool 601 in it) and a Herdr client 830;
 # tmux's server 700 has a pane shell 710 with claude 720 (an MCP server 721);
 # Herdr's server 800 has a pane shell 810 with claude 820; sshd 900 runs claude
-# 920; iTerm 950 runs claude 960.
+# 920; iTerm 950 runs claude 960; Rex's server 970 (a helper app launchd
+# starts) has a terminal's login 975 with claude 980.
 psl() { printf '%5s %5s   501 me    %5s %7s 0:10.00 %8s Wed Oct 14 08:00:00 2026     %s\n' "$@"; }
 SNAP="$(
     psl 1 0 0.0 9000 10:00:00 /sbin/launchd
@@ -56,6 +57,10 @@ SNAP="$(
     psl 950 1 1.0 90000 10:00:00 /Applications/iTerm.app/Contents/MacOS/iTerm2
     psl 955 950 0.0 3000 09:00:00 -zsh
     psl 960 955 1.0 300000 01:00:00 codex
+    psl 970 1 0.0 9000 10:00:00 "/h/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex server run --listen unix:///h/rex/server.sock"
+    psl 975 970 0.0 3000 09:00:00 "/usr/bin/login -flp me /bin/bash --noprofile --norc -c exec zsh rex-login zsh /bin/zsh"
+    psl 976 975 0.0 3000 09:00:00 -zsh
+    psl 980 976 1.0 300000 01:00:00 claude
 )"
 agents_snapshot() { printf '%s\n' "$SNAP"; }
 # Claude Code's sessions/PID.json, its procStart the fixture's start (UTC):
@@ -83,6 +88,9 @@ _agents_tmux_up() { return 0; }
 _agents_panes() { printf '710\twork:1.2\t%%15\n'; }
 _agents_tty() { case "$1" in 830) echo /dev/ttys003 ;; 600|601) echo /dev/ttys001 ;; 960) echo /dev/ttys006 ;; esac; }
 _agents_notify() { echo "notified: $1" >> "$tmp/log/notify"; }
+# What a Rex terminal's environment names (REX_SESSION, REX_BLOCK, REX_SERVER).
+REX_ENV=$'session:0a1-b2\tblock:0c3-d4\tunix:///h/rex/server.sock'
+_agents_rex_env() { [[ "$1" != 980 || -z "$REX_ENV" ]] || printf '%s\n' "$REX_ENV"; }
 kill() { [[ "${1:-}" == -0 ]] && return 0; echo "kill $*" >> "$tmp/log/kill"; }
 
 # Stub programs: each logs its arguments.
@@ -93,6 +101,8 @@ stub() {   # NAME SCRIPT_BODY
 stub tmux 'case "$1" in list-clients) echo "100 7000 /dev/ttys002" ;; capture-pane) echo "pane text" ;; esac; exit 0'
 stub osascript 'echo ok'
 stub open 'exit 0'
+stub rex 'case "$*" in *"client ls"*) cat "'"$tmp"'/rex-clients.json" ;; *"session inspect"*) echo "{\"label\":\"api work\"}" ;; esac; exit 0'
+printf '%s\n' '{"clients":[{"client_id":"client:0-cli","info":{"kind":"cli"}},{"client_id":"client:0-other","info":{"kind":"app"},"session_ids":["session:zz"]},{"client_id":"client:0-app","info":{"kind":"app"},"session_ids":["session:0a1-b2"]}]}' > "$tmp/rex-clients.json"
 # where.sh asks ps for a process's age (ps -o etime= -p PID): the fixture's.
 printf '%s\n' "$SNAP" > "$tmp/snap"
 stub ps 'if [[ "$1 $2 $3" == "-o etime= -p" ]]; then awk -v p="$4" '"'"'$1 == p { print $8 }'"'"' "'"$tmp"'/snap"; else exit 1; fi'
@@ -113,6 +123,7 @@ clear_logs() { rm -f "$tmp/log/"*; }
 # --- Where each process lives -----------------------------------------------------------
 w() { agents_where "$1" "$SNAP" "$(_agents_panes)" | head -1; }
 [[ "$(w 601)" == $'app\tGhostty\t600\tclaude\t-' ]]     || fail "a command in a Ghostty tab: $(w 601)"
+[[ "$(w 980)" == $'app\tRex\t980\tclaude\t-' ]]         || fail "a session in a Rex terminal (its server is a helper app): $(w 980)"
 [[ "$(w 721)" == $'tmux\twork:1.2\t720\tclaude\t%15' ]] || fail "an MCP server in a tmux pane: $(w 721)"
 [[ "$(w 820)" == $'herdr\t-\t820\tclaude\t-' ]]         || fail "a Herdr pane: $(w 820)"
 [[ "$(w 920)" == $'ssh\t-\t920\tclaude\t-' ]]           || fail "over ssh: $(w 920)"
@@ -121,7 +132,7 @@ w() { agents_where "$1" "$SNAP" "$(_agents_panes)" | head -1; }
 [[ "$(agents_where 820 "$SNAP" "" | grep '^client')" == $'client\t830\tGhostty' ]] || fail "the Herdr client's app"
 [[ -z "$(agents_where 4242 "$SNAP" "")" ]]               || fail "a pid that is not running"
 recs="$(printf '%s\n' "$SNAP" | agents_classify "" "" "$(_agents_panes)" | awk -F '\t' '$1 == "where"' | LC_ALL=C sort)"
-[[ "$recs" == "$(printf 'where\t%s\t%s\t%s\n' 600 app Ghostty 720 tmux work:1.2 820 herdr - 920 ssh - 960 app iTerm | LC_ALL=C sort)" ]] \
+[[ "$recs" == "$(printf 'where\t%s\t%s\t%s\n' 600 app Ghostty 720 tmux work:1.2 820 herdr - 920 ssh - 960 app iTerm 980 app Rex | LC_ALL=C sort)" ]] \
     || fail "classify's where records:"$'\n'"$recs"
 pass "where: tmux pane, Herdr, ssh, or the terminal app, from each process's ancestry; a where record per session"
 
@@ -132,6 +143,7 @@ T=Wed_Oct_14_08:00:00_2026
 [[ "$(ro 600)" == "600@$T"$'\tGhostty\tcom.mitchellh.ghostty' ]] || fail "root-of a session in Ghostty: $(ro 600)"
 [[ "$(ro 602)" == "600@$T"$'\tGhostty\tcom.mitchellh.ghostty' ]] || fail "root-of through its tool shells: $(ro 602)"
 [[ "$(ro 820)" == "820@$T"$'\tGhostty\tcom.mitchellh.ghostty' ]] || fail "root-of in Herdr: the app its client runs in: $(ro 820)"
+[[ "$(ro 980)" == "980@$T"$'\tRex\tcom.superlogical.rex' ]] || fail "root-of in Rex: $(ro 980)"
 [[ "$(ro 960)" == "960@$T"$'\tiTerm\tcom.googlecode.iterm2' ]]   || fail "root-of in iTerm: $(ro 960)"
 [[ "$(ro 920)" == "920@$T"$'\t-\t-' ]]                            || fail "root-of over ssh: $(ro 920)"
 # tmux: its server is no app's; the clients' app, when they all run in one.
@@ -217,6 +229,31 @@ clear_logs
 ! agents_jump "601@Mon_Jan_01_00:00:00_2024" 2>/dev/null || fail "jump to a reused pid"
 [[ "$(agents_jump x 2>&1)" == usage:* ]] || fail "jump usage"
 pass "jump: a terminal tab by tty (Ghostty, iTerm, Terminal); ssh and gone pids fail, the menu gets a notification"
+
+# Rex: no tty names its terminals. rex focus selects the pane (and its tab) on
+# the server the terminal's environment names, never starting one; then Rex's
+# AppleScript shows that session: the one whose id there contains the
+# server's, else the one local session with its name.
+clear_logs
+out="$(agents_jump 980)" || fail "jump to Rex failed: $out"
+[[ "$out" == "pid 980: Rex" ]] || fail "jump to Rex: $out"
+[[ "$(log rex)" == "--autostart=false --timeout 2s -S unix:///h/rex/server.sock focus -s session:0a1-b2 block:0c3-d4"$'\n'"--autostart=false --timeout 2s -S unix:///h/rex/server.sock session inspect session:0a1-b2 --json" ]] || fail "Rex's pane is not focused: $(log rex)"
+[[ "$(log osascript)" == *'tell application "Rex"'*"whose id contains (item 2 of argv)"*"show (item 1 of ss)"*"session:0a1-b2 0a1-b2 api work" ]] || fail "Rex's session is not shown: $(log osascript)"
+[[ -z "$(log open)" ]] || fail "Rex was opened as a plain app after its session was shown: $(log open)"
+# Rex's AppleScript does not answer (not allowed, an older Rex): the app's Go
+# to Session action, on the app that shows the session, then Rex forward.
+clear_logs; stub osascript 'echo none'
+agents_jump 980 >/dev/null || fail "jump to Rex without its AppleScript failed"
+[[ "$(log rex)" == *$'\n'"--autostart=false --timeout 2s -S unix:///h/rex/server.sock -C client:0-app do session.select session_id=session:0a1-b2" ]] \
+    || fail "Rex's Go to Session was not asked of the app showing the session: $(log rex)"
+[[ "$(log open)" == "-a Rex" ]] || fail "Rex is not brought forward: $(log open)"
+# A terminal whose environment names no pane, or no Rex session at all.
+clear_logs; out="$(REX_ENV=$'session:0a1-b2\t-\t-' agents_jump 980)"
+[[ "$(log rex)" != *focus* && "$(log rex)" == *"-C client:0-app do session.select"* && "$(log rex)" != *"-S "* ]] || fail "a Rex session without a pane: $(log rex)"
+clear_logs; out="$(REX_ENV="" agents_jump 980)" || fail "jump to a Rex terminal without REX_SESSION failed"
+[[ -z "$(log rex)$(log osascript)" && "$(log open)" == "-a Rex" && "$out" == "pid 980: Rex" ]] || fail "a Rex terminal without REX_SESSION: $out / $(log rex) / $(log open)"
+stub osascript 'echo ok'
+pass "jump: a Rex terminal by its session and pane (rex focus, then Rex's AppleScript; else Go to Session), else Rex itself"
 
 # --- agents peek ------------------------------------------------------------------------
 clear_logs

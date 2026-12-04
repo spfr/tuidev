@@ -29,7 +29,7 @@ agents ls                          # the full table: PIDs, ports, MCP servers, c
 agents ps PID                      # everything one session runs
 agents why [PID]                   # every flagged item's verdict, or one item's evidence and verdict
 agents show PID                    # one process in detail; --watch redraws
-agents jump PID                    # go to its Herdr or tmux pane and terminal tab
+agents jump PID                    # go to its Herdr or tmux pane and terminal tab (Rex: its session)
 agents peek PID [LINES]            # the last lines of its pane
 agents pick                        # browse everything in fzf
 agents mcp                         # configured MCP servers and the copies running

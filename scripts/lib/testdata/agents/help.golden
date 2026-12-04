@@ -52,7 +52,7 @@ LOOK
                                enter jumps, ctrl-p peeks, ctrl-d details, ctrl-k kills
   agents jump [--notify] PID[@START]
                                go to where it runs: its Herdr or tmux pane, then the
-                               terminal tab that shows it (Ghostty, iTerm, Terminal)
+                               terminal tab that shows it (Ghostty, iTerm, Terminal, Rex)
   agents root-of PID           the agent session PID runs under, as PID@START, with
                                the terminal app that shows it, its bundle id and the
                                command that jumps there (notify.sh: a banner's click)

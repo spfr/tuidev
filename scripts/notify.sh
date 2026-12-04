@@ -35,7 +35,7 @@
 # (the monitoring pack), `agents root-of` names that session as PID@START
 # now (the hook is long gone by the click) and hands over the command a
 # click runs, `agents jump PID@START`, built and quoted by agents itself:
-# its Herdr pane, tmux pane, or Ghostty, iTerm or Terminal tab, refused if
+# its Herdr pane, tmux pane, or Ghostty, iTerm, Terminal or Rex tab, refused if
 # the pid has since been reused. The banner also brings that terminal app
 # forward, and a newer notification from the same session replaces the
 # older one. Without terminal-notifier the banner (when there is one) is
