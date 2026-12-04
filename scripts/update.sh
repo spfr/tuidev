@@ -1358,7 +1358,10 @@ case "$MODE" in
         ;;
 esac
 
-print_header "Update Complete"
+# A preview updated nothing: its header says so.
+if [[ "$MODE" == check ]]; then print_header "Check complete: nothing was changed"
+elif [[ "$DRY_RUN" == true ]]; then print_header "Dry run complete: nothing was changed"
+else print_header "Update Complete"; fi
 if [[ -n "${TUIDEV_UPDATED_FROM:-}" ]]; then
     _cur_ver="$(cat "$REPO_DIR/VERSION" 2>/dev/null || true)"
     echo -e "  ${GREEN}Updated tuidev ${TUIDEV_UPDATED_FROM}${_cur_ver:+ → $_cur_ver}.${NC} See what changed: ${CYAN}tuidev whatsnew ${TUIDEV_UPDATED_FROM}${NC}"
