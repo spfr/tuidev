@@ -567,7 +567,7 @@ done
 [[ -L "$ro/home/rc" ]] || fail "read-only: the link was replaced"
 [[ "$(nfiles "$tmp/backups")" == "$before" ]] || fail "read-only: a backup was made of a file that was not changed"
 [[ -z "$(find "$ro" -name '.*tuidev*')" ]] || fail "read-only: a temp file was left: $(find "$ro" -name '.*tuidev*')"
-tuidev_file_read_only "$ro/home/rc" && ! tuidev_file_read_only "$ro/src" && ! tuidev_file_read_only "$ro/missing" \
+{ tuidev_file_read_only "$ro/home/rc" && ! tuidev_file_read_only "$ro/src" && ! tuidev_file_read_only "$ro/missing"; } \
     || fail "tuidev_file_read_only: a link to a 444 file, a 644 file, a missing file"
 # Writable again: the write and the removal go through.
 chmod 644 "$ro/block" "$ro/only"
@@ -587,18 +587,59 @@ pass "a read-only file (owner's write bit off: root too): the block is neither a
     mkdir -p "$HOME/.config/app" "$TUIDEV_STATE_DIR" "$tmp/ro-stub"
     for c in sudo brew launchctl defaults; do printf '#!/bin/sh\nexit 1\n' > "$tmp/ro-stub/$c"; done
     chmod +x "$tmp/ro-stub"/*
-    export PATH="$tmp/ro-stub:$PATH"
     printf 'mine\n' > "$HOME/.config/app/cfg"
     printf 'keep\n%s\nold\n%s\n' "$B" "$E" > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
     cp "$HOME/.zshrc" "$tmp/ro-zshrc"
     { echo "file $HOME/.config/app/cfg"; echo "block um $HOME/.zshrc"; } > "$TUIDEV_STATE_DIR/manifest"
-    out="$(TUIDEV_BACKUP_DIR="$tmp/ro-backups" bash "$SCRIPT_DIR/../../uninstall.sh" --all </dev/null 2>&1)" || fail "uninstall.sh failed: $(tail -5 <<< "$out")"
+    out="$(PATH="$tmp/ro-stub:/usr/bin:/bin:/usr/sbin:/sbin" TUIDEV_BACKUP_DIR="$tmp/ro-backups" bash "$SCRIPT_DIR/../../uninstall.sh" --all </dev/null 2>&1)" || fail "uninstall.sh failed: $(tail -5 <<< "$out")"
     cmp -s "$HOME/.zshrc" "$tmp/ro-zshrc" && [[ "$(file_mode "$HOME/.zshrc")" == 444 ]] || fail "uninstall rewrote a read-only ~/.zshrc"
-    grep -qF "$HOME/.zshrc is read-only, so it was left as it is" <<< "$out" && grep -qF "Remove it by hand" <<< "$out" \
+    [[ "$out" == *"$HOME/.zshrc is read-only, so it was left as it is"*"Remove it by hand"* ]] \
         || fail "uninstall: no 'remove it by hand' for a read-only ~/.zshrc: $out"
     [[ ! -e "$HOME/.config/app/cfg" ]] || fail "uninstall stopped at the read-only ~/.zshrc"
 )
 pass "uninstall: a read-only ~/.zshrc keeps its block with a 'remove it by hand', and the uninstall goes on"
+
+# 22. A copy of the block's lines outside it, from an install that predates
+#     managed blocks: only that copy goes. The user's lines before, between
+#     and after it stay; a link stays a link (its target written, mode kept);
+#     a read-only file, a dry run, and a copy that is not whole lines leave
+#     the file byte for byte.
+oc="$tmp/oc"; mkdir -p "$oc/dotfiles"
+printf 'alias a=1\nalias b=2\n\n' > "$oc/src"
+oc_file() {  # oc_file PATH — user lines, a legacy copy, user lines, the block, user lines, a second copy, user lines
+    printf '%s\n' 'mine-1' 'alias a=1' 'alias b=2' 'mine-2' "$B" 'alias a=1' 'alias b=2' "$E" 'mine-3' 'alias a=1' 'alias b=2' 'mine-4' > "$1"
+}
+oc_file "$oc/rc"
+[[ "$(tuidev_outside_copy_lines "$oc/rc" um "$oc/src" pre)" == 2-3 && "$(tuidev_outside_copy_lines "$oc/rc" um "$oc/src" post)" == 10-11 ]] \
+    || fail "outside copy: the spans: pre=$(tuidev_outside_copy_lines "$oc/rc" um "$oc/src" pre) post=$(tuidev_outside_copy_lines "$oc/rc" um "$oc/src" post)"
+cp "$oc/rc" "$oc/rc.orig"
+out="$(DRY_RUN=true remove_outside_copy "$oc/rc" um "$oc/src" pre 2>&1)" || fail "outside copy: a dry run failed: $out"
+cmp -s "$oc/rc" "$oc/rc.orig" && [[ "$out" == *"[DRY RUN] would remove the copy"*"(lines 2-3)"* ]] || fail "outside copy: a dry run wrote, or said nothing: $out"
+before="$(nfiles "$tmp/backups")"
+remove_outside_copy "$oc/rc" um "$oc/src" pre >/dev/null || fail "outside copy: pre failed"
+[[ "$(cat "$oc/rc")" == "$(printf '%s\n' 'mine-1' 'mine-2' "$B" 'alias a=1' 'alias b=2' "$E" 'mine-3' 'alias a=1' 'alias b=2' 'mine-4')" ]] \
+    || fail "outside copy (pre): not only the copy went: $(cat "$oc/rc")"
+remove_outside_copy "$oc/rc" um "$oc/src" post >/dev/null || fail "outside copy: post failed"
+[[ "$(cat "$oc/rc")" == "$(printf '%s\n' 'mine-1' 'mine-2' "$B" 'alias a=1' 'alias b=2' "$E" 'mine-3' 'mine-4')" ]] \
+    || fail "outside copy (post): not only the copy went: $(cat "$oc/rc")"
+[[ "$(nfiles "$tmp/backups")" -gt "$before" ]] || fail "outside copy: no backup"
+# Through a link: the link stays, its target gets the change and keeps its mode.
+oc_file "$oc/dotfiles/rc"; chmod 640 "$oc/dotfiles/rc"; ln -s dotfiles/rc "$oc/link"
+remove_outside_copy "$oc/link" um "$oc/src" pre >/dev/null || fail "outside copy: through a link failed"
+[[ -L "$oc/link" && "$(readlink "$oc/link")" == dotfiles/rc && "$(file_mode "$oc/dotfiles/rc")" == 640 ]] || fail "outside copy: the link was replaced, or the mode changed ($(file_mode "$oc/dotfiles/rc"))"
+[[ "$(head -2 "$oc/dotfiles/rc")" == mine-1$'\n'mine-2 ]] || fail "outside copy: the link's target did not change: $(cat "$oc/dotfiles/rc")"
+# Read-only: left as it is, with a warning, in a real run and a dry one.
+oc_file "$oc/ro"; chmod 444 "$oc/ro"; cp "$oc/ro" "$oc/ro.orig"
+for dry in false true; do
+    rc=0; out="$(DRY_RUN=$dry remove_outside_copy "$oc/ro" um "$oc/src" pre 2>&1)" || rc=$?
+    [[ "$rc" == 1 && "$out" == *"is read-only, so it was left as it is"*"lines 2-3"* ]] || fail "outside copy: read-only (dry run: $dry): $rc $out"
+done
+cmp -s "$oc/ro" "$oc/ro.orig" && [[ "$(file_mode "$oc/ro")" == 444 ]] || fail "outside copy: a read-only file was rewritten"
+# Not whole lines (the source's text inside a line of the user's): nothing.
+printf '%s\n' 'x alias a=1' 'alias b=2' "$B" 'alias a=1' 'alias b=2' "$E" > "$oc/part"; cp "$oc/part" "$oc/part.orig"
+rc=0; remove_outside_copy "$oc/part" um "$oc/src" pre >/dev/null 2>&1 || rc=$?
+{ [[ "$rc" == 1 ]] && cmp -s "$oc/part" "$oc/part.orig"; } || fail "outside copy: a copy that is not whole lines was cut"
+pass "a copy of the block's lines outside it: only the copy goes (pre and post), user lines kept, a link kept, read-only and dry run untouched"
 
 echo ""
 echo "All config_write tests passed."

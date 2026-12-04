@@ -5,6 +5,10 @@
 #   write_managed_block FILE BLOCK_ID CONTENT_OR_STDIN
 #   read_managed_block  FILE BLOCK_ID
 #   remove_managed_block FILE BLOCK_ID
+#   tuidev_outside_copy_lines FILE BLOCK_ID SOURCE pre|post
+#   remove_outside_copy FILE BLOCK_ID SOURCE pre|post
+#                      find / drop a verbatim copy of SOURCE (an old install's)
+#                      above (pre) or below (post) the block, nothing else
 #   tuidev_file_read_only FILE
 #                      true for a file the writers above leave alone: not
 #                      writable by this user, or its owner's write bit off
@@ -867,6 +871,96 @@ remove_managed_block() {
         rm -f "$file"
         print_info "removed ${file} (only held the tuidev block)"
     fi
+}
+
+# ---------------------------------------------------------------------------
+# A copy of the block's lines outside it (installs from before managed blocks)
+# ---------------------------------------------------------------------------
+# An installer from before managed blocks wrote SOURCE's lines straight into
+# the file; a later one added the block, and the copy outside it then runs
+# (or, in TOML, parses) twice. A copy is SOURCE's lines verbatim, as whole
+# lines (trailing blank lines of SOURCE aside), wholly above the block (pre)
+# or wholly below it (post).
+
+# _tuidev_outside_copy_awk MODE — the one program: MODE spans prints the
+# copies' line ranges (`FIRST-LAST`, space-separated); MODE drop prints FILE
+# without the lines in SPANS. Reads SOURCE, then FILE.
+# shellcheck disable=SC2016  # awk's own $0
+_TUIDEV_OUTSIDE_COPY_AWK='
+FNR == NR { S[++m] = $0; next }
+{ L[++n] = $0; if ($0 == b) bi = n; if ($0 == e) ei = n }
+END {
+    while (m > 0 && S[m] == "") m--
+    if (mode == "drop") {
+        k = split(spans, sp, " ")
+        for (i = 1; i <= k; i++) { split(sp[i], ab, "-"); for (j = ab[1] + 0; j <= ab[2] + 0; j++) gone[j] = 1 }
+        for (i = 1; i <= n; i++) if (!(i in gone)) print L[i]
+        exit 0
+    }
+    if (m == 0 || !bi || !ei) exit 0
+    if (where == "pre") { lo = 1; hi = bi - 1 } else { lo = ei + 1; hi = n }
+    out = ""
+    for (i = lo; i + m - 1 <= hi; ) {
+        for (j = 1; j <= m && L[i + j - 1] == S[j]; j++) ;
+        if (j > m) { out = out (out == "" ? "" : " ") i "-" (i + m - 1); i += m } else i++
+    }
+    if (out != "") print out
+}'
+
+# tuidev_outside_copy_lines FILE BLOCK_ID SOURCE pre|post — the line ranges
+# (`FIRST-LAST ...`) of every copy of SOURCE in FILE on that side of the
+# block; nothing when there is none, or no block whose markers pair up.
+tuidev_outside_copy_lines() {
+    local file="$1" block_id="$2" src="$3" where="$4"
+    [[ -f "$file" && -s "$src" ]] || return 0
+    [[ "$(_tuidev_block_check "$file" "$block_id" 2>/dev/null)" == one ]] || return 0
+    awk -v mode=spans -v where="$where" -v b="$(tuidev_block_begin "$block_id" "$file")" \
+        -v e="$(tuidev_block_end "$block_id" "$file")" "$_TUIDEV_OUTSIDE_COPY_AWK" "$src" "$file"
+}
+
+# remove_outside_copy FILE BLOCK_ID SOURCE pre|post
+# Remove the copies tuidev_outside_copy_lines finds, and nothing else: the
+# user's own lines before, between and after them stay as they are. FILE is
+# written the way the block writers write (through a link to its target, the
+# mode kept, backed up first). A read-only FILE, markers that do not pair up,
+# or no such copy leave it byte-identical, with a warning on stderr, and this
+# returns 1. Under DRY_RUN it says which lines it would remove, and writes
+# nothing.
+remove_outside_copy() {
+    local file="$1" block_id="$2" src="$3" where="$4" state spans real tmp
+    case "$where" in
+        pre|post) ;;
+        *) print_error "remove_outside_copy: pre or post, not '$where'"; return 2 ;;
+    esac
+    [[ -f "$file" && -f "$src" ]] || return 1
+    if ! state="$(_tuidev_block_check "$file" "$block_id")"; then
+        _tuidev_block_refuse "$file" "$block_id" "$state"
+        return 1
+    fi
+    spans="$(tuidev_outside_copy_lines "$file" "$block_id" "$src" "$where")"
+    if [[ -z "$spans" ]]; then
+        print_warning "$file: no copy of $src as whole lines outside tuidev's block '$block_id', so the file was left as it is" >&2
+        return 1
+    fi
+    if tuidev_file_read_only "$file"; then
+        print_warning "$file is read-only, so it was left as it is: the copy of tuidev's lines outside its block '$block_id' (lines ${spans// /, }) is still in it. Remove those lines by hand, or make the file writable and run this again." >&2
+        return 1
+    fi
+    if [[ "$DRY_RUN" == true ]]; then
+        print_info "[DRY RUN] would remove the copy of tuidev's lines outside block '$block_id' from $file (lines ${spans// /, }); your other lines stay"
+        return 0
+    fi
+    if ! { real="$(_tuidev_real_path "$file")" && tmp="$(_tuidev_mktemp_beside "$real")"; }; then
+        print_warning "could not create a temp file next to $file, so it was left as it is" >&2
+        return 1
+    fi
+    if ! awk -v mode=drop -v spans="$spans" "$_TUIDEV_OUTSIDE_COPY_AWK" "$src" "$file" > "$tmp"; then
+        rm -f "$tmp"
+        print_warning "could not write $file, so it was left as it is" >&2
+        return 1
+    fi
+    _tuidev_commit "$tmp" "$file" "$real" || return 1
+    print_success "removed the copy of tuidev's lines outside block '$block_id' from $file (lines ${spans// /, }; backup in $TUIDEV_BACKUP_DIR)"
 }
 
 # tuidev_install_notify REPO — ~/.local/bin/notify.sh, which the Claude Code
