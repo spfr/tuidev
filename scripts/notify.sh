@@ -89,10 +89,13 @@
 # for nothing. A turn end with no shell task in flight, a last message that
 # ends in a question, a failed turn (StopFailure), no jq or
 # TUIDEV_NOTIFY_BG_WAIT=0 removes the note: the notification shows. An
-# idle_prompt that arrives before `until` shows nothing and logs nothing;
-# `agents hook wait-start` reads the same file and opens no wait for it
-# (lib/agents/hooks.sh). Permission prompts and questions are never held
-# back.
+# idle_prompt that arrives before `until` shows nothing and logs nothing
+# then, and `agents hook wait-start` reads the same file and opens no wait
+# for it (lib/agents/hooks.sh). It is held, not dropped: when `until` comes
+# and the note is unchanged and the session's transcript has not grown (no
+# command's end woke it: a dev server it started for you to look at never
+# ends), the notification shows and the wait opens then (held_later).
+# Permission prompts and questions are never held back.
 #
 # It never prints and always exits 0: hook stdout is parsed by the calling CLI,
 # and a failed notification must not surface as a hook error. Every outside
@@ -167,21 +170,27 @@ with_timeout() {
 # hook_read — a Claude Code hook's JSON on stdin, when there is one (read
 # for at most 2 s) and jq can read it: HOOK_MESSAGE its "message", cut to
 # 200 characters, HOOK_TYPE its notification_type and HOOK_SID its
-# session_id (each "" when absent or not a plain name).
-HOOK_MESSAGE="" HOOK_TYPE="" HOOK_SID=""
+# session_id (each "" when absent or not a plain name), HOOK_LOG its
+# transcript_path ("" unless an absolute path of one line) and HOOK_INPUT
+# the JSON itself.
+HOOK_MESSAGE="" HOOK_TYPE="" HOOK_SID="" HOOK_LOG="" HOOK_INPUT=""
 hook_read() {
     local input="" out rest
     [[ -n "${CLAUDE_PROJECT_DIR:-}" && ! -t 0 ]] && have jq || return 0
     IFS= read -r -d '' -t 2 input || true
     [[ "$input" == *'"message"'* || "$input" == *'"notification_type"'* ]] || return 0
-    # Two marked lines, then the message: a blank value can't be lost.
+    # Three marked lines, then the message: a blank value can't be lost.
     # shellcheck disable=SC2016  # jq's own $in
     out="$(with_timeout 2 jq -rn --arg in "$input" '$in | fromjson? | objects
-        | "t:" + ((.notification_type | strings) // ""), "s:" + ((.session_id | strings) // ""), (.message | strings)' 2>/dev/null)"
-    [[ "$out" == t:*$'\n's:* ]] || return 0
+        | "t:" + ((.notification_type | strings) // ""), "s:" + ((.session_id | strings) // ""),
+          "p:" + ((.transcript_path | strings | select(test("^/[^\\n]{1,1024}$"))) // ""), (.message | strings)' 2>/dev/null)"
+    [[ "$out" == t:*$'\n's:*$'\n'p:* ]] || return 0
+    HOOK_INPUT="$input"
     HOOK_TYPE="${out%%$'\n'*}"; HOOK_TYPE="${HOOK_TYPE#t:}"
     rest="${out#*$'\n'}"
     HOOK_SID="${rest%%$'\n'*}"; HOOK_SID="${HOOK_SID#s:}"
+    rest="${rest#*$'\n'}"
+    HOOK_LOG="${rest%%$'\n'*}"; HOOK_LOG="${HOOK_LOG#p:}"
     [[ "$rest" != *$'\n'* ]] || { rest="${rest#*$'\n'}"; HOOK_MESSAGE="${rest:0:200}"; }
     [[ "$HOOK_TYPE" =~ ^[a-z_]{1,64}$ ]] || HOOK_TYPE=""
     [[ "$HOOK_SID" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || HOOK_SID=""
@@ -476,13 +485,14 @@ notify_ntfy() {
 # What main did, for the log: the channels that showed it (comma list) and
 # why the banner was skipped (present, remote, or -). HELD: an idle
 # notification held back for a session that waits for its own command;
-# nothing is shown or logged.
-CHANNELS="" SKIPPED="-" HELD=""
+# nothing is shown or logged now (held_later). LATE: this is that
+# notification, shown after all.
+CHANNELS="" SKIPPED="-" HELD="" LATE=""
 used() { CHANNELS="${CHANNELS:+$CHANNELS,}$1"; }
 
 main() {
     local in_term=false in_herdr=false
-    if [[ "$HOOK_TYPE" == idle_prompt ]] && bg_waiting "$HOOK_SID"; then HELD=1; return 0; fi
+    if [[ -z "$LATE" && "$HOOK_TYPE" == idle_prompt ]] && bg_waiting "$HOOK_SID"; then HELD=1; return 0; fi
     [[ -z "$HOOK_MESSAGE" ]] || MESSAGE="$HOOK_MESSAGE"
     BODY="$MESSAGE"
     [[ -z "$SUBTITLE" ]] || BODY="$SUBTITLE: $MESSAGE"
@@ -558,6 +568,47 @@ if [[ "$TITLE" == --turn-end ]]; then
     exit 0
 fi
 hook_read 2>/dev/null
+# held_later — the idle notification main held back, shown after all when
+# its hold runs out and nothing happened since: the note is as it was (no
+# turn end rewrote or removed it, so no command's end woke the session) and
+# the session wrote nothing to its transcript (it is not in a turn that
+# command's end started). A dev server never ends: its session has been
+# waiting for you. The session is looked up now, while the hook still runs
+# under it; the wait is a process group of its own that outlives the hook,
+# one sleep long. With the monitoring pack, `agents hook wait-start` then
+# opens the wait it did not open before (the same JSON, the session named).
+held_later() {
+    local f first="" now upto mark agents pre=5
+    bgwait_file f "$HOOK_SID" && IFS= read -r first < "$f" 2>/dev/null || return 0
+    upto="${first%%$'\t'*}"; now="$(date +%s)"
+    [[ "$upto" =~ ^[0-9]{1,12}$ && "$now" =~ ^[0-9]+$ && $((upto - now)) -le 3600 ]] || return 0
+    # The hold may have run out since main looked: then it is due at once.
+    [[ $upto -ge $now ]] || upto="$now"
+    session || true
+    mark="$f.held.$$"
+    [[ $((upto - now)) -gt 10 ]] || pre=0
+    (
+        set -m
+        (
+            trap '' HUP
+            # What the hook's own end writes to the transcript is over by then.
+            sleep "$pre" || exit 0
+            umask 077; : > "$mark" || exit 0
+            sleep "$((upto - now + 1 - pre))" || { rm -f "$mark"; exit 0; }
+            now=""; IFS= read -r now < "$f" 2>/dev/null || true
+            if [[ "$now" != "$first" || ( -n "$HOOK_LOG" && -e "$mark" && "$HOOK_LOG" -nt "$mark" ) ]]; then rm -f "$mark"; exit 0; fi
+            rm -f "$mark"
+            LATE=1
+            main
+            log_notify
+            agents="$(agents_cmd)"
+            if [[ -n "$agents" && "$TOKEN" =~ ^[0-9]+@[A-Za-z0-9_:]+$ ]]; then
+                printf '%s' "$HOOK_INPUT" | "$agents" hook wait-start "--session=$TOKEN"
+            fi
+        ) </dev/null >/dev/null 2>&1 &
+    ) >/dev/null 2>&1
+}
+
 main >/dev/null 2>&1 </dev/null
-[[ -n "$HELD" ]] || log_notify >/dev/null 2>&1 </dev/null
+if [[ -n "$HELD" ]]; then held_later >/dev/null 2>&1 </dev/null; else log_notify >/dev/null 2>&1 </dev/null; fi
 exit 0

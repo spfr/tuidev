@@ -327,7 +327,10 @@ _agents_hook_wait_start() {
     now="$(date +%s)"
     _agents_stamp_age age "$dir/sample.stamp" "$now"
     [[ $age -lt $_AGENTS_WAIT_FRESH ]] || { _agents_hook_say "no agents sample within the hour (no sampler runs: see agents): nothing would count it"; return 0; }
-    IFS=$'\t' read -r tok _r <<<"$(agents_root_of "$AGENTS_SELF" 2>/dev/null)"
+    # notify.sh names the session for a notification it held back and
+    # shows later (--session=PID@START): its hook is long gone by then.
+    tok="${_AGENTS_HOOK_TOK:-}"
+    [[ -n "$tok" ]] || IFS=$'\t' read -r tok _r <<<"$(agents_root_of "$AGENTS_SELF" 2>/dev/null)"
     _agents_token "$tok" || { _agents_hook_say "not running under an agent session"; return 0; }
     [[ -n "$cwd" && "$cwd" != - ]] || cwd="$PWD"
     proj="$(agents_project "$cwd")"; proj="${proj//[[:cntrl:]]/ }"
@@ -393,8 +396,9 @@ _agents_hook_wait() {
     local event="${1:-}" a fields _ev _sid _main _aid _atype _agent cwd _reason ntype dur pmode
     local _AGENTS_HOOK_DRY="$_AGENTS_HOOK_DRY"   # -n lasts for this call only
     local _AGENTS_HOOK_ENDED=""                  # set by a wait-end that ended a wait
+    local _AGENTS_HOOK_TOK=""                    # --session=PID@START (wait-start)
     [[ $# -gt 0 ]] && shift
-    for a in "$@"; do case "$a" in -n|--dry-run) _AGENTS_HOOK_DRY=true ;; esac; done
+    for a in "$@"; do case "$a" in -n|--dry-run) _AGENTS_HOOK_DRY=true ;; --session=*) _AGENTS_HOOK_TOK="${a#--session=}" ;; esac; done
     command -v jq >/dev/null 2>&1 || return 0
     if _agents_is_root; then return 0; fi
     if [[ -t 0 ]]; then echo "agents hook: pipe the hook's JSON to stdin" >&2; return 0; fi

@@ -573,6 +573,9 @@ pass "notify.sh names a project as agents does (a worktree as REPO/NAME, \$HOME 
 # notification is then held back: nothing shown, nothing logged.
 if [[ -n "$JQ" ]]; then
     stub terminal-notifier "$TN_BODY"; stub osascript 'exit 0'; herdr_stub
+    # A held notification waits for its hold to run out (held_later): here a
+    # wait of minutes ends at once, so no test leaves one behind.
+    printf '#!/bin/bash\n[[ "${1%%%%.*}" -le 100 ]] || exit 1\nexec /bin/sleep "$@"\n' > "$tmp/bin/sleep"; chmod +x "$tmp/bin/sleep"
     bs="$tmp/bgstate"; mkdir -p "$bs"
     SID=11111111-2222-3333-4444-555555555555
     note="$bs/run/bgwait/$SID"
@@ -735,6 +738,40 @@ if [[ -n "$JQ" ]]; then
     ! bgw "$SID" || fail "agents: a note whose time has passed still counts"
     rm -f "$note"
     pass "lib/agents reads the note the same way (agents hook wait-start opens no done wait for it)"
+
+    # Held, not dropped: when the hold runs out with the note as it was and
+    # nothing new in the session's transcript, no command's end woke the
+    # session (a dev server never ends), so the notification shows then,
+    # with its click, is logged, and agents opens the wait. A note a turn
+    # end rewrote or removed, or a transcript that grew (the session is in a
+    # turn), shows nothing.
+    late_json() { jq -nc --arg s "$SID" --arg p "$tmp/transcript.jsonl" '{session_id: $s, cwd: "/p", hook_event_name: "Notification",
+        transcript_path: $p, message: "Claude is waiting for your input", notification_type: "idle_prompt"}' > "$tmp/hook.json"; }
+    # hold — a note that runs out in 3 s, and the idle notification it holds.
+    hold() {
+        : > "$tmp/transcript.jsonl"
+        now="$(date +%s)"; printf '%s\t%s\nb1task001\t%s\n' "$((now + 3))" "$now" "$now" > "$note"
+        late_json; idle
+        ! shown || fail "the idle notification was not held: $(ls "$tmp/log")"
+    }
+    # later — true once the held notification showed, waiting up to 15 s.
+    later() { local _; for _ in $(seq 150); do ! called terminal-notifier || return 0; /bin/sleep 0.1; done; return 1; }
+    n0="$(blines)"; hold
+    later || fail "a held idle notification never showed, with its command still running and nothing new in the session"
+    for _ in $(seq 100); do { [[ "$(log agents)" == *wait-start* && "$(blines)" == $((n0 + 1)) ]] && break; } || /bin/sleep 0.1; done
+    [[ "$(arg -message)" == "Claude is waiting for your input" && "$(arg -execute)" == "$CLICK" ]] || fail "the late notification: $(log terminal-notifier | tr '\n' ' ')"
+    [[ "$(blines)" == $((n0 + 1)) ]] || fail "the late notification was not logged once: $(blines) lines, $n0 before"
+    [[ "$(log agents | tr '\n' ' ')" == "hook wait-start --session=$TOK " ]] || fail "agents was not asked to open the wait: $(log agents | tr '\n' ' ')"
+    [[ -z "$(find "$bs/run/bgwait" -name "$SID.held.*")" ]] || fail "the hold left its mark: $(ls "$bs/run/bgwait")"
+    hold; stop_json "The tests pass." ; turn_end; /bin/sleep 5
+    ! shown || fail "a held notification showed after the next turn end removed the note: $(ls "$tmp/log")"
+    hold; now="$(date +%s)"; printf '%s\t%s\nb1task001\t%s\n' "$((now + 3))" "$((now + 1))" "$now" > "$note"; rm -f "$tmp/log/"*; /bin/sleep 5
+    ! shown || fail "a held notification showed after a turn end rewrote the note: $(ls "$tmp/log")"
+    hold; perl -e 'utime(time + 60, time + 60, $ARGV[0])' "$tmp/transcript.jsonl"; /bin/sleep 5
+    ! shown || fail "a held notification showed while the session was in a turn (its transcript grew): $(ls "$tmp/log")"
+    [[ -z "$(find "$bs/run/bgwait" -name "$SID.held.*")" && "$(blines)" == $((n0 + 1)) ]] || fail "a dropped hold left its mark or a log line: $(ls "$bs/run/bgwait"), $(blines) lines"
+    rm -f "$note"
+    pass "a held idle notification shows when its hold runs out and nothing happened (a dev server never ends): clickable, logged, the wait opened; never after a turn end or while the session is in a turn"
 
     # The shipped hooks, end to end: Stop's and StopFailure's second and only
     # entries run notify.sh --turn-end, the idle entry holds back.

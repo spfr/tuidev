@@ -426,6 +426,14 @@ for bad in "$((now - 1))"$'\t'"$((now - 301))" "soon" "" "-5"; do
     run_hook wait-start "$(wait_json idle_prompt)"
     [[ "$(cut -f2 "$W/$sess" 2>/dev/null)" == "done" ]] || fail "a note reading '$bad' kept the idle prompt from opening a wait"
 done
+# notify.sh shows a held notification later and names the session itself
+# (--session=PID@START): its hook is gone by then. Only a token is taken.
+wclear; rm -f "$BG/$sess"
+run_hook wait-start "$(wait_json idle_prompt)" --session=777@Wed_Oct_14_08:00:00_2026; quiet_ok "wait-start --session"
+[[ "$(cut -f2,4 "$W/$sess" 2>/dev/null)" == "done"$'\t'"777@Wed_Oct_14_08:00:00_2026" ]] || fail "wait-start --session: $(cat "$W/$sess" 2>/dev/null)"
+wclear
+run_hook wait-start "$(wait_json idle_prompt)" '--session=7;x'
+[[ ! -e "$W/$sess" ]] || fail "wait-start took a session that is no token: $(cat "$W/$sess")"
 rm -rf "$BG"; wclear
 pass "wait-start opens no done wait while the session waits for a background command of its own (notify.sh --turn-end's note); a permission prompt still opens one, a stale note counts for nothing"
 pass "wait-start opens one wait per session (permission and elicitation blocked, idle done, the first start stands, but blocked replaces done); wait-end moves it to waited/, dated by the approved tool's start"
