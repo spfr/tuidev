@@ -164,7 +164,7 @@ AGENTS_BAR_SELF="$tmp/plugins/other.sh" menu_rows
 AGENTS_BAR_SELF="$P" menu_rows
 [[ "$(row "menu plugin")" == ok$'\t'* ]] || fail "the recorded copy under SwiftBar: $(row "menu plugin")"
 rm -f "$PLIST"; AGENTS_BAR_LOGIN=0 menu_rows
-[[ "$(row "menu at login")" == skip$'\t'"menu at login"$'\t'"off (AGENTS_BAR_LOGIN=0)"* ]] || fail "login turned off is a choice: $(row "menu at login")"
+[[ "$(row "menu at login")" == skip$'\t'"menu at login"$'\t'"tuidev does not start SwiftBar at login (AGENTS_BAR_LOGIN=0)"* ]] || fail "login turned off is a choice: $(row "menu at login")"
 ( OSTYPE=linux-gnu; menu_rows; [[ -z "$_AGENTS_DOCTOR_ROWS" ]] ) || fail "menu rows off macOS"
 : > "$PLIST"
 pass "doctor: the menu plugin (gone, older, another copy, in place) and SwiftBar at login (job, no job, turned off); nothing off macOS"
@@ -261,7 +261,7 @@ has "--Start at login | $A terminal=false refresh=true param1=config param2=set 
 [[ "$(top | tail -5 | tr '\n' '/')" == "tuidev 9.9.9 · all good · starts at login/Open agents watch/Settings…/Guide/Refresh/" ]] || fail "the footer with the health line: $(top | tail -6 | tr '\n' '/')"
 # The other way round: each switch shows what is in effect, and a click flips it.
 m="$(menu "$SYS" $'memg\toff\t-\t8388608\t25165824\t0\t-\t-\t-\t0' $'health\tversion\t9.9.9\toff' $'conf\tAGENTS_AUTO_REAP\t1\nconf\tAGENTS_MEM_GUARD\toff\nconf\tAGENTS_DESKTOP\t0\nconf\tAGENTS_BAR_LOGIN\t0')"
-has "tuidev 9.9.9 · all good · not started at login |" "login off is said, and is not a problem"
+has "tuidev 9.9.9 · all good · not started at login by tuidev |" "login off is said, and is not a problem"
 has "param3=AGENTS_MEM_GUARD param4=off checked=true" "guard off"
 has "param3=AGENTS_MEM_GUARD param4=kill"$'\n' "guard off"
 has "param3=AGENTS_DESKTOP param4=1"$'\n' "desktop off"

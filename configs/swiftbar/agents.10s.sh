@@ -2464,7 +2464,7 @@ if [[ -n "$health_have" ]]; then
     else
         case "$health_login" in
             on)  t=" · starts at login" ;;
-            off) t=" · not started at login" ;;
+            off) t=" · not started at login by tuidev" ;;
         esac
         echo "$v · all good$t | size=12 sfimage=checkmark.seal $TINT_IDLE $TERM_OPEN param2=--hold param3=bar param4=check symbolize=false"
     fi
