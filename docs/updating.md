@@ -16,7 +16,7 @@ tuidev docs [TOPIC]        # list the docs, or read one (profiles, sandboxing, r
 tuidev md [FILE]           # read Markdown in the pager, rendered where glow is installed
 ```
 
-`tuidev` is installed into `~/.local/bin` by every install and finds tuidev's files through the path the installer recorded (`repo=` in `~/.config/tuidev/profile`). On its own it opens the palette, a searchable list of everything it and `agents` can do. In a clone the Makefile has the same actions as targets (`make update-check`, `make check`, `make perf`, `make disk`; `make help` lists them), and `./install.sh`, `./uninstall.sh` and `./scripts/update.sh` are what `tuidev install`, `uninstall` and `update` run.
+`tuidev` is installed into `~/.local/bin` by every install and finds tuidev's files through the path the installer recorded (`repo=` in `~/.config/tuidev/profile`). On its own it opens the palette, a searchable list of everything it and `agents` can do (the `agents` rows only where `agents` is installed; a test checks that every row's command is a real one). In a clone the Makefile has the same actions as targets (`make update-check`, `make check`, `make perf`, `make disk`; `make help` lists them), and `./install.sh`, `./uninstall.sh` and `./scripts/update.sh` are what `tuidev install`, `uninstall` and `update` run.
 
 ## Installed with get.sh, or from a clone
 

@@ -437,6 +437,125 @@ row="$(printf '%s\n' "$rows" | grep '^Docs'$'\t')"
 bad="$(printf '%s\n' "$rows" | awk -F'\t' 'NF != 4 { print }')"; [[ -z "$bad" ]] || fail "rows with the docs row: $bad"
 pass "docs: list, a topic, readme, unknown and ../ exit 2, --help, the palette row"
 
+# --- 7c. every palette row runs a real command ------------------------------------------------------
+# With every optional tool "installed" (stubs), each row's command words must resolve: a `tuidev` word
+# to a branch of main()'s dispatch, an `agents` word to cli.sh's command table and, where a row names
+# one, its sub-command to a branch of that command's function (an option to a mention in lib/agents),
+# a `secret` word to a branch of bin/secret.
+reset; fixture "$tmp/clone" 3.9.0; export TUIDEV_REPO="$tmp/clone"; setcache "3.10.0 99999999 1"
+printf '#!/bin/bash\n# _AGENTS_MODULES="config hc hcmirror"\n' > "$BIN/agents"
+printf '#!/bin/bash\n' > "$BIN/herdr-core"; printf '#!/bin/bash\n' > "$BIN/herdr"; printf '#!/bin/bash\n' > "$BIN/secret"
+chmod +x "$BIN/agents" "$BIN/herdr-core" "$BIN/herdr" "$BIN/secret"
+rows="$(tuidev palette --list)"
+rm -f "$BIN/agents" "$BIN/herdr-core" "$BIN/herdr" "$BIN/secret"
+tuidev_words="$(awk '/^main\(\) \{/,/^}/' "$TUIDEV" | sed -n 's/^        \([-a-zA-Z_|]*\)) .*/\1/p' | tr '|' '\n')"
+agents_words="$(sed -n '/^        triage)/,/^    esac/p' "$REPO_DIR/lib/agents/cli.sh" | sed -n 's/^        \([-a-zA-Z_|]*\)) .*/\1/p' | tr '|' '\n')"
+# fn_has_branch FN WORD — does FN's body (in lib/agents) have a case branch WORD, alone or in an alternation?
+fn_has_branch() {
+    awk -v fn="$1" '$0 ~ "^" fn "\\(\\) \\{" { on = 1 } on { print } on && /^}/ { exit }' "$REPO_DIR"/lib/agents/*.sh \
+        | grep -Eq "^ +([^)\"]*\\|)?$2(\\|[^)]*)?\\)"
+}
+# row_ok COMMAND — print what does not resolve and return 1; COMMAND may chain with ; and |
+row_ok() {
+    local seg w1 w2 w3 bad=0 fnname
+    while IFS= read -r seg; do
+        read -r w1 w2 w3 _ <<< "$seg"
+        case "$w1" in
+            tuidev) printf '%s\n' "$tuidev_words" | grep -Fxq -- "$w2" || { echo "tuidev $w2: not in main()'s dispatch"; bad=1; } ;;
+            agents)
+                [[ -n "$w2" ]] || continue
+                printf '%s\n' "$agents_words" | grep -Fxq -- "$w2" || { echo "agents $w2: not in cli.sh's command table"; bad=1; continue; }
+                [[ -n "$w3" ]] || continue
+                if [[ "$w3" == -* ]]; then
+                    grep -rqF -- "$w3" "$REPO_DIR/lib/agents" || { echo "agents $w2 $w3: option not found in lib/agents"; bad=1; }
+                else
+                    fnname="agents_${w2//-/_}"
+                    fn_has_branch "$fnname" "$w3" || { echo "agents $w2 $w3: no branch in $fnname"; bad=1; }
+                fi ;;
+            secret) grep -Eq "^ +(.*\\|)?$w2(\\|.*)?\\)" "$REPO_DIR/bin/secret" || { echo "secret $w2: no branch in bin/secret"; bad=1; } ;;
+            herdr|herdr-core) ;;
+            *) echo "unknown program '$w1'"; bad=1 ;;
+        esac
+    done < <(printf '%s\n' "$1" | tr '|;' '\n')
+    return "$bad"
+}
+# The checker itself must fail on what does not exist.
+for nope in "agents frobnicate" "agents mem nonesuch" "tuidev frobnicate" "agents mem; tuidev nonesuch" "secret nonesuch"; do
+    if row_ok "$nope" >/dev/null; then fail "row_ok accepted '$nope'"; fi
+done
+row_ok "agents mem mutes; agents cool cool | tuidev md" >/dev/null || fail "row_ok refused good commands"
+[[ -n "$rows" ]] || fail "no palette rows"
+bad=""
+while IFS=$'\t' read -r title _ _ cmd; do
+    out="$(row_ok "$cmd")" || bad="$bad"$'\n'"$title ($cmd): $out"
+done <<< "$rows"
+[[ -z "$bad" ]] || fail "palette rows that run no real command:$bad"
+for want in "Memory" "Memory: muted programs" "Settings in effect" "Settings: edit" "Memory audit" "Tune: all three audits" "Remote status"; do
+    [[ "$rows" == "$want"$'\t'* || "$rows" == *$'\n'"$want"$'\t'* ]] || fail "palette row '$want' missing"
+done
+[[ "$rows" == *$'\t'"agents mem mutes"$'\n'* && "$rows" == *$'\t'"agents config --edit"$'\n'* && "$rows" == *$'\t'"tuidev mem"$'\n'* \
+   && "$rows" == *$'\t'"tuidev tune"$'\n'* && "$rows" == *$'\t'"tuidev remote-status"$'\n'* ]] || fail "palette commands: $rows"
+[[ "$(uname -s)" != Darwin || "$rows" == *$'\t'"agents bar guide"$'\n'* ]] || fail "the menu bar guide row is missing on macOS"
+# No agents: no agents row.
+reset; fixture "$tmp/clone" 3.9.0; export TUIDEV_REPO="$tmp/clone"
+rows="$(tuidev palette --list)"
+[[ "$rows" != *$'\t'"agents "* && "$rows" != *$'\t'"agents"$'\n'* ]] || fail "agents rows without agents: $rows"
+pass "palette: every row's command resolves to a real tuidev, agents (and its sub-command) or secret command; agents rows only with agents"
+
+# --- 7d. remote-status ----------------------------------------------------------------------------------
+# Stubs for uname, launchctl, nc, tailscale, tmux, systemctl and sudo. A sudo that is ever called fails the test.
+reset; unset TUIDEV_REPO
+SUDOLOG="$tmp/sudo.called"; rm -f "$SUDOLOG"; export SUDOLOG
+printf '#!/bin/bash\necho "$*" >> "$SUDOLOG"\nexit 1\n' > "$BIN/sudo"
+printf '#!/bin/bash\n[[ -z "${FAKE_OS:-}" ]] || { echo "$FAKE_OS"; exit 0; }\nexec /usr/bin/uname "$@"\n' > "$BIN/uname"
+printf '#!/bin/bash\n[[ "$1 $2" == "print-disabled system" ]] || exit 1\nprintf "%%s" "${LAUNCHD_OUT:-}"\n' > "$BIN/launchctl"
+printf '#!/bin/bash\nexit "${NC_RC:-1}"\n' > "$BIN/nc"
+printf '#!/bin/bash\nfor a in "$@"; do [[ "$a" != "${SYSTEMD_ACTIVE:-none}" ]] || exit 0; done\nexit 3\n' > "$BIN/systemctl"
+cat > "$BIN/tailscale" <<'TS'
+#!/bin/bash
+case "$1" in
+    ip) [[ -z "${TS_IP:-}" ]] || echo "$TS_IP" ;;
+    status) printf '{\n  "Self": {\n    "Online": %s\n  }\n}\n' "${TS_ONLINE:-false}" ;;
+esac
+TS
+printf '#!/bin/bash\n[[ -n "${TMUX_OUT:-}" ]] || exit 1\nprintf "%%s\\n" "$TMUX_OUT"\n' > "$BIN/tmux"
+chmod +x "$BIN/sudo" "$BIN/uname" "$BIN/launchctl" "$BIN/nc" "$BIN/systemctl" "$BIN/tailscale" "$BIN/tmux"
+rs() { tuidev remote-status "$@"; }
+sshd_on='		"com.openssh.sshd" => enabled'; sshd_off='		"com.openssh.sshd" => disabled'
+export FAKE_OS=Darwin
+out="$(LAUNCHD_OUT="$sshd_on" NC_RC=0 TS_IP=100.64.0.1 TS_ONLINE=true TMUX_OUT="main: 2 windows" rs)"
+[[ "$out" == "Remote Access Status"* && "$out" == *"SSH Server:"* ]] || fail "remote-status header: $out"
+[[ "$out" == *"Remote Login: On (launchd; port 22 answers)"* ]] || fail "macOS ssh on: $out"
+[[ "$out" == *"  IP: 100.64.0.1"* && "$out" == *"  Online: true"* ]] || fail "tailscale: $out"
+[[ "$out" == *"tmux Sessions:"$'\n'"  main: 2 windows"* ]] || fail "tmux sessions: $out"
+[[ "$out" != *"needs sudo"* ]] || fail "needs sudo with a known state: $out"
+out="$(LAUNCHD_OUT="$sshd_off" NC_RC=1 rs)"
+[[ "$out" == *"Remote Login: Off (launchd; port 22 does not answer)"* ]] || fail "macOS ssh off: $out"
+[[ "$out" == *"  IP: not connected"* && "$out" == *"  Online: false"* && "$out" == *"no active sessions"* ]] || fail "tailscale down / no tmux sessions: $out"
+out="$(LAUNCHD_OUT="" NC_RC=0 rs)"; [[ "$out" == *"Remote Login: On (port 22 answers on this machine)"* && "$out" != *"needs sudo"* ]] || fail "no launchd entry, port answers: $out"
+out="$(LAUNCHD_OUT="" NC_RC=1 rs)"
+[[ "$out" == *"Remote Login: unknown"*"needs sudo: sudo systemsetup -getremotelogin"* ]] || fail "unknown state names the sudo command: $out"
+# Without launchctl or nc on PATH it still answers (bash's /dev/tcp) and never fails.
+rm -f "$BIN/launchctl" "$BIN/nc"
+rc=0; out="$(rs)" || rc=$?; [[ "$rc" == 0 && "$out" == *"SSH Server:"* ]] || fail "no launchctl/nc: rc=$rc $out"
+# Linux
+export FAKE_OS=Linux
+out="$(SYSTEMD_ACTIVE=sshd rs)"; [[ "$out" == *"SSH: running"* ]] || fail "linux sshd active: $out"
+out="$(SYSTEMD_ACTIVE=ssh rs)"; [[ "$out" == *"SSH: running"* ]] || fail "linux ssh active: $out"
+out="$(rs)"; [[ "$out" == *"SSH: not running"* ]] || fail "linux ssh down: $out"
+rm -f "$BIN/systemctl"; out="$(rs)"; [[ "$out" == *"SSH: unknown (no systemctl)"* ]] || fail "linux without systemctl: $out"
+# Tools absent
+rm -f "$BIN/tailscale" "$BIN/tmux"
+out="$(rs)"; [[ "$out" == *"Not installed"* && "$out" == *"tmux not installed"* ]] || fail "absent tailscale/tmux: $out"
+# --help and unknown arguments
+rc=0; out="$(rs --help 2>&1)" || rc=$?; [[ "$rc" == 0 && "$out" == "usage: tuidev remote-status"* ]] || fail "--help: $rc $out"
+rc=0; out="$(rs -h 2>&1)" || rc=$?; [[ "$rc" == 0 && "$out" == "usage: tuidev remote-status"* ]] || fail "-h: $rc $out"
+rc=0; err="$(rs --bogus 2>&1)" || rc=$?; [[ "$rc" == 2 && "$err" == *"unknown argument '--bogus'"* ]] || fail "unknown argument: $rc $err"
+[[ ! -e "$SUDOLOG" ]] || fail "remote-status called sudo: $(cat "$SUDOLOG")"
+out="$(tuidev help)"; [[ "$out" == *"tuidev remote-status"* ]] || fail "usage does not list remote-status"
+unset FAKE_OS; rm -f "$BIN/sudo" "$BIN/uname" "$BIN/launchctl" "$BIN/nc" "$BIN/systemctl" "$BIN/tailscale" "$BIN/tmux"
+pass "remote-status: macOS from launchd and the port, Linux from systemctl, Tailscale, tmux; no sudo, --help, exit 2 on an unknown argument"
+
 # --- 8. update ----------------------------------------------------------------------------------
 reset; fixture "$tmp/clone" 3.9.0; export TUIDEV_REPO="$tmp/clone"
 tuidev update; [[ "$(calls)" == "update.sh --self" ]] || fail "update: $(calls)"
