@@ -342,7 +342,9 @@ The board needs fzf 0.63 or later; with an older one, or none, it prints its lis
 
 ### Menu bar (SwiftBar, macOS)
 
-On macOS the pack installs [SwiftBar](https://swiftbar.app) and its plugin (`agents.1m.sh`, named after `AGENTS_BAR_REFRESH`; `configs/swiftbar/agents.10s.sh` in the repo). If SwiftBar already has a plugin folder, the plugin goes there; otherwise the pack sets it to `~/.config/swiftbar/plugins`. Open SwiftBar once (`open -a SwiftBar`) and turn on **Launch at login** in its settings: the pack adds no login items. Uninstalling removes the plugin and leaves SwiftBar's settings alone.
+On macOS the pack installs [SwiftBar](https://swiftbar.app) and its plugin (`agents.1m.sh`, named after `AGENTS_BAR_REFRESH`; `configs/swiftbar/agents.10s.sh` in the repo). If SwiftBar already has a plugin folder, the plugin goes there; otherwise the pack sets it to `~/.config/swiftbar/plugins`. Uninstalling removes the plugin and leaves SwiftBar's settings alone.
+
+**It starts by itself.** The pack starts SwiftBar at the end of the install and at every login, with a LaunchAgent of its own (`dev.tuidev.swiftbar`, one run of `agents bar start --login`, which opens SwiftBar unless it runs already). SwiftBar's own **Launch at login** switch is a registration only SwiftBar can make with macOS, so tuidev never touches it. To turn it off, untick **Start at login** in the menu's Settings (`AGENTS_BAR_LOGIN=0`): the job stays and does nothing, and no update turns it back on. `tuidev uninstall` removes the job. Installed over SSH with nobody logged in at the Mac, SwiftBar starts at the next login. The first time, a **Welcome** row at the top of the menu opens this guide; the click dismisses it.
 
 <img src="assets/menu.gif" width="680" alt="The agents menu under its menu-bar item, a red alert with 1 and a blue check with 1, opening four submenus in turn: a stuck polling loop's verdict, safe to stop because what it waits for already finished, with its evidence and Stop command…, Copy details and Show session; the Today row's breakdown of where the CPU goes, tokens and the report; the Awake choices with Lid closed too… and its 1, 3 and 8 hour options; and the load and busiest processes under the CPU row.">
 
@@ -365,7 +367,11 @@ On macOS the pack installs [SwiftBar](https://swiftbar.app) and its plugin (`age
 - **System:** CPU, memory used and thermal pressure, which opens `agents watch`. Its submenu has the load, the busiest processes (`AGENTS_BAR_TOP`), battery and energy mode, the Codex daemon, the memory guard (on with its stop size, not running with Start it, stalled, unknown inside a sandbox, or off) with its last incident, and, with the [cooling pack](#fans---pack-cooling), the fans with Cool, Balanced, Quiet, Max and Off.
 - With herdr-core installed, one line for [Herdr's phone app](remote.md#herdrs-phone-app-agents-hc): `Phone: herdr-core is up`, `Phone: 5 agents mirrored` with mirrors on, `Phone: herdr-core is not running`, or a warning when the core runs outside your desktop login. The menu never starts or restarts a core.
 - A gray **Maintenance** line when Herdr's server is older than its client or an integration is outdated, with what to run in a terminal outside Herdr. It offers a server restart only while no Herdr session is working or waiting for you, and restarts nothing itself.
-- Open agents watch (with the full table and Edit settings… in its submenu), and Refresh.
+- **Health**, one small line: `tuidev 3.30.0 · all good · starts at login`, which opens `tuidev check` in your terminal. When something is not working it names the first problem instead, and a click repairs it: the memory guard not running (`agents mem restart`), no sample in the last 10 minutes (`agents doctor --fix`), Claude Code's hooks not calling `agents`, the menu plugin not being this install's, or nothing starting SwiftBar at login (`tuidev update --configs` for those three, in your terminal). The same probes as [`agents doctor`](#is-it-running-agents-doctor).
+- Open agents watch, with the full table in its submenu.
+- **Settings…** is always there. A click opens `agents.conf` in your text editor; with no file yet, a commented one with every setting at its default is written first. Its submenu has the switches people flip most, each showing what is in effect: the memory guard (Stop runaway processes, Warn only, Off), Watch desktop apps, Clean up leftovers automatically ([auto-reap](#cleaning-up-agents-reap)) and Start at login. A click changes that one line of the file (`agents config set`) and applies it.
+- **Guide:** what the menu's words mean, Open the guide (this section: your installed copy in a terminal, else this page on GitHub), Cheatsheet, and Check this install (`tuidev check`).
+- Refresh.
 
 Every action runs `agents` with the `PID@START` it listed, so a menu opened before a pid was reused can't stop the wrong process, and menu parameters never carry a path or a name a process controls. Killing a live session asks first in a dialog (Cancel is the default). Each action reports its result as a notification. Windows open in your terminal (`agents open-term`, `AGENTS_TERMINAL`): with Ghostty 1.3 or later, a new window of the Ghostty you run, through its AppleScript; the first time, macOS asks whether SwiftBar may control Ghostty. Status colors come from [your palette](theming.md#agents-and-its-menu) when it suits the menu's appearance; Option-click the item for SwiftBar's own menu.
 
@@ -632,6 +638,8 @@ The sampler and the memory guard work in the background, so when one stops nothi
 | `memory guard` | `on` | `stalled` and `stopped` fail (`agents mem restart`); `none` warns; `off` and `unknown` are skipped, and so are `stopped` and `none` without a systemd user manager (run `agents mem guard` in a tmux pane) |
 | `hooks` | the hooks and status line in `~/.claude/settings.json` that call `~/.local/bin/agents` find this `agents` | warns when none calls it with `--pack ai-clis` installed, or they call another copy; fails when `~/.local/bin/agents` is gone; skipped without `jq`, the file or `--pack ai-clis` |
 | `dirs` | the data and run dirs can be written | fails; skipped inside a sandbox |
+| `menu plugin` (macOS) | the plugin the pack placed is there, from the tuidev installed now | fails when the file is gone; warns when it is from an older version, or SwiftBar runs another copy (`tuidev update --configs`); no row before the pack has placed one |
+| `menu at login` (macOS) | the pack's job starts SwiftBar at login | warns when SwiftBar is installed and the job is not (`tuidev update --configs`); skipped under `AGENTS_BAR_LOGIN=0`; no row without SwiftBar |
 
 `agents doctor --fix` restarts what failed through the commands that already do it (the sampler's job, then one sample; the guard with `agents mem restart`), then probes again; `--fix -n` prints what it would run. Exit codes: `0` nothing failed, `1` something still fails, `2` a bad argument. [`tuidev check`](updating.md#checking-the-install-tuidev-check) shows the same rows (`agents doctor --tsv`), so the two never disagree.
 
@@ -975,7 +983,7 @@ A stale tree, and a command flagged `stuck`, `long` or `dup`, also carry the [ve
 
 ## Settings: `~/.config/agents.conf`
 
-The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf) once and never overwrites it. Uncomment a line to change it; `agents config` prints what is in effect, and `agents config --edit` opens the file (in your text editor on macOS, `$VISUAL` or `$EDITOR` on Linux). It is read as `KEY=value` lines, never run as a script: unknown keys and malformed values are reported and ignored. The same names in the environment win, and `AGENTS_CONF` points at another file.
+The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf) once and never overwrites it. Uncomment a line to change it; `agents config` prints what is in effect, and `agents config --edit` opens the file (in your text editor on macOS, `$VISUAL` or `$EDITOR` on Linux). With no file, `--edit` first writes one with every setting at its default, commented out (`agents config --template` prints it). `agents config set KEY VALUE` changes one setting for you, which is what the menu's Settings does: only a known key with a value of its shape, that one line replaced or added under the key's comment, every other line and comment left as it is; an `AGENTS_MEM_*` change restarts the memory guard. `agents config get KEY` prints one value. It is read as `KEY=value` lines, never run as a script: unknown keys and malformed values are reported and ignored. The same names in the environment win, and `AGENTS_CONF` points at another file.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -1034,6 +1042,7 @@ The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf)
 | `AGENTS_BAR_ICON` | `terminal` | The title's SF Symbol |
 | `AGENTS_BAR_TOP` | `3` | Busiest processes in the System row's submenu (`0` for none) |
 | `AGENTS_BAR_REFRESH` | `1m` | The menu bar's backstop refresh when nothing asks for one. SwiftBar reads it from the plugin's file name, so re-run `tuidev install --pack monitoring` (or `tuidev update --configs`) after changing it |
+| `AGENTS_BAR_LOGIN` | `1` | The pack's job starts SwiftBar when you log in ([Menu bar](#menu-bar-swiftbar-macos)); `0` makes each of its runs do nothing, and leaves starting SwiftBar to you |
 | `AGENTS_TERMINAL` | `auto` | Where `agents open-term` and the menu open windows: `ghostty` (1.2 or later), `iterm`, `terminal`, `wezterm`, `kitty`, or `auto` (the first installed of Ghostty 1.2+, iTerm, WezTerm and kitty, else Terminal) |
 | `AGENTS_STATUSLINE_CMD` | empty | Your own Claude Code status line command, run by `agents statusline` with the same JSON after it records Claude's [usage limits](#usage-limits-agents-limits). Empty: `Opus · ctx 42% · 5h 23% · wk 41%`. Quote it |
 | **Colors** | | |

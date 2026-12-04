@@ -52,6 +52,7 @@ agents runs                        # finished commands, newest first
 agents limits                      # each CLI's usage limits
 agents doctor [--fix]              # are the sampler, the memory guard and the hooks working
 agents config [--edit]             # the settings in effect (~/.config/agents.conf)
+agents config set KEY VALUE        # change one setting in that file (the menu's Settings does)
 ```
 
 ## Other machines (`--pack monitoring` on both)
