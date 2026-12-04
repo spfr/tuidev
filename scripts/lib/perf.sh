@@ -5,9 +5,11 @@
 # perf_collect runs every check for this platform and fills the PERF_* arrays;
 # perf_report prints them; perf_apply runs the fixes through the shared fix
 # flow (scripts/lib/fix.sh), where each fix has one tier:
-#   safe     no root, can be undone: git config --global, tmutil
-#            addexclusion. --fix asks; --fix --yes runs them.
-#   confirm  tuidev update --configs (it runs migrations that ask their own
+#   safe     no root, can be undone, a setting no one chose: setting an
+#            unset core.untrackedCache, tmutil addexclusion. --fix asks;
+#            --fix --yes runs them.
+#   confirm  unsetting a global core.fsmonitor (a setting you chose),
+#            tuidev update --configs (it runs migrations that ask their own
 #            questions) and thinning Time Machine's local snapshots (thinned
 #            snapshots cannot be restored). Only after a yes typed at a
 #            terminal; --yes never runs them.
@@ -391,8 +393,8 @@ _perf_check_git() {
     if [[ "$(git config --global --includes --get core.fsmonitor 2>/dev/null)" == true ]]; then
         _perf_add warn "git: core.fsmonitor is on globally, so every worktree starts a daemon that outlives it" \
             "git config --global --unset core.fsmonitor   (set it per repo, in the large ones)" \
-            _perf_fix_git_unset core.fsmonitor "git config --global core.fsmonitor true" safe \
-            "stops spawning a background fsmonitor daemon in every small/temporary worktree"
+            _perf_fix_git_unset core.fsmonitor "git config --global core.fsmonitor true" confirm \
+            "undoes a setting you chose: no more fsmonitor daemon in every small or temporary worktree, and no fsmonitor in the large repos either until you set it there (git config core.fsmonitor true, in the repo)"
     fi
     if [[ -z "$(git config --global --includes --get core.untrackedCache 2>/dev/null)" ]]; then
         _perf_add warn "git: core.untrackedCache is unset (about 2x faster status on a large tree)" \

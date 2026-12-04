@@ -53,8 +53,8 @@ Every line says how it was measured (the command, and the threshold it is compar
 
 | Tier | What is in it | Who can say yes |
 |------|---------------|-----------------|
-| **SAFE** | Can be undone, or comes back by itself, and holds none of your data: a tool's own cache command, a git setting, a Time Machine exclusion, restarting the memory guard. | You at a terminal, or `--yes`. |
-| **CONFIRM** | Frees real space or changes behaviour: an old runtime, a folder removed with `rm`, a clean idle worktree, `brew cleanup`, stale processes stopped, snapshots thinned. | Only you, typing `y` at a terminal, one at a time. `--yes` never runs one, and `a` does not cover one. |
+| **SAFE** | Can be undone, or comes back by itself, and holds none of your data: a tool's own cache command, a git setting you had left unset, a Time Machine exclusion, restarting the memory guard. | You at a terminal, or `--yes`. |
+| **CONFIRM** | Frees real space or changes behaviour: an old runtime, a folder removed with `rm`, a clean idle worktree, `brew cleanup`, stale processes stopped, snapshots thinned, a git setting you chose undone. | Only you, typing `y` at a terminal, one at a time. `--yes` never runs one, and `a` does not cover one. |
 | **NEVER** | Could lose your work, needs `sudo`, or has no supported command: worktrees and repos that hold work, Docker and Podman volumes, transcripts, Spotlight's privacy list, `pmset`, `sysctl`. | No one, through tuidev: it prints the reason and the exact command or setting, and has no code that runs it. |
 
 Each change is logged in `~/.config/tuidev/disk.log` (time, command, exit code, bytes before and after, and the undo), and the same checks run again afterwards, so the summary is measured: what was flagged before and what is flagged now, the bytes `du` and `df` report before and after. Whether there is a terminal is read from the terminal itself, never from the environment: `yes | tuidev disk --fix` answers nothing.
@@ -67,14 +67,14 @@ For `tuidev perf`:
 |------|---------------|------|---------|
 | Time Machine skips a package store | `tmutil addexclusion PATH` | SAFE | No |
 | `core.untrackedCache` while it is unset | `git config --global core.untrackedCache true` | SAFE | No |
-| A global `core.fsmonitor` that is on | `git config --global --unset core.fsmonitor` | SAFE | No |
+| A global `core.fsmonitor` that is on (a setting you chose) | `git config --global --unset core.fsmonitor` | CONFIRM | No |
 | An open-files limit that is still the system's, when `~/.zshrc` has tuidev's block | `tuidev update --configs` (inside `tuidev update --perf` or the update menu, which hold the update lock, it is advice for after the run) | CONFIRM | No |
 | Local Time Machine snapshots, when free disk is below 10% | `tmutil thinlocalsnapshots / 10000000000 4` | CONFIRM | No |
 | Low Power Mode on the charger (macOS) | `sudo pmset -c lowpowermode 0` | NEVER: printed | Yes |
 | Low inotify limits (Linux, not in a container) | a drop-in `/etc/sysctl.d/zz-tuidev-inotify.conf`, then `sudo sysctl --system` | NEVER: printed | Yes |
 | A package store or a repos folder in the Spotlight index | System Settings > Spotlight > Search Privacy | NEVER: listed to paste | |
 
-The two CONFIRM fixes are not for `--yes` because `--yes` cannot stand in for the person: thinning snapshots cannot be undone (they may hold the only copy of files changed since the last backup), and `tuidev update --configs` runs migrations that ask their own questions. tuidev runs no `sudo`: the two lines that need it are printed for you to paste. For Spotlight it prints the folders as absolute paths, one per line, ready to paste into the file dialog, and at a terminal offers to open the pane.
+The CONFIRM fixes are not for `--yes` because `--yes` cannot stand in for the person: a global `core.fsmonitor` is a setting you chose, and unsetting it turns fsmonitor off in the large repos you may have set it for; thinning snapshots cannot be undone (they may hold the only copy of files changed since the last backup); and `tuidev update --configs` runs migrations that ask their own questions. tuidev runs no `sudo`: the two lines that need it are printed for you to paste. For Spotlight it prints the folders as absolute paths, one per line, ready to paste into the file dialog, and at a terminal offers to open the pane.
 
 The same report closes every install, `tuidev update --check` and `tuidev update --all` (there without the `how:` lines and without what is fine), so the machine is checked again whenever you update: a new package manager's store, a backup disk you added, a limit a reinstall reset.
 
@@ -82,7 +82,7 @@ The same report closes every install, `tuidev update --check` and `tuidev update
 |-----------|----------|-----------|-------------|
 | Package stores and repo folders in the Spotlight index (it asks Spotlight how many files it holds under each) | | Lists the folders to add in System Settings, ready to paste, and offers to open the pane | Search Privacy: select it, then − |
 | Package stores in Time Machine backups, when a backup disk is set up | `tmutil addexclusion` (SAFE) | | `tmutil removeexclusion PATH` |
-| `core.untrackedCache`, and a global `core.fsmonitor` | Sets the first and unsets the second (SAFE); the first is recorded for uninstall | | `git config --global --unset core.untrackedCache`; `git config --global core.fsmonitor true` |
+| `core.untrackedCache`, and a global `core.fsmonitor` | Sets the first while it is unset (SAFE, recorded for uninstall); unsets the second (CONFIRM: it undoes a setting you chose) | | `git config --global --unset core.untrackedCache`; `git config --global core.fsmonitor true` |
 | The open-files limit in your shell | `tuidev update --configs` refreshes the shipped `.zshrc` block (CONFIRM), only when that block exists | Without the block, says to add `ulimit -n 65536` to `~/.zshrc.local` | Delete the `ulimit` line |
 | Low Power Mode on the charger | | Prints `sudo pmset -c lowpowermode 0` | `sudo pmset -c lowpowermode 1` |
 | Repos in iCloud-synced folders; a store on another volume | | Says what to change | The same setting, back |

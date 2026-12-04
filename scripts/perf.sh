@@ -15,14 +15,14 @@
 #   ./scripts/perf.sh --agent      # write a prompt with the findings for an agent CLI, and print the command to start it
 #
 # Every fix has one tier, the same in tuidev perf, mem, disk and tune:
-#   SAFE     no root, can be undone: git config --global (core.untrackedCache,
-#            core.fsmonitor) and tmutil addexclusion of the package stores.
+#   SAFE     no root, can be undone: git config --global core.untrackedCache
+#            true while it is unset, and tmutil addexclusion of the stores.
 #            --fix asks; --fix --yes runs them.
-#   CONFIRM  tuidev update --configs (only when ~/.zshrc has tuidev's block;
-#            it runs migrations that ask their own questions) and tmutil
-#            thinlocalsnapshots / 10000000000 4 (thinned snapshots cannot be
-#            restored). Only after a yes typed at a terminal, one at a time;
-#            --yes never runs them.
+#   CONFIRM  git config --global --unset core.fsmonitor (a setting you chose),
+#            tuidev update --configs (only with tuidev's block in ~/.zshrc) and
+#            tmutil thinlocalsnapshots / 10000000000 4 (thinned snapshots
+#            cannot be restored). Only after a yes typed at a terminal, one at
+#            a time; --yes never runs them.
 #   NEVER    what needs sudo (pmset -c lowpowermode 0, the inotify sysctl
 #            drop-in), Spotlight's Search Privacy list (macOS has no command
 #            for it), your shell profile, your repos. Printed with the reason

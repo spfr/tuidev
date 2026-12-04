@@ -362,9 +362,13 @@ grep -qE "	perf	git	git config --global core.untrackedCache true	[1-9][0-9]*	" "
 git config --global core.untrackedCache true
 git config --global core.fsmonitor true; audit
 [[ "$out" == *"core.fsmonitor is on globally"* && "$out" == *"✓ git: core.untrackedCache is set"* ]] || fail "fsmonitor not flagged: $out"
-with_yes; perf_apply >/dev/null
-[[ -z "$(get core.fsmonitor)" ]] || fail "--fix --yes did not unset global core.fsmonitor"
-pass "git: untrackedCache is set and recorded by --fix; global fsmonitor is flagged and unset by --fix --yes (both SAFE)"
+[[ "$out" == *"fix (CONFIRM, --fix asks at a terminal): git config --global --unset core.fsmonitor"* ]] || fail "unsetting a global fsmonitor is not CONFIRM: $out"
+with_yes; out="$(perf_apply 2>&1)"
+[[ "$(get core.fsmonitor)" == true && "$out" == *"skipped (CONFIRM): git config --global --unset core.fsmonitor"* ]] \
+    || fail "--fix --yes undid a global core.fsmonitor the person set: $out"
+at_terminal; perf_apply >/dev/null <<< "y"
+[[ -z "$(get core.fsmonitor)" ]] || fail "a typed yes did not unset global core.fsmonitor"
+pass "git: untrackedCache is set and recorded by --fix (SAFE); a global fsmonitor, a setting the person chose, is unset only on a typed yes (CONFIRM)"
 
 # 9. No, an empty answer and quit apply nothing; the script without a
 #    terminal and without --yes prints the plan and changes nothing; with
