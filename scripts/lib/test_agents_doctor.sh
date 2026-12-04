@@ -31,6 +31,12 @@ pass() { echo "PASS: $1"; }
 export CALLS="$tmp/calls"
 cat > "$tmp/stub/launchctl" <<'EOF'
 #!/bin/bash
+# GUI=0: an SSH-only account, no gui domain (print gui/UID, no label, fails).
+if [[ "$*" == "print gui/"* && "$*" != *"/"*"/"* && "${GUI:-1}" == 0 ]]; then
+    echo "Could not find domain for user gui: $UID" >&2; exit 113
+fi
+# The domain probe is not a call the doctor makes to repair anything: not logged.
+[[ "$*" != "print gui/"* || "$*" == *"/"*"/"* ]] || exit 0
 echo "launchctl $*" >> "$CALLS"
 case "$*" in *kickstart*dev.tuidev.memguard*) echo on > "$GUARD" ;; esac
 exit 0
@@ -58,7 +64,7 @@ PS_OK=1
 _agents_mem_ps_ok() { [[ "$PS_OK" == 1 ]]; }
 _agents_mem_guard_state() { cat "$GUARD" 2>/dev/null || echo none; }
 row() { printf '%s\n' "$_AGENTS_DOCTOR_ROWS" | awk -F '\t' -v n="$1" '$2 == n'; }
-probe() { _AGENTS_DOCTOR_SBX=""; _agents_doctor_probe; }
+probe() { _AGENTS_DOCTOR_SBX=""; unset _AGENTS_NOGUI; _agents_doctor_probe; }
 now="$(date +%s)"
 
 # 1. ps: readable, or a sandbox (skipped, never a failure).
@@ -87,6 +93,15 @@ SD_DOWN=1 OSTYPE=linux-gnu probe
     || fail "Linux without a systemd user manager must skip the sampler: $(row sampler)"
 echo $((now - 30)) > "$tmp/data/sample.stamp"
 SD_DOWN=1 OSTYPE=linux-gnu probe; [[ "$(row sampler)" == ok$'\t'* ]] || fail "a fresh sample without systemd (agents watch): $(row sampler)"
+rm -f "$tmp/data/sample.stamp"
+# No desktop login (SSH-only account): a skip, no fix, never a failure.
+echo $((now - 700)) > "$tmp/data/sample.stamp"
+GUI=0 OSTYPE=darwin25 probe
+[[ "$(row sampler)" == skip$'\t'sampler$'\t'"no desktop login for this account (SSH?): launchd starts it at your next login"$'\t' ]] \
+    || fail "no desktop login, sampler: $(row sampler)"
+GUI=0 OSTYPE=darwin25 _agents_sampler_line "$now"
+[[ "$REPLY" == "no sampler has run since "*": no desktop login for this account (SSH?)"* ]] || fail "no desktop login, sampler line: $REPLY"
+unset _AGENTS_NOGUI
 rm -f "$tmp/data/sample.stamp"
 pass "sampler: fresh is ok, stale or none fails with the command that starts its job, AGENTS_SAMPLER=0 warns, AGENTS_HISTORY=0 skips, no systemd skips"
 
@@ -172,6 +187,18 @@ echo "stalled 42 900" > "$GUARD"
 rc=0; out="$(SD_DOWN=1 agents_main doctor --fix --tsv)" || rc=$?
 [[ $rc -eq 1 && ! -e "$CALLS" ]] || fail "no systemd: a stalled guard by hand is not restarted (rc $rc): $(cat "$CALLS" 2>/dev/null)"
 OSTYPE=darwin25
+# macOS without a desktop login (SSH-only): both rows skip, --fix runs nothing, exit 0.
+echo $((now - 700)) > "$tmp/data/sample.stamp"; echo stopped > "$GUARD"; rm -f "$CALLS"
+echo stopped > "$GUARD"; GUI=0 probe
+[[ "$(row "memory guard")" == skip$'\t'"memory guard"$'\t'"no desktop login for this account (SSH?): launchd starts it at your next login"$'\t' ]] \
+    || fail "no desktop login, guard: $(row "memory guard")"
+unset _AGENTS_NOGUI
+rc=0; out="$(GUI=0 agents_main doctor --fix --tsv)" || rc=$?
+[[ $rc -eq 0 && ! -e "$CALLS" && "$out" == *$'skip\tsampler\t'* && "$out" == *$'skip\tmemory guard\t'* && "$out" != *$'fail\t'* ]] \
+    || fail "no desktop login: skips, nothing run, exit 0 (rc $rc): $out / $(cat "$CALLS" 2>/dev/null)"
+rc=0; GUI=0 agents_main doctor >/dev/null || rc=$?; [[ $rc -eq 0 ]] || fail "no desktop login: exit $rc"
+unset _AGENTS_NOGUI
+pass "no desktop login: the sampler and the guard skip with launchd's wording, nothing is run, exit 0"
 pass "Linux: --fix enables the sampler's timer and restarts the guard's service; without systemd it skips both and runs nothing"
 
 # Nothing to repair automatically: no job installed, the guard nowhere.
