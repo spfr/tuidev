@@ -741,6 +741,10 @@ pass "menu: swap only when high"
 GREEN="sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19"
 ORANGE="sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19"
 RED="sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY0NTNBIl19"
+# What a folded row opens in a terminal (none only redraws the menu): the
+# live view, the map, or a view that stays (agents hogs, agents why TOKEN).
+OPEN="bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false"
+VIEW="$OPEN param2=--hold"
 runs() { local i; for i in $(seq 21 "$1"); do sess "$i" run 600 working working 5 300000 "p$i"; done; }
 stuck() { printf 'act\t%s\ttool\t18600\t0.0\t0\t100\t1\tS%s\t-\t%s\t-\t/w\tuntil x%s; do sleep 5; done\tmain\twait,stuck\t1\n' "$1" "$1" "$2" "$1"; }
 top_of() { printf '%s\n' "$1" | awk '$0 == "---" || !/^--/' | sed 's/ | .*//'; }
@@ -748,14 +752,14 @@ menu="$(plugin "$(runs 24)")"
 [[ "$(top_of "$menu" | sed -n 3,7p)" == "Running (4)"$'\n'"p21 · working · "*$'\n'"p24 · working · "* ]] || fail "four running sessions, flat: $(top_of "$menu")"
 menu="$(plugin "$(runs 25)")"
 [[ "$(top_of "$menu" | sed -n 2,4p)" == "---"$'\n'"Running (5)"$'\n'"---" ]] || fail "five running sessions, one row: $(top_of "$menu")"
-[[ "$menu" == *$'\n'"Running (5) | sfimage=circle.fill $GREEN refresh=true symbolize=false"$'\n'"--p21 · working · "* \
+[[ "$menu" == *$'\n'"Running (5) | sfimage=circle.fill $GREEN $OPEN param2=watch symbolize=false"$'\n'"--p21 · working · "* \
    && "$(printf '%s\n' "$menu" | grep -c '^--p2[1-5] · working · ')" == 5 ]] || fail "five running sessions in the submenu: $menu"
 menu="$(plugin "$(runs 25; stuck 50 25)")"
 [[ "$(top_of "$menu" | sed -n 3,4p)" == "p25 · wait-loop stuck 5h10m"$'\n'"Running (5) · 1 flagged" ]] || fail "one flagged command stays flat: $(top_of "$menu")"
 [[ "$(printf '%s\n' "$menu" | grep -c '^--p2[1-4] · working · ')" == 4 && "$menu" != *$'\n'"--p25 · working"* ]] || fail "the flagged session's row twice: $menu"
 menu="$(plugin "$(runs 25; stuck 50 25; stuck 51 25; stuck 52 24)")"
 [[ "$(top_of "$menu" | sed -n 3,4p)" == "Running (5) · 3 flagged"$'\n'"---" ]] || fail "three flagged commands fold: $(top_of "$menu")"
-[[ "$menu" == *$'\n'"Running (5) · 3 flagged | sfimage=circle.fill $ORANGE refresh=true symbolize=false"$'\n'"--p24 · wait-loop stuck 5h10m | "* ]] || fail "flagged first in the submenu, the row orange: $menu"
+[[ "$menu" == *$'\n'"Running (5) · 3 flagged | sfimage=circle.fill $ORANGE $OPEN param2=watch symbolize=false"$'\n'"--p24 · wait-loop stuck 5h10m | "* ]] || fail "flagged first in the submenu, the row orange: $menu"
 pass "menu: Running flat up to 4 rows, then one row; up to 2 flagged commands flat above it, more lead its submenu"
 
 # Limits: the window closest to its limit, over pace first on a tie, with how
@@ -772,24 +776,24 @@ pass "menu: Limits is one row, the window closest to its limit, the rest in its 
 # something behind; only local dev servers read as Dev servers.
 mapr() { printf 'map\tat\t%s\nmap\tmach\tlocal\tcpu 5%% · 1 session\n' "$(date +%s)"; printf '%s\n' "$@"; }
 menu="$(plugin "$(runs 21)"$'\n'"$(mapr $'map\tmach\tdevbox\tcpu 40% · 2 sessions' $'map\tmach\tworkbox\tno answer (ssh timed out)' $'map\tport\tlocal\t5173\tnode\tshop\t-\t-')")"
-[[ "$menu" == *$'\n'"Machines (2) · 1 dev server · 1 not answering | sfimage=desktopcomputer $ORANGE refresh=true symbolize=false"$'\n'"--shop :5173 · node | "*$'\n'"--devbox · cpu 40% · 2 sessions | "*$'\n'"--workbox · no answer (ssh timed out) | "*$'\n'"-----"$'\n'"--Open the map: go, stop, sweep | "*$'\n'"--Checked "*" · loads when this menu opens | size=11"* ]] \
+[[ "$menu" == *$'\n'"Machines (2) · 1 dev server · 1 not answering | sfimage=desktopcomputer $ORANGE $OPEN param2=map symbolize=false"$'\n'"--shop :5173 · node | "*$'\n'"--devbox · cpu 40% · 2 sessions | "*$'\n'"--workbox · no answer (ssh timed out) | "*$'\n'"-----"$'\n'"--Open the map: go, stop, sweep | "*$'\n'"--Checked "*" · loads when this menu opens | size=11"* ]] \
     || fail "the Machines row and its submenu: $(printf '%s\n' "$menu" | sed -n '/^Machines/,/Checked/p')"
 menu="$(plugin "$(runs 21)"$'\n'"$(mapr $'map\tport\tlocal\t5173\tnode\tshop\t-\t-' $'map\tport\tlocal\t3000\tnode\tapi\t-\t-')")"
-[[ "$menu" == *$'\n'"Dev servers (2) | sfimage=globe refresh=true symbolize=false"$'\n'"--shop :5173 · node | "* ]] || fail "dev servers only: $(printf '%s\n' "$menu" | grep -A1 '^Dev servers')"
+[[ "$menu" == *$'\n'"Dev servers (2) | sfimage=globe $OPEN param2=map symbolize=false"$'\n'"--shop :5173 · node | "* ]] || fail "dev servers only: $(printf '%s\n' "$menu" | grep -A1 '^Dev servers')"
 pass "menu: Machines is one row that says how many, what runs and what is wrong, all else in its submenu"
 
 # Hogs: a red memory chip on the row while a memory hog is among them.
 menu="$(plugin "$(runs 21)"$'\n'"$(printf 'memg\ton\t42\t8388608\t25165824\t0\t-\t-\t-\t0\nhog\t77\tnode\t600\t5.0\t5.0\t9000000\t0\tS77\t-\tme\t-\t-\tnode x\t-\n')")"
-[[ "$menu" == *$'\n'"Hogs (1) · node | sfimage=memorychip $RED refresh=true symbolize=false"$'\n'"--node · 8.5G memory | "* ]] || fail "a memory hog's row: $(printf '%s\n' "$menu" | grep -A1 '^Hogs')"
+[[ "$menu" == *$'\n'"Hogs (1) · node | sfimage=memorychip $RED $VIEW param3=hogs symbolize=false"$'\n'"--node · 8.5G memory | $VIEW param3=why param4=77@S77 "* ]] || fail "a memory hog's row: $(printf '%s\n' "$menu" | grep -A1 '^Hogs')"
 # Memory held outside every agent tree (the row's 12th field is mem): the
 # same rows, plain; beside a memory hog in an agent tree, only that one is red.
 menu="$(plugin "$(runs 21)"$'\n'"$(printf 'memg\ton\t42\t8388608\t25165824\t0\t-\t-\t-\t0\nhog\t78\tIntelliJ IDEA\t600\t5.0\t5.0\t9000000\t0\tS78\t-\tme\tmem\t-\t/Applications/IntelliJ IDEA.app/Contents/MacOS/idea\t-\n')")"
-[[ "$menu" == *$'\n'"Hogs (1) · IntelliJ IDEA | sfimage=memorychip refresh=true symbolize=false"$'\n'"--IntelliJ IDEA · 8.5G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* ]] || fail "an app's memory row: $(printf '%s\n' "$menu" | grep -A1 '^Hogs')"
+[[ "$menu" == *$'\n'"Hogs (1) · IntelliJ IDEA | sfimage=memorychip $VIEW param3=hogs symbolize=false"$'\n'"--IntelliJ IDEA · 8.5G memory | $VIEW param3=why param4=78@S78 symbolize=false sfimage=memorychip"$'\n'* ]] || fail "an app's memory row: $(printf '%s\n' "$menu" | grep -A1 '^Hogs')"
 [[ "$(printf '%s\n' "$menu" | sed -n '/^Hogs/,/^---$/p')" != *"$RED"* ]] || fail "an app holding memory is red: $(printf '%s\n' "$menu" | sed -n '/^Hogs/,/^---$/p')"
 [[ "$(printf '%s\n' "$menu" | head -1)" == "$(plugin "$(runs 21)" | head -1)" ]] || fail "an app holding memory changed the title: $(printf '%s\n' "$menu" | head -1)"
 menu="$(plugin "$(runs 21)"$'\n'"$(printf 'memg\ton\t42\t8388608\t25165824\t0\t-\t-\t-\t0\nhog\t77\tnode\t600\t5.0\t5.0\t9000000\t0\tS77\t-\tme\t21\t-\tnode x\t-\nhog\t78\tIntelliJ IDEA\t600\t5.0\t5.0\t9000000\t0\tS78\t-\tme\tmem\t-\t/Applications/IntelliJ IDEA.app/Contents/MacOS/idea\t-\n')")"
-[[ "$menu" == *$'\n'"Hogs (2) · node, IntelliJ IDEA | sfimage=memorychip $RED refresh=true symbolize=false"$'\n'"--node · 8.5G memory | refresh=true symbolize=false sfimage=memorychip $RED"$'\n'* \
-   && "$menu" == *$'\n'"--IntelliJ IDEA · 8.5G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* ]] || fail "a memory hog in an agent tree beside an app: $(printf '%s\n' "$menu" | grep -A8 '^Hogs')"
+[[ "$menu" == *$'\n'"Hogs (2) · node, IntelliJ IDEA | sfimage=memorychip $RED $VIEW param3=hogs symbolize=false"$'\n'"--node · 8.5G memory | $VIEW param3=why param4=77@S77 symbolize=false sfimage=memorychip $RED"$'\n'* \
+   && "$menu" == *$'\n'"--IntelliJ IDEA · 8.5G memory | $VIEW param3=why param4=78@S78 symbolize=false sfimage=memorychip"$'\n'* ]] || fail "a memory hog in an agent tree beside an app: $(printf '%s\n' "$menu" | grep -A8 '^Hogs')"
 pass "menu: Hogs is one row naming them, red while a memory hog in an agent tree is among them, plain for memory held outside every one"
 
 # A stalled memory guard says so, with Restart; one read inside a sandbox is unknown, not "not set up".

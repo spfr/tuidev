@@ -308,6 +308,309 @@ m="$(menu "$SYS" "$MEMG_ON" $'health\tversion\t9.9.9\ton' "$CONFS")"
 hasnt "Welcome" "the mark is gone"
 pass "the plugin: the Welcome row while bar.welcome is there, first, opening the guide and dismissing itself; with tuidev installed the guide opens in a terminal"
 
+# --- 6. Stopping a process from the menu ----------------------------------------------------------------------
+# One click stops only what `agents reap` takes without --all: a stale tree
+# whose verdict is "safe to stop". Everything else asks in a terminal (the
+# click opens `agents kill|term|reap …` there, without -y). Read off the
+# rendered menu, against the verdicts (the need rows) of the snapshot it was
+# rendered from.
+#
+# stops_unasked TSV — over a menu on stdin, each row that breaks the rule:
+#   - a click that runs agents kill, term or reap itself (not through
+#     open-term) with --all, with no PID@START, as reap, or on a process
+#     whose verdict is not "stop" (check first, leave it, informational, or
+#     none at all); with -y, on one that is not a stale tree;
+#   - a row that opens kill, term or reap in a terminal with -y, --confirm-gui
+#     or --notify: the terminal's own question is the confirmation;
+#   - any other click that passes --all, but `agents forward close --all`
+#     (which closes ssh forwards of your own; it stops no agent's process).
+stops_unasked() {
+    awk -v tsv="$1" '
+        BEGIN {
+            while ((getline line < tsv) > 0) {
+                split(line, f, "\t")
+                if (f[1] == "need" && !(f[2] in act)) { act[f[2]] = f[5]; flag[f[2]] = f[4] }
+            }
+        }
+        function param(n,    s) {
+            s = $0
+            if (!match(s, " param" n "=[^ ]*")) return ""
+            s = substr(s, RSTART, RLENGTH); sub(/^[^=]*=/, "", s); return s
+        }
+        / bash="/ {
+            p1 = param(1); words = ""; ntok = 0; bad = ""
+            for (i = 2; i <= 40; i++) {
+                w = param(i); if (w == "") break
+                words = words " " w
+            }
+            words = words " "
+            if (p1 == "kill" || p1 == "term" || p1 == "reap") {
+                if (p1 == "reap") bad = "reap from a click"
+                if (words ~ / --all /) bad = "--all from a click"
+                yes = (words ~ / (-y|--yes) /)
+                n = split(words, w2, " ")
+                for (i = 1; i <= n; i++) if (w2[i] ~ /^[0-9]+@/) {
+                    ntok++; pid = w2[i]; sub(/@.*/, "", pid)
+                    if (act[pid] != "stop") bad = "pid " pid " is not safe to stop (" (pid in act ? act[pid] : "no verdict") ")"
+                    else if (yes && flag[pid] != "stale") bad = "pid " pid " without a question, and it is not a stale tree"
+                }
+                if (!ntok) bad = "no PID@START"
+            } else if (p1 == "open-term" && words ~ /^ (--hold )?(kill|term|reap) /) {
+                if (words ~ / (-y|--yes|--confirm-gui|--notify) /) bad = "the terminal is told not to ask"
+            } else if (words ~ / --all / && !(p1 == "forward" && param(2) == "close")) {
+                bad = "--all from a click"
+            }
+            if (bad != "") print bad ": " $0
+        }'
+}
+# reap_set TSV — the stale trees `agents reap` takes without --all, as
+# " PID@START…", in the order the snapshot lists them.
+reap_set() {
+    awk -F '\t' '$1 == "need" && !($2 in act) { act[$2] = $5; flag[$2] = $4 }
+        $1 == "stale" && flag[$2] == "stale" && act[$2] == "stop" { printf " %s@%s", $2, $9 }' "$1"
+}
+# row_tokens ROW — " PID@START…" of the row's parameters.
+row_tokens() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n 's/^param[0-9]*=\([0-9][0-9]*@.*\)$/ \1/p' | tr -d '\n'; }
+VIEW="$A param1=open-term terminal=false param2=--hold"
+
+# The checker itself: it must see each kind of row it is there to catch.
+: > "$tmp/none.tsv"
+printf 'need\t7\tS7\tstale\tcheck\nneed\t8\tS8\tstale\tstop\nneed\t9\tS9\tstuck\tstop\n' > "$tmp/v.tsv"
+for bad in "X | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=7@S7" \
+           "X | $A terminal=false refresh=true param1=kill param2=--confirm-gui param3=--notify param4=7@S7" \
+           "X | $A terminal=false refresh=true param1=term param2=-y param3=--notify param4=6@S6" \
+           "X | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=8@S8 param5=7@S7" \
+           "X | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=9@S9" \
+           "X | $A terminal=false refresh=true param1=reap param2=--all" \
+           "X | $A terminal=false refresh=true param1=reap" \
+           "X | $A terminal=false refresh=true param1=kill param2=-y" \
+           "X | $A terminal=false refresh=true param1=mem param2=unmute param3=--all" \
+           "X | $VIEW param3=kill param4=-y param5=7@S7" \
+           "X | $VIEW param3=reap param4=--all param5=-y" \
+           "X | $A param1=open-term terminal=false param2=kill param3=--confirm-gui param4=7@S7"; do
+    [[ -n "$(printf '%s\n' "$bad" | stops_unasked "$tmp/v.tsv")" ]] || fail "the checker passes: $bad"
+done
+for good in "X | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=8@S8" \
+            "X | $A terminal=false refresh=true param1=kill param2=--confirm-gui param3=--notify param4=9@S9" \
+            "X | $VIEW param3=kill param4=7@S7" "X | $VIEW param3=term param4=6@S6" "X | $VIEW param3=reap param4=--all" \
+            "X | $A terminal=false refresh=true param1=forward param2=close param3=--all" \
+            "X | $A terminal=false param1=jump param2=--notify param3=7@S7"; do
+    [[ -z "$(printf '%s\n' "$good" | stops_unasked "$tmp/v.tsv")" ]] || fail "the checker refuses: $(printf '%s\n' "$good" | stops_unasked "$tmp/v.tsv")"
+done
+
+# A recorded `agents tsv` (the golden suite's): sessions with flagged commands
+# of every verdict, duplicates, seven stale trees (two of them servers to
+# "check first"), two hogs.
+sed -e "s|@TMP@|$tmp|g" -e "s|@HOME@|$HOME|g" -e '/^\[rc=/d' "$REPO_DIR/scripts/lib/testdata/agents/tsv.golden" > "$tmp/big.tsv"
+big() { cat "$tmp/big.tsv" > "$tmp/tsv"; USER=me AGENTS_BIN="$tmp/menu/agents" bash "$PLUGIN" 2>&1; }
+m="$(big)"
+bad="$(printf '%s\n' "$m" | stops_unasked "$tmp/big.tsv")"
+[[ -z "$bad" ]] || fail "a click stops, unasked, what is not safe to stop: $bad"
+safe="$(reap_set "$tmp/big.tsv")"
+[[ "$safe" == " 60829@Wed_Oct_14_08:23:56_2026 60831@Wed_Oct_14_08:23:56_2026 27681@Wed_Oct_14_09:13:19_2026 6000@Wed_Oct_14_08:10:00_2026 200@Wed_Oct_14_08:10:00_2026" ]] \
+    || fail "the recorded snapshot's safe set changed: $safe"
+reap="$(printf '%s\n' "$m" | grep '^--Reap safe to stop')"
+[[ "$reap" == "--Reap safe to stop (5) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4="*" sfimage=trash" && "$(row_tokens "$reap")" == "$safe" ]] \
+    || fail "the one-click reap is not exactly the safe set ($safe): $reap"
+has $'\n'"--Reap all stale (7)… | $VIEW param3=reap param4=--all sfimage=trash"$'\n' "every stale tree: agents reap --all, in a terminal"
+[[ "$(printf '%s\n' "$m" | grep -c '^--Reap ')" == 2 ]] || fail "not the two reap rows: $(printf '%s\n' "$m" | grep '^--Reap ')"
+# The two servers to check first: Kill tree… in a terminal, wherever they are
+# listed, and never a click that signals them.
+for t in 4100@Wed_Oct_14_06:00:00_2026 6100@Wed_Oct_14_06:00:00_2026; do
+    has "--Kill tree… | $VIEW param3=kill param4=$t sfimage=xmark.octagon"$'\n' "a check-first stale tree"
+    bad="$(printf '%s\n' "$m" | grep -F "=$t" | grep -e ' param1=kill ' -e ' param1=term ' || true)"
+    [[ -z "$bad" ]] || fail "a click signals $t, which is to check first: $bad"
+    [[ "$(printf '%s\n' "$m" | grep -F "=$t" | grep -c 'Kill tree… | ')" == "$(printf '%s\n' "$m" | grep -F "=$t" | grep -c 'Kill tree')" ]] || fail "Kill tree for $t without the terminal"
+done
+has "--Kill tree | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon"$'\n' "a safe-to-stop stale tree is one click"
+# A hog and a session are never "safe to stop"; a command follows its verdict.
+has "----Terminate (SIGTERM)… | $VIEW param3=term param4=9100@Wed_Oct_14_09:13:30_2026 sfimage=xmark.octagon"$'\n' "a hog"
+hasnt "Terminate (SIGTERM) |" "a hog's Terminate without the terminal"
+has "--Kill session… | $VIEW param3=kill param4=90419@Wed_Oct_14_07:31:08_2026 sfimage=xmark.octagon"$'\n' "a session"
+has "--Kill daemon… | $VIEW param3=kill param4=61904@Tue_Oct_13_14:53:18_2026 sfimage=xmark.octagon"$'\n' "a daemon"
+has "--Stop command… | $A terminal=false refresh=true param1=kill param2=--confirm-gui param3=--notify param4=5010@Wed_Oct_14_03:50:00_2026 sfimage=xmark.octagon"$'\n' "a safe-to-stop command keeps its dialog"
+has "--Stop command… | $VIEW param3=kill param4=5060@Wed_Oct_14_04:00:00_2026 sfimage=xmark.octagon"$'\n' "a check-first command"
+has "--Stop command… | $VIEW param3=kill param4=5070@Wed_Oct_14_08:35:00_2026 sfimage=xmark.octagon"$'\n' "an informational command"
+bad="$(printf '%s\n' "$m" | grep 'Stop duplicates' | grep -v -F "| $VIEW param3=kill param4=" || true)"
+[[ "$(printf '%s\n' "$m" | grep -c 'Stop duplicates')" -ge 1 && -z "$bad" ]] \
+    || fail "Stop duplicates does not ask in a terminal: $(printf '%s\n' "$m" | grep 'Stop duplicates')"
+[[ "$(printf '%s\n' "$m" | grep -c 'confirm-gui')" == "$(printf '%s\n' "$m" | grep -c 'Stop command… | .* param2=--confirm-gui ')" ]] || fail "a dialog on something that is not a command"
+pass "stopping from the menu: one click reaps exactly the stale trees that are safe to stop; a check-first tree, a hog, a session, duplicates and any --all ask in a terminal, without -y"
+
+# Every verdict but "stop", and none at all: nothing is one click.
+stale_row() { printf 'stale\t%s\torphan\t3005\t0.0\t0.0\t215168\t1\tS%s\t-\tme\t-\t/w\tnpm exec x%s\tw' "$1" "$1" "$1"; }
+need_row() { printf 'need\t%s\tS%s\tstale\t%s\tmedium\tx\t0\t-\t%s\t%s — because\t-\t-\t3005\t0\t-\t-\t-\t-\t-' "$1" "$1" "$2" "$3" "$3"; }
+menu_v() { printf '%s\n' "$@" > "$tmp/tsv"; cp "$tmp/tsv" "$tmp/v.tsv"; USER=me AGENTS_BIN="$tmp/menu/agents" bash "$PLUGIN" 2>&1; }
+m="$(menu_v "$(need_row 31 check 'check first')" "$(need_row 32 leave 'leave it')" "$(need_row 33 info informational)" \
+            "$(stale_row 31)" "$(stale_row 32)" "$(stale_row 33)" "$(stale_row 34)" "$SYS")"
+[[ -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")" ]] || fail "check first, leave it, informational, no verdict: $(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")"
+hasnt "Reap safe to stop" "nothing is safe to stop"
+hasnt "param2=-y" "nothing is safe to stop"
+has $'\n'"--Reap all stale (4)… | $VIEW param3=reap param4=--all sfimage=trash"$'\n' "nothing safe: only the terminal's reap"
+for p in 31 32 33 34; do has "--Kill tree… | $VIEW param3=kill param4=$p@S$p sfimage=xmark.octagon"$'\n' "pid $p"; done
+# All safe: the one click takes them all, and there is nothing left to ask about.
+m="$(menu_v "$(need_row 41 stop 'safe to stop')" "$(need_row 42 stop 'safe to stop')" "$(stale_row 41)" "$(stale_row 42)" "$SYS")"
+[[ -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")" ]] || fail "all safe: $(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")"
+has $'\n'"--Reap safe to stop (2) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=41@S41 param5=42@S42 sfimage=trash"$'\n' "all safe"
+hasnt "Reap all stale" "all safe: no second row"
+# A verdict for another process of the same pid cannot lend its "stop": the
+# first need row of a pid is its verdict, and a stale tree whose verdict is
+# about a stuck loop is not in the set.
+m="$(menu_v "$(need_row 51 check 'check first')" "$(need_row 51 stop 'safe to stop')" $'need\t52\tS52\tstuck\tstop\thigh\tx\t0\t-\tsafe to stop\tsafe to stop — x\t-\t-\t1\t0\t-\t-\t-\t-\t-' "$(stale_row 51)" "$(stale_row 52)" "$SYS")"
+[[ -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")" ]] || fail "a later or foreign verdict made a tree one click: $(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")"
+pass "stopping from the menu: check first, leave it, informational and no verdict are never one click; all safe is one row; a later verdict for the same pid changes nothing"
+
+# --- 7. No row only redraws the menu ---------------------------------------------------------------------------
+# A row with refresh=true and no action of its own looks like a button and
+# does nothing. Each row either does something (bash=, href=), opens its
+# submenu, or is plain text. The one exception is the footer's Refresh.
+dead_rows() { grep -E ' \| (.* )?refresh=true( |$)' | grep -v -e ' bash="' -e ' href=' | grep -v -E '^Refresh \| refresh=true( sfimage=arrow\.clockwise)?$' || true; }
+[[ -n "$(printf 'X | size=12 refresh=true\n' | dead_rows)" && -n "$(printf -- '--X | refresh=true symbolize=false\n' | dead_rows)" ]] || fail "the checker passes a row that only refreshes"
+[[ -z "$(printf 'Refresh | refresh=true sfimage=arrow.clockwise\nX | %s terminal=false refresh=true param1=mem param2=restart\nY | size=11\n' "$A" | dead_rows)" ]] || fail "the checker refuses Refresh or a row with an action"
+m="$(big)"
+[[ -z "$(printf '%s\n' "$m" | dead_rows)" ]] || fail "rows that only redraw the menu: $(printf '%s\n' "$m" | dead_rows)"
+[[ "$(printf '%s\n' "$m" | grep -c 'refresh=true')" -gt 10 ]] || fail "the recorded menu has no action that refreshes: the check checks nothing"
+# What the folded rows open, each through open-term.
+[[ "$m" == *$'\n'"Stale (7) · "*" | sfimage=xmark.bin $VIEW param3=stale symbolize=false"$'\n'* ]] || fail "Stale does not open agents stale: $(printf '%s\n' "$m" | grep '^Stale')"
+[[ "$m" == *$'\n'"Hogs (2) · Messages, yes | sfimage=flame $VIEW param3=hogs symbolize=false"$'\n'* ]] || fail "Hogs does not open agents hogs: $(printf '%s\n' "$m" | grep '^Hogs')"
+has "--yes · 95% now · 75% avg | $VIEW param3=why param4=9100@Wed_Oct_14_09:13:30_2026 symbolize=false sfimage=flame"$'\n' "a hog opens agents why"
+[[ "$m" == *$'\n'"--npm exec chrome-devtools-mcp@latest · "*" | $VIEW param3=why param4=60829@Wed_Oct_14_08:23:56_2026 symbolize=false sfimage=puzzlepiece.extension"$'\n'* ]] || fail "a stale tree does not open agents why: $(printf '%s\n' "$m" | grep 'chrome-devtools-mcp@latest · ')"
+# The other states that used to have such rows: Herdr's maintenance, the phone
+# warning, a release, the map and its forwards, lid mode, the fans, No signal
+# and Parked, a session with a flagged command and duplicates.
+now="$(date +%s)"
+sess() { printf 'agent\t%s\tclaude\t600\t1.0\t1.0\t1000\t0\tS%s\t-\tme\t%s\t/w/p%s\tclaude\tp%s' "$1" "$1" "$2" "$1" "$1"; }
+states=(
+    "$(sess 61 idle)"$'\n'"$(sess 63 -)"$'\n'$'hhealth\tserver\tstale\t0.9.4\t0.9.5\nhhealth\toutdated\tclaude letta\nrelease\t3.0.0\t3.1.0\nhc\theadless\tno\t0'
+    "$(sess 61 working)"$'\n'$'map\tat\t'"$now"$'\nmap\tmach\tlocal\tcpu 5% · 1 session\nmap\tmach\tdevbox\tcpu 40% · 2 sessions\nmap\tport\tlocal\t5173\tnode\tshop\t-\t-\nmap\tfwd\t47000\tdevbox\t3000\tactive'
+    "$(sess 61 working)"$'\n'$'awake\toff\t-\t0\nlid\toff\t-\t0\t28800\ncool\tstale\tauto\t55\tmacos\t1350,1458\t60\t95\t0\t-'
+    "$(sess 61 working)"$'\n'$'awake\tlid\t8800\t'"$((now + 9000))"$'\nlid\ton\t4242\t'"$((now + 9000))"$'\t28800\ncool\ton\tmax\t72\tmacos\t1521,1642\t60\t95\t0\t-'
+    "$(sess 61 working)"$'\n'$'awake\toff\t-\t0\nlid\tstale\t-\t0\t28800'
+    "$(sess 61 working)"$'\n'$'act\t71\ttool\t18600\t0.0\t0\t100\t1\tS71\t-\t61\t-\t/w\tuntil x; do sleep 5; done\tmain\twait,stuck\t1\nact\t72\ttool\t60\t9.0\t0\t100\t1\tS72\t-\t61\t-\t/w\tgo test ./x\tmain\tdup\t2\nact\t73\ttool\t90\t9.0\t0\t100\t1\tS73\t-\t61\t-\t/w\tgo test ./x\tmain\tdup\t2\njob\t61\tmcp\t0\t0.0\t0\t9000\t1\tS61\town\t90\tclaude\t/w/p61\tchrome-devtools\tp61\t-\njob\t61\ttests\t0\t99.0\t0\t9000\t1\tS61\town\t91\tclaude\t/w/p61\tgo test\tp61\t-'
+)
+# What each must show, so that the check has those rows to look at.
+shows=("tuidev 3.1.0 is out" "Forwards open here (1)" "Fan control stopped" "Awake: lid closed" "lid sleep disabled" "Stop duplicates")
+i=0
+for s in "${states[@]}"; do
+    m="$(menu "$s" "$SYS" "$MEMG_ON" $'health\tversion\t9.9.9\ton' "$CONFS")"
+    has "${shows[i]}" "state $i"; i=$((i + 1))
+    [[ -z "$(printf '%s\n' "$m" | dead_rows)" ]] || fail "rows that only redraw the menu: $(printf '%s\n' "$m" | dead_rows)"
+    printf '%s\n' "$s" > "$tmp/v.tsv"
+    [[ -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")" ]] || fail "a click stops a process unasked: $(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")"
+done
+# Text that tells you what to type is text: no click at all.
+m="$(menu "${states[0]}" "$SYS")"
+for t in "------herdr server stop | sfimage=terminal symbolize=false" "------then: herdr | sfimage=terminal symbolize=false" \
+         "----herdr integration install claude | sfimage=terminal symbolize=false" "--agents hc up --restart | sfimage=terminal symbolize=false"; do
+    has $'\n'"$t"$'\n' "a command to type is plain text"
+done
+bad="$(printf '%s\n' "$m" | grep '^Maintenance' | grep -e 'bash=' -e 'refresh=' || true)"
+[[ "$m" == *$'\n'"Maintenance (3) | size=12 sfimage=wrench.and.screwdriver "* && -z "$bad" ]] || fail "Maintenance is not a plain parent: $(printf '%s\n' "$m" | grep '^Maintenance')"
+[[ "$m" == *$'\n'"Phone: herdr-core runs outside your desktop login | "*" $VIEW param3=hc symbolize=false"$'\n'* ]] || fail "the phone warning does not open agents hc: $(printf '%s\n' "$m" | grep '^Phone')"
+[[ "$m" == *$'\n'"No signal (1) | "*" $A param1=open-term terminal=false param2=watch symbolize=false"$'\n'* && "$m" == *$'\n'"Parked (1)"*" | "*" $A param1=open-term terminal=false param2=watch symbolize=false"$'\n'* ]] \
+    || fail "No signal and Parked do not open agents watch: $(printf '%s\n' "$m" | grep -e '^No signal' -e '^Parked')"
+pass "no row only redraws the menu: each one with refresh=true runs something, the folded rows open their view in a terminal, commands to type are plain text; Refresh is the one exception"
+
+# --- 8. Muting a program's memory warnings ----------------------------------------------------------------------
+# Where the menu shows a memory warning for a program (a red memory hog in an
+# agent tree; the guard's last warning), Mute warnings for NAME runs `agents
+# mem mute`. Settings… lists the mutes, each with Unmute. All from `agents
+# tsv` (the mutes and mute rows): no other process is started.
+MUTE="$A terminal=false refresh=true param1=mem param2=mute param3=--notify"
+UNMUTE="$A terminal=false refresh=true param1=mem param2=unmute param3=--notify"
+hexof() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+params_of() { printf '%s\n' "$m" | grep -F -- "$1" | sed -n 's/^[^|]* | //p'; }   # what SwiftBar reads as parameters
+hog() { printf 'hog\t%s\t%s\t600\t5.0\t5.0\t9437184\t0\tS%s\t-\t%s\t%s\t-\t%s\t-' "$1" "$2" "$1" "$(id -un)" "$3" "$4"; }
+memg_ev() { printf 'memg\ton\t812\t8388608\t25165824\t%s\t%s\t%s\tstore\t9437184' "$1" "$2" "$3"; }
+
+# A memory hog in an agent tree: by its PID@START (agents finds the name).
+m="$(menu "$(sess 61 working)" "$(hog 77 node 61 'node big.test.js')" "$SYS" "$MEMG_ON" $'mutes\t0' "$CONFS")"
+[[ "$m" == *$'\n'"--node · 9.0G memory | $VIEW param3=why param4=77@S77 symbolize=false sfimage=memorychip sfconfig="*$'\n'* ]] || fail "the memory hog's row: $(printf '%s\n' "$m" | grep -A4 '^--node · ')"
+has $'\n'"----Mute warnings for node | $MUTE param4=77@S77 sfimage=bell.slash symbolize=false"$'\n' "a memory hog in an agent tree"
+has $'\n'"----Terminate (SIGTERM)… | $VIEW param3=term param4=77@S77 sfimage=xmark.octagon"$'\n' "and its Terminate asks"
+hasnt "Muted memory warnings" "no mutes: nothing under Settings"
+hasnt "Unmute" "no mutes: nothing under Settings"
+# An older agents (no mutes row) is offered no click it would not understand.
+m="$(menu "$(sess 61 working)" "$(hog 77 node 61 'node big.test.js')" "$SYS" "$MEMG_ON" "$CONFS")"
+hasnt "Mute warnings" "an agents that sends no mutes row"
+# Not a warning: a CPU hog, memory held outside every agent tree (the guard
+# does not warn about it), a system service's row still gets it only when red.
+m="$(menu "$(sess 61 working)" "$(hog 78 Slack cpu /Applications/Slack.app/Contents/MacOS/Slack)" "$(hog 79 'IntelliJ IDEA' mem /Applications/IDEA.app/Contents/MacOS/idea)" "$SYS" "$MEMG_ON" $'mutes\t0' "$CONFS")"
+hasnt "Mute warnings" "a CPU hog and an app outside every agent tree"
+# The name is a title, never a parameter: one a process made up stays text.
+evil='ev|il" param9=boom bash=/bin/sh'
+m="$(menu "$(sess 61 working)" "$(hog 77 "$evil" 61 'x')" "$SYS" "$MEMG_ON" $'mutes\t0' "$CONFS")"
+[[ "$(params_of 'Mute warnings for')" == "$MUTE param4=77@S77 sfimage=bell.slash symbolize=false" ]] || fail "a hostile hog name reached the parameters: $(params_of 'Mute warnings for')"
+has "----Mute warnings for ev¦il\" param9=boom bash=/bin/sh | " "the hostile name is shown as text"
+[[ "$(printf '%s\n' "$m" | grep -c 'Mute warnings for')" == 1 ]] || fail "a hostile name made a second row"
+
+# The guard's last warning: by name. A plain one as itself, quoted; any other
+# as hex digits, which agents turns back into exactly that name.
+m="$(menu "$SYS" "$(memg_ev "$((now - 120))" warn idea)" $'mutes\t0' "$CONFS")"
+has $'\n'"----Warned: idea in store · 9.0G · 2m ago | symbolize=false size=11"$'\n'"----Mute warnings for idea | $MUTE param4=\"idea\" sfimage=bell.slash symbolize=false"$'\n' "the last warning, a plain name"
+NODE="node (invoiceTotalSum.test.js)"
+m="$(menu "$SYS" "$(memg_ev "$((now - 120))" warn "$NODE")" $'mutes\t0' "$CONFS")"
+has $'\n'"----Mute warnings for $NODE | $MUTE param4=--hex param5=$(hexof "$NODE") sfimage=bell.slash symbolize=false"$'\n' "the last warning, a name with a script"
+# shellcheck disable=SC2016  # the names are meant to stay unexpanded
+for name in "$evil" 'a b' '$(id)' '`id`' "it's" 'x;y' 'back\slash' '-rf' '--all' '640' '~' 'a*' 'tab?' 'x=1' "$(printf 'n%.0s' $(seq 70))"; do
+    m="$(menu "$SYS" "$(memg_ev "$((now - 120))" warn "$name")" $'mutes\t0\nmute\t'"$name"$'\t1048576\t3145728\t5' "$CONFS")"
+    p="$(params_of 'Mute warnings for')"
+    [[ "$p" == "$MUTE param4=--hex param5=$(hexof "$name") sfimage=bell.slash symbolize=false" ]] || fail "mute of '$name': $p"
+    _agents_mem_unhex "$(hexof "$name")" && [[ "$REPLY" == "$name" ]] || fail "agents does not read '$name' back from its hex digits: $REPLY"
+    p="$(params_of '----Unmute | ')"
+    [[ "$p" == "$UNMUTE param4=--hex param5=$(hexof "$name") sfimage=bell" ]] || fail "unmute of '$name': $p"
+    # Nothing but fixed words, PID@START tokens and hex digits after the title.
+    bad="$(printf '%s\n' "$m" | sed -n 's/^[^|]* | //p' | sed -e "s|bash=\"$tmp/menu/agents\"||g" -e "s|bash=\"$PLUGIN\"||g" -e 's/ param[0-9]*="[A-Za-z0-9][A-Za-z0-9._+-]*"//g' | grep -v -E '^( *[a-z0-9]+=[A-Za-z0-9.#,_:@+-]+)* *$' || true)"
+    [[ -z "$bad" ]] \
+        || fail "'$name' reached a parameter: $(printf '%s\n' "$m" | grep -F -- "$name" | head -3)"
+done
+# A plain name goes as itself; one that is not all printable ASCII, or too
+# long, gets no click (the terminal takes any name).
+for name in idea Java node-22 python3.12 g++ a_b; do
+    m="$(menu "$SYS" "$(memg_ev "$((now - 120))" warn "$name")" $'mutes\t0' "$CONFS")"
+    [[ "$(params_of 'Mute warnings for')" == "$MUTE param4=\"$name\" sfimage=bell.slash symbolize=false" ]] || fail "mute of the plain name '$name': $(params_of 'Mute warnings for')"
+done
+# (Whatever the locale: SwiftBar starts the plugin with none, a terminal with
+# yours, and a letter that is not ASCII must be plain in neither.)
+for name in 'café' 'éa' 'naïve.js' "$(printf 'n%.0s' $(seq 121))"; do
+    for loc in C en_US.UTF-8; do
+        m="$(LC_ALL="$loc" menu "$SYS" "$(memg_ev "$((now - 120))" warn "$name")" $'mutes\t1\nmute\t'"$name"$'\t1048576\t3145728\t5' "$CONFS")"
+        hasnt "Mute warnings" "a name no click can carry ('${name:0:8}', $loc)"
+        hasnt "param2=unmute" "a name no click can carry ('${name:0:8}', $loc)"
+        has $'\n'"----Unmute it in a terminal (agents mem mutes) | $VIEW param3=mem param4=mutes sfimage=terminal"$'\n' "a name no click can carry: the list, in a terminal ($loc)"
+        hasnt "printf" "a name that is not ASCII made the plugin complain ($loc)"
+        hasnt "invalid" "a name that is not ASCII made the plugin complain ($loc)"
+    done
+done
+# Only a size warning is muted: not a stop, growth, critical pressure, or a
+# refusal; nor a warning already muted since (one muted before it, which the
+# program outgrew, is offered again).
+for ev in stop refused grow pressure escalate; do
+    m="$(menu "$SYS" "$(memg_ev "$((now - 120))" "$ev" idea)" $'mutes\t0' "$CONFS")"
+    hasnt "Mute warnings" "the last incident was $ev"
+done
+m="$(menu "$SYS" "$(memg_ev "$((now - 120))" warn idea)" $'mutes\t1\nmute\tidea\t9437184\t14155776\t'"$((now - 60))" "$CONFS")"
+hasnt "Mute warnings" "muted since the warning"
+m="$(menu "$SYS" "$(memg_ev "$((now - 120))" warn idea)" $'mutes\t2\nmute\tidea\t9437184\t14155776\t'"$((now - 900))"$'\nmute\tidea (x)\t9437184\t14155776\t'"$((now - 60))" "$CONFS")"
+has "----Mute warnings for idea | $MUTE param4=\"idea\" sfimage=bell.slash symbolize=false" "muted before the warning (it grew past it), or another program muted since"
+m="$(menu "$SYS" "$(memg_ev "$((now - 120))" warn idea)" "$CONFS")"
+hasnt "Mute warnings" "the last warning, an agents that sends no mutes row"
+
+# Settings…: the mutes, each with the size it is quiet up to and Unmute;
+# nothing while there are none, and no switch is displaced.
+m="$(menu "$SYS" "$MEMG_ON" $'mutes\t2\nmute\tidea\t9437184\t14155776\t100\nmute\t'"$NODE"$'\t3145728\t5242880\t200' $'health\tversion\t9.9.9\ton' "$CONFS")"
+has $'\n'"--Start at login | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 checked=true"$'\n'"-----"$'\n'"--Muted memory warnings | size=11"$'\n'"--idea · quiet up to 13.5G | symbolize=false"$'\n'"----Unmute | $UNMUTE param4=\"idea\" sfimage=bell"$'\n'"--$NODE · quiet up to 5.0G | symbolize=false"$'\n'"----Unmute | $UNMUTE param4=--hex param5=$(hexof "$NODE") sfimage=bell"$'\n'"-----"$'\n'"--Edit all settings… | " "the mutes under Settings"
+[[ "$(printf '%s\n' "$m" | grep -c 'param2=set')" == 6 && "$(printf '%s\n' "$m" | grep -c 'param2=unmute')" == 2 ]] || fail "the six switches and the two Unmute rows: $(printf '%s\n' "$m" | grep -e 'param2=set' -e 'param2=unmute')"
+hasnt "param3=--all" "Unmute is one program's"
+[[ -z "$(printf '%s\n' "$m" | dead_rows)" && -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/none.tsv")" ]] || fail "the mutes list broke a rule of the menu"
+[[ "$(top | tail -5 | tr '\n' '/')" == "tuidev 9.9.9 · all good · starts at login/Open agents watch/Settings…/Guide/Refresh/" ]] || fail "the mutes changed the footer: $(top | tail -6 | tr '\n' '/')"
+# An older agents with settings but no mutes rows, and a mute row that is not one.
+m="$(menu "$SYS" "$MEMG_ON" $'mutes\t1\nmute\t\t9437184\t14155776\t100\nmute\tidea\tNaN\t14155776\t100\nmute\tjava\t1\tx\t100' $'health\tversion\t9.9.9\ton' "$CONFS")"
+hasnt "Muted memory warnings" "rows that are not mutes"
+m="$(menu "$SYS" $'mutes\t1\nmute\tidea\t9437184\t14155776\t100')"
+has $'\n'"--Muted memory warnings | size=11"$'\n'"--idea · quiet up to 13.5G | symbolize=false"$'\n'"----Unmute | $UNMUTE param4=\"idea\" sfimage=bell"$'\n'"-----"$'\n'"--Edit all settings… | " "the mutes without the switches"
+pass "muting from the menu: a memory hog in an agent tree by its PID@START, the guard's last size warning by name (plain as itself, any other as hex digits, none when no click can carry it); Settings lists the mutes with Unmute; nothing without mutes or with an older agents"
+
 # No agents at all: the plugin still answers, at once.
 m="$(AGENTS_BIN="$tmp/menu/none" HOME="$tmp/empty-home" bash "$PLUGIN" 2>&1)" || fail "the plugin failed without agents: $m"
 [[ -n "$m" && "$m" == *"Refresh"* ]] || fail "the plugin printed no menu without agents: $m"

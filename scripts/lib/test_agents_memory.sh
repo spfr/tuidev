@@ -994,6 +994,89 @@ out="$(showtop 14G)"
 psfix="$psfix_small"; FPS=""; reset
 pass "agents mem: a muted row says so, with the size it is quiet up to, and the guard's line counts the mutes"
 
+# (h) The menu's clicks (configs/swiftbar/agents.10s.sh). A program's name is
+#     text its process chose, and SwiftBar makes a shell command line of an
+#     action's parameters: the menu sends a PID@START (the process a row
+#     listed) or the name as hex digits, and asks for the result as a
+#     notification (--notify), having no terminal to print it in.
+hexof() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+unhex() { _agents_mem_unhex "$1" && printf '%s' "$REPLY"; }
+[[ "$(unhex "$(hexof 'node (invoiceTotalSum.test.js)')")" == "node (invoiceTotalSum.test.js)" ]] || fail "unhex of a name with spaces and parentheses"
+# shellcheck disable=SC2016  # the name is meant to stay unexpanded
+hostile='x"; rm -rf ~ | $(id) `id` \ '"'"'q'"'"' param9=boom'
+[[ "$(unhex "$(hexof "$hostile")"; echo .)" == "$hostile." ]] || fail "unhex gives back every printable character, as text: $(unhex "$(hexof "$hostile")")"
+[[ "$(unhex 4a617661)" == Java && "$(unhex 4A617661)" == Java && "$(unhex "$(hexof 'café')")" == 'café' ]] || fail "unhex: either case of digit, and bytes past ASCII"
+for bad in "" 4 4a6 zz "4a 61" 4a0a61 00 4a0961 7f 4a1b5b "$(printf '41%.0s' $(seq 257))"; do
+    ! _agents_mem_unhex "$bad" || fail "unhex took '$bad'"
+    [[ -z "$REPLY" ]] || fail "unhex left text behind for '$bad'"
+done
+# mute --hex NAME: the identity, whatever is in it; never read as a PID.
+reset; rm -f "$tmp/notified"
+psfix="$(ideafix 640 09:10:00 $((9 * G)) | awk -v g="$G" '$1 == 620 { $6 = g * 10 } { print }')"
+NODE="node (invoiceTotalSum.test.js)"
+out="$(mem 40000 mute --hex "$(hexof "$NODE")")" || fail "mute --hex failed: $out"
+[[ "$out" == "muted $NODE at 10.0G: no size warning about it under 15.0G (ends: "* && "$(cut -f1,2 "$MUTES")" == "$NODE"$'\t'$((10 * G)) ]] || fail "mute --hex: $out / $(cat "$MUTES")"
+[[ -z "$(notified)" ]] || fail "a mute without --notify posted a notification: $(notified)"
+before="$(cat "$MUTES")"
+for bad in "--hex" "--hex zz" "--hex $(hexof 640)" "--hex $(hexof idea) idea" "idea --hex $(hexof idea)" "--hex $(hexof idea) --hex $(hexof idea)"; do
+    rc=0
+    # shellcheck disable=SC2086  # the words of a command line
+    out="$(mem 40005 mute $bad 2>&1)" || rc=$?
+    [[ $rc == 2 && "$out" == "usage: agents mem mute NAME|PID [--for 7d|--forever]" && "$(cat "$MUTES")" == "$before" ]] || fail "mute $bad: $rc $out"
+done
+rc=0; out="$(mem 40005 mute --hex "$(hexof 'nosuch; id')" 2>&1)" || rc=$?
+[[ $rc == 1 && "$out" == "agents: nothing named 'nosuch; id' is among"* && "$(cat "$MUTES")" == "$before" ]] || fail "mute --hex of a name nothing has: $rc $out"
+# mute PID@START: the process a menu row listed, while it is still that one.
+start_640() { [[ "$1" != 640 ]] || echo "Wed_Oct_14_09:10:00_2026"; }
+# shellcheck disable=SC2329  # the stub is called by _agents_pid_token
+out="$( _agents_start() { start_640 "$1"; }; AGENTS_NOW=40010 TZ=UTC agents_mem mute 640@Wed_Oct_14_09:10:00_2026 )" || fail "mute by PID@START failed: $out"
+[[ "$out" == "muted idea at 9.0G: no size warning about it under 13.5G (ends: "* && "$(cut -f1 "$MUTES" | tr '\n' ',')" == "$NODE,idea," ]] || fail "mute by PID@START: $out / $(cat "$MUTES")"
+before="$(cat "$MUTES")"
+for gone in 640@Wed_Oct_14_09:11:11_2026 641@Wed_Oct_14_09:10:00_2026; do
+    rc=0
+    # shellcheck disable=SC2329  # the stub is called by _agents_pid_token
+    out="$( _agents_start() { start_640 "$1"; }; AGENTS_NOW=40015 TZ=UTC agents_mem mute "$gone" 2>&1 )" || rc=$?
+    [[ $rc == 1 && "$out" == "agents: pid ${gone%%@*} is gone or now names another process" && "$(cat "$MUTES")" == "$before" ]] || fail "mute of a token that names another process ($gone): $rc $out"
+done
+# --notify: what it said, as a notification too; without it, none.
+reset; rm -f "$tmp/notified"
+out="$(mem 40100 mute --notify --hex "$(hexof "$NODE")")" || fail "mute --notify failed: $out"
+[[ "$out" == "muted $NODE at 10.0G: "*$'\n'"still on: "* ]] || fail "mute --notify still prints: $out"
+[[ "$(notified)" == "Muted $NODE at 10.0G: no size warning about it under 15.0G (ends: "*")" && "$(notified | wc -l | tr -d ' ')" == 1 ]] || fail "mute --notify: $(notified)"
+rm -f "$tmp/notified"
+rc=0; out="$(mem 40105 unmute --notify --hex "$(hexof nosuch)" 2>&1)" || rc=$?
+[[ $rc == 1 && "$out" == "agents: no mute for 'nosuch' (agents mem mutes)" && "$(notified)" == "No mute for 'nosuch' (agents mem mutes)" ]] || fail "a failed unmute --notify: $rc '$out' '$(notified)'"
+# unmute --hex is that one identity: never --all, never a program's scripts.
+mem 40110 mute idea >/dev/null; before="$(cat "$MUTES")"
+for other in --all node "node ("; do
+    rc=0; out="$(mem 40115 unmute --hex "$(hexof "$other")" 2>&1)" || rc=$?
+    [[ $rc == 1 && "$out" == "agents: no mute for '$other' (agents mem mutes)" && "$(cat "$MUTES")" == "$before" ]] || fail "unmute --hex '$other' took a mute that is not exactly it: $rc $out"
+done
+for bad in "--hex" "--hex zz" "--hex $(hexof idea) idea" "--all idea" "--notify"; do
+    rc=0
+    # shellcheck disable=SC2086  # the words of a command line
+    out="$(mem 40115 unmute $bad 2>&1)" || rc=$?
+    [[ $rc == 2 && "$out" == "usage: agents mem unmute NAME|--all" && "$(cat "$MUTES")" == "$before" ]] || fail "unmute $bad: $rc $out"
+done
+rm -f "$tmp/notified"
+out="$(mem 40120 unmute --notify --hex "$(hexof "$NODE")")"
+[[ "$out" == "unmuted $NODE" && "$(notified)" == "Unmuted $NODE" && "$(cut -f1 "$MUTES")" == idea ]] || fail "unmute --notify --hex: '$out' '$(notified)' $(cat "$MUTES")"
+pass "the menu's mute clicks: a name as hex digits is that name and nothing else (never a PID, never --all), a PID@START only while it is that process; --notify reports the result"
+
+# (i) The menu's rows (agents tsv): mutes COUNT, sent with none too, then a
+#     mute row for each one that holds, with its ceiling. Read from the file
+#     alone: no process is started.
+reset
+[[ "$(AGENTS_NOW=41000 _agents_mem_mute_rows)" == $'mutes\t0' ]] || fail "no mutes: $(AGENTS_NOW=41000 _agents_mem_mute_rows)"
+mkdir -p "$AGENTS_RUN_DIR"
+{ printf 'idea\t%s\t40000\t40500\t2592000\t0\n' $((9 * G)); printf '%s\t%s\t40900\t40900\t0\t0\n' "$NODE" $((3 * G))
+  printf 'over\t1024\t1\t1\t0\t40999\n'; printf 'garbage\n'; } > "$MUTES"; before="$(cat "$MUTES")"
+rows="$(PATH=/nonexistent AGENTS_NOW=41000 _agents_mem_mute_rows)"
+[[ "$rows" == $'mutes\t2\nmute\tidea\t'$((9 * G))$'\t'$((27 * G / 2))$'\t40000\nmute\t'"$NODE"$'\t'$((3 * G))$'\t'$((5 * G))$'\t40900' ]] || fail "the mute rows: $rows"
+[[ "$(cat "$MUTES")" == "$before" ]] || fail "the menu's rows rewrote the mutes"
+psfix="$psfix_small"; FPS=""; reset
+pass "mute rows for the menu: the count, then each mute that holds with the size it is quiet up to; nothing is started or written"
+
 # 5. The menu's memg row: the guard's state and the last incident.
 reset
 mkdir -p "$AGENTS_DATA_DIR" "$AGENTS_RUN_DIR"

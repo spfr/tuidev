@@ -78,8 +78,10 @@ LOOK
                                warning and critical pressure are never muted. Ends 30
                                days after it last applied (--for: after that long;
                                --forever: never). AGENTS_MEM_IGNORE: names never
-                               warned about for their size
-  agents mem unmute NAME|--all take a mute back
+                               warned about for their size. The menu's click sends
+                               PID@START, or the name as --hex HEX, and --notify
+                               (the answer as a notification)
+  agents mem unmute NAME|--all take a mute back (the menu: --hex HEX, --notify)
   agents mem mutes             the mutes: size, the size the guard speaks past, the end
   agents mem restart           restart that service (after editing the settings)
   agents thermal               thermal pressure and energy mode (display only)

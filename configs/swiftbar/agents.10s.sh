@@ -285,9 +285,12 @@ use_palette() {
 }
 # Text keeps the system label color (no color=, which would also not adapt to
 # light, dark and translucent menus). A row SwiftBar sees without an action
-# (bash, href, refresh) renders disabled, i.e. secondary; primary rows get a
-# harmless action (ROW, or something useful), and info lines stay secondary.
-ROW="refresh=true"
+# (bash, href, refresh) and without a submenu renders disabled, i.e. secondary:
+# that is what an info line is. A submenu's parent is drawn as usual with or
+# without one. No row carries refresh=true alone: a click that only redraws
+# the menu looks like a button and does nothing. A row that has more to say
+# opens its view in your terminal (VIEW and TERM_OPEN, below); one that has
+# none is plain text. The one exception is the footer's Refresh.
 
 # --- Formatting ------------------------------------------------------------------
 
@@ -409,9 +412,12 @@ indent() {
 }
 # Params carry only fixed words, PID@START tokens and the two trusted paths
 # below (agents and this plugin), double-quoted. Nothing a process controls (a
-# cwd, a name, Herdr's text) ever goes into a param: SwiftBar unescapes
-# backslashes there, and a later key overrides an earlier one. Paths are
-# resolved by `agents cwd|copy-path|reveal PID@START` when you click.
+# cwd, a name, Herdr's text) ever goes into a param as it is: SwiftBar
+# unescapes backslashes there, a later key overrides an earlier one, and the
+# params become words of a shell command line (unquoted before SwiftBar 2.0).
+# Paths are resolved by `agents cwd|copy-path|reveal PID@START` when you
+# click. The one name a click needs, a program's for `agents mem mute|unmute`,
+# goes as itself only when it is plain (name_params), else as hex digits.
 # tok PID START — REPLY = the action token PID@START; false (and REPLY empty)
 # if either part looks odd.
 tok() { REPLY=""; [[ "$1" =~ ^[0-9]+$ && "$2" =~ ^[A-Za-z0-9_:]+$ ]] && REPLY="$1@$2"; }
@@ -447,7 +453,79 @@ ACT="bash=\"$AGENTS\" terminal=false refresh=true"
 NOREF="bash=\"$AGENTS\" terminal=false"
 TERM_OPEN="bash=\"$AGENTS\" param1=open-term terminal=false"
 CALLBACK="bash=\"$SELF\" terminal=false"
+# A one-shot view (`agents stale`, `agents why TOKEN`) in a window that stays
+# until a key is pressed, and the live one (`agents watch`).
+VIEW="$TERM_OPEN param2=--hold"
+WATCH="$TERM_OPEN param2=watch"
 num() { [[ "$1" =~ ^[0-9]+$ ]]; }
+
+# Stopping a process follows its verdict (agents_assess's need rows, kept in
+# N_act_<pid>: `agents tsv` sends them before the rows they are about).
+#   - One click, no question (`agents kill -y`): only a stale tree flagged
+#     "safe to stop", which is what `agents reap` takes without --all.
+#   - A dialog (`--confirm-gui`): a live session's command flagged "safe to
+#     stop" (a stuck polling loop), as it always asked.
+#   - Everything else (check first, leave it, informational, or no verdict at
+#     all: a session, a hog, a duplicate, an older agents) opens `agents
+#     kill|term|reap …` in your terminal without -y: it prints the plan there
+#     and asks y/N before it signals anything.
+# safe_tok TOKEN [FLAG] — true when the item TOKEN (PID@START) names is
+# flagged "safe to stop": a verdict on that very process (its start time is
+# the token's) and, with FLAG, of that kind (stale: a stale tree).
+safe_tok() {
+    local a="N_act_${1%%@*}" o="N_of_${1%%@*}"
+    [[ "${!a-}" == stop ]] || return 1
+    o="${!o-}"
+    [[ "${o#*@}" == "${1#*@}" ]] && [[ -z "${2-}" || "${o%%@*}" == "$2" ]]
+}
+# ASK_KILL param4=TOKEN… — the action that opens `agents kill TOKEN…` in a
+# terminal window that stays: the plan, then the question.
+ASK_KILL="$VIEW param3=kill"
+# ask_kill TOKEN… — REPLY: that action, for several tokens (duplicates).
+ask_kill() {
+    local i=4 a
+    REPLY="$ASK_KILL"
+    for a in "$@"; do REPLY+=" param$i=$a"; i=$((i + 1)); done
+}
+# stop_cmd TOKEN — REPLY: the action of Stop command… for a session's command.
+stop_cmd() {
+    if safe_tok "$1"; then REPLY="$ACT param1=kill param2=--confirm-gui param3=--notify param4=$1"
+    else REPLY="$ASK_KILL param4=$1"; fi
+}
+# kill_tree TOKEN — REPLY: a stale tree's Kill tree line, without its depth:
+# "Kill tree" stops it at once, "Kill tree…" asks in a terminal first.
+kill_tree() {
+    if safe_tok "$1" stale; then REPLY="Kill tree | $ACT param1=kill param2=-y param3=--notify param4=$1 sfimage=xmark.octagon"
+    else REPLY="Kill tree… | $ASK_KILL param4=$1 sfimage=xmark.octagon"; fi
+}
+
+# A program's name in `agents mem mute|unmute`'s click (a process chose it).
+# name_params N NAME — REPLY: NAME as the action's params from paramN on:
+# itself, quoted, when it is plain (PLAIN_NAME: an ASCII letter or digit, then
+# at most 63 more of those and . _ + -; not digits alone, which would read as
+# a PID): inert in SwiftBar's parser and in any shell, quoted or not. Any
+# other printable ASCII name goes as `--hex` and its characters' codes, which
+# `agents` turns back. False (REPLY empty) for a name with anything else in
+# it, or over 120 characters: that one gets no click.
+# (The characters are spelled out: a range like a-z takes in other letters
+# under some locales.)
+PLAIN_CH='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+PLAIN_NAME="^[$PLAIN_CH][$PLAIN_CH._+-]{0,63}\$"
+name_params() {
+    local s="$2" i n codes=()
+    REPLY=""
+    [[ -n "$s" && ${#s} -le 120 ]] || return 1
+    if [[ "$s" =~ $PLAIN_NAME && "$s" == *[!0123456789]* ]]; then
+        REPLY="param$1=\"$s\""; return 0
+    fi
+    for ((i = 0; i < ${#s}; i++)); do
+        printf -v n '%d' "'${s:i:1}"
+        [[ $n -ge 32 && $n -le 126 ]] || return 1
+        codes[i]=$n
+    done
+    printf -v n '%02x' "${codes[@]}"
+    REPLY="param$1=--hex param$(($1 + 1))=$n"
+}
 # A machine's label, as `agents` writes one (it goes into a menu action).
 mlabel() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; }
 # humanize N — a count for people, in REPLY: 950, 64.2k, 640k, 12.4M, 1.2B.
@@ -489,7 +567,10 @@ battery_symbol() {
 
 me="${USER:-}"; [[ -n "$me" ]] || me="$(id -un)"
 n_agents=0 n_blocked=0 n_stale=0 n_hogs=0 n_hogs_quiet=0 n_review=0 n_running=0 n_parked=0 n_unknown=0 n_warned=0 oldest=-1
-needs_menu="" review_menu="" running_menu="" parked_menu="" unknown_menu="" daemon_menu="" stale_menu="" hogs_menu="" top_menu="" stale_tokens=""
+needs_menu="" review_menu="" running_menu="" parked_menu="" unknown_menu="" daemon_menu="" stale_menu="" hogs_menu="" top_menu=""
+# The stale trees flagged "safe to stop" (their PID@START tokens): the only
+# ones a single click stops (section_stale).
+stale_safe="" n_stale_safe=0
 # The summary rows' names (tab-ended lists, each name once) and whether a
 # memory hog is among the hogs (one in an agent tree: n_hogs_quiet counts
 # those listed only for memory held outside every one).
@@ -503,6 +584,12 @@ cpu=- load=- cores=- memfree=- mempress=- batt=- bstate=-
 # last incident. Hogs are rendered once it is known (hog_rows).
 mem_state=none mem_warn=0 mem_stop=0 mem_last=0 mem_ev=- mem_what=- mem_proj=- mem_fp=0
 hog_rows=()
+# The mutes (the mutes and mute rows): mute_ok once this agents says it takes
+# the menu's mute and unmute clicks (an older one sends neither row, and is
+# offered neither); mutes_menu, Settings' lines for the mutes, made as their
+# rows are read; mem_muted, once a mute of the program the guard last warned
+# about was made after that warning (the memg row comes before the mute rows).
+mute_ok="" mutes_menu="" mem_muted=""
 G_ANY=""
 BAR_TITLE="triage awake" BAR_SECTIONS="needs review running parked limits today stale hogs machines awake system" BAR_ICON=terminal
 # Herdr's health (hhealth rows) is maintenance, at the bottom: never in Needs
@@ -578,10 +665,11 @@ dup_groups() {
 }
 
 # What a session runs, in its submenu: each command with Stop command…, the
-# MCP servers on one line, and Stop duplicates when a command runs twice.
+# MCP servers on one line, and Stop duplicates when a command runs twice
+# (duplicates are "check first": the terminal asks, ask_kill).
 # Appends to SUB (no subshells: this runs for every session on every refresh).
 activity_submenu() {   # PID
-    local r="$1" n m g cmd toks params i tk v
+    local r="$1" n m g cmd toks v
     v="A_ntools_$r"; n="${!v-}"; v="A_mcpn_$r"; m="${!v-}"
     if [[ -n "$n" ]]; then
         v="A_tools_$r"
@@ -597,10 +685,10 @@ activity_submenu() {   # PID
     dup_groups "${!v}"
     while IFS=$'\t' read -r g cmd toks; do
         [[ -n "$g" ]] || continue
-        params="param1=kill param2=--confirm-gui param3=--notify"; i=4
-        for tk in $toks; do params+=" param$i=$tk"; i=$((i + 1)); done
-        sh60 "${cmd#*$'\037'}"
-        SUB+="--Stop duplicates: ${g}× $REPLY (keep newest)… | $ACT $params sfimage=xmark.octagon symbolize=false"$'\n'
+        sh60 "${cmd#*$'\037'}"; cmd="$REPLY"
+        # shellcheck disable=SC2086  # one token per word, none has spaces
+        ask_kill $toks
+        SUB+="--Stop duplicates: ${g}× $cmd (keep newest)… | $REPLY sfimage=xmark.octagon symbolize=false"$'\n'
     done <<<"$DUPS"
 }
 
@@ -661,7 +749,9 @@ session_submenu() {   # PID START KIND AGE KIDS PORTS CWD [STATUS]
     SUB+="-----"$'\n'
     look_items "$t" "$pid"
     local what=session; [[ "$kind" == daemon ]] && what=daemon
-    SUB+="--Kill ${what}… | $ACT param1=kill param2=--confirm-gui param3=--notify param4=$t sfimage=xmark.octagon"$'\n'
+    # A live session is never "safe to stop": its plan and the question are
+    # in your terminal.
+    SUB+="--Kill ${what}… | $ASK_KILL param4=$t sfimage=xmark.octagon"$'\n'
     if [[ "$cwd" != - ]]; then
         SUB+="--Copy path | $NOREF param1=copy-path param2=$t sfimage=doc.on.doc"$'\n'
         SUB+="--Open in Finder | $NOREF param1=reveal param2=$t sfimage=folder"$'\n'
@@ -699,7 +789,8 @@ desk_submenu() {
 
 # need_submenu PID TOKEN STOP_LINE — under an item: while its session runs,
 # Jump to session first (to where it runs: you can answer it there); then the
-# verdict, the evidence, Stop (STOP_LINE), Copy details (`agents why
+# verdict (a click opens `agents why TOKEN`: the evidence and what to do
+# next), the evidence, Stop (STOP_LINE), Copy details (`agents why
 # --copy`), Show session (`agents ps` of that session in your terminal),
 # Peek and Details. Sets SUB.
 need_submenu() {
@@ -714,7 +805,7 @@ need_submenu() {
         leave) look=hand.raised ;;
     esac
     v="N_text_$p"; cl "${!v-}"
-    SUB+="--$REPLY | $ROW sfimage=$look symbolize=false"$'\n'
+    SUB+="--$REPLY | $VIEW param3=why param4=$2 sfimage=$look symbolize=false"$'\n'
     v="A_ev_$p"; SUB+="${!v-}"
     SUB+="-----"$'\n'"$3"$'\n'
     SUB+="--Copy details | $NOREF param1=why param2=--copy param3=$2 sfimage=doc.on.doc"$'\n'
@@ -724,11 +815,13 @@ need_submenu() {
 
 # warn_item TEXT SYMBOL CMD TOKEN — one flagged command: its verdict at a glance
 # on the line (the warn tint for safe to stop and check first, gray for leave it
-# and informational), the command and the rest in its submenu. Adds a W row.
+# and informational), the command and the rest in its submenu. A click on the
+# line opens `agents why TOKEN`. Adds a W row.
 warn_item() {
     local p="${4%%@*}" v dot="$TINT_WARN" stop text="$1" head
-    stop="--Stop command… | $ACT param1=kill param2=--confirm-gui param3=--notify param4=$4 sfimage=xmark.octagon"
-    WN=$((WN + 1)); WS[WN]="$2"
+    stop_cmd "$4"
+    stop="--Stop command… | $REPLY sfimage=xmark.octagon"
+    WN=$((WN + 1)); WS[WN]="$2"; WA[WN]="$VIEW param3=why param4=$4"
     sh60 "$3"; head="--$REPLY | symbolize=false"$'\n'
     v="N_short_$p"
     if [[ -z "${!v-}" ]]; then
@@ -742,18 +835,20 @@ warn_item() {
 }
 
 # warn_rows PID WHO — what is flagged under a session: W rows, WN of them: each
-# text (WT), symbol (WS), tint (WD) and submenu (WB).
+# text (WT), symbol (WS), tint (WD), what a click on it opens (WA: `agents why`
+# for a command, the session's commands for duplicates) and submenu (WB).
 warn_rows() {
-    local p="$1" who="$2" g cmd toks params i tk lage c
+    local p="$1" who="$2" g cmd toks tk lage c
     WN=0
     aget dups "$p"; dup_groups "$REPLY"
     while IFS=$'\t' read -r g cmd toks; do
         [[ -n "$g" ]] || continue
-        params="param1=kill param2=--confirm-gui param3=--notify"; i=4
-        for tk in $toks; do params+=" param$i=$tk"; i=$((i + 1)); done
         sh60 "${cmd#*$'\037'}"
         WN=$((WN + 1)); WT[WN]="$who · ${g}× $REPLY running"; WS[WN]=square.stack.3d.up; WD[WN]="$TINT_WARN"
-        WB[WN]="--Stop duplicates (keep newest)… | $ACT $params sfimage=xmark.octagon"$'\n'
+        WA[WN]=""; ! num "$p" || WA[WN]="$VIEW param3=ps param4=$p"
+        # shellcheck disable=SC2086  # one token per word, none has spaces
+        ask_kill $toks
+        WB[WN]="--Stop duplicates (keep newest)… | $REPLY sfimage=xmark.octagon"$'\n'
     done <<<"$DUPS"
     aget longs "$p"
     while IFS=$'\t' read -r cmd lage tk; do
@@ -798,8 +893,12 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
         waitsum) num "$pid" && wait_blocked="$pid" ;;   # waitsum BLOCKED_S FRESH_S PARKED_S
         need)   # need PID START FLAG ACTION CONF CODE AUTO OWNER SHORT VERDICT …
             num "$pid" || continue
+            # A pid's first row is its verdict, as `agents reap` reads them.
+            v="N_act_$pid"; [[ -z "${!v-}" ]] || continue
             printf -v "N_short_$pid" '%s' "$ports"; printf -v "N_text_$pid" '%s' "$user"
             printf -v "N_act_$pid" '%s' "$pcpu"; printf -v "N_owner_$pid" '%s' "$start"
+            # What it is a verdict on (FLAG@START), for safe_tok.
+            printf -v "N_of_$pid" '%s' "$age_s@$kind"
             [[ "$kids" == 1 ]] && n_auto=$((n_auto + 1))
             ;;
         evid)   # evid PID fact|next|auto TEXT: the facts and the auto-reap note
@@ -825,8 +924,11 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
                     look=""
                     if [[ ",$aflags," == *,stuck,* ]]; then fl+=" · stuck"; look=" sfimage=hourglass $TINT_WARN"
                     elif [[ ",$aflags," == *,wait,* ]]; then fl+=" · waiting"; look=" sfimage=hourglass $TINT_IDLE"; fi
-                    sh60 "$args"; c="$REPLY"; agev "$age_s"; a="$REPLY"; cl "$project"
-                    aadd tools "$r" "--$c · $a · ${pcpu%%.*}% · $REPLY$fl | $ROW$look symbolize=false"$'\n'"----Stop command… | $ACT param1=kill param2=--confirm-gui param3=--notify param4=$t sfimage=xmark.octagon"$'\n'
+                    sh60 "$args"; c="$REPLY"; agev "$age_s"; a="$REPLY"; cl "$project"; vs="$REPLY"
+                    # The line opens the command's details; Stop command…
+                    # follows its verdict (stop_cmd).
+                    stop_cmd "$t"
+                    aadd tools "$r" "--$c · $a · ${pcpu%%.*}% · $vs$fl | $TERM_OPEN param2=show param3=--watch param4=$t$look symbolize=false"$'\n'"----Stop command… | $REPLY sfimage=xmark.octagon"$'\n'
                     anum ntools "$r" 1
                     v="A_bcpu_$r"   # the busiest command, for the session's summary
                     if [[ -z "${!v-}" || ${pcpu%%.*} -gt ${!v} ]]; then
@@ -876,27 +978,48 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
             n_stale=$((n_stale + 1))
             short_name "$args"; name_add stale_names "$REPLY"
             v="N_short_$pid"; vs=""; [[ -n "${!v-}" ]] && { cl "${!v}"; vs=" · $REPLY"; }
-            stale_label "$args" "$project" "$cwd"; c="$REPLY" lbl="$REPLY"; agev "$age_s"; a="$REPLY"; memv "$rss"
+            stale_label "$args" "$project" "$cwd"; c="$REPLY" lbl="$REPLY"; agev "$age_s"; a="$REPLY"; memv "$rss"; m="$REPLY"
             look=puzzlepiece.extension; [[ "$kind" == server ]] && look=network
-            stale_menu+="$c · $a · $REPLY$vs | $ROW symbolize=false sfimage=$look"$'\n'
+            # The line opens `agents why`: is it safe to stop, and why.
+            t="" click=""
+            if tok "$pid" "$start"; then t="$REPLY" click="$VIEW param3=why param4=$REPLY "; fi
+            stale_menu+="$c · $a · $m$vs | ${click}symbolize=false sfimage=$look"$'\n'
             c="--$kind · pid $pid"
             [[ "$cwd" != - ]] && { cl "$cwd"; c+=" · $REPLY"; }
             [[ "$ports" != - ]] && { cl "$ports"; c+=" · ports $REPLY"; }
             stale_menu+="$c | symbolize=false"$'\n'
             # The command as it ran, when the label shortened it.
             if [[ "$args" != "${lbl%% · *}" ]]; then cl "${args:0:300}"; stale_menu+="--$REPLY | symbolize=false size=11"$'\n'; fi
-            if tok "$pid" "$start"; then
-                t="$REPLY"
-                kl="--Kill tree | $ACT param1=kill param2=-y param3=--notify param4=$t sfimage=xmark.octagon"
+            if [[ -n "$t" ]]; then
+                # Kill tree at once only when it is safe to stop (kill_tree);
+                # those are the ones the section's one-click reap takes.
+                kill_tree "$t"; kl="--$REPLY"
+                [[ "$kl" != "--Kill tree | "* ]] || { stale_safe+=" $t"; n_stale_safe=$((n_stale_safe + 1)); }
                 if [[ -n "$vs" ]]; then need_submenu "$pid" "$t" "$kl"; stale_menu+="$SUB"
                 else stale_menu+="$kl"$'\n'"--Details | $TERM_OPEN param2=show param3=--watch param4=$t sfimage=info.circle"$'\n'; fi
-                stale_tokens+=" $t"
             fi
             ;;
         hog)     hog_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$avg"$'\t'"$rss"$'\t'"$start"$'\t'"$user"$'\t'"${herdr:--}"$'\t'"$args") ;;
         # memg STATE GUARD_PID WARN_KIB STOP_KIB LAST_EPOCH LAST_EVENT LAST_WHAT LAST_PROJECT LAST_FP_KIB
         memg)    mem_state="$pid"; mem_warn="$age_s"; mem_stop="$pcpu"; mem_last="$avg"
                  mem_ev="$rss"; mem_what="$kids"; mem_proj="$start"; mem_fp="$ports" ;;
+        # mutes COUNT, then mute NAME LEVEL_KIB CEIL_KIB MUTED_EPOCH for each
+        # program whose size warnings are held back (`agents mem mute`). The
+        # mutes row comes even with none: this agents takes the mute clicks.
+        # Settings lists each (mutes_menu): the size it stays quiet up to and
+        # Unmute under it (`agents mem unmute`, the name as name_params
+        # carries it).
+        mutes)   mute_ok=1 ;;
+        mute)    if [[ -z "$pid" ]] || ! num "$kind" || ! num "$age_s" || ! num "$pcpu"; then continue; fi
+                 if [[ "$pid" == "$mem_what" ]] && num "$mem_last" && [[ $pcpu -ge $mem_last ]]; then mem_muted=1; fi
+                 sh60 "$pid"; c="$REPLY"; memv "$age_s"
+                 mutes_menu+="--$c · quiet up to $REPLY | symbolize=false"$'\n'
+                 if name_params 4 "$pid"; then
+                     mutes_menu+="----Unmute | $ACT param1=mem param2=unmute param3=--notify $REPLY sfimage=bell"$'\n'
+                 else
+                     # A name no click can carry: the list, and what to type, in your terminal.
+                     mutes_menu+="----Unmute it in a terminal (agents mem mutes) | $VIEW param3=mem param4=mutes sfimage=terminal"$'\n'
+                 fi ;;
         top)     cl "$kind"; c="$REPLY"; pctv "$pcpu"; a="$REPLY"; memv "$rss"
                  top_menu+="--$c · $a% · $REPLY | $CALLBACK param1=activity-monitor symbolize=false"$'\n' ;;
         sys)     cpu="$pid"; load="$kind"; cores="$age_s"; memfree="$pcpu"; mempress="$avg"; batt="$rss"; bstate="$kids" ;;
@@ -965,18 +1088,21 @@ for row in ${hog_rows[@]+"${hog_rows[@]}"}; do
     IFS=$'\t' read -r pid kind age_s pcpu avg rss start user scope args <<<"$row"
     num "$rss" || rss=0
     n_hogs=$((n_hogs + 1))
-    cl "$kind"; c="$REPLY"; name_add hog_names "$c"
-    by_mem=""
+    cl "$kind"; c="$REPLY" name="$REPLY"; name_add hog_names "$c"
+    # The line opens `agents why`: what it is, and what to do about it.
+    t="" click=""
+    if tok "$pid" "$start"; then t="$REPLY" click="$VIEW param3=why param4=$REPLY "; fi
+    by_mem="" warned=""
     [[ "$scope" == cpu || $mem_warn -le 0 || $rss -lt $mem_warn ]] || by_mem=1
     if [[ "$scope" == mem ]]; then
         by_mem=1; n_hogs_quiet=$((n_hogs_quiet + 1)); memv "$rss"
-        hogs_menu+="$c · $REPLY memory | $ROW symbolize=false sfimage=memorychip"$'\n'
+        hogs_menu+="$c · $REPLY memory | ${click}symbolize=false sfimage=memorychip"$'\n'
     elif [[ -n "$by_mem" ]]; then
-        hog_mem=1; memv "$rss"
-        hogs_menu+="$c · $REPLY memory | $ROW symbolize=false sfimage=memorychip $TINT_NEED"$'\n'
+        hog_mem=1 warned=1; memv "$rss"
+        hogs_menu+="$c · $REPLY memory | ${click}symbolize=false sfimage=memorychip $TINT_NEED"$'\n'
     else
         pctv "$pcpu"; a="$REPLY"; pctv "$avg"
-        hogs_menu+="$c · $a% now · $REPLY% avg | $ROW symbolize=false sfimage=flame"$'\n'
+        hogs_menu+="$c · $a% now · $REPLY% avg | ${click}symbolize=false sfimage=flame"$'\n'
     fi
     cl "$user"; c="$REPLY"; agev "$age_s"; a="$REPLY"; memv "$rss"
     hogs_menu+="--pid $pid · $c · up $a · $REPLY | symbolize=false"$'\n'
@@ -984,10 +1110,18 @@ for row in ${hog_rows[@]+"${hog_rows[@]}"}; do
     # Past the memory warning it has no "settles" to promise.
     if [[ -n "$BAR_SERVICE" && "$args" =~ $BAR_SERVICE ]]; then
         [[ -n "$by_mem" ]] || hogs_menu+="--A system service: it usually settles on its own | symbolize=false"$'\n'
-    elif [[ "$user" == "$me" ]] && tok "$pid" "$start"; then
-        hogs_menu+="--Terminate (SIGTERM) | $ACT param1=term param2=-y param3=--notify param4=$REPLY sfimage=xmark.octagon"$'\n'
+    elif [[ "$user" == "$me" && -n "$t" ]]; then
+        # A hog is "check first" at best: the terminal shows it and asks.
+        hogs_menu+="--Terminate (SIGTERM)… | $VIEW param3=term param4=$t sfimage=xmark.octagon"$'\n'
     elif [[ "$user" != "$me" ]]; then
         hogs_menu+="--Owned by $c: run sudo kill $pid in a terminal | symbolize=false"$'\n'
+    fi
+    # Past the guard's warning in an agent tree: the guard warns about it, and
+    # `agents mem mute` holds those warnings back. By PID@START: `agents`
+    # finds the program's name itself (never the stop, never the growth
+    # warning: docs/agent-workflows.md).
+    if [[ -n "$warned" && -n "$mute_ok" && -n "$t" ]]; then
+        hogs_menu+="--Mute warnings for $name | $ACT param1=mem param2=mute param3=--notify param4=$t sfimage=bell.slash symbolize=false"$'\n'
     fi
 done
 # A memory incident in the last 15 minutes (warn, grow, stop, refused,
@@ -1023,8 +1157,10 @@ running_extra="" run_lead="" run_plain="" n_flag=0 n_flag_act=0
 for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
     IFS=$'\t' read -r pid kind age_s pcpu rss kids start ports herdr cwd project <<<"$row"
     if [[ "$kind" == daemon ]]; then
-        pctv "$pcpu"; pc="$REPLY"; memv "$rss"
-        daemon_menu+="codex daemon · $pc% · $REPLY | sfimage=gearshape $ROW symbolize=false"$'\n'
+        pctv "$pcpu"; pc="$REPLY"; memv "$rss"; m="$REPLY"
+        # A daemon has no session to go to: the line opens its details.
+        click=""; ! tok "$pid" "$start" || click=" $TERM_OPEN param2=show param3=--watch param4=$REPLY"
+        daemon_menu+="codex daemon · $pc% · $m | sfimage=gearshape$click symbolize=false"$'\n'
         session_submenu "$pid" "$start" daemon "$age_s" "$kids" "$ports" -
         daemon_menu+="$SUB"
         continue
@@ -1059,8 +1195,9 @@ for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
         esac
     fi
     # Clicking the row itself goes to the session (agents jump, by PID@START);
-    # its folder and everything else are in its submenu.
-    click="$ROW"
+    # its folder and everything else are in its submenu. (A row whose token
+    # is odd has no click: its submenu still opens.)
+    click=""
     tok "$pid" "$start" && click="$NOREF param1=jump param2=--notify param3=$REPLY"
     session_submenu "$pid" "$start" "$kind" "$age_s" "$kids" "$ports" "$cwd" "$herdr"; sub="$SUB"
     warn_rows "$pid" "$mark$who"
@@ -1091,7 +1228,7 @@ for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
             [[ "$kind" == claude || "$herdr" != - || "${!v-}" == herdr ]] || n_unhooked=$((n_unhooked + 1))
             if [[ $WN -gt 0 ]]; then
                 # The flag is what you'd want to read; the session is one level down.
-                v="${WT[1]} | sfimage=${WS[1]} ${WD[1]} $ROW symbolize=false"$'\n'"${WB[1]}"$'-----\n'"$sub"
+                v="${WT[1]} | sfimage=${WS[1]} ${WD[1]} ${WA[1]} symbolize=false"$'\n'"${WB[1]}"$'-----\n'"$sub"
                 running_menu+="$v"; run_lead+="$v"
                 n_flag=$((n_flag + 1)); [[ "${WD[1]}" != "$TINT_WARN" ]] || n_flag_act=$((n_flag_act + 1))
                 i=2
@@ -1104,7 +1241,7 @@ for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
     while [[ $i -le $WN ]]; do
         n_warned=$((n_warned + 1)); n_flag=$((n_flag + 1))
         [[ "${WD[i]}" != "$TINT_WARN" ]] || n_flag_act=$((n_flag_act + 1))
-        running_extra+="${WT[i]} | sfimage=${WS[i]} ${WD[i]} $ROW symbolize=false"$'\n'"${WB[i]}"
+        running_extra+="${WT[i]} | sfimage=${WS[i]} ${WD[i]} ${WA[i]} symbolize=false"$'\n'"${WB[i]}"
         i=$((i + 1))
     done
 done
@@ -1185,28 +1322,29 @@ if [[ -n "$herdr_stale" ]]; then
     n_maint=$((n_maint + 1))
     if [[ -n "$herdr_vers" ]]; then cl "$herdr_vers"; v="Herdr server $REPLY on next restart"
     else v="Herdr server update on next restart"; fi
-    maint_menu+="--$v | sfimage=arrow.triangle.2.circlepath $TINT_IDLE $ROW symbolize=false"$'\n'
+    maint_menu+="--$v | sfimage=arrow.triangle.2.circlepath $TINT_IDLE symbolize=false"$'\n'
     maint_menu+="----The version difference is fine; restarting the server restarts every Herdr session | size=11"$'\n'
     if [[ -z "$herdr_busy" ]]; then
         v="No agents running"; [[ $n_in_herdr -eq 0 ]] || v="Its agents are idle"
-        maint_menu+="----$v: restart now (it also stops shells and servers in its panes) | sfimage=checkmark.circle $TINT_IDLE $ROW symbolize=false"$'\n'
+        maint_menu+="----$v: restart now (it also stops shells and servers in its panes) | sfimage=checkmark.circle $TINT_IDLE symbolize=false"$'\n'
+        # What to type, as text: nothing here is a button.
         maint_menu+="------In a terminal outside Herdr: | size=11"$'\n'
-        maint_menu+="------herdr server stop | $ROW sfimage=terminal symbolize=false"$'\n'"------then: herdr | $ROW sfimage=terminal symbolize=false"$'\n'
+        maint_menu+="------herdr server stop | sfimage=terminal symbolize=false"$'\n'"------then: herdr | sfimage=terminal symbolize=false"$'\n'
     fi
 fi
 herdr_names=""
 for v in $herdr_outdated; do [[ "$v" =~ ^[A-Za-z0-9_.-]+$ ]] && herdr_names+=" $v"; done
 if [[ -n "$herdr_names" ]]; then
     n_maint=$((n_maint + 1))
-    maint_menu+="--Herdr integrations outdated:$herdr_names | sfimage=puzzlepiece.extension $TINT_IDLE $ROW symbolize=false"$'\n'
+    maint_menu+="--Herdr integrations outdated:$herdr_names | sfimage=puzzlepiece.extension $TINT_IDLE symbolize=false"$'\n'
     maint_menu+="----Reinstall each, in a terminal: | size=11"$'\n'
-    for v in $herdr_names; do maint_menu+="----herdr integration install $v | $ROW sfimage=terminal symbolize=false"$'\n'; done
+    for v in $herdr_names; do maint_menu+="----herdr integration install $v | sfimage=terminal symbolize=false"$'\n'; done
 fi
 # A newer tuidev release: one row, its submenu the update (in your terminal,
 # which asks first) and the release notes.
 if [[ -n "$rel_new" ]]; then
     n_maint=$((n_maint + 1))
-    maint_menu+="--tuidev $rel_new is out · you have $rel_have | sfimage=arrow.down.circle $TINT_IDLE $ROW symbolize=false"$'\n'
+    maint_menu+="--tuidev $rel_new is out · you have $rel_have | sfimage=arrow.down.circle $TINT_IDLE symbolize=false"$'\n'
     maint_menu+="----Update now… | $TERM_OPEN param2=--hold param3=tuidev param4=update param5=--ask sfimage=arrow.down.circle"$'\n'
     maint_menu+="----What changed | href=https://github.com/spfr/tuidev/releases/tag/v$rel_new sfimage=safari"$'\n'
 fi
@@ -1300,7 +1438,7 @@ section_review() {
 # stop or to check.
 RUN_FLAT=4 FLAG_FLAT=2
 section_running() {
-    local n=$((n_running + n_warned)) head sub look="$TINT_RUN"
+    local n=$((n_running + n_warned)) head sub look="$TINT_RUN" open
     if [[ $n_agents -eq 0 ]]; then put "No agent sessions"; return 0; fi
     if [[ $n -gt 0 && $n -le $RUN_FLAT ]]; then
         [[ $n -eq 1 ]] || put "Running ($n) | size=12"
@@ -1313,25 +1451,28 @@ section_running() {
             [[ $n_flag_act -eq 0 ]] || look="$TINT_WARN"
         fi
         sub="$REPLY"
-        if [[ $n_running -eq 0 ]]; then head="Flagged commands ($n_flag)"
-        else head="Running ($n_running)"; [[ $n_flag -eq 0 ]] || head+=" · $n_flag flagged"; fi
-        put "$head | sfimage=circle.fill $look $ROW symbolize=false"
+        # The folded row opens the live view of the sessions (agents watch);
+        # with only flagged commands under it, the list of them (agents why).
+        if [[ $n_running -eq 0 ]]; then head="Flagged commands ($n_flag)" open="$VIEW param3=why"
+        else head="Running ($n_running)" open="$WATCH"; [[ $n_flag -eq 0 ]] || head+=" · $n_flag flagged"; fi
+        put "$head | sfimage=circle.fill $look $open symbolize=false"
         OUT+="$sub"
     fi
     # Then those nothing says anything about: not running for sure, and not
     # parked either. One gray row, like Parked under it.
     if [[ $n_unknown -gt 0 ]]; then
-        put "No signal ($n_unknown) | sfimage=questionmark.circle $TINT_IDLE $ROW symbolize=false"
+        put "No signal ($n_unknown) | sfimage=questionmark.circle $TINT_IDLE $WATCH symbolize=false"
         indent "$unknown_menu"; OUT+="$REPLY"
     fi
 }
 
-# Parked: one row; the sessions, with all they can do, in its submenu.
+# Parked: one row; the sessions, with all they can do, in its submenu. Like
+# the other folded rows of sessions, it opens agents watch.
 section_parked() {
     local t=""
     [[ $n_parked -gt 0 ]] || return 0
     if [[ $oldest -ge 0 ]]; then longv "$oldest"; t=" · oldest $REPLY"; fi
-    put "Parked ($n_parked)$t | sfimage=archivebox $TINT_IDLE $ROW symbolize=false"
+    put "Parked ($n_parked)$t | sfimage=archivebox $TINT_IDLE $WATCH symbolize=false"
     OUT+="$parked_menu"
 }
 
@@ -1496,14 +1637,18 @@ job_submenu() {
     local keep="$SUB"
     SUB=""; look_items "$d" "$root"
     indent "$SUB"; SUB="$keep$REPLY"
-    [[ "$kind" != - ]] || SUB+="----Kill tree | $ACT param1=kill param2=-y param3=--notify param4=$t sfimage=xmark.octagon"$'\n'
+    # A stale one: at once when it is safe to stop, else asked in a terminal.
+    [[ "$kind" != - ]] || { kill_tree "$t"; SUB+="----$REPLY"$'\n'; }
 }
 job_rows_menu() {
     local tag job cpu rss n proj kind root start cwd name unit about via line sym click d named
     while IFS=$'\t' read -r tag job cpu rss n proj kind root start cwd name unit about via; do
         case "$tag" in
             J)  job_symbol "$job"; sym="$REPLY"; job_label "$job"; line="$REPLY · ${cpu}%"; memv "${rss:-0}"
-                put "$line · $REPLY | sfimage=$sym $ROW symbolize=false"
+                # A job's total is a heading over its sessions; the MCP
+                # servers' has a view of its own (agents mcp).
+                click=""; [[ "$job" != mcp ]] || click=" $VIEW param3=mcp"
+                put "$line · $REPLY | sfimage=$sym$click symbolize=false"
                 # The size is memory, which "1.2G" alone does not say.
                 [[ "$job" != mcp ]] || put "--memory in use now (RSS), not data sent | size=11 symbolize=false" ;;
             G)  # An MCP server in several sessions (proj: its copies, kind:
@@ -1515,7 +1660,7 @@ job_rows_menu() {
                 [[ "$via" != lazy-idle ]] || line="$REPLY · $proj lazy proxies"
                 [[ "$kind" == 0 ]] || line+=", $kind stale"
                 [[ "$via" != lazy-idle ]] || line+=" · server not started"
-                memv "${rss:-0}"; put "--$line · ${cpu}% · $REPLY | $ROW symbolize=false"
+                memv "${rss:-0}"; put "--$line · ${cpu}% · $REPLY | $VIEW param3=mcp symbolize=false"
                 mcp_about "----" "${about:--}" "${via:--}"; OUT+="$REPLY"
                 put "-------" ;;
             S|C) # An MCP server running once: server · project; a copy of
@@ -1533,8 +1678,9 @@ job_rows_menu() {
                 esac
                 memv "${rss:-0}"; line+=" · ${cpu}% · $REPLY"
                 # A session's share goes to the session; what no session
-                # owns (stale) or a daemon shows its folder.
-                click="$ROW"
+                # owns (stale) or a daemon shows its folder (no click when
+                # that is not known: the row's submenu still opens).
+                click=""
                 if tok "$root" "$start"; then
                     case "$kind" in
                         -|daemon) [[ "$cwd" == - ]] || click="$NOREF param1=reveal param2=$REPLY" ;;
@@ -1786,31 +1932,44 @@ section_limits() {
     OUT="$PICK_TEXT +$((U_ROWS - 1)) | $PICK_PARAMS"$'\n'"$OUT"
 }
 
-# Stale: one row that names them (`Stale (3) · web.test, vite`); its submenu
-# the processes, each as it has always read, then Reap all stale.
+# Stale: one row that names them (`Stale (3) · web.test, vite`), which opens
+# `agents stale`; its submenu the processes, each as it has always read, then
+# the two ways to reap:
+#   Reap safe to stop (N)   one click, no question: `agents kill -y` with
+#                           exactly the listed trees flagged "safe to stop"
+#                           (stale_safe), which is what `agents reap` takes
+#                           without --all. Never one flagged "check first",
+#                           and not whatever is stale at click time.
+#   Reap all stale (M)…     only while some are not safe to stop: `agents reap
+#                           --all` in your terminal, which prints every tree
+#                           with its verdict and asks y/N.
 section_stale() {
     [[ $n_stale -gt 0 ]] || return 0
     OUT+="$stale_menu"
-    # Exactly the processes listed above, not whatever is stale at click time.
     local params="param1=kill param2=-y param3=--notify" i=4 tk
-    for tk in $stale_tokens; do params+=" param$i=$tk"; i=$((i + 1)); done
     put "---"
-    put "Reap all stale | $ACT $params sfimage=trash"
+    if [[ $n_stale_safe -gt 0 ]]; then
+        for tk in $stale_safe; do params+=" param$i=$tk"; i=$((i + 1)); done
+        put "Reap safe to stop ($n_stale_safe) | $ACT $params sfimage=trash"
+    fi
+    if [[ $n_stale_safe -lt $n_stale ]]; then
+        put "Reap all stale ($n_stale)… | $VIEW param3=reap param4=--all sfimage=trash"
+    fi
     indent_out
     list_fit "$stale_names" 40
-    OUT="Stale ($n_stale)$REPLY | sfimage=xmark.bin $ROW symbolize=false"$'\n'"$OUT"
+    OUT="Stale ($n_stale)$REPLY | sfimage=xmark.bin $VIEW param3=stale symbolize=false"$'\n'"$OUT"
 }
 
-# Hogs: the same shape, `Hogs (2) · Messages, yes`; a red memory chip while
-# a memory hog in an agent tree is among them, a plain one when all it lists
-# is memory held outside every agent tree.
+# Hogs: the same shape, `Hogs (2) · Messages, yes`, which opens `agents
+# hogs`; a red memory chip while a memory hog in an agent tree is among them,
+# a plain one when all it lists is memory held outside every agent tree.
 section_hogs() {
     local look="sfimage=flame"
     [[ $n_hogs -gt 0 ]] || return 0
     [[ $n_hogs_quiet -lt $n_hogs ]] || look="sfimage=memorychip"
     [[ -z "$hog_mem" ]] || look="sfimage=memorychip $TINT_NEED"
     list_fit "$hog_names" 40
-    put "Hogs ($n_hogs)$REPLY | $look $ROW symbolize=false"
+    put "Hogs ($n_hogs)$REPLY | $look $VIEW param3=hogs symbolize=false"
     indent "$hogs_menu"; OUT+="$REPLY"
 }
 
@@ -1862,7 +2021,7 @@ section_machines() {
         case "$sum" in "no answer"*) noans=$((noans + 1)) ;; esac
         put "$line | $look $TERM_OPEN param2=map param3=$m symbolize=false"
     done <<<"$map_mach"
-    [[ $n_map_fwd -eq 0 ]] || put "Forwards open here ($n_map_fwd) | sfimage=arrow.left.arrow.right $ROW"
+    [[ $n_map_fwd -eq 0 ]] || put "Forwards open here ($n_map_fwd) | sfimage=arrow.left.arrow.right $VIEW param3=forward param4=ls"
     while IFS=$'\t' read -r lp m rp st; do
         [[ -n "$lp" ]] || continue
         if [[ "$st" == dead ]]; then put "--localhost:$lp → $m:$rp · dead | $ACT param1=forward param2=close param3=$lp sfimage=xmark.circle symbolize=false"
@@ -1882,7 +2041,8 @@ section_machines() {
     [[ $noans -eq 0 ]] || head+=" · $noans not answering"
     look="sfimage=$sym"
     [[ $n_map_left -eq 0 && $noans -eq 0 ]] || look+=" $TINT_WARN"
-    OUT="$head | $look $ROW symbolize=false"$'\n'"$OUT"
+    # The row itself opens the map, like the item in its submenu.
+    OUT="$head | $look $TERM_OPEN param2=map symbolize=false"$'\n'"$OUT"
 }
 
 # now_s — the epoch in NOW_S, read once (bash 3.2 has no $EPOCHSECONDS).
@@ -1913,7 +2073,8 @@ section_awake() {
     fi
     look="sfimage=$sym"
     [[ "$lid_state" != stale ]] || { text+=" · lid sleep disabled, nothing restores it"; look="sfimage=exclamationmark.triangle.fill $TINT_NEED"; }
-    put "$text | $look $ROW"
+    # The row opens who holds the Mac awake, like the last item of its submenu.
+    put "$text | $look $VIEW param3=awake param4=status"
     if [[ "$lid_state" == stale ]]; then
         put "--Restore lid sleep… | $ACT param1=awake param2=restore param3=--notify sfimage=lock.open"
         put "-----"
@@ -1929,7 +2090,7 @@ section_awake() {
     # after a password dialog. Results come back as notifications (--notify):
     # a menu action has no terminal.
     if [[ "$BAR_LID" == 1 ]]; then
-        put "--Lid closed too… | sfimage=laptopcomputer $ROW"
+        put "--Lid closed too… | sfimage=laptopcomputer"
         num "$lid_max" || lid_max=28800
         [[ $lid_max -ge 3600 ]] && put "----For 1 hour | $ACT param1=awake param2=lid param3=1h param4=--notify"
         [[ $lid_max -ge 10800 ]] && put "----For 3 hours | $ACT param1=awake param2=lid param3=3h param4=--notify"
@@ -2014,6 +2175,12 @@ section_memguard() {
             *)        line="Warned: $line" ;;
         esac
         put "--$line · $ago ago | symbolize=false size=11"
+        # A size warning is the one thing a mute holds back: offered for the
+        # program it named, unless a mute made since covers it already.
+        if [[ "$mem_ev" == warn && -n "$mute_ok" && -z "$mem_muted" && "$mem_what" != - ]] && name_params 4 "$mem_what"; then
+            line="$REPLY"; sh60 "$mem_what"
+            put "--Mute warnings for $REPLY | $ACT param1=mem param2=mute param3=--notify $line sfimage=bell.slash symbolize=false"
+        fi
     fi
     put "--Memory view (agents mem) | $TERM_OPEN param2=--hold param3=mem sfimage=memorychip"
 }
@@ -2026,7 +2193,7 @@ section_fans() {
     local line rpm="" r m look="" failing=false
     case "$cool_state" in
         on) ;;
-        stale) put "Fan control stopped (the daemon isn't running) | sfimage=fan $TINT_WARN $ROW"
+        stale) put "Fan control stopped (the daemon isn't running) | sfimage=fan $TINT_WARN $VIEW param3=cool param4=status"
                put "--Start it: sudo launchctl bootstrap system /Library/LaunchDaemons/dev.tuidev.fan.plist | size=11"
                put "--Its log: /var/log/tuidev-fan.log | size=11"
                return ;;
@@ -2050,7 +2217,7 @@ section_fans() {
         off)  line+=" · macOS" ;;
     esac
     if [[ $failing == true ]]; then line+=" · not applied"; look=" $TINT_WARN"; fi
-    put "$line | sfimage=fan$look $ROW"
+    put "$line | sfimage=fan$look $VIEW param3=cool param4=status"
     if [[ $failing == true ]]; then
         # Still tuidev's with an error: what failed is handing them back.
         if [[ "$cool_ctl" == tuidev ]]; then put "--The daemon can't hand the fans back to macOS | size=11"
@@ -2255,17 +2422,17 @@ case "$hc_state" in
         else v="Phone: herdr-core is up, no agent panes"; fi
         echo "$v | size=12 sfimage=iphone $TINT_IDLE $TERM_OPEN param2=--hold param3=hc param4=mirror symbolize=false" ;;
     headless)
-        echo "Phone: herdr-core runs outside your desktop login | size=12 sfimage=exclamationmark.triangle $TINT_WARN $ROW symbolize=false"
+        echo "Phone: herdr-core runs outside your desktop login | size=12 sfimage=exclamationmark.triangle $TINT_WARN $VIEW param3=hc symbolize=false"
         echo "--Its agents cannot reach the Keychain (Claude Code says \"Not logged in\") | size=11"
         echo "--At the Mac's own terminal, not over SSH: | size=11"
-        echo "--agents hc up --restart | $ROW sfimage=terminal symbolize=false"
+        echo "--agents hc up --restart | sfimage=terminal symbolize=false"
         echo "--It ends the core's terminals, so it is not run from here | size=11" ;;
     down)
         echo "Phone: herdr-core is not running | size=12 sfimage=iphone $TINT_IDLE $TERM_OPEN param2=--hold param3=hc param4=up symbolize=false" ;;
 esac
 # Maintenance first in the footer: small and gray, everything in its submenu.
 if [[ $n_maint -gt 0 ]]; then
-    echo "Maintenance ($n_maint) | size=12 sfimage=wrench.and.screwdriver $TINT_IDLE $ROW"
+    echo "Maintenance ($n_maint) | size=12 sfimage=wrench.and.screwdriver $TINT_IDLE"
     printf '%s' "$maint_menu"
 fi
 # Health, one small line: the installed tuidev and "all good", or the first
@@ -2327,6 +2494,13 @@ if [[ -n "$health_have" ]]; then
     [[ -z "$BAR_DESKTOP" ]] || sw "Watch desktop apps (Codex, Antigravity)" AGENTS_DESKTOP "$BAR_DESKTOP"
     sw "Clean up leftovers automatically" AGENTS_AUTO_REAP "$BAR_AUTO"
     [[ -z "$BAR_LOGIN" ]] || sw "Start at login" AGENTS_BAR_LOGIN "$BAR_LOGIN"
+    echo "-----"
+fi
+# The programs whose memory warnings are muted (`agents mem mute`), each with
+# Unmute under it (mutes_menu). Nothing while none is muted.
+if [[ -n "$mutes_menu" ]]; then
+    echo "--Muted memory warnings | size=11"
+    printf '%s' "$mutes_menu"
     echo "-----"
 fi
 echo "--Edit all settings… | $NOREF param1=config param2=--edit sfimage=square.and.pencil"
