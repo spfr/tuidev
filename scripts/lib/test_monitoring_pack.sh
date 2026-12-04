@@ -245,6 +245,19 @@ grep -qx -- "--user daemon-reload" "$SCTL_LOG" || fail "no daemon-reload after t
 grep -qx "bootout gui/$(id -u)/dev.tuidev.sample" "$LOG" || fail "the sampler not booted out: $(cat "$LOG")"
 pass "uninstall disables and removes the sampler's and the guard's units, reloads systemd, boots out and removes the sampler's LaunchAgent"
 
+# 10b. No desktop login (an SSH session on a shared Mac): the jobs are placed
+# and recorded, none is bootstrapped, and one line says so, not a failed
+# launchctl per job.
+reset
+GUI=0 run true mac_jobs
+for label in dev.tuidev.sample dev.tuidev.memguard dev.tuidev.link; do
+    [[ -f "$AGENTS_DIR/$label.plist" ]] || fail "no desktop: $label not placed"
+done
+if grep -q "^bootstrap" "$LOG"; then fail "no desktop: a job was bootstrapped: $(cat "$LOG")"; fi
+[[ "$(grep -c "next login" <<< "$out")" == 1 ]] || fail "no desktop: not said exactly once: $out"
+if grep -q "did not start" <<< "$out"; then fail "no desktop: reported as a failure: $out"; fi
+pass "with no desktop login the jobs are placed, not loaded, and one line says they start at the next login"
+
 # 11. SwiftBar at login: a LaunchAgent of the pack's own (one run of `agents
 # bar start --login`), only where SwiftBar is installed; placed without being
 # loaded where there is no desktop login; the plugin's record and the menu's

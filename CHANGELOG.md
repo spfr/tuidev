@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The zsh block loads beside lines that used to break it**: an alias named like one of its functions (`mkcd`, `bench`) no longer stops zsh reading `~/.zshrc`, Starship and fnm start once per shell, and a larger `HISTSIZE` or `SAVEHIST` is never lowered. [An existing zshrc](docs/profiles.md#an-existing-zshrc)
 - **A read-only `~/.zshrc`, and a `ZDOTDIR`, are respected**: a read-only file with a managed block is never rewritten (install and `tuidev update --configs`), a `ZDOTDIR` setup is detected, and an editor terminal's temporary `ZDOTDIR` is ignored; each ends the run with the one line to add yourself. [An existing zshrc](docs/profiles.md#an-existing-zshrc)
+- **An update over SSH no longer reports the background jobs as failed**: with no desktop login for the account, the sampler, memory guard, link watcher and menu job are put in place and one line says they start at the next login. [Updating](docs/updating.md)
 - **`_ZO_ECHO` goes only to `zoxide init`** and is no longer exported to child shells. [Moving between directories](docs/CHEATSHEET.md#moving-between-directories)
 
 ## [3.30.0] - 2026-12-04

@@ -220,6 +220,16 @@ _monitoring_launchagent() {
         run_cmd launchctl bootstrap "gui/$(id -u)" "$plist"
         return 0
     fi
+    # No desktop login for this account (an SSH session on a shared Mac):
+    # launchd has no gui domain to load the job into, and loads it by itself
+    # at the next login. Said once a run, not as a failure per job.
+    if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+        if [[ "${_MONITORING_NOGUI_SAID:-}" != 1 ]]; then
+            _MONITORING_NOGUI_SAID=1
+            print_info "no desktop login here (SSH?): the background jobs are in place and start at your next login."
+        fi
+        return 0
+    fi
     local job
     job="gui/$(id -u)/$label"
     if launchctl print "$job" >/dev/null 2>&1; then
@@ -347,12 +357,7 @@ _monitoring_login() {
         print_info "SwiftBar is not installed: nothing to start at login (once it is: tuidev install --pack monitoring)."
         return 0
     fi
-    if [[ "$DRY_RUN" == true ]] || launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
-        _monitoring_launchagent "$MONITORING_LOGIN_LABEL" tuidev-swiftbar "SwiftBar at login" "agents bar start"
-    else
-        _monitoring_launchagent_file "$MONITORING_LOGIN_LABEL" tuidev-swiftbar "SwiftBar at login"
-        print_info "no desktop login here (SSH?): SwiftBar starts at your next login."
-    fi
+    _monitoring_launchagent "$MONITORING_LOGIN_LABEL" tuidev-swiftbar "SwiftBar at login" "agents bar start"
     if [[ "$(AGENTS_CONF="$MONITORING_CONF" bash "$MONITORING_REPO/bin/agents" config get AGENTS_BAR_LOGIN 2>/dev/null)" == 0 ]]; then
         print_info "menu bar: you turned SwiftBar at login off (AGENTS_BAR_LOGIN=0 in $MONITORING_CONF): the job is in place and does nothing until you turn it on."
     else
