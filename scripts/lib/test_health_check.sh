@@ -109,6 +109,48 @@ pass "release-age: each installed npm, bun and uv waits, by our block or your ow
 probe cooling || fail "cooling on Linux has nothing to do"
 pass "cooling: passes where the pack has nothing to do"
 
+# cooling on an Apple Silicon Mac (faked; the daemon's files, the source and
+# the stamp in the temp dir): in place only when built from this source.
+FAN="$tmp/fan"; mkdir -p "$FAN/lib/fan"
+cooling() (   # cooling FN — the pack's FN, its paths under $FAN
+    set +eu
+    # shellcheck source=../install/packs/cooling.sh disable=SC1091
+    . "$LIB_DIR/../install/packs/cooling.sh" >/dev/null 2>&1
+    set +e
+    # shellcheck disable=SC2329  # the pack's functions call it
+    _cooling_apple_silicon() { return 0; }
+    # shellcheck disable=SC2034  # read by the pack's functions
+    COOLING_PLIST="$FAN/plist" COOLING_ROOT_BIN="$FAN/bin" COOLING_SRC="$FAN/tuidev-fan.swift" TUIDEV_LIB_DIR="$FAN/lib"
+    "$1"
+)
+STAMP="$FAN/lib/fan/tuidev-fan.source.sha256"
+printf 'one\n' > "$FAN/tuidev-fan.swift"
+! cooling cooling_check || fail "cooling without its daemon passed"
+! cooling cooling_outdated || fail "no daemon at all is not an outdated one"
+: > "$FAN/plist"; printf '#!/bin/sh\n' > "$FAN/bin"; chmod +x "$FAN/bin"
+file_sha256 "$FAN/tuidev-fan.swift" > "$STAMP"
+cooling cooling_check || fail "cooling with its daemon built from this source"
+! cooling cooling_outdated || fail "a daemon built from this source reads as outdated"
+printf 'two\n' > "$FAN/tuidev-fan.swift"
+! cooling cooling_check || fail "cooling passed with a daemon built from another source"
+cooling cooling_outdated || fail "a daemon built from another source is not outdated"
+file_sha256 "$FAN/tuidev-fan.swift" > "$STAMP"; cooling cooling_check || fail "cooling after a rebuild"
+rm -f "$STAMP"
+cooling cooling_outdated || fail "a daemon with no stamp (the root step never finished) is not outdated"
+# tuidev check says what to run (check_cooling_daemon), and nothing otherwise.
+body="$(sed -n '/^check_cooling_daemon() [{]/,/^[}]/p' "$LIB_DIR/../health_check.sh")"
+[[ -n "$body" ]] || fail "health_check.sh has no check_cooling_daemon"
+eval "$body"
+# A stand-in pack_call (check_cooling_daemon calls it): the real one would
+# read this machine's own daemon.
+# shellcheck disable=SC2329
+out="$(pack_call() { [[ "$1 $2" == "cooling cooling_outdated" ]]; }; check_cooling_daemon 2>&1)"
+[[ "$out" == *"tuidev install --pack cooling"* && "$out" == *"fan daemon is older than this tuidev"* ]] || fail "an outdated fan daemon: no fix command: $out"
+# shellcheck disable=SC2329
+out="$(pack_call() { return 1; }; check_cooling_daemon 2>&1)"
+[[ -z "$out" ]] || fail "a current fan daemon is reported: $out"
+pass "cooling: a daemon built from another source (or with no stamp) fails the probe, and tuidev check says how to rebuild it"
+
 # herdr-core: the binary and the job that keeps it up.
 ! probe herdr-core || fail "herdr-core without herdr-core passed"
 stub herdr-core; ! probe herdr-core || fail "herdr-core without its systemd timer passed"

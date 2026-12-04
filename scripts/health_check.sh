@@ -441,6 +441,15 @@ lid_guard_running() {
 # Category: packs (optional, manifest-driven)
 # ---------------------------------------------------------------------------
 
+# The cooling pack's daemon is root's and built at install. After an update
+# that changed its source and could not ask for a password, the previous
+# build keeps running: the pack's probe fails (cooling_check), and this says
+# what to run.
+check_cooling_daemon() {
+    pack_call cooling cooling_outdated >/dev/null 2>&1 || return 0
+    print_info "Fix: tuidev install --pack cooling   (the fan daemon is older than this tuidev; rebuilding it asks for your password once)"
+}
+
 check_packs() {
     [[ "$BRIEF" == true ]] || print_header "Packs (manifest-declared extras)"
 
@@ -468,7 +477,8 @@ check_packs() {
             if [[ "$TUIDEV_OS" == "Darwin" ]] && ! xcode-select -p >/dev/null 2>&1; then
                 print_warning "Xcode Command Line Tools missing (needed to build cooling fan daemon: xcode-select --install, then tuidev install --pack cooling)"
                 OPT_WARN=$((OPT_WARN + 1))
-            fi ;;
+            fi
+            check_cooling_daemon ;;
     esac
 
     # The monitoring pack: agents with its modules, and its SwiftBar plugin

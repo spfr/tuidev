@@ -53,7 +53,7 @@ A probe is required or optional. A failed required probe counts toward the exit 
 | Sandbox (macOS) | `sandbox-exec` runs, the strict profile and `sbx` are in place | `desktop`, `full`, `remote` |
 | UI (macOS) | Ghostty, its config and the GUI apps | `desktop`, `full` |
 | Extras | the extras tools | never |
-| Packs | each pack in `extra_packs`: its own `<pack>_check` if it defines one, else every command and (macOS) app it declares. With `monitoring`: `agents` loads its modules, the SwiftBar plugin and terminal-notifier. With `herdr`: outdated integrations, a server on an older binary, large logs | never |
+| Packs | each pack in `extra_packs`: its own `<pack>_check` if it defines one, else every command and (macOS) app it declares. With `monitoring`: `agents` loads its modules, the SwiftBar plugin and terminal-notifier. With `cooling`: a fan daemon built from an older source than this tuidev's, with the command that rebuilds it. With `herdr`: outdated integrations, a server on an older binary, large logs | never |
 | Shell, power | `compinit` run more than once per shell; lid sleep disabled with nothing to restore it | never |
 | Runtime | what runs now, not only what is on disk (below) | a failure counts like a required one |
 

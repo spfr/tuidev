@@ -487,7 +487,7 @@ stale_names="" hog_names="" hog_mem=""
 awake_mode=off awake_until=0 thermal=- thermal_name=unknown power=unknown
 lid_state=off lid_until=0 lid_max=28800 BAR_LID=1
 # Fan control (--pack cooling): absent until the cool row says otherwise.
-cool_state=absent cool_mode=- cool_soc=- cool_ctl=- cool_rpms=- cool_low=- cool_high=-
+cool_state=absent cool_mode=- cool_soc=- cool_ctl=- cool_rpms=- cool_low=- cool_high=- cool_err=-
 cpu=- load=- cores=- memfree=- mempress=- batt=- bstate=-
 # The memory guard (the memg row): its state, warning and stop sizes, and the
 # last incident. Hogs are rendered once it is known (hog_rows).
@@ -879,9 +879,10 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
         thermal) thermal="$pid"; thermal_name="$kind" ;;
         power)   power="$pid" ;;
         lid)     lid_state="$pid"; lid_until="$age_s"; lid_max="$pcpu" ;;   # lid STATE PID UNTIL MAX
-        # cool STATE MODE SOC CONTROL RPMS LOW HIGH PRESSURE (fan control)
+        # cool STATE MODE SOC CONTROL RPMS LOW HIGH PRESSURE ERROR (fan control;
+        # ERROR: "-", the daemon's own words, or old-daemon: lib/agents/tsv.sh)
         cool)    cool_state="$pid"; cool_mode="$kind"; cool_soc="$age_s"; cool_ctl="$pcpu"
-                 cool_rpms="$avg"; cool_low="$rss"; cool_high="$kids" ;;
+                 cool_rpms="$avg"; cool_low="$rss"; cool_high="$kids"; cool_err="${ports:--}" ;;
         # job ROOT JOB 0 CPU 0 RSS PROCS START own|sub UNIT KIND CWD NAME PROJECT VIA
         # (NAME and VIA: the MCP server's name and launcher for the mcp job, else "-")
         job)     job_rows+="$kind"$'\t'"$pcpu"$'\t'"$rss"$'\t'"$kids"$'\t'"$herdr"$'\t'"$project"$'\t'"$pid"$'\t'"$start"$'\t'"$cwd"$'\t'"$args"$'\t'"$user"$'\t'"${aflags:--}"$'\n' ;;
@@ -1931,7 +1932,8 @@ section_system() {
         stopped) line+=" · guard not running"; look="sfimage=shield.slash $TINT_WARN" ;;
         stalled) line+=" · guard stalled"; look="sfimage=shield.slash $TINT_WARN" ;;
     esac
-    if [[ "$cool_state" == stale ]]; then line+=" · fan control stopped"; look="sfimage=fan $TINT_WARN"; fi
+    if [[ "$cool_state" == stale ]]; then line+=" · fan control stopped"; look="sfimage=fan $TINT_WARN"
+    elif [[ "$cool_state" == on && "$cool_err" != - && "$cool_err" != old-daemon ]]; then line+=" · fan control failing"; look="sfimage=fan $TINT_WARN"; fi
     put "$line | $look $TERM_OPEN param2=watch"
     put "--Load $load/$cores | size=11"
     if [[ -n "$top_menu" ]]; then
@@ -1994,7 +1996,7 @@ section_memguard() {
 # daemon reads a file you can write, and clamps what it holds.
 cool_ck() { REPLY=""; [[ "$cool_mode" == "$1" ]] && REPLY=" checked=true"; return 0; }
 section_fans() {
-    local line rpm="" r m
+    local line rpm="" r m look="" failing=false
     case "$cool_state" in
         on) ;;
         stale) put "Fan control stopped (the daemon isn't running) | sfimage=fan $TINT_WARN $ROW"
@@ -2008,15 +2010,28 @@ section_fans() {
     for m in ${r[@]+"${r[@]}"}; do num "$m" && { [[ -z "$rpm" || $m -gt $rpm ]] && rpm="$m"; }; done
     line="Fans ${rpm:-?} rpm"
     num "$cool_soc" && line+=" · SoC ${cool_soc} °C"
+    # The daemon's own error: the mode is set, and not applied. An older
+    # daemon's error line is never read (old-daemon): nothing fails, a plain
+    # row says how to rebuild it.
+    [[ "$cool_err" != - && "$cool_err" != old-daemon ]] && failing=true
     local name
     case "$cool_mode" in
         cool|auto|quiet)
               name="$cool_mode"; [[ "$name" == auto ]] && name=balanced
-              if [[ "$cool_ctl" == tuidev ]]; then line+=" · $name"; else line+=" · $name (macOS below ${cool_low} °C)"; fi ;;
+              if [[ "$cool_ctl" == tuidev || $failing == true ]]; then line+=" · $name"; else line+=" · $name (macOS below ${cool_low} °C)"; fi ;;
         max)  line+=" · max" ;;
         off)  line+=" · macOS" ;;
     esac
-    put "$line | sfimage=fan $ROW"
+    if [[ $failing == true ]]; then line+=" · not applied"; look=" $TINT_WARN"; fi
+    put "$line | sfimage=fan$look $ROW"
+    if [[ $failing == true ]]; then
+        # Still tuidev's with an error: what failed is handing them back.
+        if [[ "$cool_ctl" == tuidev ]]; then put "--The daemon can't hand the fans back to macOS | size=11"
+        else put "--The daemon can't run the fans: macOS runs them | size=11"; fi
+        cl "${cool_err:0:200}"
+        put "--$REPLY | symbolize=false size=11"
+    fi
+    [[ "$cool_err" == old-daemon ]] && put "--Update the fan daemon (older than this tuidev): tuidev install --pack cooling | size=11"
     # checked=true is a parameter (after the |): SwiftBar draws the checkmark.
     cool_ck cool;  put "--Cool: palms first (from 55 °C) | $ACT param1=cool param2=cool param3=--notify$REPLY"
     cool_ck auto;  put "--Balanced (from 60 °C) | $ACT param1=cool param2=auto param3=--notify$REPLY"

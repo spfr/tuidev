@@ -36,7 +36,7 @@ COOLING_ROOT_BIN="/Library/PrivilegedHelperTools/dev.tuidev.fan"
 COOLING_JOBS=("launchd-system dev.tuidev.fan")
 
 # The source's sha256, as the stamp records it.
-_cooling_src_sum() { shasum -a 256 "$COOLING_SRC" | awk '{ print $1 }'; }
+_cooling_src_sum() { file_sha256 "$COOLING_SRC"; }
 
 # Apple Silicon, even from a Rosetta shell (where uname -m says x86_64).
 _cooling_apple_silicon() { is_macos && [[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" == 1 ]]; }
@@ -131,12 +131,27 @@ cooling_install() {
     print_success "cooling pack complete"
 }
 
-# The health check's probe (pack_check): the fan daemon is installed, file
-# tests only (no sudo, no build). Anywhere but an Apple Silicon Mac the pack
-# has nothing to do, so that passes.
+# cooling_outdated — the daemon that runs was built from another source than
+# this tuidev's: the stamp cooling_install writes after the root step is
+# missing or differs (an update that could not ask for a password leaves the
+# previous build running). False where no daemon is installed.
+cooling_outdated() {
+    local stamp="$TUIDEV_LIB_DIR/fan/tuidev-fan.source.sha256"
+    _cooling_apple_silicon || return 1
+    [[ -f "$COOLING_PLIST" && -x "$COOLING_ROOT_BIN" ]] || return 1
+    [[ -f "$stamp" && "$(cat "$stamp")" == "$(_cooling_src_sum)" ]] && return 1
+    return 0
+}
+
+# The health check's probe (pack_check): the fan daemon is installed and
+# built from this tuidev's source, by file tests and one checksum (no sudo,
+# no build). Anywhere but an Apple Silicon Mac the pack has nothing to do, so
+# that passes. An outdated daemon fails it; `tuidev check` then says what to
+# run (check_cooling_daemon in scripts/health_check.sh).
 cooling_check() {
     _cooling_apple_silicon || return 0
-    [[ -f "$COOLING_PLIST" && -x "$COOLING_ROOT_BIN" ]]
+    [[ -f "$COOLING_PLIST" && -x "$COOLING_ROOT_BIN" ]] || return 1
+    ! cooling_outdated
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
