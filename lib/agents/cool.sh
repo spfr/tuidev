@@ -22,17 +22,19 @@ if [[ -n "${AGENTS_TESTING:-}" ]]; then
 fi
 
 # agents_cool_state — one line, tab-separated:
-#   STATE MODE SOC CONTROL RPMS LOW HIGH PRESSURE
+#   STATE MODE SOC CONTROL RPMS LOW HIGH PRESSURE ERROR
 # STATE: on (the daemon wrote its status in the last 30 s), stale (installed,
 # but no fresh status: the daemon stopped), absent (not installed; the rest
-# "-"). CONTROL: tuidev while it holds the fans, macos otherwise. RPMS: each
-# fan's speed, comma-separated. SOC: the hottest CPU/GPU core, smoothed as
-# the curve reads it, °C.
+# "-"). CONTROL: tuidev while it holds the fans (or couldn't hand them back),
+# macos otherwise. RPMS: each fan's speed, comma-separated. SOC: the hottest
+# CPU/GPU core, smoothed as the curve reads it, °C. ERROR: why the mode isn't
+# applied (the SMC refused the fans, no temperature, a hand-back that
+# failed), in the daemon's own words; "-" while all is well.
 agents_cool_state() {
     local file="$_AGENTS_FAN_DIR/status" key a b c now updated=0
-    local mode=- low=- high=- soc=- control=- pressure=- rpms=""
+    local mode=- low=- high=- soc=- control=- pressure=- rpms="" error=-
     if [[ ! -f "$_AGENTS_FAN_PLIST" ]]; then
-        printf 'absent\t-\t-\t-\t-\t-\t-\t-\n'; return 0
+        printf 'absent\t-\t-\t-\t-\t-\t-\t-\t-\n'; return 0
     fi
     if [[ -r "$file" ]]; then
         while IFS=$'\t' read -r key a b c _; do
@@ -43,14 +45,15 @@ agents_cool_state() {
                 pressure) pressure="$a" ;;
                 control)  control="$a" ;;
                 fan)      rpms+="${rpms:+,}$b" ;;
+                error)    [[ -n "$a" ]] && error="$a" ;;
             esac
         done < "$file"
     fi
     _agents_now now
     if [[ $updated -eq 0 || $((now - updated)) -gt 30 ]]; then
-        printf 'stale\t%s\t-\t-\t-\t%s\t%s\t-\n' "$mode" "$low" "$high"; return 0
+        printf 'stale\t%s\t-\t-\t-\t%s\t%s\t-\t-\n' "$mode" "$low" "$high"; return 0
     fi
-    printf 'on\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$mode" "${soc:--}" "$control" "${rpms:--}" "$low" "$high" "$pressure"
+    printf 'on\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$mode" "${soc:--}" "$control" "${rpms:--}" "$low" "$high" "$pressure" "$error"
 }
 
 # _agents_cool_row — the tsv's cool row (agents_tsv): "cool" and the state;
@@ -94,14 +97,16 @@ agents_cool() {
         max)  text="Fans: full speed until you switch back" ;;
         off)  text="Fans: macOS runs them" ;;
     esac
-    echo "$text (the daemon applies it at once)"
+    # The daemon acts on it within a second; whether macOS lets it have the
+    # fans shows only once it has tried (up to 5 s a fan), in the status.
+    echo "$text (the daemon acts on it at once; agents cool shows whether the fans follow)"
     [[ "$notify" == true ]] && _agents_notify "$text"
     return 0
 }
 
 _agents_cool_print() {
-    local state mode soc control rpms low high pressure i=0 r rpm line
-    IFS=$'\t' read -r state mode soc control rpms low high pressure <<<"$(agents_cool_state)"
+    local state mode soc control rpms low high pressure error i=0 r rpm line
+    IFS=$'\t' read -r state mode soc control rpms low high pressure error <<<"$(agents_cool_state)"
     if [[ "$state" == stale ]]; then
         echo "fans: the dev.tuidev.fan daemon isn't running (sudo launchctl bootstrap system $_AGENTS_FAN_PLIST; its log: /var/log/tuidev-fan.log)"
         return 1
@@ -114,5 +119,12 @@ _agents_cool_print() {
     echo "SoC: ${soc} °C (hottest CPU/GPU core) · thermal pressure: $(agents_thermal_name "$pressure")"
     IFS=, read -r -a r <<<"$rpms"
     for rpm in ${r[@]+"${r[@]}"}; do echo "fan $i: $rpm rpm"; i=$((i + 1)); done
+    # The mode is set and not applied: say why, and fail. With CONTROL still
+    # tuidev, what failed is handing the fans back.
+    if [[ -n "$error" && "$error" != - ]]; then
+        if [[ "$control" == tuidev ]]; then echo "the daemon can't hand the fans back to macOS: $error"
+        else echo "the daemon can't run the fans: $error"; fi
+        return 1
+    fi
     return 0
 }

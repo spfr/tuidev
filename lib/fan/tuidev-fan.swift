@@ -16,10 +16,11 @@
 //                        the tests run it)
 //
 // Apple has no public fan API: this writes the SMC keys the established fan
-// tools write (F<n>Md mode, F<n>Tg target). The mode write is tried directly
-// and read back; where the firmware refuses it (some M1–M4 Macs) the Ftst
-// diagnostic flag is set first. Stats (github.com/exelban/stats, MIT)
-// documents the same sequence.
+// tools write (F<n>Md mode, F<n>Tg target). The mode write is read back and
+// repeated until the fan is ours: macOS yields it at once on some Macs, after
+// a few writes on others (an M1 on macOS 27, which has no Ftst), and on those
+// with the Ftst diagnostic flag only once that is set. Stats
+// (github.com/exelban/stats, MIT) documents the Ftst sequence.
 //
 // Safety: a fan is taken only when the curve asks for more than macOS runs it
 // at, and never set below its own minimum; heavy thermal pressure means full
@@ -63,6 +64,8 @@ enum SMCError: Error, CustomStringConvertible {
     case firmware(String, UInt8)
     case notFound(String)
     case badValue(String)
+    /// The SMC took the write, and the key still reads something else.
+    case notApplied(String, Double)
 
     var description: String {
         switch self {
@@ -71,6 +74,7 @@ enum SMCError: Error, CustomStringConvertible {
         case .firmware(let key, let r): return "\(key): the SMC refused it (0x\(String(r, radix: 16)))"
         case .notFound(let key): return "\(key): no such key"
         case .badValue(let key): return "\(key): unexpected type or size"
+        case .notApplied(let key, let now): return "\(key): the SMC took the write, but it still reads \(whole(now)) (macOS kept the fan)"
         }
     }
 }
@@ -260,22 +264,42 @@ final class Machine {
         throw last
     }
 
-    /// Put fan ID under manual control: directly (M5), else with Ftst set first
-    /// (M1–M4), which makes thermalmonitord yield the fans after a moment.
-    /// Bounded: about 6 s at worst, so a stop signal waiting behind it is
-    /// handled well inside launchd's exit timeout.
-    func takeControl(_ id: Int) throws {
+    /// Mode writes one takeover may make, 100 ms apart.
+    static let takeWrites = 50
+
+    /// Put fan ID under manual control, and return how many mode writes that
+    /// took. Each write is read back, because the SMC can take it and leave
+    /// the fan with macOS: thermalmonitord yields a fan at once on some Macs
+    /// (M5), after a few writes on others (an M1 on macOS 27, which has no
+    /// Ftst), and where the SMC has an Ftst flag only once it is set.
+    /// What it throws is the last write's own failure.
+    /// Bounded: about 9 s at worst for the first fan (1 s to set Ftst, 3 s
+    /// for it to count, 5 s of writes) and 5 s for each one after it, so a
+    /// stop signal waiting behind it is handled well inside launchd's exit
+    /// timeout.
+    @discardableResult
+    func takeControl(_ id: Int) throws -> Int {
         let key = modeKey(id)
-        if (try? smc.write(key, [1])) != nil, (try? smc.number(key)) == 1 { return }
-        guard smc.exists("Ftst") else { throw SMCError.firmware(key, 0) }
-        if try smc.number("Ftst") != 1 {
+        var last: Error = SMCError.notApplied(key, 0)
+        func taken() -> Bool {
+            do {
+                try smc.write(key, [1])
+                let now = try smc.number(key)
+                if now == 1 { return true }
+                last = SMCError.notApplied(key, now)
+            } catch { last = error }
+            return false
+        }
+        if taken() { return 1 }
+        if smc.exists("Ftst"), try smc.number("Ftst") != 1 {
             try retry(20, delay: 50_000) { try smc.write("Ftst", [1]) }
             usleep(3_000_000)
         }
-        try retry(20, delay: 100_000) {
-            try smc.write(key, [1])
-            guard try smc.number(key) == 1 else { throw SMCError.firmware(key, 0xfd) }
+        for write in 2...Machine.takeWrites {
+            usleep(100_000)
+            if taken() { return write }
         }
+        throw last
     }
 
     func setTarget(_ id: Int, rpm: Double) throws {
@@ -470,7 +494,8 @@ func tryHold(_ m: Machine, rpm requested: Double?, seconds: Int) throws {
     let rpm = requested ?? (fans[0].min + fans[0].max) / 2
     print("taking the fans, holding \(whole(rpm)) rpm for \(seconds)s…")
     for f in fans {
-        try m.takeControl(f.id)
+        let writes = try m.takeControl(f.id)
+        print("  fan \(f.id): taken on mode write \(writes) of \(Machine.takeWrites)")
         try m.setTarget(f.id, rpm: min(max(rpm, f.min), f.max))
     }
     var reverts = 0
@@ -534,6 +559,9 @@ final class Daemon {
     var hotStreak = 0
     var backoffUntil: Date?
     var lastError = ""
+    /// A hand-back that failed: the fans may still be ours. It is tried
+    /// again every tick, and stands (ahead of lastError) until one works.
+    var releaseError: String?
     var interval = Daemon.busyInterval
     let timer = DispatchSource.makeTimerSource(queue: .main)
     var watchers: [String: DispatchSourceFileSystemObject] = [:]
@@ -549,7 +577,8 @@ final class Daemon {
     }
 
     func releaseAll(_ why: String) {
-        do { try m.release(); lastError = why } catch { lastError = "release failed: \(error)" }
+        do { try m.release(); releaseError = nil } catch { releaseError = "release failed: \(error)" }
+        lastError = why
         engaged = false
         targets.removeAll()
     }
@@ -559,6 +588,9 @@ final class Daemon {
     func tick() {
         let now = Date()
         if let until = backoffUntil, now < until {
+            // A hand-back that failed is tried here too; the takeover's
+            // error stays underneath it.
+            if releaseError != nil { releaseAll(lastError) }
             writeStatus(temp: smoothed, pressure: m.thermalPressure(), fans: (try? m.fans()) ?? [])
             return
         }
@@ -575,7 +607,10 @@ final class Daemon {
             temp = usingPrompt ? Swift.max(slow, fast) : slow
         } catch {
             raw = nil
-            if engaged { releaseAll("no temperature: \(error)") }
+            // Without a temperature no mode but off is applied: say so,
+            // holding the fans or not.
+            let why = settings.mode == .off ? "" : "no temperature: \(error)"
+            if engaged || releaseError != nil { releaseAll(why) } else { lastError = why }
             lastTick = now
             writeStatus(temp: nil, pressure: pressure, fans: (try? m.fans()) ?? [])
             reschedule()
@@ -601,7 +636,10 @@ final class Daemon {
                 want[f.id] = rpm
             }
             if want.isEmpty {
-                if engaged { releaseAll("") }
+                // Nothing to take now: an earlier error (a takeover that
+                // failed, a temperature that was missing) is history, not
+                // the state of things. A hand-back that failed is tried again.
+                if engaged || releaseError != nil { releaseAll("") } else { lastError = "" }
             } else {
                 for f in fans {
                     guard let rpm = want[f.id] else {
@@ -625,6 +663,7 @@ final class Daemon {
                 }
                 engaged = true
                 lastError = ""
+                releaseError = nil   // ours on purpose again
             }
             failures = 0
         } catch {
@@ -653,6 +692,8 @@ final class Daemon {
 
     /// The menu's view: one KEY<TAB>VALUE… line each, replaced atomically.
     /// soc holds the smoothed temperature the curve uses, then the raw one.
+    /// control reads tuidev while the fans are ours, or were and could not
+    /// be handed back.
     func writeStatus(temp: Double?, pressure: Int?, fans: [Fan]) {
         let s = settings
         var lines = [
@@ -661,12 +702,13 @@ final class Daemon {
             "soc\t\(temp.map { String(format: "%.1f", $0) } ?? "-")\t\(raw.map { String(format: "%.1f", $0) } ?? "-")",
             "pressure\t\(pressure.map(String.init) ?? "-")",
             "input\t\(usingPrompt ? "prompt" : "sustained")",
-            "control\t\(engaged ? "tuidev" : "macos")\t\(reverts)",
+            "control\t\(engaged || releaseError != nil ? "tuidev" : "macos")\t\(reverts)",
         ]
         for f in fans {
             lines.append("fan\t\(f.id)\t\(whole(f.actual))\t\(whole(targets[f.id] ?? f.target))\t\(whole(f.min))\t\(whole(f.max))\t\(f.manual || targets[f.id] != nil ? "manual" : "auto")")
         }
-        if !lastError.isEmpty { lines.append("error\t\(lastError.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " "))") }
+        let shown = releaseError ?? lastError
+        if !shown.isEmpty { lines.append("error\t\(shown.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " "))") }
         let file = dir.appendingPathComponent("status")
         try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
         chmod(file.path, 0o644)
@@ -703,6 +745,9 @@ final class Daemon {
         pendingReload?.cancel()
         let work = DispatchWorkItem { [self] in
             settings = Settings.load(from: dir)
+            // You asked for something: try it now, whatever failed before
+            // (one try; `failures` stands, so another failure waits again).
+            backoffUntil = nil
             tick()
         }
         pendingReload = work
