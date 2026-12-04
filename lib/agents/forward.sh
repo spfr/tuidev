@@ -421,7 +421,8 @@ agents_forward() {
     local cmd="${1:-ls}" noopen=false scheme=http rport path="" url
     [[ $# -eq 0 ]] || shift
     case "$cmd" in
-        ls|list) _agents_forward_ls ;;
+        ls|list) _agents_no_args "agents forward $cmd" "$@" || return
+                 _agents_forward_ls ;;
         close)   _agents_forward_close "$@" ;;
         open)
             [[ "${1:-}" != --no-open ]] || { noopen=true; shift; }

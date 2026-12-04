@@ -1129,12 +1129,24 @@ _agents_mem_mutes_list() {
     [[ $n -gt 0 || -n "${AGENTS_MEM_IGNORE:-}" ]] || echo "nothing is muted (agents mem mute NAME|PID)"
 }
 
-# agents_mem [show|check [-n]|guard|log [N]|restart|mute …|unmute …|mutes] —
-# `agents mem`.
+# agents_mem [show|status|check [-n]|guard|log [N]|restart|mute …|unmute …|mutes] —
+# `agents mem` (status is show's other name). The view fails, after what it
+# could read, where the process table cannot be read: its list would be empty.
 agents_mem() {
     local a
     case "${1:-show}" in
-        show)   _agents_mem_show ;;
+        show|status|mutes|guard|restart)
+                a="${1:-show}"; [[ $# -eq 0 ]] || shift
+                _agents_no_args "agents mem $a" "$@" || return
+                set -- "$a" ;;
+        log)    [[ $# -le 2 ]] || { echo "usage: agents mem log [N]" >&2; return 2; } ;;
+    esac
+    case "${1:-show}" in
+        show|status)
+                _agents_mem_show || return
+                _agents_mem_ps_ok && return 0
+                echo "agents: cannot read the process table (is ps blocked by a sandbox?): no process is listed" >&2
+                return 1 ;;
         mute)   shift; _agents_mem_mute "$@" ;;
         unmute) shift; _agents_mem_unmute "$@" ;;
         mutes)  _agents_mem_mutes_list ;;
@@ -1162,6 +1174,6 @@ agents_mem() {
                 fi
                 launchctl bootstrap "gui/$UID" "$HOME/Library/LaunchAgents/$AGENTS_MEM_LABEL.plist" 2>/dev/null || true
                 launchctl kickstart -k "gui/$UID/$AGENTS_MEM_LABEL" ;;
-        *)      echo "usage: agents mem [show|check [-n]|guard|log [N]|restart|mute NAME|PID [--for 7d|--forever]|unmute NAME|--all|mutes]" >&2; return 2 ;;
+        *)      echo "usage: agents mem [status|check [-n]|guard|log [N]|restart|mute NAME|PID [--for 7d|--forever]|unmute NAME|--all|mutes]" >&2; return 2 ;;
     esac
 }

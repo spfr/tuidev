@@ -784,7 +784,8 @@ agents_hc() {
     local cmd="${1:-status}"
     [[ $# -gt 0 ]] && shift
     case "$cmd" in
-        status) agents_hc_status ;;
+        status) _agents_no_args "agents hc status" "$@" || return
+                agents_hc_status ;;
         up)     agents_hc_up "$@" ;;
         run)    agents_hc_run "$@" ;;
         auto)   agents_hc_auto "$@" ;;

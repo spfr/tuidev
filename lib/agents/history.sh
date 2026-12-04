@@ -287,6 +287,7 @@ _agents_sample_kick() {
 # modules (bin/agents' fast path); the sample and the reap are whole runs of
 # agents of their own.
 agents_sample_scheduled() {
+    [[ $# -eq 0 ]] || { echo "usage: agents sample [--scheduled]" >&2; return 2; }
     [[ "$AGENTS_SAMPLER" != 0 ]] || return 0
     local now rc=0
     _agents_now now

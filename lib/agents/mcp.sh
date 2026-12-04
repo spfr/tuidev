@@ -279,17 +279,24 @@ agents_mcp_tsv() {
 # agents_mcp [DIR] — `agents mcp`: the configured servers (with DIR, those a
 # session started in DIR loads), the copies of each running now and their
 # memory (one ps and the classify pass), what starts each and where it is
-# configured (awk/mcp_view.awk).
+# configured (awk/mcp_view.awk). Where the process table cannot be read, the
+# configured servers are still listed, then one line says the copies running
+# are not, and it fails.
 agents_mcp() {
-    local dir="" out _AGENTS_MCP_HAVE=1
+    local dir="" out table _AGENTS_MCP_HAVE=1
     case "${1:-}" in
         lazy|eager) agents_mcp_launch "$@"; return ;;
         -*) echo "usage: agents mcp [DIR] | agents mcp lazy|eager NAME...|--all" >&2; return 2 ;;
-        ?*) dir="$(cd "$1" 2>/dev/null && pwd -P)" || { echo "agents: no such directory: $1" >&2; return 2; } ;;
+        ?*) [[ $# -eq 1 ]] || { echo "usage: agents mcp [DIR] | agents mcp lazy|eager NAME...|--all" >&2; return 2; }
+            dir="$(cd "$1" 2>/dev/null && pwd -P)" || { echo "agents: no such directory: $1" >&2; return 2; } ;;
     esac
     _agents_mcp_load sync
-    out="$({ printf '%s' "$_AGENTS_MCP_ROWS"; agents_snapshot | agents_classify "" ""; } \
+    table="$(agents_snapshot)"
+    out="$({ printf '%s' "$_AGENTS_MCP_ROWS"; [[ -z "$table" ]] || printf '%s\n' "$table" | agents_classify "" ""; } \
         | _agents_awk "lib_fmt mcp_view" -v dir="$dir" -v dim="$C_DIM" -v off="$C_0")"
     if [[ -n "$out" ]]; then printf '%s\n' "$out"
     else echo "no MCP servers configured${dir:+ for $dir}$(command -v jq >/dev/null 2>&1 || echo " (install jq to read Claude Code's)")"; fi
+    [[ -n "$table" ]] && return 0
+    echo "agents: cannot read the process table (is ps blocked by a sandbox?): the copies running are not counted" >&2
+    return 1
 }

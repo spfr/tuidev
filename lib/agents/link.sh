@@ -588,6 +588,9 @@ _agents_link_status() {
 # agents_link [status | watch | serve | click URL | restart]
 agents_link() {
     case "${1:-status}" in
+        status|watch|restart) [[ $# -le 1 ]] || { _agents_no_args "agents link $1" "${@:2}"; return; } ;;
+    esac
+    case "${1:-status}" in
         status)  _agents_link_status ;;
         watch)   _agents_link_watch ;;
         serve)   _agents_link_serve ;;

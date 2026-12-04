@@ -2,7 +2,34 @@
 # lib/agents/usage.sh — `agents --help`.
 #
 # Uses: config.sh (the settings it quotes).
-# Public: agents_usage.
+# Public: agents_usage, agents_usage_cmd.
+
+# agents_usage_cmd CMD — `agents CMD --help`: CMD's entries of the text
+# below (every "  agents CMD ..." line with the lines under it), so each
+# command's help is the one place that documents it. False (2), with one
+# line, for a command the text does not list.
+agents_usage_cmd() {
+    local cmd="$1" out
+    case "$cmd" in
+        list) cmd="ls" ;;
+        ""|help|-h|--help) agents_usage; return ;;
+    esac
+    # An entry: "  agents WORD ..."; "  agents" alone is the triage, and
+    # "agents json | tsv" is both. Deeper lines belong to the entry above.
+    out="$(agents_usage | awk -v c="$cmd" '
+        /^  agents( |$)/ {
+            n = split($0, w, " ")
+            if ($0 ~ /^  agents(  |$)/) on = (c == "triage")
+            else on = (w[2] == c || (w[3] == "|" && w[4] == c))
+        }
+        /^$/ || /^[^ ]/ || (/^  [^ ]/ && !/^  agents( |$)/) { on = 0 }
+        on { print }')"
+    if [[ -z "$out" ]]; then
+        echo "agents: unknown command '$cmd' (agents --help)" >&2
+        return 2
+    fi
+    printf 'usage:\n%s\n\nEverything: agents --help\n' "$out"
+}
 
 agents_usage() {
     cat <<EOF
@@ -26,7 +53,7 @@ LOOK
                                agent tree first, then CPU: lifetime average >= ${AGENTS_HOG_PCT}% after
                                ${AGENTS_HOG_MIN}m, or >= ${AGENTS_HOG_NOW}% for ${AGENTS_HOG_SUSTAIN}m outside agent trees; last, and
                                only listed, memory an app holds outside every agent tree
-  agents mem                   memory and swap as bars, pressure, the memory guard, the
+  agents mem [status]          memory and swap as bars, pressure, the memory guard, the
                                ten processes holding the most (footprint, which counts
                                compressed pages RSS misses) on a bar to the guard's
                                stop size, with their session and project, and the
@@ -282,8 +309,9 @@ ACT
     --notify                   report the result as a macOS notification
     PID@START                  a PID with its start time (from json/tsv): refused if
                                the pid now names a different process
-  agents cwd PID@START         that process's working directory (copy-path puts it
-                               on the clipboard, reveal shows it in Finder)
+  agents cwd PID@START         that process's working directory
+  agents copy-path PID@START   the same, onto the clipboard (macOS)
+  agents reveal PID@START      the same, shown in Finder (macOS)
   agents open-term [-n] [--hold] CMD...
                                run 'agents CMD' in a new window of your terminal
                                (AGENTS_TERMINAL); -n prints the command. The one
@@ -323,9 +351,10 @@ CLAUDE CODE HOOKS AND STATUS LINE (shipped in ~/.claude/settings.json; JSON on s
 
 SETTINGS
   agents config [--edit]       effective settings, and the file they came from;
-                               --edit opens the file in your text editor (a
-                               commented one is written first when there is none;
-                               --template prints it)
+                               --edit opens the file in \$VISUAL, else \$EDITOR, else
+                               your text editor (macOS) or vi (a commented one is
+                               written first when there is none; --template
+                               prints it)
   agents config get KEY        one setting's value in effect
   agents config set KEY VALUE  change one setting in the file: only a known key
                                and a value of its shape, that one line replaced (or
@@ -343,6 +372,12 @@ SETTINGS
   one. The same names in the environment win. NO_COLOR=1 turns colors off.
   Stale patterns: AGENTS_ORPHAN_PATTERNS in $_AGENTS_LIB/config.sh.
   Data: $AGENTS_DATA_DIR
+
+HELP
+  agents --help                all of this; agents CMD --help (or -h, or agents
+                               help CMD) prints CMD's part. An option or argument
+                               a command does not take is exit 2, with one line
+  agents --version             the tuidev this agents came with
 
 SAFETY
   Never signals pid 1, this shell or its parents, another user's process

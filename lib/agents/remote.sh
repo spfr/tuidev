@@ -14,7 +14,8 @@
 #   and `agents open`.
 # Uses: config.sh, util.sh, snapshot.sh (_agents_listeners, _agents_cwds),
 #   forward.sh (the forwards a port list marks), link.sh (agents_link_click),
-#   pick.sh (_agents_fzf), where.sh (_agents_rex: the rex command).
+#   pick.sh (_agents_fzf), where.sh (_agents_rex: the rex command),
+#   memory.sh (_agents_mem_ps_ok: can the process table be read).
 # Public: agents_ports, agents_push, _agents_push_one, agents_remote_open, _agents_machines,
 #   _agents_machine, _agents_ssh, _agents_ssh_mux, _agents_open_local, _agents_open_ext,
 #   _agents_remote_fetch_open, _agents_rex_hosts.
@@ -344,7 +345,14 @@ agents_ports() {
         pick) _agents_ports_pick "$name" ;;
         *)    local out
               out="$(_agents_ports_all "$name")" || return 1
-              if [[ -z "$out" ]]; then echo "nothing of yours is listening"; return 0; fi
+              if [[ -z "$out" ]]; then
+                  # In a sandbox lsof lists nothing and says nothing: not "none".
+                  if [[ -z "$name" || "$name" == local ]] && ! _agents_mem_ps_ok; then
+                      echo "agents: cannot read the process table (is ps blocked by a sandbox?): what listens here is not listed" >&2
+                      return 1
+                  fi
+                  echo "nothing of yours is listening"; return 0
+              fi
               printf '%s\n' "$out" | _agents_ports_table | cut -f3- ;;
     esac
 }

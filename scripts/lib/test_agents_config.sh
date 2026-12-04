@@ -173,6 +173,36 @@ printf 'AGENTS_HOG_PCT=70\n' > "$CONF"; ag config --edit
 rm -f "$CONF"
 pass "with no agents.conf, config set and config --edit start it from the template; a file that is there is opened as it is"
 
+# --- 5b. Which editor --edit opens: $VISUAL, then $EDITOR, then the fallback -------------------------
+# Each stub writes its own name and arguments; `open` writes "open ...".
+for n in open visual editor vi; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s/edited"\n' "$n" "$tmp" > "$tmp/bin/$n"; chmod +x "$tmp/bin/$n"
+done
+(
+    # shellcheck source=../../bin/agents disable=SC1091
+    . "$AGENTS"
+    # edited OS TTY [VAR=VALUE...] — what _agents_conf_edit ran, on OS, at a terminal or not.
+    edited() {
+        local os="$1" tty="$2"; shift 2
+        rm -f "$tmp/edited"
+        # shellcheck disable=SC2329  # _agents_conf_edit calls them
+        ( uname() { echo "$os"; }; _agents_conf_tty() { [[ "$tty" == tty ]]; }
+          unset VISUAL EDITOR; for kv in "$@"; do export "${kv?}"; done
+          _agents_conf_edit "$tmp/f.conf" )
+        cat "$tmp/edited" 2>/dev/null
+    }
+    [[ "$(edited Darwin tty VISUAL=visual EDITOR=editor)" == "visual $tmp/f.conf" ]] || fail "--edit at a terminal did not run \$VISUAL: $(cat "$tmp/edited")"
+    [[ "$(edited Darwin tty EDITOR=editor)" == "editor $tmp/f.conf" ]] || fail "--edit at a terminal did not run \$EDITOR: $(cat "$tmp/edited")"
+    [[ "$(edited Darwin tty "VISUAL=visual -w")" == "visual -w $tmp/f.conf" ]] || fail "an editor's own options were not kept: $(cat "$tmp/edited")"
+    [[ "$(edited Darwin tty)" == "open -t $tmp/f.conf" ]] || fail "macOS with no editor set did not fall back to open -t: $(cat "$tmp/edited")"
+    [[ "$(edited Darwin notty VISUAL=visual EDITOR=editor)" == "open -t $tmp/f.conf" ]] || fail "the menu's click (no terminal) ran a terminal editor: $(cat "$tmp/edited")"
+    [[ "$(edited Linux tty VISUAL=visual EDITOR=editor)" == "visual $tmp/f.conf" ]] || fail "Linux did not run \$VISUAL: $(cat "$tmp/edited")"
+    [[ "$(edited Linux notty EDITOR=editor)" == "editor $tmp/f.conf" ]] || fail "Linux did not run \$EDITOR: $(cat "$tmp/edited")"
+    [[ "$(edited Linux tty)" == "vi $tmp/f.conf" ]] || fail "Linux with no editor set did not fall back to vi: $(cat "$tmp/edited")"
+) || exit 1
+if ag config --edit extra >/dev/null 2>&1; then fail "config --edit took a stray argument"; fi
+pass "config --edit opens \$VISUAL, else \$EDITOR, else open -t (macOS) or vi; with no terminal on macOS it is open -t"
+
 # --- 6. An AGENTS_MEM_* change restarts the guard, when its job is installed --------------------------
 (
     # shellcheck source=../../bin/agents disable=SC1091

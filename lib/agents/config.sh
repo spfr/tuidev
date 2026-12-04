@@ -585,17 +585,39 @@ _agents_conf_set() {
     return 0
 }
 
+# _agents_conf_edit FILE — open FILE to edit: $VISUAL, else $EDITOR (either
+# may carry options: "code -w"), else macOS's text editor (open -t), else vi.
+# Without a terminal on macOS (the menu's click) it is open -t whatever they
+# say: vim there would have no screen to draw on.
+_agents_conf_tty() { [[ -t 0 && -t 1 ]]; }
+_agents_conf_edit() {
+    local ed="${VISUAL:-${EDITOR:-}}" mac=""
+    [[ "$(uname)" != Darwin ]] || mac=1
+    if [[ -n "$mac" ]] && { [[ -z "$ed" ]] || ! _agents_conf_tty; }; then
+        open -t "$1"
+        return
+    fi
+    # shellcheck disable=SC2086  # an editor's own options are words
+    ${ed:-vi} "$1"
+}
+
 # agents_config [--edit | --template | get KEY | set KEY VALUE] — the
-# effective settings and where they came from; --edit opens the file in your
-# text editor (made from the template first when there is none); --template
-# prints that template; get prints one value; set changes one in the file.
+# effective settings and where they came from; --edit opens the file to edit
+# (_agents_conf_edit; made from the template first when there is none);
+# --template prints that template; get prints one value; set changes one in
+# the file.
 agents_config() {
     local key
     case "${1:-}" in
         "") ;;
+        --edit|--template)
+            [[ $# -eq 1 ]] || { echo "usage: agents config [--edit | --template | get KEY | set KEY VALUE]" >&2; return 2; } ;;
+    esac
+    case "${1:-}" in
+        "") ;;
         --edit)
             _agents_conf_create "$AGENTS_CONF" || return 1
-            if [[ "$(uname)" == Darwin ]]; then open -t "$AGENTS_CONF"; else "${VISUAL:-${EDITOR:-vi}}" "$AGENTS_CONF"; fi
+            _agents_conf_edit "$AGENTS_CONF"
             return ;;
         --template) _agents_conf_template; return ;;
         set)        shift; _agents_conf_set "$@"; return ;;

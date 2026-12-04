@@ -121,6 +121,11 @@ agents_open_term() {
     local dry="" term line rc argv=() first=()
     [[ "${1:-}" == -n ]] && { dry=1; shift; }
     [[ $# -gt 0 ]] || { echo "usage: agents open-term [-n] [--hold] COMMAND..." >&2; return 2; }
+    # An option that is not its own never opens a window to fail in.
+    case "$1" in
+        --hold) [[ $# -gt 1 && "$2" != -* ]] || { echo "usage: agents open-term [-n] [--hold] COMMAND..." >&2; return 2; } ;;
+        -*)     echo "agents open-term: unknown option $1 (agents open-term --help)" >&2; return 2 ;;
+    esac
     term="$(agents_terminal)"
     if [[ "$term" == ghostty ]] && _agents_ghostty_scriptable; then
         while IFS= read -r line; do first+=("$line"); done < <(_agents_term_argv ghostty-window "$@")

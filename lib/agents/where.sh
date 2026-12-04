@@ -472,8 +472,9 @@ agents_jump() {
         case "$a" in
             --notify) notify=1 ;;
             --app)    want_app=1 ;;
-            -*)       echo "agents: unknown option $a" >&2; return 2 ;;
-            *)        token="$a" ;;
+            -*)       echo "agents jump: unknown option $a (agents jump --help)" >&2; return 2 ;;
+            *)        [[ -z "$token" ]] || { _agents_no_args "agents jump" "$a"; return; }
+                      token="$a" ;;
         esac
     done
     if [[ -n "$want_app" || ( -n "$app" && -n "$token" ) ]]; then
@@ -506,6 +507,7 @@ agents_jump() {
 # as plain text.
 agents_peek() {
     local pid lines="${2:-40}" how place root kind target pane
+    [[ $# -le 2 ]] || { _agents_no_args "agents peek" "${@:3}"; return; }
     _agents_pid_token pid "${1:-}" "agents peek PID[@START] [LINES]" || return
     [[ "$lines" =~ ^[1-9][0-9]{0,3}$ && $lines -le 2000 ]] || { echo "usage: agents peek PID[@START] [LINES] (1 to 2000)" >&2; return 2; }
     IFS=$'\t' read -r how place root kind target <<<"$(agents_where "$pid" | head -1)"

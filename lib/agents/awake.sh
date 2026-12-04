@@ -206,6 +206,11 @@ agents_awake_holders() {
 
 agents_awake() {
     local rc
+    # Only on and lid take a word (a duration) after them.
+    case "${1:-status}" in
+        status|off|agents|restore) [[ $# -le 1 ]] || { _agents_no_args "agents awake $1" "${@:2}"; return; } ;;
+        on|lid) [[ $# -le 2 ]] || { _agents_no_args "agents awake $1" "${@:3}"; return; } ;;
+    esac
     case "${1:-status}" in
         on|off|agents|lid|restore)
             _agents_awake_lock || return 1

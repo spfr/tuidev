@@ -469,7 +469,8 @@ agents_herdr() {
     local sub="${1:-status}"
     [[ $# -gt 0 ]] && shift
     case "$sub" in
-        status) agents_herdr_status ;;
+        status) _agents_no_args "agents herdr status" "$@" || return
+                agents_herdr_status ;;
         sync)   # The same events that rename a tab bring or end an agent's
                 # mirror in herdr-core (hcmirror.sh; nothing without a core),
                 # and --throttle holds for both: decided before the label

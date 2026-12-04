@@ -135,14 +135,16 @@ agents_triage() {
 
 # agents_watch [SECONDS] — the triage, redrawn.
 agents_watch() {
-    local secs="${1:-2}" out key
-    [[ "$secs" =~ ^[1-9][0-9]*$ ]] || { echo "usage: agents watch [SECONDS]" >&2; return 2; }
+    local secs="${1:-2}" out key recs
+    [[ $# -le 1 && "$secs" =~ ^[1-9][0-9]*$ ]] || { echo "usage: agents watch [SECONDS]" >&2; return 2; }
     trap 'tput cnorm 2>/dev/null; echo; exit 0' INT TERM
     tput civis 2>/dev/null
     while :; do
         _agents_awake_prime
         _agents_sample_kick          # history, where no menu bar samples it
-        out="$(_agents_triage_render "$(agents_collect)")"
+        # A process table that cannot be read ends it (agents_collect said so).
+        recs="$(agents_collect)" || { tput cnorm 2>/dev/null; trap - INT TERM; return 1; }
+        out="$(_agents_triage_render "$recs")"
         printf '\033[H\033[2J%sagents · %s · every %ss · q quit%s\n\n%s\n' "$C_DIM" "$(date +%H:%M:%S)" "$secs" "$C_0" "$out"
         if [[ -t 0 ]]; then
             read -r -s -n 1 -t "$secs" key && [[ "$key" == q ]] && break

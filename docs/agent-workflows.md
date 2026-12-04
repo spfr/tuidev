@@ -230,6 +230,12 @@ agents reap -n            # what reap would stop: the stale trees whose verdict 
 
 The board, the menu bar, `mem`, `report`, `limits`, `doctor` and `json` have sections of their own below. `agents --help` lists every command and option.
 
+Every command reads its arguments the same way:
+
+- `agents CMD --help` (or `-h`, or `agents help CMD`) prints that command's lines of `agents --help` and exits 0, without running it. `agents --version` prints the tuidev version it came with.
+- An option or an argument a command does not take is refused with one line on stderr that names it and the command's `--help`, and exit 2. Nothing runs: `agents stale --all` no longer prints the list as if you had said `agents stale`.
+- A view that cannot read the process table (a sandbox that blocks `ps`) prints `agents: cannot read the process table (is ps blocked by a sandbox?)` and exits 1, so a script can't take an empty list for "nothing is running". That holds for `triage`, `ls`, `ps`, `stale`, `hogs`, `json`, `watch`, `why`, `show` and `pick`. `agents mem`, `agents mcp` and `agents ports` print the part that needs no process table (the machine's memory, the configured servers), then say the same line with what is missing, and exit 1.
+
 **Who needs you.** `agents` puts every session in one of five states, each with its own shape, so it reads the same under `NO_COLOR`:
 
 ```text

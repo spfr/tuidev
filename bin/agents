@@ -113,8 +113,8 @@ _AGENTS_AWK_DIR="$_AGENTS_LIB/awk"
 
 # _agents_fast ARGS... — the fast path a run with ARGS takes: its modules
 # (_AGENTS_FAST_MODS), its call (_AGENTS_FAST_CALL) and how many of ARGS that
-# row matched (_AGENTS_FAST_N); false for a run that loads every module.
-# Builtins only.
+# row matched (_AGENTS_FAST_N); false for a run that loads every module,
+# as one whose next word is -h or --help does. Builtins only.
 _agents_fast() {
     local row words w n
     for row in "${_AGENTS_FAST_PATHS[@]}"; do
@@ -123,6 +123,10 @@ _agents_fast() {
             n=$((n + 1))
             [[ "${!n:-}" == "$w" ]] || continue 2
         done
+        # Asked for its help (agents_main's, with usage.sh): the full load.
+        n=$((n + 1))
+        case "${!n:-}" in -h|--help) return 1 ;; esac
+        n=$((n - 1))
         row="${row#*|}"
         _AGENTS_FAST_MODS="${row%%|*}" _AGENTS_FAST_CALL="${row#*|}" _AGENTS_FAST_N=$n
         return 0
