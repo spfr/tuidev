@@ -105,6 +105,47 @@ What each tool replaces, and why it was picked, is in [toolbox.md](toolbox.md).
 
 The canonical list of pack names is `TUIDEV_VALID_PACKS` in `scripts/lib/profile.sh`. Adding a pack is covered in [engineering.md](engineering.md#the-pack-contract).
 
+## An existing zshrc
+
+The block is appended to the `~/.zshrc` you already have (later runs rewrite it where it stands), and your own lines are never edited. Before it writes, the installer reads your zsh startup files and lists what in them clashes with the block: the file, the line, and which of the two wins. `--dry-run` prints the same list and `tuidev check` prints it again afterwards ([updating.md](updating.md#checking-the-install-tuidev-check)). Nothing is asked, so a run without a terminal does the same.
+
+It reads `~/.zshenv`, `.zprofile`, `.zshrc` (outside tuidev's markers) and `~/.zshrc.local`, plus one level of the files those `source` by a plain path under your home. It reads them with `awk`: no line of yours is sourced or run, and none is printed, only its place. A sourced file whose name says secrets, tokens, credentials, history or `.env` is not opened.
+
+**Later wins.** zsh reads the file top to bottom. Lines above the block lose to it where both set the same thing. Lines below it win, and so does `~/.zshrc.local`, which the block sources last. To keep a line of yours, move it to `~/.zshrc.local`.
+
+| In your files | What happens | To settle it |
+|---------------|--------------|--------------|
+| A framework: oh-my-zsh, prezto, zinit, antidote, antigen, zplug, znap, zgenom, zim, sheldon | Both run. Above the block, tuidev's prompt, aliases and keys replace the framework's where they overlap; below it, the framework's replace tuidev's | Nothing has to change. The rows below name what is then done twice |
+| A second `compinit` | 20 to 100 ms more per new shell. tuidev's own has to run: it first adds Homebrew's completion directories | Remove yours |
+| A prompt set once: `ZSH_THEME=`, `PROMPT=`, `prompt NAME` | Above the block, Starship replaces it | Nothing, or remove it |
+| A prompt that redraws itself: powerlevel10k, pure, oh-my-posh, spaceship | It draws again before every command line, so it and Starship fight over the prompt | Keep one. Remove its lines for Starship |
+| `starship init` | The block starts Starship once per shell and leaves a start of yours alone: a third start makes Starship's keymap widget call itself | Remove yours, to get the cached start |
+| `zoxide init`, `atuin init`, `fzf --zsh` or `~/.fzf.zsh`, `fnm env` | Set up twice, a few ms each. Below the block, atuin takes Up and fzf takes Ctrl-R and Tab back | Remove yours |
+| `zsh-autosuggestions`, `zsh-syntax-highlighting` | Loaded twice: harmless, slower | Remove yours (from `plugins=(...)` too) |
+| An alias or function named like one of the block's (`ll`, `gs`, `gl`, `cat`, `ls`, `mkcd`, …), above the block | tuidev's runs. Where the block defines a function, it removes an alias of that name first: zsh refuses `name() {` over an alias and would read no further in `~/.zshrc` | Move yours to `~/.zshrc.local` |
+| A function named like one of the block's aliases (`gc() { … }`), below the block or in `~/.zshrc.local` | **A warning.** zsh stops reading that file at the line (`defining function based on alias`), or the alias keeps running instead | Put `unalias gc 2>/dev/null` above it |
+| `bindkey -v`, or a binding for Ctrl-R, Up, Down or Tab, above the block | The block selects emacs keys and binds those keys again | Move yours to `~/.zshrc.local` |
+| `unsetopt` or `setopt NO_…` for an option the block sets, or `HISTFILE=`, above the block | The block sets it again (`HISTFILE` to `~/.zsh_history`). `HISTSIZE` and `SAVEHIST` are raised to 50000 and never lowered | Move yours to `~/.zshrc.local` |
+| pyenv, rbenv, nodenv, jenv, asdf, mise, nvm, volta, sdkman, conda, rvm, above the block or in `.zprofile` | The block then puts `~/.local/bin`, `~/.cargo/bin` and Homebrew first on `PATH`, so a command both have (`python`, `node`, `ruby`, `java`) is Homebrew's | Set it up in `~/.zshrc.local` |
+| A top-level `return`, `exit` or `exec` above the block | The block loads only when zsh gets past that line | Yours to judge |
+
+**The file itself.**
+
+- **A symlink** (stow, a dotfiles repo): the block is written into the file it points at. The link stays a link and the file keeps its mode.
+- **Read-only, or a link to a file that is missing** (a Nix store path): tuidev writes nothing. The run ends with the one line to add yourself, `source "…/configs/zsh/.zshrc"`, which loads the same content.
+- **`ZDOTDIR`** (in the environment, or a plain `ZDOTDIR=` line in `~/.zshenv`, which is read, not run): zsh then reads `$ZDOTDIR/.zshrc`, not `~/.zshrc`. The block still goes to `~/.zshrc`, and the run ends with the line the other file needs: `source ~/.zshrc`. `tuidev check` warns until it is there.
+- **chezmoi** managing `~/.zshrc`: its next `chezmoi apply` would write its own copy back without the block, so the run says to `chezmoi re-add ~/.zshrc`.
+- A `~/.zshrc` that changes is copied to `~/.config/tuidev/backups/` first. `--adopt-existing` leaves an existing one untouched, as before, and lists nothing.
+
+**`--agent-merge`** is opt-in, for when you would rather settle those lines with an agent than by hand. The install runs as usual first, so tuidev's own result is in place whatever happens next. Then it writes `~/.config/tuidev/shell-merge.md` (mode 600) and prints the command that hands it to Claude Code, or to Codex when `claude` is not on `PATH`:
+
+```bash
+claude --permission-mode plan "$(cat ~/.config/tuidev/shell-merge.md)"
+codex --sandbox read-only --ask-for-approval on-request "$(cat ~/.config/tuidev/shell-merge.md)"
+```
+
+The prompt holds the findings (file, line and what clashes, never a line of your files) and the rules: edit only your own lines outside tuidev's markers, and `~/.zshrc.local`; copy a file before its first edit; comment a line out instead of deleting it; leave secrets alone; show each change as a diff and wait for a yes. Both commands start the agent in a mode where it proposes and you approve. tuidev starts nothing and sends nothing: what the agent reads goes to its provider once you run the command. With neither CLI on `PATH`, or with nothing clashing, it says so and writes nothing, and so does `--dry-run`. `tuidev install --agent-merge` on its own re-runs what this machine recorded.
+
 ## Git defaults
 
 When `git` is installed, the installer sets these global keys, but only the ones you haven't already set — including values from `[include]`d files. It records each one so that `uninstall.sh` can unset exactly what it set:
