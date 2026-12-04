@@ -76,7 +76,7 @@ For `tuidev perf`:
 
 The two CONFIRM fixes are not for `--yes` because `--yes` cannot stand in for the person: thinning snapshots cannot be undone (they may hold the only copy of files changed since the last backup), and `tuidev update --configs` runs migrations that ask their own questions. tuidev runs no `sudo`: the two lines that need it are printed for you to paste. For Spotlight it prints the folders as absolute paths, one per line, ready to paste into the file dialog, and at a terminal offers to open the pane.
 
-The same report closes every install, `tuidev update --check` and `tuidev update --all` (there without the `how:` lines and without what is fine), so the machine is checked again whenever you update: a new package manager's store, a backup disk you added, a limit a reinstall reset.
+The same report closes every install, `tuidev update --check` and `tuidev update --all` (there without the `how:` lines and without what is fine; an install's `--dry-run` skips it, since the machine it would measure is the one before the plan, and an install does not count its findings among its warnings), so the machine is checked again whenever you update: a new package manager's store, a backup disk you added, a limit a reinstall reset.
 
 | It checks | It fixes | Otherwise | How to undo |
 |-----------|----------|-----------|-------------|
@@ -120,7 +120,7 @@ tuidev mem --dry-run     # the plan and the commands --fix would run; runs nothi
 tuidev mem --agent       # a prompt with the findings for an agent CLI
 ```
 
-`tuidev mem` puts what [`agents`](agent-workflows.md#memory-guard-agents-mem) (the `monitoring` pack) already knows into the same [fix flow](#fixes). It decides nothing itself: the report is `agents mem show`, the memory guard's row of `agents doctor` and `agents reap -n`, and each fix is one of `agents`' own commands. Without the pack it says which pack has it and exits 0.
+`tuidev mem` puts what [`agents`](agent-workflows.md#memory-guard-agents-mem) (the `monitoring` pack) already knows into the same [fix flow](#fixes). It decides nothing itself: the report is `agents mem show`, the memory guard's row of `agents doctor` and `agents reap -n`, and each fix is one of `agents`' own commands. Without the pack it asks the `agents` in tuidev's own files, and the guard's line names `tuidev install --pack monitoring`, which installs one; with no `agents` at all it says which pack has it and exits 0.
 
 | What | Exact command | Tier | Undo |
 |------|---------------|------|------|
