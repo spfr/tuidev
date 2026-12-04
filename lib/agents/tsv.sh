@@ -85,7 +85,7 @@ agents_tsv() {
     # Herdr's server or integrations need an update (an hourly check, never
     # waited on: _agents_herdr_health). Each session's Herdr pane and task
     # title came with the records ("herdr PID PANE TITLE", agents_enrich), and
-    # so did each agent row's join key ("ident PID PANE SESSION").
+    # so did each agent row's join key ("ident PID PANE SESSION REXSESSION REXBLOCK").
     _agents_herdr_health
     # "hc STATE GUI MIRRORS": herdr-core's phone status (hcphone.sh), from a
     # cache a background check rewrites; nothing without herdr-core.

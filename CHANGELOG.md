@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A Rex join key in `agents json` and `agents tsv`**: each agent carries `rex_session` and `rex_block`, the ids Rex gives the terminal it runs in (null outside Rex), next to `herdr_pane` and `session_id`; the `ident` record gains the same two fields. [The JSON schema](docs/agent-workflows.md#json-schema)
+
 ## [3.29.3] - 2026-12-04
 
 3.29.2 was tagged but never published (a test failed on Linux); this is that release.

@@ -346,18 +346,27 @@ irecs="$(irec 601 claude 60 claude; irec 602 claude 3600 'claude --resume bbbbbb
 ilist=$'codex\tworking\t/w\tw3:p1\tx\tcodex-thread-603\ncodex\tidle\t/w\tw7:p1\tx\tbad id'
 # procStart is UTC: Fri Oct 16 18:13:16 2026 is 1792174396, so 601, 60s
 # old at 1792174456, is the process that wrote its record; 602 is not.
-out="$(printf '%s\n' "$irecs" | AGENTS_TESTING=1 AGENTS_NOW=1792174456 CLAUDE_CONFIG_DIR="$ccd" agents_enrich "" "$ilist" "" $'603\tw3:p1\n607\tw7:p1')"
-[[ "$(printf '%s\n' "$out" | grep '^ident' | sort)" == "$(printf 'ident\t%s\t%s\t%s\n' \
-        601 - aaaaaaaa-1111-4111-8111-000000000601 602 - bbbbbbbb-2222-4222-8222-000000000602 603 w3:p1 codex-thread-603 \
-        604 - dddddddd-4444-4444-8444-000000000604 605 - - 606 - - 607 w7:p1 -)" ]] \
+out="$(printf '%s\n' "$irecs" | AGENTS_TESTING=1 AGENTS_NOW=1792174456 CLAUDE_CONFIG_DIR="$ccd" agents_enrich "" "$ilist" "" $'603\tw3:p1\n607\tw7:p1' \
+    $'601\tsession:0a1-b2\tblock:0c3-d4\tunix:///h/rex.sock\n604\tsession:0a1-b2\t-\t-\n605\tsession:x;y\tblock:0c3\t-')"
+# A Rex terminal's session and block (RPANES) follow: never an unsafe id.
+[[ "$(printf '%s\n' "$out" | grep '^ident' | sort)" == "$(printf 'ident\t%s\t%s\t%s\t%s\t%s\n' \
+        601 - aaaaaaaa-1111-4111-8111-000000000601 session:0a1-b2 block:0c3-d4 602 - bbbbbbbb-2222-4222-8222-000000000602 - - 603 w3:p1 codex-thread-603 - - \
+        604 - dddddddd-4444-4444-8444-000000000604 session:0a1-b2 - 605 - - - - 606 - - - - 607 w7:p1 - - -)" ]] \
     || fail "ident records: $(printf '%s\n' "$out" | grep '^ident')"
 [[ "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "agent"' | wc -l | tr -d ' ')" == 7 ]] || fail "ident changed the agent rows"
 if command -v jq >/dev/null 2>&1; then
     j="$(printf '%s\n' "$out" | agents_json)"
     [[ "$(printf '%s' "$j" | jq -r '[.agents[] | select(.pid == 603 or .pid == 605) | "\(.pid) \(.herdr_pane) \(.session_id)"] | join(",")')" == "603 w3:p1 codex-thread-603,605 null null" ]] \
         || fail "json herdr_pane and session_id: $(printf '%s' "$j" | jq -c '[.agents[] | {pid, herdr_pane, session_id}]')"
+    [[ "$(printf '%s' "$j" | jq -r '[.agents[] | select(.pid == 601 or .pid == 604 or .pid == 605) | "\(.pid) \(.rex_session) \(.rex_block)"] | join(",")')" == "601 session:0a1-b2 block:0c3-d4,604 session:0a1-b2 null,605 null null" ]] \
+        || fail "json rex_session and rex_block: $(printf '%s' "$j" | jq -c '[.agents[] | {pid, rex_session, rex_block}]')"
 fi
-pass "join key: ident PID PANE SESSION per agent row (Claude Code's record, Herdr's, a resume on the command line); herdr_pane and session_id in json"
+# What a Rex terminal's environment says, from ps -E's lines: the last such
+# words (the environment follows the arguments), ids and an address only.
+rx="$(printf '%s\n' '701 claude --x REX_SESSION=session:fake TERM=x REX_SESSION=session:0a1-b2 REX_BLOCK=block:0c3-d4 REX_SERVER=unix:///h/Application%20Support/rex.sock REX_BIN_DIR=/h/Rex Server.app/x' \
+    '702 codex HOME=/h' '703 claude REX_SESSION=session:0a1-b2 REX_BLOCK=bad;id REX_SERVER=not_a_url' 'x y' | _agents_rex_env_parse all)"
+[[ "$rx" == $'701\tsession:0a1-b2\tblock:0c3-d4\tunix:///h/Application%20Support/rex.sock\n702\t-\t-\t-\n703\tsession:0a1-b2\t-\t-' ]] || fail "_agents_rex_env_parse: $rx"
+pass "join key: ident PID PANE SESSION REXSESSION REXBLOCK per agent row (Claude Code's record, Herdr's, a resume on the command line; Rex's ids from the environment); herdr_pane, session_id, rex_session and rex_block in json"
 
 # A record whose procStart is missing or doesn't parse can't say it is this
 # process's: a reused pid would take a dead session's id.
@@ -374,7 +383,7 @@ irecs="$(irec 608 claude 60 claude; irec 609 claude 60 claude; irec 610 claude 6
     irec 615 codex 60 "node /x/@openai/codex/bin/codex.js resume ${u6}15"; irec 616 claude 60 "claude -p fix-it-r ${u6}16"
     irec 617 claude 60 "claude --session-id ${u6}17"; irec 618 codex 60 "/opt/codex/codex resume --last ${u6}18")"
 out="$(printf '%s\n' "$irecs" | AGENTS_TESTING=1 AGENTS_NOW=1792174456 CLAUDE_CONFIG_DIR="$ccd" agents_enrich "" "" "" "")"
-[[ "$(printf '%s\n' "$out" | grep '^ident' | sort)" == "$(printf 'ident\t%s\t-\t%s\n' 608 - 609 - 610 - 611 - 612 - \
+[[ "$(printf '%s\n' "$out" | grep '^ident' | sort)" == "$(printf 'ident\t%s\t-\t%s\t-\t-\n' 608 - 609 - 610 - 611 - 612 - \
         613 "${u6}13" 614 "${u6}14" 615 "${u6}15" 616 - 617 "${u6}17" 618 -)" ]] \
     || fail "ident: an unverifiable record or a resume in a prompt: $(printf '%s\n' "$out" | grep '^ident')"
 pass "join key: a record without a procStart that parses is not trusted; a resume id only from its option or codex's subcommand"

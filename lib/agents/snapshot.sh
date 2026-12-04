@@ -13,7 +13,8 @@
 #   (_agents_awake_pid), runs.sh (_agents_runs_feed), where.sh
 #   (_agents_tmux_up, _agents_panes).
 # Public: agents_snapshot, agents_collect, agents_secs, _agents_start,
-#   _agents_cwds, _agents_proc_paths, _agents_pane_env, _agents_herdr_health.
+#   _agents_cwds, _agents_proc_paths, _agents_pane_env, _agents_herdr_health,
+#   _agents_rex_env_raw, _agents_rex_env_parse, _agents_rex_panes.
 
 # One line per process: pid ppid uid user %cpu rss(KiB) cputime etime
 # lstart(5 words) args. BSD option syntax, which macOS and procps both take.
@@ -385,6 +386,102 @@ _agents_pane_env_parse() {
     }'
 }
 
+# _agents_rex_env_raw PID... — one "PID WORD…" line per PID that runs, its
+# environment among the words: /proc/PID/environ on Linux, else one `ps -E`
+# (macOS shows a process's environment after its command line; only your
+# own), given 2s. False (124) when that was cut off.
+_agents_rex_env_raw() {
+    local p kv line
+    if [[ -r /proc/self/environ ]]; then
+        for p in "$@"; do
+            [[ "$p" =~ ^[0-9]+$ && -r "/proc/$p/environ" ]] || continue
+            line="$p"
+            while IFS= read -r -d '' kv; do
+                [[ "$kv" != REX_* || "$kv" == *[[:space:]]* ]] || line+=" $kv"
+            done 2>/dev/null < "/proc/$p/environ"
+            printf '%s\n' "$line"
+        done
+        return 0
+    fi
+    _agents_timeout 2 env LC_ALL=C ps -E -ww -o pid=,command= -p "$(_agents_commas "$@")" 2>/dev/null
+}
+
+# _agents_rex_env_parse [all] < LINES — "pid<TAB>SESSION<TAB>BLOCK<TAB>SERVER"
+# from _agents_rex_env_raw's lines, for each process started in a Rex
+# terminal: the last REX_SESSION=, REX_BLOCK= and REX_SERVER= words (the
+# environment comes after the arguments), which Rex sets in every pane; "-"
+# for a block or a server that is missing or not an id or an address. With
+# all, also "pid<TAB>-<TAB>-<TAB>-" for each process without a session.
+# shellcheck disable=SC2016  # awk source
+_agents_rex_env_parse() {
+    awk -v all="${1:-}" '
+    function last(s, key,   v) {
+        v = ""
+        while (match(s, "[ \t]" key "=[^ \t]*")) { v = substr(s, RSTART + length(key) + 2, RLENGTH - length(key) - 2); s = substr(s, RSTART + RLENGTH) }
+        return v
+    }
+    {
+        p = $1; s = $0; sub(/^[ \t]*[0-9]+/, "", s)
+        if (p !~ /^[0-9]+$/) next
+        ses = last(s, "REX_SESSION"); blk = last(s, "REX_BLOCK"); srv = last(s, "REX_SERVER")
+        if (ses !~ /^session:[A-Za-z0-9-]+$/) { if (all != "") print p "\t-\t-\t-"; next }
+        if (blk !~ /^block:[A-Za-z0-9-]+$/) blk = "-"
+        if (srv !~ /^[a-z][a-z0-9+]*:\/\/[A-Za-z0-9%\/._:@-]+$/) srv = "-"
+        print p "\t" ses "\t" blk "\t" srv
+    }'
+}
+
+# _agents_rex_panes RECORDS — agents_enrich's RPANES: "pid<TAB>SESSION<TAB>
+# BLOCK<TAB>SERVER" (_agents_rex_env_parse) for the sessions whose "where"
+# record (in RECORDS) places them in Rex. As with a Herdr pane
+# (_agents_pane_env), a session's environment holds for as long as it lives:
+# its answer is kept in the run dir (rex.env), keyed by PID@START, and only
+# a session not in it is asked about, all of them in one read. Never under
+# the test harness (AGENTS_TESTING): a test redefines it.
+_agents_rex_panes() {
+    [[ -z "${AGENTS_TESTING:-}" ]] || return 0
+    local t p k r st lp="" lst="" tok rest out="" keep="" have=$'\n' cache="$AGENTS_RUN_DIR/rex.env" line raw rc=0 ask=() toks=" "
+    while IFS=$'\t' read -r t p k r _ _ _ _ st _; do
+        if [[ "$t" == agent ]]; then lp="$p"; lst="$st"
+        elif [[ "$t" == where && "$k" == app && "$r" == Rex && "$p" =~ ^[0-9]+$ ]]; then
+            if [[ "$p" == "$lp" && -n "$lst" ]]; then toks+="$p@$lst "; fi
+            ask+=("$p")
+        fi
+    done <<<"$1"
+    [[ ${#ask[@]} -gt 0 ]] || return 0
+    if [[ -r "$cache" ]]; then
+        while IFS= read -r line; do have+="$line"$'\n'; done < "$cache"
+    fi
+    set --
+    for p in "${ask[@]}"; do
+        tok=""
+        if [[ "$toks" == *" $p@"* ]]; then tok="${toks#*" $p@"}"; tok="$p@${tok%% *}"; fi
+        if [[ -n "$tok" && "$have" == *$'\n'"$tok"$'\t'* ]]; then
+            rest="${have#*$'\n'"$tok"$'\t'}"; rest="${rest%%$'\n'*}"
+            keep+="$tok"$'\t'"$rest"$'\n'
+            [[ "$rest" == -* ]] || out+="$p"$'\t'"$rest"$'\n'
+        else
+            set -- "$@" "$p"
+        fi
+    done
+    if [[ $# -gt 0 ]]; then
+        raw="$(_agents_rex_env_raw "$@")" || rc=$?
+        # Every pid that answered, "-" for one outside Rex; a cut-off keeps nothing.
+        while IFS=$'\t' read -r p rest; do
+            [[ -n "$p" ]] || continue
+            [[ "$rest" == -* ]] || out+="$p"$'\t'"$rest"$'\n'
+            [[ $rc -eq 124 || "$toks" != *" $p@"* ]] && continue
+            tok="${toks#*" $p@"}"; keep+="$p@${tok%% *}"$'\t'"$rest"$'\n'
+        done <<<"$(printf '%s\n' "$raw" | _agents_rex_env_parse all)"
+    fi
+    printf '%s' "$out"
+    # Rewritten (whole, never half) only when this run's answers differ.
+    if [[ -n "$keep" && $'\n'"$keep" != "$have" && -d "$AGENTS_RUN_DIR" ]]; then
+        _agents_replace "$cache" "${keep%$'\n'}" || true
+    fi
+    return 0
+}
+
 # _agents_launchd_pids < `launchctl list` — the PIDs of running launchd jobs.
 _agents_launchd_pids() { awk 'NR > 1 && $1 ~ /^[0-9]+$/ { print $1 }'; }
 
@@ -522,7 +619,7 @@ agents_collect() {
     [[ "$newhot" == "$hot" ]] || { mkdir -p "$AGENTS_RUN_DIR" && _agents_replace "$hotf" "$newhot"; } 2>/dev/null
     _agents_cwds_hinted pids 8 "$hint" ${feed:+--stdout} "$@"
     herdr="$(_agents_herdr "${AGENTS_HERDR_MODE:-sync}")"
-    enr="$(printf '%s\n' "$recs" | agents_enrich "$pids" "$herdr" "$(_agents_watched "$watch")" "$(_agents_herdr_panes "$herdr" "$recs")")"
+    enr="$(printf '%s\n' "$recs" | agents_enrich "$pids" "$herdr" "$(_agents_watched "$watch")" "$(_agents_herdr_panes "$herdr" "$recs")" "$(_agents_rex_panes "$recs")")"
     [[ -z "$enr" ]] || printf '%s\n' "$enr"
     # Runs are tool commands and stale trees: with neither, nothing to feed.
     [[ -z "$feed" || -z "$runs" ]] || _agents_runs_feed "$enr" "$recs" "$pids"

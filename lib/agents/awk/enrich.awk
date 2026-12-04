@@ -147,7 +147,7 @@ END {
         if (p == "" || p == "-") p = ($2 in epane) ? epane[$2] : "-"
         ti = hm[i] ? hti[hm[i]] : "-"
         if (p != "-" || ti != "-") hrec[i] = "herdr" OFS $2 OFS p OFS ti
-        irec[i] = "ident" OFS $2 OFS p OFS session_id(i)
+        irec[i] = "ident" OFS $2 OFS p OFS session_id(i) OFS (($2 in rses) ? rses[$2] : "-") OFS (($2 in rblk) ? rblk[$2] : "-")
         if (hm[i] in hseq) qrec[i] = "hstate" OFS $2 OFS hseq[hm[i]]
         ar[i] = rank($3, $12)
     }
@@ -210,6 +210,8 @@ BEGIN {
     }
     n = split(ENVIRON["AGENTS_HPANES"], t, "\n")
     for (i = 1; i <= n; i++) if (split(t[i], f, "\t") >= 2 && f[2] ~ /^[A-Za-z0-9:_-]+$/) epane[f[1]] = f[2]
+    n = split(ENVIRON["AGENTS_RPANES"], t, "\n")
+    for (i = 1; i <= n; i++) if (split(t[i], f, "\t") >= 3 && f[2] ~ /^session:[A-Za-z0-9-]+$/) { rses[f[1]] = f[2]; rblk[f[1]] = (f[3] ~ /^block:[A-Za-z0-9-]+$/) ? f[3] : "-" }
     n = split(ENVIRON["AGENTS_WATCHED"], t, "\n")
     for (i = 1; i <= n; i++) if (split(t[i], f, "\t") >= 2) wst[f[1]] = f[2]
 }

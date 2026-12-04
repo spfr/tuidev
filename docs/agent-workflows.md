@@ -927,6 +927,7 @@ The menu bar's own notifications (kills, reaps, lid mode, a failed jump) use ter
     "pid", "kind" ("claude"|"codex"|…|"daemon"), "age_s", "cpu", "avg_cpu", "rss_kib", "children",
     "start", "start_epoch", "ports": [n], "user", "herdr" (status or null), "cwd", "project", "command", "job" ("agent"),
     "herdr_pane" (the Herdr pane id, or null), "session_id" (the CLI's own session id, or null),
+    "rex_session", "rex_block" (Rex's session and block ids for a session in a Rex terminal, or null),
     "triage" (not the daemon): {"state" ("need"|"review"|"run"|"parked"|"unknown"), "age_s" (or null), "label"},
     "activity": {
       "cpu":     {"self", "tools", "mcp", "other"},          percent, subtree sums
@@ -970,7 +971,7 @@ A stale tree, and a command flagged `stuck`, `long` or `dup`, also carry the [ve
              "lines": [the evidence as text], "next": [what to do, as text]}
 ```
 
-`code` is an open set like `flags`. `herdr_pane` and `session_id` join an agent with your own records: `pid` plus `start` names the process, these name its pane and its conversation. `session_id` is, for Claude Code, the id in `~/.claude/sessions/PID.json` (trusted only when its start matches this process), else the session Herdr reports, else a UUID the command line resumes; null when none says. `agents tsv` carries the same as one `ident PID PANE SESSION` record per agent.
+`code` is an open set like `flags`. `herdr_pane` and `session_id` join an agent with your own records: `pid` plus `start` names the process, these name its pane and its conversation. `session_id` is, for Claude Code, the id in `~/.claude/sessions/PID.json` (trusted only when its start matches this process), else the session Herdr reports, else a UUID the command line resumes; null when none says. `rex_session` and `rex_block` are the ids Rex gives the terminal a session runs in (`REX_SESSION` and `REX_BLOCK` in its environment, the ones `rex focus -s SESSION BLOCK` takes), null outside Rex. `agents tsv` carries the same as one `ident PID PANE SESSION REXSESSION REXBLOCK` record per agent (`-` for unknown).
 
 ## Settings: `~/.config/agents.conf`
 

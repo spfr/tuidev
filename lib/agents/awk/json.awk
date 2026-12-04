@@ -101,7 +101,7 @@ $1 == "evid" {
 }
 $1 == "total" { total = $5; next }
 $1 == "triage" { tri[$2] = sprintf("{\"state\":%s,\"age_s\":%s,\"label\":%s}", js($3), num($4), js($5)); next }
-$1 == "ident" && NF >= 4 { ipane[$2] = $3; isid[$2] = $4; next }   # agents_enrich's join key
+$1 == "ident" && NF >= 4 { ipane[$2] = $3; isid[$2] = $4; irs[$2] = (NF >= 6) ? $5 : "-"; irb[$2] = (NF >= 6) ? $6 : "-"; next }   # agents_enrich's join key
 $1 == "act" { x[++nx] = $0; next }
 $1 == "agent" && NF >= 14 { ag[++na] = $0; next }
 $1 == "desk" && NF >= 11 { dk[++ndk] = $0; next }
@@ -120,7 +120,7 @@ END {
     for (i = 1; i <= na; i++) {
         split(ag[i], f, "\t"); s = obj(ag[i])
         o["agent"] = o["agent"] (i > 1 ? "," : "") substr(s, 1, length(s) - 1) ",\"activity\":" activity(f[2], f[5], f[7]) ",\"job\":\"agent\"" \
-            ",\"herdr_pane\":" opt(ipane[f[2]]) ",\"session_id\":" opt(isid[f[2]]) ((f[2] in tri) ? ",\"triage\":" tri[f[2]] : "") "}"
+            ",\"herdr_pane\":" opt(ipane[f[2]]) ",\"session_id\":" opt(isid[f[2]]) ",\"rex_session\":" opt(irs[f[2]]) ",\"rex_block\":" opt(irb[f[2]]) ((f[2] in tri) ? ",\"triage\":" tri[f[2]] : "") "}"
     }
     # Lists are joined, not passed through %s: mawk caps one sprintf/printf at 8 KiB.
     print "{\"schema_version\":1,\"agents\":[" o["agent"] "],\"desktop\":[" desk_json() "],\"stale\":[" o["stale"] "],\"hogs\":[" o["hog"] "],\"top\":[" o["top"] "],\"jobs\":[" jobs_json() "],\"system\":" sys ",\"awake\":" aw ",\"lid\":" ENVIRON["LID"] \

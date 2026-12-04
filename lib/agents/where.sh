@@ -24,7 +24,8 @@
 #   jumps to (`agents root-of`), `agents jump` and `agents peek`.
 # Uses: config.sh, util.sh (_agents_awk, _agents_timeout, _agents_token,
 #   _AGENTS_TOKEN_RE), snapshot.sh (agents_snapshot, _agents_start,
-#   agents_secs, _agents_pane_env), activity.sh (_agents_session_of), terminal.sh
+#   agents_secs, _agents_pane_env, _agents_rex_env_raw,
+#   _agents_rex_env_parse), activity.sh (_agents_session_of), terminal.sh
 #   (agents_terminal: the app to bring forward when none is found), notify.sh
 #   (_agents_notify, _agents_jump_command);
 #   awk/lib_where.awk, awk/where.awk, awk/root.awk.
@@ -189,30 +190,13 @@ _agents_term_focus() {
 
 # _agents_rex_env PID — "SESSION<TAB>BLOCK<TAB>SERVER" for a process started
 # in a Rex terminal: REX_SESSION, REX_BLOCK and REX_SERVER from its
-# environment, which Rex sets in every pane ("-" for one that is missing or
-# not an id or an address). Nothing when it has no REX_SESSION. One read:
-# /proc/PID/environ on Linux, else one `ps -E` (macOS shows a process's
-# environment after its command line, so the last such word counts), given
-# 2s. Never under the test harness (AGENTS_TESTING): a test redefines it.
+# environment (snapshot.sh's _agents_rex_env_raw and _agents_rex_env_parse);
+# nothing when it has no REX_SESSION. Never under the test harness
+# (AGENTS_TESTING): a test redefines it.
 _agents_rex_env() {
     [[ "${1:-}" =~ ^[0-9]+$ && -z "${AGENTS_TESTING:-}" ]] || return 0
-    # Its own IFS: a caller reads the answer with IFS set to a tab, and that
-    # reaches a command substitution in the read's here-string.
-    local kv words=() s="" b="" srv="" IFS=$' \t\n'
-    if [[ -r /proc/self/environ ]]; then
-        while IFS= read -r -d '' kv; do words+=("$kv"); done 2>/dev/null < "/proc/$1/environ"
-    else
-        read -r -a words <<<"$(_agents_timeout 2 env LC_ALL=C ps -E -ww -o command= -p "$1" 2>/dev/null)"
-    fi
-    for kv in ${words[@]+"${words[@]}"}; do
-        case "$kv" in
-            REX_SESSION=*) s="${kv#*=}" ;; REX_BLOCK=*) b="${kv#*=}" ;; REX_SERVER=*) srv="${kv#*=}" ;;
-        esac
-    done
-    [[ "$s" =~ ^session:[A-Za-z0-9-]+$ ]] || return 0
-    [[ "$b" =~ ^block:[A-Za-z0-9-]+$ ]] || b=-
-    [[ "$srv" =~ ^[a-z][a-z0-9+]*://[A-Za-z0-9%/._:@-]+$ ]] || srv=-
-    printf '%s\t%s\t%s\n' "$s" "$b" "$srv"
+    _agents_rex_env_raw "$1" | _agents_rex_env_parse | cut -f2-
+    return 0
 }
 
 # _agents_rex — the rex command: on PATH (Rex puts it there in its own
