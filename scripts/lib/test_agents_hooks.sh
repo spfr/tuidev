@@ -25,6 +25,7 @@ cleanup() {
 }
 trap cleanup EXIT
 export HOME="$tmp/home" NO_COLOR=1
+unset XDG_CONFIG_HOME TUIDEV_STATE_DIR AGENTS_RUN_DIR   # a runner sets its own: state goes under this test's HOME
 export TUIDEV_TERMINAL_NOTIFIER=""   # never this machine's: a notification is osascript's (a stub)
 mkdir -p "$HOME"
 

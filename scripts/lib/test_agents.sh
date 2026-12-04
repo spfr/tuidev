@@ -2188,6 +2188,8 @@ hh_status() { ( herdr() { [[ "$1" == status ]] && printf '%b' "$HH_STATUS"; }; _
   touch -t 202001010000 "$hh_cache"; : > "$HERDR_SOCKET_PATH"
   _agents_herdr_health >/dev/null
   hh_wait; [[ -s "$HH_LOG" ]] || fail "a server restarted after the last check (newer socket) did not trigger a check"
+  # The check writes its log, then the cache: a loaded machine takes a moment.
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do [[ "$(head -1 "$hh_cache")" -ge "$hh_now" ]] && break; sleep 0.2; done
   [[ "$(head -1 "$hh_cache")" -ge "$hh_now" ]] || fail "the restart's check did not rewrite the cache"
   : > "$HH_LOG"; _agents_herdr_health >/dev/null; hh_wait none
   [[ ! -s "$HH_LOG" ]] || fail "checked again although the cache is newer than the socket now"

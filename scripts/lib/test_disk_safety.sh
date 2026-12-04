@@ -41,6 +41,7 @@ mkdir -p "$notes/target" "$notes/.next/cache"; git -C "$notes" init -q
 echo x > "$notes/README"; git -C "$notes" add README
 GIT_AUTHOR_DATE=2020-01-01T00:00:00 GIT_COMMITTER_DATE=2020-01-01T00:00:00 git -C "$notes" commit -qm init
 echo "my only copy of the design notes" > "$notes/target/design.md"
+mkdir -p "$notes/.git/info"   # a git without a template directory makes none
 echo ".next/" >> "$notes/.git/info/exclude"
 kb "$notes/target" 204800; kb "$notes/.next" 204800
 nl="$HOME/code-link/notes"   # as the scan reaches it: through the first code folder
