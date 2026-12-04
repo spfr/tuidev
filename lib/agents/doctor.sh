@@ -4,15 +4,18 @@
 #
 # Owns: the doctor's probes (ps readable, the sampler's last sample, the
 #   memory guard's state, Claude Code's hooks calling this agents, the data
-#   and run dirs writable), its repairs (--fix: the sampler's job and the
-#   guard restarted through the commands that already do it), and its two
-#   outputs: lines for you, and rows for `tuidev check` (--tsv).
+#   and run dirs writable, and on macOS the menu plugin being this install's
+#   and SwiftBar starting at login), its repairs (--fix: the sampler's job
+#   and the guard restarted through the commands that already do it), its
+#   two outputs: lines for you, and rows for `tuidev check` (--tsv); and the
+#   menu's health rows (_agents_health_rows: the same probes, the ones that
+#   cost nothing, for `agents tsv`).
 # Uses: config.sh, util.sh, palette.sh, history.sh (_agents_sample_when,
 #   _agents_sample_at, _agents_sampler_line, _AGENTS_SAMPLE_STALE: when a
 #   sample is too old is decided there, once), memory.sh
 #   (_agents_mem_guard_state, _agents_mem_ps_ok, _agents_mem_unit, agents_mem
-#   restart).
-# Public: agents_doctor.
+#   restart), bar.sh (_agents_bar_app), release.sh (_agents_release_newer).
+# Public: agents_doctor, _agents_health_rows.
 #
 # A row is STATUS<TAB>NAME<TAB>DETAIL<TAB>FIX: STATUS ok, warn, fail or skip
 # (the probe can't tell here: a sandbox, a tool that is missing; never a
@@ -189,6 +192,124 @@ _agents_doctor_dirs() {
     fi
 }
 
+# --- The menu bar (macOS): the plugin and SwiftBar at login -------------------
+# Two things the monitoring pack sets up for the menu, each told from files
+# alone (the menu asks on every refresh, through _agents_health_rows):
+#   $TUIDEV_STATE_DIR/bar.plugin   "VERSION<TAB>PATH": the tuidev version the
+#       pack installed the plugin from, and where it put it
+#   ~/Library/LaunchAgents/dev.tuidev.swiftbar.plist   the job that starts
+#       SwiftBar at login (`agents bar start --login`)
+_AGENTS_DOCTOR_LOGIN_LABEL="dev.tuidev.swiftbar"
+
+# _agents_plugin_state — REPLY: what the pack's record says about the menu
+# plugin: none (no record: not macOS, no pack, or a pack from before it
+# kept one), missing (the file it names is gone), old (installed from an older
+# tuidev than the one installed now: REPLY_VER), other (SwiftBar runs
+# a copy at another path: AGENTS_BAR_SELF, which the plugin sets under
+# SwiftBar) or ok. REPLY_PATH is the recorded path.
+_agents_plugin_state() {
+    local dir="${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}" v="" p="" have=""
+    REPLY=none REPLY_VER="" REPLY_PATH=""
+    { IFS=$'\t' read -r v p < "$dir/bar.plugin"; } 2>/dev/null || true
+    [[ -n "$p" ]] || return 0
+    REPLY_VER="$v" REPLY_PATH="$p"
+    if [[ ! -f "$p" ]]; then REPLY=missing; return 0; fi
+    { IFS=$' \t\n' read -r have < "$dir/version"; } 2>/dev/null || true
+    # Older only: an install in progress has placed the new plugin and writes
+    # the version last, and that is not a fault.
+    if _agents_release_newer "$have" "$v"; then REPLY=old; return 0; fi
+    if [[ -n "${AGENTS_BAR_SELF:-}" && ! "$AGENTS_BAR_SELF" -ef "$p" ]]; then REPLY=other; return 0; fi
+    REPLY=ok
+}
+
+# _agents_login_state — REPLY: does SwiftBar start at login: on (the pack's
+# LaunchAgent is installed), off (AGENTS_BAR_LOGIN=0: your choice), missing
+# (SwiftBar is installed and nothing of tuidev's starts it), or "-" (not
+# macOS, or no SwiftBar here). SwiftBar's own "Launch at login" switch lives
+# in macOS's background-items database, which cannot be read without admin
+# rights: it is not looked at.
+_agents_login_state() {
+    REPLY=-
+    [[ "${OSTYPE:-}" == darwin* ]] || return 0
+    if [[ "$AGENTS_BAR_LOGIN" == 0 ]]; then REPLY=off
+    elif [[ -f "$HOME/Library/LaunchAgents/$_AGENTS_DOCTOR_LOGIN_LABEL.plist" ]]; then REPLY=on
+    elif _agents_bar_app; then REPLY=missing; fi
+}
+
+_agents_doctor_menu() {
+    local t="~" p
+    [[ "${OSTYPE:-}" == darwin* ]] || return 0
+    _agents_plugin_state; p="${REPLY_PATH/#"$HOME"/$t}"
+    case "$REPLY" in
+        ok)      _agents_doctor_row ok "menu plugin" "tuidev ${REPLY_VER:-?}'s, at $p" ;;
+        missing) _agents_doctor_row fail "menu plugin" "not at $p, where the pack put it" "tuidev update --configs" ;;
+        old)     _agents_doctor_row warn "menu plugin" "installed from tuidev $REPLY_VER, older than the tuidev installed now" "tuidev update --configs" ;;
+        other)   _agents_doctor_row warn "menu plugin" "SwiftBar runs another copy (${AGENTS_BAR_SELF/#"$HOME"/$t}), not the one at $p" "tuidev update --configs" ;;
+    esac
+    _agents_login_state
+    case "$REPLY" in
+        on)      _agents_doctor_row ok "menu at login" "SwiftBar starts at login ($_AGENTS_DOCTOR_LOGIN_LABEL)" ;;
+        off)     _agents_doctor_row skip "menu at login" "off (AGENTS_BAR_LOGIN=0)" ;;
+        missing) _agents_doctor_row warn "menu at login" "nothing of tuidev's starts SwiftBar at login" "tuidev update --configs" ;;
+    esac
+}
+
+# _agents_health_hooks — REPLY: one line when Claude Code's hooks do not
+# call agents and `tuidev update --configs` repairs it (the hooks row: warn
+# or fail, with that fix), else empty. The row costs a jq, so its answer is kept
+# in $AGENTS_RUN_DIR/health.hooks ("EPOCH<TAB>ok|bad") for an hour, and
+# asked again sooner only when settings.json is newer than the answer.
+_agents_health_hooks() {
+    local f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" c="$AGENTS_RUN_DIR/health.hooks"
+    local at="" st="" now rows fix
+    _agents_now now
+    if [[ -r "$c" && ( ! -e "$f" || "$c" -nt "$f" ) ]]; then
+        { IFS=$'\t' read -r at st < "$c"; } 2>/dev/null || true
+    fi
+    if [[ ! "$at" =~ ^[0-9]+$ || $at -gt $now || $((now - at)) -ge 3600 || ( "$st" != ok && "$st" != bad ) ]]; then
+        rows="${_AGENTS_DOCTOR_ROWS-}"; _AGENTS_DOCTOR_ROWS=""
+        _agents_doctor_hooks
+        IFS=$'\t' read -r st _ _ fix <<<"$_AGENTS_DOCTOR_ROWS"
+        _AGENTS_DOCTOR_ROWS="$rows"
+        # Only what the menu's click repairs: a settings.json that is not
+        # JSON, or hooks that call another copy, are the doctor's to explain.
+        if [[ ( "$st" == warn || "$st" == fail ) && "$fix" == "tuidev update --configs" ]]; then st=bad; else st=ok; fi
+        { printf '%s\t%s\n' "$now" "$st" > "$c"; } 2>/dev/null || true
+    fi
+    REPLY=""
+    [[ "$st" != bad ]] || REPLY="Claude Code's hooks do not call agents"
+}
+
+# _agents_health_rows — `agents tsv`: the menu's health line.
+#   health version X.Y.Z LOGIN   the installed tuidev ("-" when none is
+#       recorded) and _agents_login_state's word
+#   health problem NAME TEXT     one for each thing that is not working, the
+#       first the one the menu shows: sampler (no sample lately), hooks,
+#       plugin, login. NAME picks the menu's repair; TEXT is for people.
+# The memory guard is not here: the menu has its state in the memg row.
+# Builtins and file tests only, but for the hooks' answer once an hour.
+_agents_health_rows() {
+    local have="" now login
+    { IFS=$' \t\n' read -r have < "${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}/version"; } 2>/dev/null || true
+    [[ "$have" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || have=-
+    _agents_login_state; login="$REPLY"
+    printf 'health\tversion\t%s\t%s\n' "$have" "$login"
+    if [[ "$AGENTS_SAMPLER" != 0 ]]; then
+        _agents_now now
+        _agents_sampler_line "$now"
+        [[ -z "$REPLY" ]] || printf 'health\tproblem\tsampler\t%s\n' "no sample in the last 10 minutes"
+    fi
+    _agents_health_hooks
+    [[ -z "$REPLY" ]] || printf 'health\tproblem\thooks\t%s\n' "$REPLY"
+    _agents_plugin_state
+    case "$REPLY" in
+        missing) printf 'health\tproblem\tplugin\t%s\n' "the menu plugin tuidev installed is gone" ;;
+        old)     printf 'health\tproblem\tplugin\t%s\n' "this menu is from the older tuidev $REPLY_VER" ;;
+        other)   printf 'health\tproblem\tplugin\t%s\n' "SwiftBar runs another copy of this menu" ;;
+    esac
+    [[ "$login" != missing ]] || printf 'health\tproblem\tlogin\t%s\n' "SwiftBar does not start at login"
+}
+
 _agents_doctor_probe() {
     local now
     _AGENTS_DOCTOR_ROWS=""
@@ -199,6 +320,7 @@ _agents_doctor_probe() {
     _agents_doctor_guard
     _agents_doctor_hooks
     _agents_doctor_dirs
+    _agents_doctor_menu
 }
 
 # _agents_doctor_restart_sampler — the sampler's job started again, then one

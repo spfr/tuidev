@@ -22,6 +22,13 @@
 # sessions, then limits and today, then what to keep an eye on (stale, hogs,
 # machines), then the machine itself (awake, system), then the footer.
 #
+# The footer is the front door to tuidev itself: one small health line (the
+# installed version and "all good", or the first thing that is not working,
+# repaired by a click), Open agents watch, Settings… (a click opens
+# agents.conf; its submenu has the few switches people flip), Guide (what the
+# menu's words mean, the guide, the cheatsheet, a check of the install) and
+# Refresh. The first run after an install adds one Welcome row at the top.
+#
 # SwiftBar plugin. Installed by `./install.sh --pack monitoring` (macOS) as
 # agents.1m.sh: SwiftBar's timer is the interval in the installed file's name
 # (AGENTS_BAR_REFRESH in ~/.config/agents.conf, applied by the pack; this
@@ -187,6 +194,9 @@ if [[ "${SWIFTBAR:-}" == 1 && -e "$BAR_RUN/bar.busy" ]]; then
     if [[ ! "$_t" =~ ^[0-9]+$ ]] || [[ $(( $(date +%s) - _t )) -ge 10 ]]; then rm -f "$BAR_RUN/bar.busy" "$BAR_RUN/bar.dirty"; fi
     unset _t
 fi
+# Under SwiftBar, `agents` is told which file runs: its health row says when
+# that is not the copy tuidev installed (run by hand, nothing is claimed).
+[[ "${SWIFTBAR:-}" != 1 ]] || export AGENTS_BAR_SELF="$SELF"
 if ! data="$("$AGENTS" tsv 2>/dev/null)"; then
     err="$("$AGENTS" tsv 2>&1 >/dev/null | head -1)"
     echo ":exclamationmark.triangle: | sfcolor=#FF9F0A"
@@ -494,7 +504,7 @@ cpu=- load=- cores=- memfree=- mempress=- batt=- bstate=-
 mem_state=none mem_warn=0 mem_stop=0 mem_last=0 mem_ev=- mem_what=- mem_proj=- mem_fp=0
 hog_rows=()
 G_ANY=""
-BAR_TITLE="triage awake" BAR_SECTIONS="needs review running parked limits today stale hogs machines awake system" BAR_ICON=terminal CONF=""
+BAR_TITLE="triage awake" BAR_SECTIONS="needs review running parked limits today stale hogs machines awake system" BAR_ICON=terminal
 # Herdr's health (hhealth rows) is maintenance, at the bottom: never in Needs
 # you, the tint or the title.
 herdr_stale="" herdr_vers="" herdr_outdated=""
@@ -760,6 +770,12 @@ warn_rows() {
 }
 
 n_auto=0 BAR_AUTO=0 BAR_SERVICE="" BAR_REFRESH=1m
+# What Settings' switches show: empty until `agents` sends the setting (an
+# older one sends neither these nor a health row, and gets no switches).
+BAR_GUARD="" BAR_DESKTOP="" BAR_LOGIN=""
+# The health line (the health rows): the installed tuidev, whether SwiftBar
+# starts at login, and the first thing that is not working, with how many.
+health_have="" health_ver="" health_login=- health_name="" health_text="" n_health=0
 # Live commands (act tool rows) and working sessions nothing reports on: what
 # brings the next refresh forward (bar_next_in).
 n_tools=0 n_unhooked=0
@@ -847,6 +863,15 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
             case "$pid" in down|headless|core|up) ! num "$age_s" || { hc_state="$pid"; hc_n="$age_s"; } ;; esac ;;
         release)   # release INSTALLED LATEST: both X.Y.Z, else the row is ignored
             if [[ "$pid" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$kind" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then rel_have="$pid" rel_new="$kind"; fi ;;
+        health)    # health version X.Y.Z LOGIN · health problem NAME TEXT
+            case "$pid" in
+                version) health_have=1 health_ver=""
+                         [[ ! "$kind" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || health_ver="$kind"
+                         case "$age_s" in on|off|missing) health_login="$age_s" ;; *) health_login=- ;; esac ;;
+                problem) [[ "$kind" =~ ^[a-z]+$ && -n "$age_s" ]] || continue
+                         n_health=$((n_health + 1))
+                         [[ -n "$health_name" ]] || { health_name="$kind"; health_text="$age_s"; } ;;
+            esac ;;
         stale)
             n_stale=$((n_stale + 1))
             short_name "$args"; name_add stale_names "$REPLY"
@@ -917,8 +942,10 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
                 AGENTS_BAR_SECTIONS) BAR_SECTIONS="$kind" ;;
                 AGENTS_BAR_ICON)     BAR_ICON="${kind:-terminal}" ;;
                 AGENTS_LID)          BAR_LID="${kind:-1}" ;;
-                AGENTS_CONF)         CONF="$kind" ;;
                 AGENTS_AUTO_REAP)    BAR_AUTO="${kind:-0}" ;;
+                AGENTS_MEM_GUARD)    BAR_GUARD="$kind" ;;
+                AGENTS_DESKTOP)      BAR_DESKTOP="${kind:-1}" ;;
+                AGENTS_BAR_LOGIN)    BAR_LOGIN="${kind:-1}" ;;
                 AGENTS_SERVICE_PATH) BAR_SERVICE="$kind" ;;
                 AGENTS_BAR_REFRESH)  BAR_REFRESH="${kind:-1m}" ;;
             esac
@@ -2171,6 +2198,22 @@ if [[ "${SWIFTBAR:-}" == 1 && $n_in_herdr -gt 0 ]]; then
 fi
 
 bar_title
+# The guide opens in your terminal when tuidev is installed beside agents (its
+# own copy of the docs, read with `tuidev docs`); else it is the page on
+# GitHub, which needs no window.
+# guide_item TOPIC [--welcome] — REPLY: the action that opens it.
+guide_item() {
+    if [[ -x "${AGENTS%/*}/tuidev" ]]; then REPLY="$TERM_OPEN param2=bar param3=guide param4=$1${2:+ param5=$2}"
+    else REPLY="$NOREF param1=bar param2=guide param3=$1${2:+ param4=$2}"; fi
+}
+# The first run after an install (bar.welcome, which the monitoring pack
+# leaves once): one row above everything, gone with the click that opens the
+# guide (`agents bar guide --welcome` removes the mark and refreshes).
+if [[ -e "$BAR_RUN/bar.welcome" ]]; then
+    guide_item menu --welcome
+    echo "---"
+    echo "Welcome: start with the guide | sfimage=hand.wave $TINT_DONE $REPLY"
+fi
 sections_now
 # Tell the next open whether to load the machines board (a file's presence:
 # changed only when the setting is).
@@ -2225,8 +2268,85 @@ if [[ $n_maint -gt 0 ]]; then
     echo "Maintenance ($n_maint) | size=12 sfimage=wrench.and.screwdriver $TINT_IDLE $ROW"
     printf '%s' "$maint_menu"
 fi
+# Health, one small line: the installed tuidev and "all good", or the first
+# thing that is not working, with the click that repairs it. The memory
+# guard's state comes with its own row (memg); the rest are the health rows
+# (the sampler, Claude Code's hooks, this plugin, SwiftBar at login). Each
+# repair is a fixed command: restart the guard, `agents doctor --fix` or
+# `agents bar fix` (tuidev update --configs) in your terminal. Nothing
+# without a health row (an older agents): no claim it cannot back.
+if [[ -n "$health_have" ]]; then
+    v="tuidev${health_ver:+ $health_ver}" fix="" t=""
+    case "$mem_state" in
+        stopped) n_health=$((n_health + 1)); t="the memory guard is not running" ;;
+        stalled) n_health=$((n_health + 1)); t="the memory guard has stalled" ;;
+    esac
+    if [[ -n "$t" ]]; then fix="$ACT param1=mem param2=restart" a="Restart the memory guard"
+    elif [[ -n "$health_name" ]]; then
+        cl "$health_text"; t="$REPLY"
+        case "$health_name" in
+            sampler) fix="$TERM_OPEN param2=--hold param3=doctor param4=--fix" a="Repair it (agents doctor --fix)" ;;
+            *)       fix="$TERM_OPEN param2=--hold param3=bar param4=fix" a="Repair it (tuidev update --configs)" ;;
+        esac
+    fi
+    if [[ -n "$t" ]]; then
+        [[ $n_health -le 1 ]] || t+=" (+$((n_health - 1)) more)"
+        echo "$v · $t | size=12 sfimage=exclamationmark.triangle $TINT_WARN $fix symbolize=false"
+        echo "--$a | $fix sfimage=wrench.and.screwdriver"
+        echo "--Check this install | $TERM_OPEN param2=--hold param3=bar param4=check sfimage=stethoscope"
+    else
+        case "$health_login" in
+            on)  t=" · starts at login" ;;
+            off) t=" · not started at login" ;;
+        esac
+        echo "$v · all good$t | size=12 sfimage=checkmark.seal $TINT_IDLE $TERM_OPEN param2=--hold param3=bar param4=check symbolize=false"
+    fi
+fi
 echo "Open agents watch | $TERM_OPEN param2=watch sfimage=rectangle.and.text.magnifyingglass"
 echo "--Full table (agents ls) | $TERM_OPEN param2=--hold param3=ls sfimage=tablecells"
-[[ -n "$CONF" && -f "$CONF" ]] && echo "--Edit settings… | $NOREF param1=config param2=--edit sfimage=slider.horizontal.3"
+# Settings: a click opens agents.conf in your editor (`agents config --edit`
+# writes a commented one first when there is none). Its submenu has the few
+# switches people flip, each showing what is in effect and changing it through
+# `agents config set`, which edits that one line of the file.
+# sw LABEL KEY NOW — a switch for a 0/1 setting: checked at 1, a click flips it.
+sw() {
+    if [[ "$3" == 1 ]]; then echo "--$1 | $ACT param1=config param2=set param3=$2 param4=0 checked=true"
+    else echo "--$1 | $ACT param1=config param2=set param3=$2 param4=1"; fi
+}
+# guard_ck MODE — REPLY: the check mark of the memory guard's mode in effect.
+guard_ck() { REPLY=""; [[ "$BAR_GUARD" == "$1" ]] && REPLY=" checked=true"; return 0; }
+echo "Settings… | $NOREF param1=config param2=--edit sfimage=slider.horizontal.3"
+if [[ -n "$health_have" ]]; then
+    if [[ -n "$BAR_GUARD" ]]; then
+        echo "--Memory guard | size=11"
+        guard_ck kill; echo "--Stop runaway processes | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill$REPLY"
+        guard_ck warn; echo "--Warn only | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn$REPLY"
+        guard_ck off;  echo "--Off | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=off$REPLY"
+        echo "-----"
+    fi
+    [[ -z "$BAR_DESKTOP" ]] || sw "Watch desktop apps (Codex, Antigravity)" AGENTS_DESKTOP "$BAR_DESKTOP"
+    sw "Clean up leftovers automatically" AGENTS_AUTO_REAP "$BAR_AUTO"
+    [[ -z "$BAR_LOGIN" ]] || sw "Start at login" AGENTS_BAR_LOGIN "$BAR_LOGIN"
+    echo "-----"
+fi
+echo "--Edit all settings… | $NOREF param1=config param2=--edit sfimage=square.and.pencil"
+# Guide: what the menu's words mean, the guide itself, the cheatsheet, and
+# the check of this install.
+guide_item menu
+echo "Guide | sfimage=book $REPLY"
+# (These say the sections' names in lower case on purpose: a line that reads
+# "Needs you", "To review" or "Maintenance" is a section's own, here and in
+# the tests that look for one.)
+echo "--What this menu shows | size=11"
+echo "--A session needs you: it waits for your answer or a permission | symbolize=false"
+echo "--A session is to review: it finished, and you have not looked yet | symbolize=false"
+echo "--A session is running: it works; a flagged command takes its row | symbolize=false"
+echo "--A session is parked: it finished a while ago, or idles; nothing to do | symbolize=false"
+echo "--A maintenance line: an update is waiting; nothing urgent | symbolize=false"
+echo "--Click a session to go to it; its submenu has the folder and actions | symbolize=false"
+echo "-----"
+guide_item menu;       echo "--Open the guide | $REPLY sfimage=book"
+guide_item cheatsheet; echo "--Cheatsheet | $REPLY sfimage=keyboard"
+echo "--Check this install | $TERM_OPEN param2=--hold param3=bar param4=check sfimage=stethoscope"
 echo "Refresh | refresh=true sfimage=arrow.clockwise"
 OUT_DONE=1

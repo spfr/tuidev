@@ -661,10 +661,14 @@ Awake: while agents run
 CPU 27% · Mem 59% · Thermal nominal
 ---
 Open agents watch
+Settings…
+Guide
 Refresh"
 [[ "$top" == "$want" ]] || fail "the menu's rows and order:"$'\n'"$top"
+# 15 rows of the menu's own, and the footer's Settings… and Guide (a health
+# line too, once agents sends one: this snapshot has none).
 rows="$(printf '%s\n' "$top" | grep -vcE '^(---|:)')"
-[[ $rows -le 15 ]] || fail "more than 15 rows at the top: $rows"$'\n'"$top"
+[[ $rows -le 17 ]] || fail "more than 17 rows at the top: $rows"$'\n'"$top"
 [[ "$(printf '%s\n' "$top" | grep -c '^---$')" -le 5 ]] || fail "more than four separators (and the title's): $top"
 pass "menu: the mockup's rows, in its order, $rows rows"
 
@@ -705,9 +709,12 @@ system="$(printf '%s\n' "$menu" | awk '/^CPU / { on = 1; next } on && /^---$|^[^
     || fail "the system row's submenu: $system"
 watch="$(printf '%s\n' "$menu" | awk '/^Open agents watch/ { on = 1; next } on && /^---$|^[^-]/ { exit } on')"
 [[ "$watch" == *"--Full table (agents ls) | "* ]] || fail "Open agents watch's submenu: $watch"
+# Settings… is a row of its own, with or without an agents.conf (`agents
+# config --edit` writes a commented one first when there is none).
+[[ "$menu" == *$'\n'"Settings… | "*"param1=config param2=--edit "* ]] || fail "Settings… with no agents.conf: $(printf '%s\n' "$menu" | grep -i settings)"
 : > "$tmp/conf-file"
 menu2="$(plugin "$MENU_TSV" $'conf\tAGENTS_CONF\t'"$tmp/conf-file")"
-[[ "$menu2" == *$'\n'"--Edit settings… | "*"param1=config param2=--edit "* ]] || fail "Edit settings"
+[[ "$menu2" == *$'\n'"Settings… | "*"param1=config param2=--edit "* ]] || fail "Settings… with an agents.conf"
 pass "menu: every action is still there, one submenu down"
 
 # Swap: only when high (agents sends the row only then).

@@ -552,7 +552,7 @@ check_params() {   # MENU
             if (p !~ /^( +[a-z0-9]+=[A-Za-z0-9.#,_:@+-]+)+ *$/) print "unsafe params: " $0
             if (p ~ /bash=AGENTS/) {
                 q = p; sub(/.*param1=/, "", q); sub(/ .*/, "", q)
-                if (q !~ /^(kill|term|reap|why|open-term|copy-path|reveal|awake|config|jump)$/) print "unknown subcommand: " $0
+                if (q !~ /^(kill|term|reap|why|open-term|copy-path|reveal|awake|config|jump|bar)$/) print "unknown subcommand: " $0
                 if (q == "why" && p !~ / param2=--copy param3=[0-9]+@[A-Za-z0-9_:]+( |$)/) print "bad why: " $0
                 if (q == "open-term" && p ~ /param3=ps/ && p !~ / param4=[0-9]+( |$)/) print "bad Show session: " $0
             }

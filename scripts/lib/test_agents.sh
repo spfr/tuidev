@@ -1260,13 +1260,18 @@ check_actions() {   # MENU
                         [[ $# -lt 2 ]] || agents_parse_duration "$2" >/dev/null || fail "awake $1: bad duration '$2'" ;;
                     open-term)
                         [[ "${1:-}" != --hold ]] || shift
-                        [[ "$*" == watch || "$*" == mem || "$*" == ls || "$*" == hc || "$*" == "hc mirror" || "$*" == "hc up" || "$*" == limits || "$*" == "report --since today" || "$*" == "awake status" || "$*" =~ ^(show\ --watch|peek)\ [0-9]+@[A-Za-z0-9_:]+( 60)?$ ]] \
+                        [[ "$*" == watch || "$*" == mem || "$*" == ls || "$*" == hc || "$*" == "hc mirror" || "$*" == "hc up" || "$*" == limits || "$*" == "report --since today" || "$*" == "awake status" || "$*" =~ ^(show\ --watch|peek)\ [0-9]+@[A-Za-z0-9_:]+( 60)?$ \
+                            || "$*" == "bar check" || "$*" == "bar fix" || "$*" == "doctor --fix" || "$*" =~ ^bar\ guide\ (menu|cheatsheet)(\ --welcome)?$ ]] \
                             || fail "open-term: unexpected command '$*'" ;;
                     jump)
                         [[ $# -eq 2 && "$1" == --notify && "$2" =~ ^[0-9]+@[A-Za-z0-9_:]+$ ]] || fail "jump: expects --notify PID@START, got '$*'" ;;
                     copy-path|reveal)
                         [[ $# -eq 1 && "$1" =~ ^[0-9]+@[A-Za-z0-9_:]+$ ]] || fail "$sub: expects one PID@START, got '$*'" ;;
-                    config) [[ "$*" == --edit ]] || fail "config: unexpected '$*'" ;;
+                    # Settings: the file in your editor, or one of the menu's
+                    # few switches, each a fixed key with a fixed value.
+                    config) [[ "$*" == --edit || "$*" =~ ^set\ AGENTS_MEM_GUARD\ (kill|warn|off)$ || "$*" =~ ^set\ AGENTS_(DESKTOP|AUTO_REAP|BAR_LOGIN)\ [01]$ ]] \
+                                || fail "config: unexpected '$*'" ;;
+                    bar)    [[ "$*" =~ ^guide\ (menu|cheatsheet)(\ --welcome)?$ ]] || fail "bar: unexpected '$*'" ;;
                     mem)    [[ "$*" == restart ]] || fail "mem: unexpected '$*'" ;;
                     *) fail "menu runs agents $sub, which the test does not know" ;;
                 esac ;;

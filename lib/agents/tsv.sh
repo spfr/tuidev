@@ -10,7 +10,7 @@
 #   (_agents_cool_row), memory.sh (_agents_mem_tsv_row, _agents_swap_row),
 #   palette.sh (_agents_palette_row), glyph.sh (_agents_glyphs_tsv),
 #   triage.sh (_agents_waitsum_line),
-#   map.sh (_agents_map_tsv).
+#   map.sh (_agents_map_tsv), doctor.sh (_agents_health_rows).
 # Public: agents_tsv.
 
 # agents_tsv — the palette row (the menu's tints: palette.sh), the glyph rows
@@ -42,7 +42,10 @@
 #     A row without the field, an older agents', reads as "-")
 #   memg state guard_pid warn_kib stop_kib last_epoch last_event last_what
 #     last_project last_fp_kib  (the memory guard: memory.sh)
-#   conf KEY VALUE  for each AGENTS_BAR_* setting ("-" = empty)
+#   health version X.Y.Z LOGIN · health problem NAME TEXT  the installed
+#     tuidev, whether SwiftBar starts at login, and what is not working
+#     (doctor.sh: _agents_health_rows)
+#   conf KEY VALUE  for each setting the menu shows or follows ("-" = empty)
 # Built for the menu bar, every few seconds: Herdr is read from its cache
 # (never waited on), the keep-awake state is read once, and the machine's
 # state is read while the processes are collected (_agents_tsv_machine), and
@@ -95,9 +98,12 @@ agents_tsv() {
     _agents_hc_phone_rows
     # "release INSTALLED LATEST" while a newer tuidev is out (release.sh).
     _agents_release_row
+    # "health version X.Y.Z LOGIN", then a "health problem NAME TEXT" for
+    # each thing that is not working (doctor.sh): the menu's health line.
+    _agents_health_rows
     # The machines board, as the menu last loaded it (map.sh).
     _agents_map_tsv
-    for key in AGENTS_BAR_TITLE AGENTS_BAR_SECTIONS AGENTS_BAR_ICON AGENTS_BAR_TOP AGENTS_BAR_REFRESH AGENTS_LID AGENTS_CONF AGENTS_AUTO_REAP AGENTS_MEM_GUARD AGENTS_SERVICE_PATH; do
+    for key in AGENTS_BAR_TITLE AGENTS_BAR_SECTIONS AGENTS_BAR_ICON AGENTS_BAR_TOP AGENTS_BAR_REFRESH AGENTS_LID AGENTS_CONF AGENTS_AUTO_REAP AGENTS_MEM_GUARD AGENTS_DESKTOP AGENTS_BAR_LOGIN AGENTS_SERVICE_PATH; do
         val="${!key}"
         printf 'conf\t%s\t%s\n' "$key" "${val:--}"
     done

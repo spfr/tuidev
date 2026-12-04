@@ -7,9 +7,16 @@
 #   directories, and this process's own pid and uid.
 # The only module that does work when sourced: it reads agents.conf and
 #   checks what the environment set (bin/agents sources it first).
-# Uses: nothing.
-# Public: agents_conf_load, agents_config, _agents_is_root; the settings, and
-#   AGENTS_ORPHAN_PATTERNS (extend it here; it is not a setting).
+# Uses: nothing when sourced; `agents config set` asks memory.sh where the
+#   guard's unit is (_agents_mem_unit), when that module is loaded.
+# Public: agents_conf_load, agents_config (print, --edit, --template, get,
+#   set), _agents_is_root; the settings, and AGENTS_ORPHAN_PATTERNS (extend
+#   it here; it is not a setting).
+#
+# Every key is in three places here, which test_agents_config.sh keeps in
+# step: _AGENTS_CONF_KEYS (what the file may set), _agents_conf_valid (its
+# shape) and _agents_conf_template's table (its default and one line about
+# it, which `agents config --edit` writes when there is no file yet).
 
 # Precedence: environment, then the config file, then the defaults below. The
 # file (configs/agents/agents.conf documents every key) is read line by line as
@@ -18,7 +25,7 @@
 AGENTS_CONF="${AGENTS_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agents.conf}"
 _AGENTS_CONF_KEYS="AGENTS_HOG_PCT AGENTS_HOG_MIN AGENTS_HOG_NOW AGENTS_HOG_SUSTAIN AGENTS_HOG_TOP AGENTS_GRACE"
 _AGENTS_CONF_KEYS+=" AGENTS_AWAKE_POLL AGENTS_NAMES AGENTS_DESKTOP AGENTS_NO_HERDR AGENTS_TERMINAL AGENTS_BAR_TITLE"
-_AGENTS_CONF_KEYS+=" AGENTS_BAR_SECTIONS AGENTS_BAR_ICON AGENTS_BAR_TOP AGENTS_BAR_REFRESH"
+_AGENTS_CONF_KEYS+=" AGENTS_BAR_SECTIONS AGENTS_BAR_ICON AGENTS_BAR_TOP AGENTS_BAR_REFRESH AGENTS_BAR_LOGIN"
 _AGENTS_CONF_KEYS+=" AGENTS_TOOL_LONG AGENTS_LS_TOOLS AGENTS_WAIT_STUCK"
 _AGENTS_CONF_KEYS+=" AGENTS_LID AGENTS_LID_MAX AGENTS_LID_MIN_BATTERY"
 _AGENTS_CONF_KEYS+=" AGENTS_HISTORY AGENTS_HISTORY_DAYS AGENTS_AUTO_REAP AGENTS_PRICES"
@@ -69,7 +76,7 @@ _agents_conf_valid() {
         AGENTS_MEM_KILL)    [[ "$2" =~ ^[0-9]{1,5}$ ]] ;;
         AGENTS_MEM_IGNORE)  [[ -z "$2" || "$2" =~ ^[[:print:]]+$ ]] ;;
         AGENTS_PRICES)      [[ -z "$2" || "$2" == off || "$2" =~ ^(/|~/)[^[:cntrl:]]+$ ]] ;;
-        AGENTS_HOOK_REAP|AGENTS_HOOK_LOG|AGENTS_SAMPLER) [[ "$2" =~ ^[01]?$ ]] ;;
+        AGENTS_HOOK_REAP|AGENTS_HOOK_LOG|AGENTS_SAMPLER|AGENTS_BAR_LOGIN) [[ "$2" =~ ^[01]?$ ]] ;;
         AGENTS_STATUSLINE_CMD) [[ -z "$2" || "$2" =~ ^[[:print:]]+$ ]] ;;
         AGENTS_JOB_TEST|AGENTS_JOB_BUILD|AGENTS_JOB_SERVER|AGENTS_JOB_BROWSER|AGENTS_JOB_MCP) _agents_ere_ok "$2" ;;
         AGENTS_LID_MAX)     [[ "$2" =~ ^([0-9]+[smhd])+$ ]] ;;
@@ -306,6 +313,13 @@ AGENTS_BAR_TOP="${AGENTS_BAR_TOP:-3}"
 # The menu bar's backstop timer: it refreshes when something changes
 # (`agents bar poke`, bar.sh), sooner while a command runs, and else this often.
 AGENTS_BAR_REFRESH="${AGENTS_BAR_REFRESH:-1m}"
+# SwiftBar at login (macOS): the monitoring pack's LaunchAgent
+# (dev.tuidev.swiftbar) runs `agents bar start --login` when you log in, which
+# starts SwiftBar unless it runs already. 0 makes that run do nothing, without
+# unloading the job: SwiftBar then starts only when you open it (or through
+# its own Launch at login setting).
+AGENTS_BAR_LOGIN="${AGENTS_BAR_LOGIN:-1}"
+_agents_env_check AGENTS_BAR_LOGIN 1
 AGENTS_RUN_DIR="${AGENTS_RUN_DIR:-${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}/run}"
 # History: data, not config, so under XDG_STATE_HOME.
 AGENTS_DATA_DIR="${AGENTS_DATA_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tuidev/agents}"
@@ -378,15 +392,218 @@ AGENTS_STATUSLINE_CMD="${AGENTS_STATUSLINE_CMD:-}"
 # agents_main resets AGENTS_DRY_RUN, so the hook reads the caller's value here.
 _AGENTS_HOOK_DRY="${AGENTS_DRY_RUN:-false}"
 
-# agents_config [--edit] — the effective settings and where they came from;
-# --edit opens the file in your text editor.
+# _agents_conf_line KEY VALUE — REPLY: the line that sets it, quoted only when
+# the value needs it (a space, a #, anything the file's reader would cut).
+_agents_conf_line() {
+    if [[ "$2" =~ ^[A-Za-z0-9_./:@%+,~=-]*$ ]]; then REPLY="$1=$2"; else REPLY="$1=\"$2\""; fi
+}
+
+# _agents_conf_template — a whole agents.conf on stdout: every key commented
+# out at its default, grouped, with one line about each. What `agents config
+# --edit` writes when there is no file yet (the monitoring pack places a
+# longer one, configs/agents/agents.conf). The table below is
+# "KEY|DEFAULT|what it does", a "# Title" line starting each group;
+# test_agents_config.sh fails for a key of _AGENTS_CONF_KEYS it lacks, one it
+# has that the reader refuses, and a default that is not the one in effect.
+_agents_conf_template() {
+    local key def text t='~'
+    printf '%s\n' "# ${AGENTS_CONF/#"$HOME"/$t}: settings for \`agents\` and its menu bar item." \
+        "#" \
+        "# Every KEY=value below is a default, commented out. To change one, remove" \
+        "# the \"# \" in front of it and edit the value, or run" \
+        "# \`agents config set KEY VALUE\` (the menu's Settings does). One per line;" \
+        "# quotes are optional. The file is read, never run: an unknown key or a" \
+        "# malformed value is reported and ignored. \`agents config\` prints what is" \
+        "# in effect, and the same names in the environment win over this file."
+    while IFS='|' read -r key def text; do
+        case "$key" in
+            "")   continue ;;
+            "#"*) printf '\n# --- %s ---\n' "${key#\# }" ;;
+            *)    _agents_conf_line "$key" "$def"
+                  printf '\n# %s\n# %s\n' "$text" "$REPLY" ;;
+        esac
+    done <<'EOF'
+# Sessions: what counts, and when one needs a look
+AGENTS_NAMES|claude codex agy grok cursor-agent|Process names (argv[0] basenames) that count as agent sessions.
+AGENTS_DESKTOP|1|1 also watches desktop app conversations (Codex Desktop, Antigravity); 0 does not.
+AGENTS_PARKED_MIN|60|Minutes a finished session stays "to review" before it counts as parked.
+AGENTS_TOOL_LONG|20|Minutes before a command a session runs is flagged as long-running.
+AGENTS_LS_TOOLS|5|Commands listed under each session in `agents ls`.
+AGENTS_WAIT_STUCK|60|Minutes before a polling loop on a quiet file is flagged as stuck; 0 never flags one.
+AGENTS_NO_HERDR||1 never asks Herdr for agent status.
+# Hogs: processes eating CPU
+AGENTS_HOG_PCT|50|Lifetime-average CPU% that makes a long-running process a hog.
+AGENTS_HOG_MIN|30|Minutes a process must have run before that average counts.
+AGENTS_HOG_NOW|90|Current CPU% that makes a process outside every agent tree a hog.
+AGENTS_HOG_SUSTAIN|3|Minutes it must hold AGENTS_HOG_NOW; 0 takes one reading.
+AGENTS_HOG_TOP|5|How many hogs are listed.
+# Cleaning up
+AGENTS_GRACE|3|Seconds between SIGTERM and SIGKILL when a tree is stopped.
+AGENTS_AUTO_REAP|0|1 stops the leftovers of ended sessions without asking (never a server, never a long command).
+AGENTS_HOOK_REAP|1|1 lets the Claude Code hooks stop what a finished subagent or a cleared session left running.
+AGENTS_HOOK_LOG|0|1 logs each hook run to hooks.log in the data directory.
+# Memory guard (`agents mem`)
+AGENTS_MEM_GUARD|kill|kill warns about and stops a runaway in an agent tree; warn only warns; off does neither.
+AGENTS_MEM_WARN|8|GB a process in an agent tree may hold before it gets a warning.
+AGENTS_MEM_KILL|0|GB at which a process in an agent tree is stopped; 0 is half the RAM.
+AGENTS_MEM_RATE|200|MB/s of growth that gets a process in an agent tree a warning.
+AGENTS_MEM_POLL|5|Seconds between the guard's looks while something needs watching.
+AGENTS_MEM_IDLE|20|Seconds between its looks otherwise.
+# Keep awake
+AGENTS_AWAKE_POLL|60|Seconds between `agents awake agents` checking that an agent still runs.
+AGENTS_LID|1|1 offers "Lid closed too" under Awake in the menu (macOS); 0 hides it.
+AGENTS_LID_MAX|8h|The longest `agents awake lid` may run (30m, 3h, 8h).
+AGENTS_LID_MIN_BATTERY|20|Battery % (off AC) below which lid sleep is turned back on.
+# History, reports and usage limits
+AGENTS_HISTORY|1|1 keeps a local history for `agents report` (names only, nothing leaves this machine); 0 records nothing.
+AGENTS_HISTORY_DAYS|30|Days of history kept.
+AGENTS_SAMPLER|1|1 lets the pack's job take a sample once a minute, with or without the menu; 0 makes it do nothing.
+AGENTS_PRICES|~/.config/tuidev/agents-prices.tsv|Your own API prices for the reports' cost (a file); off shows no cost.
+AGENTS_STATUSLINE_CMD||Your own Claude Code status line command, run by `agents statusline`; empty prints a compact one.
+# Job types: an extended regex added to each job's built-in patterns
+AGENTS_JOB_TEST||Commands that count as tests.
+AGENTS_JOB_BUILD||Commands that count as builds.
+AGENTS_JOB_SERVER||Commands that count as dev servers.
+AGENTS_JOB_BROWSER||Commands that count as headless browsers.
+AGENTS_JOB_MCP||Commands that count as MCP servers.
+# Other machines and Herdr
+AGENTS_LINK|1|1 opens here what you click in a Herdr pane of another machine (`agents link`); 0 turns the watcher off.
+AGENTS_REMOTE_HOSTS||ssh hosts that count as your machines besides the ones saved in Herdr, space-separated.
+AGENTS_HERDR_NAMES|1|1 names Herdr's tabs after what runs in them; 0 leaves Herdr's labels alone.
+AGENTS_HC_MIRROR|0|1 mirrors every agent pane into herdr-core for Herdr's phone app (experimental).
+AGENTS_HC_MIRROR_FIT|1|1 gives a mirrored pane its own size back when you focus it at the desk.
+AGENTS_HC_UP|1|1 lets the herdr-core pack's job start a core that is not running; 0 starts nothing.
+AGENTS_HC_AUTO|0|1 hosts a claude or codex typed in a Herdr pane in herdr-core by itself.
+# Look: colors, marks and the terminal
+AGENTS_THEME|auto|auto, ansi, none, or a palette's name (catppuccin-mocha, tokyo-night).
+AGENTS_COLOR_NEED||The color of what needs you, as a palette key or #rrggbb; empty takes the theme's.
+AGENTS_COLOR_DONE||The color of what is finished.
+AGENTS_COLOR_RUN||The color of what is working.
+AGENTS_COLOR_WARN||The color of warnings.
+AGENTS_COLOR_DIM||The color of dim text; empty is the terminal's own faint text.
+AGENTS_COLOR_ACCENT||The accent color.
+AGENTS_GLYPHS||The mark of each kind of session, as KIND=GLYPH words (codex=C); off shows none.
+AGENTS_TERMINAL|auto|The terminal the menu opens windows in: auto, ghostty, iterm, terminal, wezterm or kitty.
+# Menu bar (SwiftBar, macOS)
+AGENTS_BAR_TITLE|triage awake|What the title shows: triage count cpu mem load battery thermal temp awake warn limit.
+AGENTS_BAR_SECTIONS|needs review running parked limits today stale hogs machines awake system|The menu's sections, in this order.
+AGENTS_BAR_ICON|terminal|The title's SF Symbol.
+AGENTS_BAR_TOP|3|How many of the busiest processes the system row lists; 0 lists none.
+AGENTS_BAR_REFRESH|1m|How often the menu refreshes when nothing asks it to (`tuidev update --configs` applies a change).
+AGENTS_BAR_LOGIN|1|1 starts SwiftBar when you log in; 0 leaves that to you.
+EOF
+}
+
+# _agents_conf_real — REPLY: the file AGENTS_CONF names, through its symlinks
+# (a link into your dotfiles stays a link: the write goes to its target).
+_agents_conf_real() {
+    local f="$AGENTS_CONF" to n=0
+    while [[ -L "$f" && $n -lt 16 ]]; do
+        to="$(readlink "$f")" || break
+        case "$to" in /*) f="$to" ;; *) f="${f%/*}/$to" ;; esac
+        n=$((n + 1))
+    done
+    REPLY="$f"
+}
+
+# _agents_conf_create FILE — FILE from the template, when there is none.
+_agents_conf_create() {
+    local dir="${1%/*}"
+    [[ ! -e "$1" ]] || return 0
+    { [[ -d "$dir" ]] || mkdir -p "$dir"; } 2>/dev/null \
+        && { _agents_conf_template > "$1"; } 2>/dev/null && return 0
+    echo "agents: cannot create $1" >&2
+    return 1
+}
+
+# _agents_conf_set KEY VALUE — `agents config set`: one setting changed in
+# agents.conf, and nothing else in it. Only a key the file may set, with a
+# value of its shape. The line that sets it now is replaced; else the new
+# line goes right under the commented default that documents the key; else at
+# the end. Written beside the file (its mode kept), read back with the file's
+# own reader, and only then renamed over it: a reader never sees half a file,
+# and a line that would not read back as VALUE is never written. Then what
+# the change needs to take effect: the memory guard is restarted for an
+# AGENTS_MEM_* key (it reads the file when it starts).
+_agents_conf_set() {
+    local key="${1:-}" val="${2-}" file line new tmp t='~' n=0 i at=-1 doc=-1
+    local lines=()
+    [[ $# -eq 2 ]] || { echo "usage: agents config set KEY VALUE" >&2; return 2; }
+    case " $_AGENTS_CONF_KEYS " in
+        *" $key "*) ;;
+        *) echo "agents: $key is not a setting ('agents config' lists them)" >&2; return 2 ;;
+    esac
+    if [[ "$val" == *$'\n'* ]] || ! _agents_conf_valid "$key" "$val"; then
+        echo "agents: bad value for $key ('$val')" >&2; return 2
+    fi
+    _agents_conf_real; file="$REPLY"
+    _agents_conf_create "$file" || return 1
+    [[ -f "$file" && -r "$file" && -w "$file" && -w "${file%/*}" ]] \
+        || { echo "agents: cannot write ${file/#"$HOME"/$t}" >&2; return 1; }
+    _agents_conf_line "$key" "$val"; new="$REPLY"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        lines[n]="$line"
+        if [[ $at -lt 0 && "$line" =~ ^[[:space:]]*$key= ]]; then at=$n
+        elif [[ $doc -lt 0 && "$line" =~ ^[[:space:]]*#[[:space:]]*$key= ]]; then doc=$n; fi
+        n=$((n + 1))
+    done < "$file"
+    if [[ $at -ge 0 && "${lines[at]}" == "$new" ]]; then
+        printf '%s (already in %s)\n' "$new" "${file/#"$HOME"/$t}"
+        return 0
+    fi
+    tmp="$file.tmp.$$"
+    # cp -p: the copy has the file's mode; then its new contents go into it.
+    if ! cp -p "$file" "$tmp" 2>/dev/null || ! {
+        for ((i = 0; i < n; i++)); do
+            if [[ $i -eq $at ]]; then printf '%s\n' "$new"; else printf '%s\n' "${lines[i]}"; fi
+            [[ $at -ge 0 || $i -ne $doc ]] || printf '%s\n' "$new"
+        done
+        [[ $at -ge 0 || $doc -ge 0 ]] || printf '%s\n' "$new"
+    } > "$tmp"; then
+        rm -f "$tmp"
+        echo "agents: cannot write ${file/#"$HOME"/$t}" >&2; return 1
+    fi
+    # Read back in a shell of its own, with the key unset: as a fresh run would.
+    if ! ( unset "$key"; agents_conf_load "$tmp" 2>/dev/null; [[ -n "${!key+set}" && "${!key}" == "$val" ]] ); then
+        rm -f "$tmp"
+        echo "agents: $key='$val' would not read back from ${file/#"$HOME"/$t}; nothing changed" >&2; return 1
+    fi
+    mv -f "$tmp" "$file" || { rm -f "$tmp"; echo "agents: cannot replace ${file/#"$HOME"/$t}" >&2; return 1; }
+    printf '%s (in %s)\n' "$new" "${file/#"$HOME"/$t}"
+    # This process read the old file: what applies the change starts again.
+    case "$key" in
+        AGENTS_MEM_*)
+            if declare -F _agents_mem_unit >/dev/null && [[ -f "$(_agents_mem_unit)" ]]; then
+                "${BASH:-bash}" "$AGENTS_PATH" mem restart >/dev/null 2>&1 \
+                    || echo "agents: the memory guard did not restart: agents mem restart" >&2
+            fi ;;
+        AGENTS_LINK|AGENTS_REMOTE_HOSTS) echo "agents link restart applies it to the link watcher" ;;
+        AGENTS_BAR_REFRESH)              echo "tuidev update --configs renames the menu plugin to match" ;;
+    esac
+    return 0
+}
+
+# agents_config [--edit | --template | get KEY | set KEY VALUE] — the
+# effective settings and where they came from; --edit opens the file in your
+# text editor (made from the template first when there is none); --template
+# prints that template; get prints one value; set changes one in the file.
 agents_config() {
     local key
-    if [[ "${1:-}" == --edit ]]; then
-        [[ -r "$AGENTS_CONF" ]] || { echo "agents: $AGENTS_CONF does not exist" >&2; return 1; }
-        if [[ "$(uname)" == Darwin ]]; then open -t "$AGENTS_CONF"; else "${VISUAL:-${EDITOR:-vi}}" "$AGENTS_CONF"; fi
-        return
-    fi
+    case "${1:-}" in
+        "") ;;
+        --edit)
+            _agents_conf_create "$AGENTS_CONF" || return 1
+            if [[ "$(uname)" == Darwin ]]; then open -t "$AGENTS_CONF"; else "${VISUAL:-${EDITOR:-vi}}" "$AGENTS_CONF"; fi
+            return ;;
+        --template) _agents_conf_template; return ;;
+        set)        shift; _agents_conf_set "$@"; return ;;
+        get)        key="${2:-}"
+                    case " $_AGENTS_CONF_KEYS " in
+                        *" $key "*) [[ $# -ne 2 ]] || { printf '%s\n' "${!key-}"; return 0; } ;;
+                    esac
+                    echo "usage: agents config get KEY ('agents config' lists the keys)" >&2; return 2 ;;
+        *)          echo "usage: agents config [--edit | --template | get KEY | set KEY VALUE]" >&2; return 2 ;;
+    esac
     if [[ -r "$AGENTS_CONF" ]]; then echo "# $AGENTS_CONF"; else echo "# $AGENTS_CONF (absent: defaults)"; fi
     for key in $_AGENTS_CONF_KEYS; do
         printf '%s=%s\n' "$key" "${!key-}"

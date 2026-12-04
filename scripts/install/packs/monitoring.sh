@@ -16,8 +16,10 @@
 # tuidev-memguard.service; no systemd, as in a container: a warning and what
 # to run by hand). On macOS it adds SwiftBar and a menu-bar plugin built on
 # `agents`, terminal-notifier, so a click on an agent's notification jumps to
-# its session, and a LaunchAgent that runs the link watcher (`agents link
-# watch`), which opens here what you click in a Herdr pane of another machine.
+# its session, a LaunchAgent that runs the link watcher (`agents link
+# watch`), which opens here what you click in a Herdr pane of another machine,
+# and one that starts SwiftBar at login (dev.tuidev.swiftbar: `agents bar
+# start --login`; AGENTS_BAR_LOGIN=0 turns it off).
 #
 # Entrypoint: monitoring_install
 # Invoked via: ./install.sh --pack monitoring
@@ -128,6 +130,27 @@ _monitoring_prune_plugins() {
     done < <(tuidev_manifest_values file 2>/dev/null)
 }
 
+# _monitoring_plugin_record PATH — which plugin this install placed, and from
+# which tuidev: $TUIDEV_STATE_DIR/bar.plugin ("VERSION<TAB>PATH"), which
+# `agents doctor` and the menu's health line compare with the installed
+# version and with the copy SwiftBar runs. The first time (no record yet: a
+# new install, or the first update that brings the menu's guide) it also
+# leaves run/bar.welcome, the menu's one-time Welcome row, and says so in
+# _MONITORING_MENU_NEW.
+_MONITORING_MENU_NEW=false
+_monitoring_plugin_record() {
+    local stamp="$TUIDEV_STATE_DIR/bar.plugin" v=""
+    _MONITORING_MENU_NEW=false
+    [[ -e "$stamp" ]] || _MONITORING_MENU_NEW=true
+    [[ "$DRY_RUN" != true ]] || return 0
+    [[ ! -r "$MONITORING_REPO/VERSION" ]] || read -r v < "$MONITORING_REPO/VERSION" || true
+    if ! { mkdir -p "$TUIDEV_STATE_DIR/run" && printf '%s\t%s\n' "${v:--}" "$1" > "$stamp"; } 2>/dev/null; then
+        print_warning "could not record the menu plugin in $stamp (continuing)"
+        return 0
+    fi
+    [[ "$_MONITORING_MENU_NEW" != true ]] || : > "$TUIDEV_STATE_DIR/run/bar.welcome"
+}
+
 _monitoring_swiftbar() {
     local app_path=""
     if command_exists brew; then
@@ -157,12 +180,13 @@ _monitoring_swiftbar() {
     install_config "$dir/$name" "$MONITORING_REPO/configs/swiftbar/agents.10s.sh" --overwrite
     [[ "$DRY_RUN" == true ]] || chmod 0755 "$dir/$name"
     _monitoring_prune_plugins "$dir" "$name"
+    _monitoring_plugin_record "$dir/$name"
 
-    print_info "Open SwiftBar once (open -a SwiftBar) and turn on Launch at login in its settings."
-    # Steps for the human only where they are still open: SwiftBar is
-    # installed and not running; terminal-notifier is installed.
-    if [[ "$DRY_RUN" == true ]] || { tuidev_cask_find_app swiftbar >/dev/null && ! pgrep -xq SwiftBar 2>/dev/null; }; then
-        print_todo "Open SwiftBar once (open -a SwiftBar) and turn on Launch at login in its settings"
+    # Steps for the human only where they are still open: the menu is new
+    # here (it starts by itself, at the end of this pack: _monitoring_login);
+    # terminal-notifier is installed.
+    if [[ "$DRY_RUN" == true ]] || { [[ "$_MONITORING_MENU_NEW" == true ]] && tuidev_cask_find_app swiftbar >/dev/null; }; then
+        print_todo "Click the terminal icon in the menu bar (SwiftBar, which tuidev starts now and at every login): its menu has Settings and Guide"
     fi
     if command_exists terminal-notifier || [[ "$DRY_RUN" == true ]]; then
         print_todo "Allow terminal-notifier's notifications when macOS asks (System Settings > Notifications), and let it control your terminal app on the first click"
@@ -171,10 +195,10 @@ _monitoring_swiftbar() {
     print_info "The first click asks to let terminal-notifier control your terminal app: allow it, so a click lands on the session's tab (declined, it only brings the app forward)."
 }
 
-# _monitoring_launchagent LABEL LOGNAME WHAT RESTART — one of agents' own
-# LaunchAgents: the plist (configs/agents/LABEL.plist) with this install's
-# paths filled in, then (re)loaded so a new agents takes over.
-_monitoring_launchagent() {
+# _monitoring_launchagent_file LABEL LOGNAME WHAT — the plist of one of
+# agents' own LaunchAgents (configs/agents/LABEL.plist) with this install's
+# paths filled in, written and recorded; nothing is loaded.
+_monitoring_launchagent_file() {
     local label="$1" plist="$HOME/Library/LaunchAgents/$1.plist" tmp
     local log="$HOME/Library/Logs/$2.log"
     local path="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -184,6 +208,14 @@ _monitoring_launchagent() {
         "$MONITORING_REPO/configs/agents/$label.plist" > "$tmp"
     install_config "$plist" "$tmp" --overwrite
     rm -f "$tmp"
+}
+
+# _monitoring_launchagent LABEL LOGNAME WHAT RESTART — one of agents' own
+# LaunchAgents: its plist (_monitoring_launchagent_file), then (re)loaded so
+# a new agents takes over.
+_monitoring_launchagent() {
+    local label="$1" plist="$HOME/Library/LaunchAgents/$1.plist"
+    _monitoring_launchagent_file "$1" "$2" "$3"
     if [[ "$DRY_RUN" == true ]]; then
         run_cmd launchctl bootstrap "gui/$(id -u)" "$plist"
         return 0
@@ -292,6 +324,42 @@ _monitoring_link() {
     print_info "link watcher: a Ctrl-click on a localhost link in a Herdr pane of another machine opens here ('agents link' shows it; AGENTS_LINK=0 in $MONITORING_CONF turns it off)."
 }
 
+# SwiftBar at login, and now. SwiftBar's own "Launch at login" switch is a
+# registration with macOS that only the app can make for itself
+# (SMAppService, kept in the background-items database): there is no
+# `defaults` key and no URL for it. So the pack adds a LaunchAgent of its
+# own, like the sampler's: one run of `agents bar start --login` at login,
+# which opens SwiftBar unless it runs already.
+#   - Reversible: the plist is in the manifest, and uninstall.sh boots the
+#     job out and removes it. SwiftBar's own switch is never touched.
+#   - Yours to turn off: AGENTS_BAR_LOGIN=0 (the menu's Settings has the
+#     switch) makes each run do nothing. It lives in your agents.conf, which
+#     no install or update overwrites, so an update never turns it back on.
+#   - Loading the job runs it once: that is what starts SwiftBar at the end
+#     of an install. It needs a desktop login to load into; over SSH on a
+#     Mac nobody is logged in to, the plist is placed and launchd loads it at
+#     the next login.
+# Not in MONITORING_JOBS: a job there fails `tuidev check` on a Mac where
+# SwiftBar was never installed. `agents doctor` has its row (menu at login).
+MONITORING_LOGIN_LABEL="dev.tuidev.swiftbar"
+_monitoring_login() {
+    if [[ "$DRY_RUN" != true ]] && ! tuidev_cask_find_app swiftbar >/dev/null; then
+        print_info "SwiftBar is not installed: nothing to start at login (once it is: tuidev install --pack monitoring)."
+        return 0
+    fi
+    if [[ "$DRY_RUN" == true ]] || launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+        _monitoring_launchagent "$MONITORING_LOGIN_LABEL" tuidev-swiftbar "SwiftBar at login" "agents bar start"
+    else
+        _monitoring_launchagent_file "$MONITORING_LOGIN_LABEL" tuidev-swiftbar "SwiftBar at login"
+        print_info "no desktop login here (SSH?): SwiftBar starts at your next login."
+    fi
+    if [[ "$(AGENTS_CONF="$MONITORING_CONF" bash "$MONITORING_REPO/bin/agents" config get AGENTS_BAR_LOGIN 2>/dev/null)" == 0 ]]; then
+        print_info "menu bar: you turned SwiftBar at login off (AGENTS_BAR_LOGIN=0 in $MONITORING_CONF): the job is in place and does nothing until you turn it on."
+    else
+        print_info "menu bar: SwiftBar starts now and at every login; 'Start at login' in the menu's Settings (AGENTS_BAR_LOGIN=0 in $MONITORING_CONF) turns that off."
+    fi
+}
+
 monitoring_install() {
     print_header "Pack: monitoring"
 
@@ -302,6 +370,8 @@ monitoring_install() {
         _monitoring_sampler
         _monitoring_memguard
         _monitoring_link
+        # Last: the menu's first refresh then finds the sampler and the guard running.
+        _monitoring_login
     else
         _monitoring_linux_units
         print_info "link watcher: on the machine you sit at, run 'agents link watch' in a tmux pane (or a systemd user service)."

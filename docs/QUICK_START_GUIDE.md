@@ -25,9 +25,9 @@ The installer ends with a summary of what happened and what to expect, then "Nex
 
 ## 3. Two steps only you can do (macOS)
 
-The monitoring pack installs SwiftBar for the menu bar and terminal-notifier for notifications. macOS wants a person for both:
+The monitoring pack installs SwiftBar for the menu bar and terminal-notifier for notifications. SwiftBar starts by itself, at the end of the install and at every login. Two things are left to you:
 
-1. Open SwiftBar once: `open -a SwiftBar`. Turn on Launch at login in its settings.
+1. Click the terminal icon in the menu bar. A **Welcome** row opens the guide to the menu the first time; **Settings…** and **Guide** stay at the bottom of it ([the menu](agent-workflows.md#menu-bar-swiftbar-macos)).
 2. Allow notifications from terminal-notifier when macOS asks, or in System Settings > Notifications. If none appear, `terminal-notifier -diagnose` says why. The first click on a banner asks to let terminal-notifier control your terminal app; allow it, so a click lands on the session's tab.
 
 For agent state in Herdr, also run `herdr integration install claude` (and `codex`) once.
