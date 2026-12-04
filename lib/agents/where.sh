@@ -296,14 +296,15 @@ _agents_rex_show_at() {
 # (`rex -S HOST ls`), each one's blocks (`block ls`), each block's shell and
 # foreground process (`block call process`); at most 16 sessions and 64
 # blocks, six calls at a time (each is a connection to that machine), 6 s a
-# call. The pane is the one whose foreground process or shell PID is; else,
+# call, and no new batch once the sessions took 10 s or all of it 15 s (a
+# slow server costs a wait, not a minute). The pane is the one whose foreground process or shell PID is; else,
 # with a TARGET, the one an ancestor of PID is (that machine's `ps`, over
 # ssh). Nothing when Rex there does not answer this rex (unreachable, or a
 # server this rex is too old or too new for) or no pane of it holds PID.
 # Asked when you go to a session or peek at it, never on a refresh.
 _agents_rex_remote_pane() {
-    local host="$1" target="${2:-}" pid="${3:-}" rex dir s b n=0 opts blocks hit="" re=$'^session:[A-Za-z0-9-]+\tblock:[A-Za-z0-9-]+$'
-    [[ -n "$host" && "$pid" =~ ^[0-9]+$ ]] && command -v jq >/dev/null 2>&1 || return 0
+    local host="$1" target="${2:-}" pid="${3:-}" rex dir s b n=0 t0=$SECONDS opts blocks hit="" pids=() re=$'^session:[A-Za-z0-9-]+\tblock:[A-Za-z0-9-]+$'
+    [[ -n "$host" && "$pid" =~ ^[1-9][0-9]{0,9}$ && $pid -gt 1 ]] && command -v jq >/dev/null 2>&1 || return 0
     rex="$(_agents_rex)"
     [[ -n "$rex" ]] || return 0
     opts=(--autostart=false --timeout 5s -S "$host")
@@ -313,18 +314,20 @@ _agents_rex_remote_pane() {
         n=$((n + 1)); [[ $n -le 16 ]] || break
         ( _agents_timeout 6 "$rex" "${opts[@]}" block ls -s "$s" --json 2>/dev/null \
             | jq -r --arg s "$s" '.blocks[]? | [$s, (.block_id // "-")] | @tsv' > "$dir/s.$n" 2>/dev/null ) </dev/null &
-        [[ $((n % 6)) -ne 0 ]] || wait
+        pids+=($!)
+        if [[ $((n % 6)) -eq 0 ]]; then wait "${pids[@]}"; pids=(); [[ $((SECONDS - t0)) -lt 10 ]] || break; fi
     done < <(_agents_timeout 6 "$rex" "${opts[@]}" ls --json 2>/dev/null | jq -r '.sessions[]?.session_id // empty' 2>/dev/null)
-    wait
-    n=0
+    [[ ${#pids[@]} -eq 0 ]] || wait "${pids[@]}"
+    pids=() n=0
     while IFS=$'\t' read -r s b; do
         [[ "$b" =~ ^block:[A-Za-z0-9-]+$ ]] || continue
         n=$((n + 1)); [[ $n -le 64 ]] || break
         ( _agents_timeout 6 "$rex" "${opts[@]}" block call -s "$s" -b "$b" process 2>/dev/null \
             | jq -r --arg s "$s" --arg b "$b" '[$s, $b, (.foreground.pid // 0), (.child.pid // 0)] | @tsv' > "$dir/b.$n" 2>/dev/null ) </dev/null &
-        [[ $((n % 6)) -ne 0 ]] || wait
+        pids+=($!)
+        if [[ $((n % 6)) -eq 0 ]]; then wait "${pids[@]}"; pids=(); [[ $((SECONDS - t0)) -lt 15 ]] || break; fi
     done < <(cat "$dir"/s.* 2>/dev/null)
-    wait
+    [[ ${#pids[@]} -eq 0 ]] || wait "${pids[@]}"
     blocks="$(cat "$dir"/b.* 2>/dev/null)"
     rm -rf "$dir"
     [[ -n "$blocks" ]] || return 0

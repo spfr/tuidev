@@ -921,7 +921,11 @@ The menu bar's own notifications (kills, reaps, lid mode, a failed jump) use ter
 
 Claude Code sends "Claude is waiting for your input" a minute after every turn end. It holds that back itself while a background subagent runs or a `/loop` wake-up is pending, but not while a background command the session started (the Bash tool's `run_in_background`: a build, a test run, an `until …; do sleep 30; done` loop) still runs. That session is waiting for its command, not for you: Claude Code wakes it when the command ends, it takes another turn by itself, and a minute after *that* turn the notification comes again. With several commands or a long orchestration, that is a banner for every step in between.
 
-So the shipped `Stop` hook runs `notify.sh --turn-end`, which reads what Claude Code lists as in flight at the turn end (`background_tasks` in the hook's input, the `shell` ones) and notes it per session in `~/.config/tuidev/run/bgwait/`. The idle notification that follows such a turn end shows nothing, and outside Herdr no `done` wait opens for it. It needs `jq`. The notification still comes when:
+So the shipped `Stop` hook runs `notify.sh --turn-end`, which reads what Claude Code lists as in flight at the turn end (`background_tasks` in the hook's input, the `shell` ones) and notes it per session in `~/.config/tuidev/run/bgwait/`. The idle notification that follows such a turn end is held: nothing shows, and outside Herdr no `done` wait opens. It needs `jq`.
+
+Held is not dropped. When the hold runs out (5 minutes after the turn end at most) and nothing happened in between, no command's end woke the session: it started a dev server for you to look at, say, which never ends. The notification then shows and the wait opens, a few minutes late. "Nothing happened" means no later turn end rewrote or removed the note and the session wrote nothing to its transcript.
+
+The notification comes at once when:
 
 - the turn ends with no command of the session's own running: the work is done, or only a subagent, a monitor or a workflow is left (Claude Code decides those itself);
 - every command still running was first seen running more than 10 minutes ago: a dev server or a watcher never ends, so it holds nothing back after that. `TUIDEV_NOTIFY_BG_WAIT` sets the limit in seconds (600); `0` turns the whole rule off;
@@ -931,7 +935,7 @@ So the shipped `Stop` hook runs `notify.sh --turn-end`, which reads what Claude 
 
 A note counts for 5 minutes after its turn end at most, so one left by an earlier turn (a turn you interrupt runs no `Stop` hook) soon counts for nothing.
 
-Measured on the test Mac over a month of transcripts: 43% of the idle banners (502 of 1,159) came while a background command of the session's own was still running, and after 9 in 10 of those the session went on by itself. Of the 1,522 background commands, 97% of those that ended did so within 30 minutes; most of the 103 that never did had run for over 2 hours. The rule errs towards showing: once a command has run past the limit, the banner is back for the turns that end after it.
+Measured on the test Mac over a month of transcripts: 43% of the idle banners (502 of 1,159) came while a background command of the session's own was still running, and after 9 in 10 of those the session went on by itself. Of the 1,522 background commands, 97% of those that ended did so within 30 minutes; most of the 103 that never did had run for over 2 hours. The rule errs towards showing: a held notification comes late rather than never, and once a command has run past the limit, the banner is back at once for the turns that end after it.
 
 ## Machine-readable output: `agents json`
 
@@ -1043,6 +1047,7 @@ The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf)
 | `AGENTS_GLYPHS` | empty | The [mark](#marks-by-kind-of-session) in front of each kind of session: `KIND=GLYPH` words replace single ones (`AGENTS_GLYPHS="codex=C shell=$"`); `off` shows none |
 | `AGENTS_LINK` | `1` | `0` turns off the link watcher, which opens here what you Ctrl-click in a Herdr pane of another machine; `agents link restart` applies a change ([remote.md](remote.md#remote-feels-local-ports-links-and-files)) |
 | `AGENTS_REMOTE_HOSTS` | empty | ssh hosts that count as your machines besides the ones saved in Herdr and the [hosts Rex knows](remote.md#rex-hosts); space-separated |
+| `AGENTS_REX_HOSTS` | `1` | `0`: the [hosts Rex knows](remote.md#rex-hosts) are not machines |
 | `AGENTS_HC_MIRROR` | `0` | Experimental. `1` mirrors every agent pane of this machine's Herdr into herdr-core, so Herdr's phone app lists them ([remote.md](remote.md#herdrs-phone-app-agents-hc)). Off by default: a pane takes the phone's size while the phone shows it. `0` ends the mirrors a sync started |
 | `AGENTS_HC_MIRROR_FIT` | `1` | With mirrors on, focusing a mirrored pane gives it its own size back while the phone still shows it ([remote.md](remote.md#a-phone-sized-pane-at-your-desk)); `0` leaves the size to the phone |
 | `AGENTS_HC_UP` | `1` | The herdr-core pack's job (at login and every 5 minutes) starts herdr-core when it is not running; `0` starts nothing |

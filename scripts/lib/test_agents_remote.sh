@@ -1005,6 +1005,14 @@ EOF
     _agents_self_host() { echo selfbox; }
     [[ "$(_agents_rex_hosts)" == "me@devbox.example${T}me@devbox.example"$'\n'"workbox${T}other@elsewhere.example"$'\n'"Side box${T}ssh://me@sidebox.example:2222"$'\n'"selfbox${T}me@SelfBox.example" ]] \
         || fail "Rex's hosts: $(_agents_rex_hosts)"
+    # The host Rex lists under this machine's own id is this machine, whatever
+    # its name or address; AGENTS_REX_HOSTS=0 leaves Rex's hosts out.
+    ( _agents_rex_self_id() { echo 1; }
+      [[ "$(_agents_rex_hosts | cut -f1 | tr '\n' ' ')" == "workbox Side box selfbox " ]] ) || fail "Rex's own id for this machine did not leave it out"
+    [[ -z "$(AGENTS_REX_HOSTS=0 _agents_rex_hosts)" ]] || fail "AGENTS_REX_HOSTS=0 still lists Rex's hosts"
+    _agents_conf_valid AGENTS_REX_HOSTS 0 || fail "AGENTS_REX_HOSTS=0 refused"
+    _agents_conf_valid AGENTS_REX_HOSTS yes && fail "AGENTS_REX_HOSTS=yes passed the config check"
+    [[ -z "$(_agents_rex_remote_pane devbox devbox 0)$(_agents_rex_remote_pane devbox devbox 1)" ]] || fail "pid 0 or 1 matched a Rex pane"
     # Your ssh config's alias "devbox" is the host Rex has under its full name.
     printf 'user me\nhostname devbox.example\nport 22\n' > "$FAKE/G.devbox"
     printf 'user me\nhostname devbox.example\nport 22\n' > "$FAKE/G.me@devbox.example"

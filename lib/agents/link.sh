@@ -551,7 +551,7 @@ _agents_link_watch() {
             case "$known" in *" $label "*) continue ;; esac
             known+="$label "
             _agents_link_loop "$label" "$target" &
-        done < <(_agents_machines)
+        done < <(AGENTS_REX_HOSTS=0 _agents_machines)
         _agents_forward_sweep </dev/null || true
         sleep 60 &
         wait $!

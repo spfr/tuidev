@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **A host Rex knows is one of your machines**: `agents map`, `agents board`, `agents ports` and the menu list it like a Herdr machine (once, when it is both), `enter` on a session there shows its pane in Rex on this Mac, and `agents map --rex MACHINE PID` prints the join key with its `rex_host`. [Rex hosts](docs/remote.md#rex-hosts)
+- **A host Rex knows is one of your machines**: `agents map`, `agents board`, `agents ports` and the menu list it like a Herdr machine (once, when it is both), `enter` on a session there shows its pane in Rex on this Mac, and `agents map --rex MACHINE PID` prints the join key with its `rex_host`. `AGENTS_REX_HOSTS=0` turns it off; the link watcher follows a Rex host only when Herdr or `AGENTS_REMOTE_HOSTS` names it too. [Rex hosts](docs/remote.md#rex-hosts)
 - **A Rex join key in `agents json` and `agents tsv`**: each agent carries `rex_session` and `rex_block`, the ids Rex gives the terminal it runs in (null outside Rex), next to `herdr_pane` and `session_id`; the `ident` record gains the same two fields. [The JSON schema](docs/agent-workflows.md#json-schema)
 
 ### Changed
@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test's port is not a preview**: `agents map` and the menu's Machines row listed what a test run listens on (the `httptest` servers of a `go test -race ./...`, six rows of `PKG.test` on ports that live for seconds) under Previews and dev servers. A listener that belongs to a test run (`go test`'s and `cargo test`'s binaries, `node --test`, what they start) is no longer one; `agents ports` still lists it. [What counts as a preview](docs/remote.md#the-map-what-runs-where-and-one-key-to-stop-it).
 
-- **No "waiting for your input" while a session waits for its own command**: Claude Code sends its idle notification a minute after every turn end, also while a background command the session started still runs and will wake it. New `Stop` and `StopFailure` hooks (`notify.sh --turn-end`) note those commands, and the banner, the toast and the `done` wait are held back for up to 10 minutes of a command's run (`TUIDEV_NOTIFY_BG_WAIT`; `0` for the old behaviour); permission prompts and questions always show. [A session that waits for its own command](docs/agent-workflows.md#a-session-that-waits-for-its-own-command)
+- **No "waiting for your input" while a session waits for its own command**: Claude Code sends its idle notification a minute after every turn end, also while a background command the session started still runs and will wake it. New `Stop` and `StopFailure` hooks (`notify.sh --turn-end`) note those commands, and the banner, the toast and the `done` wait are held back for up to 10 minutes of a command's run (`TUIDEV_NOTIFY_BG_WAIT`; `0` for the old behaviour); permission prompts and questions always show. A held notification is not lost: it shows a few minutes later when no command's end woke the session (a dev server never ends). [A session that waits for its own command](docs/agent-workflows.md#a-session-that-waits-for-its-own-command)
 
 ## [3.29.3] - 2026-12-04
 

@@ -76,22 +76,39 @@ _agents_rex_hosts_raw() {
     _agents_timeout 3 "$rex" --autostart=false --timeout 2s hosts --json 2>/dev/null
 }
 
+# _agents_rex_self_id — the id Rex's server here has for this machine (`rex
+# whoami --json`, its host_id): a host listed under that id is this machine,
+# whatever name or address it is listed by. Never under the test harness
+# (AGENTS_TESTING): a test redefines it.
+_agents_rex_self_id() {
+    [[ -z "${AGENTS_TESTING:-}" ]] || return 0
+    local rex
+    rex="$(_agents_rex)"
+    [[ -n "$rex" ]] && command -v jq >/dev/null 2>&1 || return 0
+    _agents_timeout 3 "$rex" --autostart=false --timeout 2s whoami --json 2>/dev/null \
+        | jq -r '.host_id | strings | select(test("^[A-Za-z0-9:_-]{1,128}$"))' 2>/dev/null
+}
+
 # _agents_rex_hosts — "LABEL<TAB>TARGET" for each host Rex knows that ssh
 # reaches: LABEL as Rex has it (what `rex -S` takes: at most 128 characters,
 # none a control character or a backslash, no leading "-"), TARGET its first
 # ssh:// address as an ssh destination (user@host; the URL when it names a
 # port). A host with no such address is left out: a machine here is asked
-# over ssh. Nothing without rex or jq.
+# over ssh; so is the one Rex lists under this machine's own id
+# (_agents_rex_self_id). Nothing without rex or jq, or with
+# AGENTS_REX_HOSTS=0. Lengths are bytes (LC_ALL=C), as awk counts them.
 _agents_rex_hosts() {
-    local label ep re='^ssh://(([A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+)(:[0-9]{1,5})?/?$'
-    command -v jq >/dev/null 2>&1 || return 0
+    local LC_ALL=C me label ep re='^ssh://(([A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+)(:[0-9]{1,5})?/?$'
+    [[ "${AGENTS_REX_HOSTS:-1}" != 0 ]] && command -v jq >/dev/null 2>&1 || return 0
+    me="$(_agents_rex_self_id)"; me="${me#host:}"
     while IFS=$'\t' read -r label ep; do
         [[ -n "$label" && ${#label} -le 128 && "$label" != -* && "$label" != *[[:cntrl:]\\]* ]] || continue
         [[ "$ep" =~ $re ]] || continue
         if [[ -n "${BASH_REMATCH[3]}" ]]; then ep="${ep%/}"; else ep="${BASH_REMATCH[1]}"; fi
         _agents_target_ok "$ep" || continue
         printf '%s\t%s\n' "$label" "$ep"
-    done < <(_agents_rex_hosts_raw | jq -r '.hosts[]?.host | select((.label | type) == "string")
+    done < <(_agents_rex_hosts_raw | jq -r --arg me "$me" '.hosts[]?.host | select((.label | type) == "string")
+        | select($me == "" or (((.id | strings) // "") | ltrimstr("host:")) != $me)
         | [.label, ([.endpoints[]? | select(type == "string" and startswith("ssh://"))][0] // "-")] | @tsv' 2>/dev/null)
 }
 
