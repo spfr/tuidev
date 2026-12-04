@@ -57,6 +57,30 @@ before="$(printf '%s\n' 'compinit' 'compinit')"; printf '%s\n' "$before" > "$HOM
 [[ "$(cat "$HOME/.zshrc")" == "$before" ]] || fail "the check edited the file"
 pass "one call, no file: silent; the file is never edited"
 
+# --- Your own startup lines beside the block (check_shell_clashes) ---------------------
+# The list the installer printed, again (scripts/lib/shell_clash.sh, which
+# test_shell_clash.sh covers): a warning counts, notes stay out of --brief,
+# and the second compinit is left to the count above.
+# shellcheck source=shell_clash.sh disable=SC1091
+. "$LIB_DIR/shell_clash.sh"
+eval "$(sed -n '/^check_shell_clashes() {/,/^}/p' "$LIB_DIR/../health_check.sh")"
+# shellcheck disable=SC2034  # REPO_DIR and BRIEF are the eval'd check's
+clash() { ( REPO_DIR="$LIB_DIR/../.." OPT_WARN=0 BRIEF="$1"; check_shell_clashes 2>&1; echo "end $OPT_WARN" ); }
+{ printf '%s\n' "alias gl='git log'"; block; printf '%s\n' 'compinit'; } > "$HOME/.zshrc"
+printf '%s\n' 'gc() { git commit -m "$*"; }' > "$HOME/.zshrc.local"
+before="$(cat "$HOME/.zshrc" "$HOME/.zshrc.local")"
+out="$(clash false)"
+[[ "$out" == *"Shell startup files"*"  - ~/.zshrc:1  alias gl is defined here"*"⚠ ~/.zshrc.local:1  function gc is defined here"*"unalias gc"*"end 1" && "$out" != *compinit* ]] \
+    || fail "the clashes, in full: $out"
+out="$(clash true)"
+[[ "$out" == *"⚠ ~/.zshrc.local:1  function gc"*"end 1" && "$out" != *"alias gl"* ]] || fail "the clashes, brief: $out"
+[[ "$(cat "$HOME/.zshrc" "$HOME/.zshrc.local")" == "$before" ]] || fail "the check edited a startup file"
+rm -f "$HOME/.zshrc.local"
+out="$(clash true)"; [[ "$out" == "end 0" ]] || fail "notes alone, brief: $out"
+rm -f "$HOME/.zshrc"
+out="$(clash false)"; [[ "$out" == *"nothing in your zsh startup files clashes"*"end 0" ]] || fail "no startup files: $out"
+pass "your own lines beside the block: listed, a line that stops a file counts as a warning, notes stay out of --brief, nothing edited"
+
 # --- The Seatbelt smoke probe inside a sandbox ---------------------------------------
 # A fake sandbox-exec: Seatbelt refusing to nest (rc 71), or another failure.
 STUBS="$tmp/stubs"; mkdir -p "$STUBS"
