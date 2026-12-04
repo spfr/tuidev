@@ -15,18 +15,27 @@
 #   - Reading writes nothing under $HOME: no tool that writes when asked is
 #     run (go, pnpm, fnm), npm runs with its debug log off, uv with
 #     --no-cache, git with --no-optional-locks and core.fsmonitor off.
-#   - disk_apply and disk_pick are the only paths that change anything, in
-#     two tiers. Tier 1 (--fix) runs only a tool's own cleanup command from a
-#     fixed list (_disk_allowed): the caches of go (build), npm, pnpm, bun,
-#     uv, pip, CocoaPods, deno, yarn and cypress, fnm uninstall and uv python
-#     uninstall, and never rm (that is tier 1 only). Tier 2 (--fix --all, --fix --pick, or the review
-#     --fix offers at a terminal) adds a fixed list of heavier cleanups
-#     (_disk_offerable_tier2): other tools' own commands (_disk_allowed_heavy:
-#     brew cleanup, go clean -modcache, pnpm store prune, playwright
-#     uninstall, dangling container images, unavailable simulators) and rm
-#     of named cache folders, of an idle repo's ignored build folders, of
-#     fnm's dead links, and git worktree remove of a clean, idle worktree.
-#     Never a `yours` item, never a folder git does not ignore.
+#   - disk_apply and disk_pick are the only paths that change anything, and
+#     every item has one tier (_disk_class; the tiers and who may say yes to
+#     each are scripts/lib/fix.sh's, the same in tuidev perf, mem and tune):
+#       SAFE     a tool's own cache command from a fixed list (_disk_allowed):
+#                the caches of go (build), npm, pnpm, bun, uv, pip, CocoaPods,
+#                deno, yarn and cypress. Never rm. --fix asks; --fix --yes
+#                runs them.
+#       CONFIRM  what frees real space or cannot be undone: fnm uninstall and
+#                uv python uninstall of a superseded runtime, and a fixed list
+#                of heavier cleanups (_disk_offerable_tier2): other tools' own
+#                commands (_disk_allowed_heavy: brew cleanup, go clean
+#                -modcache, pnpm store prune when ~/.npmrc exists, playwright
+#                uninstall, dangling container images, unavailable simulators)
+#                and rm of named cache folders, of an idle repo's ignored
+#                build folders, of fnm's dead links, and git worktree remove
+#                of a clean, idle worktree. Only after a yes typed at a
+#                terminal, one at a time: --yes never runs one.
+#       NEVER    everything else: a `yours` item (a worktree or repo that
+#                holds work, transcripts, VM disks, volumes), another tool's
+#                storage, a folder git does not ignore. Listed with the
+#                reason; nothing here runs a command for one.
 #   - _disk_fix_reason decides, for the report, the JSON and the run alike,
 #     whether an item may run now: a block (global npm packages in a Node
 #     version, a venv on a Python, a pnpm store that cannot be confirmed, a
@@ -37,13 +46,13 @@
 #     asked again with a fresh process table, and a runtime's block, a
 #     worktree's git state and a build folder's ignore rule are worked out
 #     again from the disk.
-#   - Each command is asked for separately, default No; without a terminal
-#     nothing runs unless DISK_ASSUME_YES (--yes) says so. What cannot be
-#     undone and is not a tool's own cache command (_disk_needs_terminal:
-#     folder removals, worktrees, container images, simulators, fnm links)
-#     runs only after a yes typed at a terminal: --yes never covers it.
+#   - Each command is asked for separately, default No (fix_ask: y, N, a for
+#     every SAFE one left, q to stop); without a terminal nothing is asked,
+#     and nothing runs unless --yes says so, which covers SAFE alone
+#     (fix_allows, the one gate, asked in _disk_run_plan for every item).
 #   - Each command run is logged (perf_log, $TUIDEV_STATE_DIR/disk.log) with
-#     the bytes before and after; a failure stops that item only.
+#     the bytes before and after, measured with du, and how to get it back;
+#     a failure stops that item only.
 #
 # It is not a Mac cleaner: no app leftovers, browser or system caches,
 # Downloads or Trash. Only what dev tools and agents leave behind.
@@ -99,8 +108,6 @@ DISK_FREE_BYTES=0
 DISK_TOTAL_BYTES=0
 _DISK_SEEN=$'\n'
 
-DISK_INCLUDE_HEAVY=false
-
 # What the report and the JSON list: items from DISK_MIN_KB up (scripts/disk.sh
 # sets it from --min), and `yours` items only from DISK_YOURS_MIN_KB, 1 GB
 # unless --min names a size.
@@ -108,11 +115,10 @@ DISK_MIN_KB=102400
 DISK_YOURS_MIN_KB=1048576
 
 # Set by scripts/disk.sh: progress on stderr (and "not present" lines with
-# DISK_VERBOSE), whether stdin is a terminal, and --yes.
+# DISK_VERBOSE). Whether there is a terminal and whether --yes was given are
+# fix.sh's (FIX_TTY, fix_begin).
 DISK_PROGRESS=false
 DISK_VERBOSE=false
-DISK_INTERACTIVE=false
-DISK_ASSUME_YES=false
 
 # The fd to find repos with: `auto` looks for fd or fdfind, empty uses find.
 # Tests set it.
@@ -200,8 +206,8 @@ _disk_add() {
 # _disk_block REASON — the item just added must not be offered: REASON says why.
 _disk_block() { DISK_BLOCK[${#DISK_BLOCK[@]} - 1]="$1"; }
 
-# _disk_set_heavy ID KIND TARGET [WARN] — mark the item just added as a Tier 2
-# (heavy) cleanup when its ID matches ID and it is not already Tier 1.
+# _disk_set_heavy ID KIND TARGET [WARN] — mark the item just added as a CONFIRM
+# (heavy) cleanup when its ID matches ID and it is not already SAFE.
 # Checking ID prevents clobbering the previous item when an optional cache dir
 # was absent and _disk_cache returned early. A tool's command (KIND cmd) is
 # never set on a stale item: that tool is gone, so it cannot run, and what it
@@ -323,9 +329,9 @@ _disk_scan_caches() {
     _disk_cache go-build "Go build cache" go go "GOCACHE, go's env file or its default (go is not run)" "$(perf_go_env GOCACHE)" \
         "Compiled Go packages, kept so the next build can skip compiling them." \
         "the next build recompiles every package it needs: minutes on a large module" "go clean -cache" "go clean -cache"
-    # Report only in Tier 1: the module cache also holds the Go toolchains
+    # Report only in SAFE: the module cache also holds the Go toolchains
     # GOTOOLCHAIN downloaded and private modules that may need credentials to
-    # fetch again. Offered in Tier 2 (--all / --pick) with explicit warning.
+    # fetch again. Offered in CONFIRM (--fix asks at a terminal) with explicit warning.
     _disk_cache go-mod "Go module cache" go go "GOMODCACHE, GOPATH, go's env file or its default (go is not run)" "$(perf_go_env GOMODCACHE)" \
         "Every Go module version any build downloaded, and the Go toolchains GOTOOLCHAIN fetched." \
         "every module downloads again (network, minutes), toolchains too, and a private module needs your credentials to fetch" \
@@ -347,8 +353,8 @@ _disk_scan_caches() {
         "pnpm store prune" "pnpm store prune"
     # pnpm store prune acts on the store pnpm is configured with. ~/.npmrc can
     # name another one and is never read (it holds registry tokens), so its
-    # presence alone holds Tier 1 prune back unless the environment names the store;
-    # Tier 2 still offers it with an explicit privacy/store warning.
+    # presence alone holds SAFE prune back unless the environment names the store;
+    # CONFIRM still offers it with an explicit privacy/store warning.
     if (( ${#DISK_ID[@]} > 0 )) && [[ "${DISK_ID[${#DISK_ID[@]} - 1]}" == pnpm ]]; then
         if [[ -z "${npm_config_store_dir:-}" && -e "$HOME/.npmrc" ]]; then
             _disk_block "pnpm's store could not be confirmed: ~/.npmrc may name another one, and it is not read (it holds tokens)"
@@ -374,9 +380,9 @@ _disk_scan_caches() {
     _disk_cache pip "pip cache" pip3 pip "pip3 cache dir" "${p:-$c/pip}" \
         "Wheels and downloads pip kept for the next install." \
         "the next pip install downloads them again" "pip3 cache purge" "pip3 cache purge"
-    # Not Tier 1: brew cleanup also removes old versions from Homebrew's
+    # Not SAFE: brew cleanup also removes old versions from Homebrew's
     # prefix, outside your home, and even its dry run talks to Homebrew's
-    # analytics server. Tier 2 runs it with analytics, auto-update and
+    # analytics server. CONFIRM runs it with analytics, auto-update and
     # autoremove off.
     p="$(_disk_ask brew --cache)"
     _disk_cache brew "Homebrew downloads" brew Homebrew "brew --cache" "${p:-$c/Homebrew}" \
@@ -1148,8 +1154,8 @@ _disk_first3() {
 # _disk_worktree REPO WT HEAD BRANCH NOW DAYS — a linked worktree. Stale when
 # nothing changed in DAYS, or when its commit is merged and a day has passed
 # (a fresh worktree of main is merged by definition), and _disk_wt_risk finds
-# nothing it could lose; otherwise yours. A stale one is a tier 2 cleanup:
-# --fix --all or --fix --pick offers its removal, after a yes typed at a
+# nothing it could lose; otherwise yours. A stale one is a CONFIRM cleanup:
+# --fix offers its removal, after a yes typed at a
 # terminal, and checks it again right before. The command makes git itself
 # refuse untracked files, whatever the repo's status.showUntrackedFiles says.
 _disk_worktree() {
@@ -1256,7 +1262,7 @@ _disk_build_risk() {
 
 # _disk_scan_repo REPO NOW DAYS — build output at the repo's root that git
 # does not track, and its worktrees. In a repo unchanged in DAYS a folder git
-# ignores is stale, and a tier 2 cleanup (but never .venv: a venv often
+# ignores is stale, and a CONFIRM cleanup (but never .venv: a venv often
 # cannot be rebuilt exactly, so it stays report-only); one git does not
 # ignore is yours. In a repo changed since, counted as active and not listed.
 _disk_scan_repo() {
@@ -1455,7 +1461,7 @@ _disk_read_cwds() {
 }
 
 # _disk_needs_cwds I — whether item I's busy check looks at working folders:
-# what tier 2 removes as a folder.
+# what CONFIRM removes as a folder.
 _disk_needs_cwds() {
     case "${DISK_HEAVY_KIND[$1]:-}" in dir|build-dir|cargo-cache|worktree) return 0 ;; esac
     case "${DISK_ID[$1]}" in build:*|worktree:*) return 0 ;; esac
@@ -1645,7 +1651,7 @@ _disk_order() {
     done | sort -t "$(printf '\t')" -k1,1n -k2,2nr | cut -f3
 }
 
-# _disk_allowed COMMAND — the only Tier 1 cleanup commands disk_apply will run:
+# _disk_allowed COMMAND — the only SAFE cleanup commands disk_apply will run:
 # each tool's own, never rm.
 _disk_allowed() {
     case "$1" in
@@ -1660,7 +1666,7 @@ _disk_allowed() {
     return 1
 }
 
-# _disk_allowed_heavy ID COMMAND — strict allowlist for Tier 2 tool commands.
+# _disk_allowed_heavy ID COMMAND — strict allowlist for CONFIRM tool commands.
 _disk_allowed_heavy() {
     case "$1:$2" in
         brew:"env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all") return 0 ;;
@@ -1687,7 +1693,7 @@ _disk_offerable_tier2() {
     local kind="${DISK_HEAVY_KIND[$1]:-}" target="${DISK_HEAVY_TARGET[$1]:-}" id="${DISK_ID[$1]}"
     [[ -n "$kind" ]] || return 1
     if [[ "${DISK_TIER[$1]:-}" != 2 ]]; then
-        # Tier 1 pnpm held back solely because ~/.npmrc exists can opt in at Tier 2.
+        # SAFE pnpm held back solely because ~/.npmrc exists can opt in at CONFIRM.
         [[ "$id" == pnpm && "$kind" == cmd && "${DISK_BLOCK[$1]}" == "pnpm's store could not be confirmed: ~/.npmrc"* ]] || return 1
     fi
     case "$kind" in
@@ -1718,29 +1724,68 @@ _disk_offerable_tier2() {
     esac
 }
 
-# _disk_offerable I — whether --fix may consider item I.
-# Tier 1 only by default; includes Tier 2 when DISK_INCLUDE_HEAVY=true.
+# _disk_offerable I — whether --fix may consider item I: one of the two
+# fixed lists covers it. Its tier (_disk_class) says who may say yes.
 _disk_offerable() {
-    _disk_offerable_tier1 "$1" && return 0
-    [[ "$DISK_INCLUDE_HEAVY" == true ]] && _disk_offerable_tier2 "$1"
+    _disk_offerable_tier1 "$1" || _disk_offerable_tier2 "$1"
 }
 
-# _disk_is_tier1_run I — whether item I runs as Tier 1 (its tool's command
-# from _disk_allowed) rather than through its Tier 2 kind.
+# _disk_is_tier1_run I — whether item I runs its tool's command from
+# _disk_allowed, rather than through its heavy kind.
 _disk_is_tier1_run() { _disk_offerable_tier1 "$1" && [[ -z "${DISK_BLOCK[$1]}" ]]; }
 
+# _disk_class I — item I's tier, for fix_allows: safe, confirm or never.
+#   safe     a tool's own cache command (_disk_allowed), which the tool
+#            fills again by itself
+#   confirm  a superseded runtime (fnm uninstall, uv python uninstall), and
+#            everything on the heavy list (_disk_offerable_tier2): pnpm's
+#            prune when ~/.npmrc may point the store elsewhere, other tools'
+#            heavier commands, folders removed with rm, fnm's links, a clean
+#            idle worktree
+#   never    the rest: yours, another tool's storage, by hand
+# An item on both lists (pnpm) is safe unless its block sends it to the
+# heavy one.
+_disk_class() {
+    if _disk_offerable_tier1 "$1" && { [[ -z "${DISK_BLOCK[$1]}" ]] || ! _disk_offerable_tier2 "$1"; }; then
+        case "${DISK_FIX[$1]}" in
+            "fnm uninstall "*|"uv python uninstall "*) echo confirm ;;
+            *) echo safe ;;
+        esac
+    elif _disk_offerable_tier2 "$1"; then echo confirm
+    else echo never
+    fi
+}
+
 # _disk_needs_terminal I — whether item I runs only after a yes typed at a
-# terminal, never on --yes: what cannot be undone and is not a tool's own
-# cache command. Folders removed with rm (caches without a cleanup command,
-# an idle repo's build folders, cargo's downloads), fnm's links, a worktree,
-# container images (podman, docker) and simulator devices (xcrun).
-_disk_needs_terminal() {
-    _disk_is_tier1_run "$1" && return 1
+# terminal, never on --yes: every CONFIRM item.
+_disk_needs_terminal() { [[ "$(_disk_class "$1")" == confirm ]]; }
+
+# _disk_undo_text I — how to get back what item I's cleanup removes, for the
+# card and the log. One line, no tabs.
+_disk_undo_text() {
+    local fix="${DISK_FIX[$1]}"
+    if _disk_is_tier1_run "$1"; then
+        case "$fix" in
+            "fnm uninstall "*)       echo "fnm install ${fix#fnm uninstall }" ;;
+            "uv python uninstall "*) echo "uv python install ${fix#uv python uninstall }" ;;
+            *) echo "none needed: the tool downloads or rebuilds it on next use" ;;
+        esac
+        return 0
+    fi
     case "${DISK_HEAVY_KIND[$1]:-}" in
-        dir|build-dir|cargo-cache|fnm-links|worktree) return 0 ;;
-        cmd) case "${DISK_ID[$1]}" in docker|podman|coresimulator) return 0 ;; esac ;;
+        worktree)  echo "git worktree add brings a checkout back: the branch and its commits stay in the repo" ;;
+        fnm-links) echo "none needed: the links of processes that are gone" ;;
+        dir|build-dir|cargo-cache) echo "none: the folder is deleted; its tool downloads or rebuilds it on next use" ;;
+        cmd)
+            case "${DISK_ID[$1]}" in
+                playwright) echo "npx playwright install" ;;
+                go-mod)     echo "go mod download, in each project" ;;
+                pnpm)       echo "pnpm install, in each project" ;;
+                brew)       echo "none: old versions and downloads are gone; brew downloads again on reinstall" ;;
+                *)          echo "none: it cannot be undone" ;;
+            esac ;;
+        *) echo "none" ;;
     esac
-    return 1
 }
 
 # _disk_cmd_text I — the command item I's cleanup runs, exactly, for the
@@ -1756,16 +1801,6 @@ _disk_cmd_text() {
         worktree)    printf 'git -c status.showUntrackedFiles=all -C %s worktree remove %s\n' "$(_disk_q "$target")" "$(_disk_q "$path")" ;;
         *)           printf '%s\n' "${DISK_RECLAIM[$1]}" ;;
     esac
-}
-
-# _disk_tier2_reason I — _disk_fix_reason as --fix --all would see item I.
-_disk_tier2_reason() {
-    local saved="$DISK_INCLUDE_HEAVY" r
-    DISK_INCLUDE_HEAVY=true
-    r="$(_disk_fix_reason "$1")"
-    DISK_INCLUDE_HEAVY="$saved"
-    printf '%s' "$r"
-    [[ -z "$r" ]] || echo ""
 }
 
 # _disk_unsafe_path PATH [IS_WORKTREE] — real-folder & inside-$HOME guard.
@@ -1808,10 +1843,6 @@ _disk_unsafe() {
 _disk_fix_reason() {
     local r branch="" repo age
     if ! _disk_offerable "$1"; then
-        if _disk_offerable_tier2 "$1"; then
-            echo "a tier 2 cleanup: '--fix --all' or '--fix --pick' offers it"
-            return 0
-        fi
         case "${DISK_VERDICT[$1]}" in
             yours)   echo "it is yours" ;;
             managed) echo "its own tool owns the cleanup" ;;
@@ -1851,7 +1882,9 @@ _disk_fix_reason() {
         esac
     fi
     r="${DISK_BLOCK[$1]}"
-    if [[ "$DISK_INCLUDE_HEAVY" == true && "${DISK_ID[$1]}" == pnpm && "$r" == "pnpm's store could not be confirmed: ~/.npmrc"* ]]; then
+    # pnpm with a ~/.npmrc: not SAFE (the store may be elsewhere), but a
+    # CONFIRM cleanup a person may say yes to (_disk_class).
+    if [[ "${DISK_ID[$1]}" == pnpm && "$r" == "pnpm's store could not be confirmed: ~/.npmrc"* ]] && _disk_offerable_tier2 "$1"; then
         r=""
     fi
     [[ -n "$r" ]] || r="$(_disk_unsafe "$1")"
@@ -1865,10 +1898,16 @@ _disk_fix_reason() {
 # would otherwise consider.
 _disk_why_full() {
     local r="" s="--fix skips it now"
-    if _disk_offerable "$1"; then r="$(_disk_fix_reason "$1")"
-    elif _disk_offerable_tier2 "$1"; then r="$(_disk_tier2_reason "$1")"; s="--fix --all skips it now"
-    fi
-    printf '%s%s\n' "${DISK_WHY[$1]}" "${r:+; $s: $r}"
+    if _disk_offerable "$1"; then r="$(_disk_fix_reason "$1")"; fi
+    printf '%s%s%s\n' "${DISK_WHY[$1]}" "${r:+; $s: $r}" "$(_disk_confirm_note "$1" "$r")"
+}
+
+# _disk_confirm_note I REASON — for an item --fix offers now (REASON empty)
+# as CONFIRM because of a block that keeps it from being SAFE (pnpm's prune
+# with a ~/.npmrc): that block, as a clause for the why.
+_disk_confirm_note() {
+    [[ -z "$2" && -n "${DISK_BLOCK[$1]}" ]] && _disk_offerable "$1" || return 0
+    printf '; CONFIRM, not SAFE: %s' "${DISK_BLOCK[$1]}"
 }
 
 _disk_heading() {
@@ -1883,14 +1922,12 @@ _disk_heading() {
 # _disk_run_label I REASON — how the command line is introduced.
 _disk_run_label() {
     if _disk_offerable "$1"; then
-        if [[ -z "$2" ]]; then echo "run (--fix offers this)"; else echo "run (--fix skips it now)"; fi
-    elif _disk_offerable_tier2 "$1"; then
-        if [[ -n "$(_disk_tier2_reason "$1")" ]]; then echo "tier 2 (--fix --all skips it now)"
-        elif _disk_needs_terminal "$1"; then echo "tier 2 (--fix --all or --pick offers this, at a terminal only)"
-        else echo "tier 2 (--fix --all or --pick offers this)"
+        if [[ -n "$2" ]]; then echo "$(fix_label "$(_disk_class "$1")") (--fix skips it now)"
+        elif _disk_needs_terminal "$1"; then echo "CONFIRM (--fix asks, at a terminal only)"
+        else echo "SAFE (--fix offers this)"
         fi
     elif [[ "${DISK_VERDICT[$1]}" == managed ]]; then echo "its tool"
-    else echo "by hand (--fix never runs this)"
+    else echo "NEVER (by hand: --fix never runs this)"
     fi
 }
 
@@ -1912,16 +1949,15 @@ disk_report() {
         reason=""; skips="--fix skips it now"; cmd="${DISK_RECLAIM[$i]}"
         if _disk_offerable "$i"; then
             reason="$(_disk_fix_reason "$i")"; cmd="$(_disk_cmd_text "$i")"
-        elif _disk_offerable_tier2 "$i"; then
-            reason="$(_disk_tier2_reason "$i")"; cmd="$(_disk_cmd_text "$i")"; skips="--fix --all skips it now"
         fi
         printf '  %9s  %s   %s\n' "$(_perf_human $((DISK_KB[i] * 1024)))" "${DISK_LABEL[$i]}" "$(_perf_tilde "${DISK_PATH[$i]}")"
         printf '             what: %s\n' "${DISK_WHAT[$i]}"
-        printf '             why:  %s%s\n' "${DISK_WHY[$i]}" "${reason:+; $skips: $reason}"
+        printf '             why:  %s%s%s\n' "${DISK_WHY[$i]}" "${reason:+; $skips: $reason}" "$(_disk_confirm_note "$i" "$reason")"
         [[ -z "${DISK_COST[$i]}" ]] || printf '             cost: %s\n' "${DISK_COST[$i]}"
         if [[ -n "$cmd" ]]; then
-            if _disk_offerable "$i" && [[ -z "$reason" ]]; then offered=$((offered + 1))
-            elif _disk_offerable_tier2 "$i" && [[ -z "$reason" ]]; then t2=$((t2 + 1)); fi
+            if _disk_offerable "$i" && [[ -z "$reason" ]]; then
+                if _disk_needs_terminal "$i"; then t2=$((t2 + 1)); else offered=$((offered + 1)); fi
+            fi
             printf '             %s: %s\n' "$(_disk_run_label "$i" "$reason")" "$cmd"
         fi
         shown=$((shown + 1))
@@ -1943,30 +1979,27 @@ disk_report() {
         print_info "$hidden smaller item(s) not shown ('--min 0' lists them; 'yours' shows from 1 GB unless --min is given)"
     fi
     if (( offered > 0 )); then
-        print_info "'tuidev disk --fix' shows the plan for the $offered 'run (--fix offers this)' line(s), then asks for each. '--explain ID' says more about one; '--json' lists the IDs."
+        print_info "'tuidev disk --fix' shows the plan for the $offered 'SAFE (--fix offers this)' line(s), then asks for each ('--fix --yes' runs them without asking). '--explain ID' says more about one; '--json' lists the IDs."
     fi
     if (( t2 > 0 )); then
-        print_info "'tuidev disk --fix --all' (or '--fix --pick') adds the $t2 'tier 2' line(s); those marked 'at a terminal only' run only after a yes typed at a terminal, never with --yes."
+        print_info "'tuidev disk --fix' also asks about the $t2 'CONFIRM' line(s), one at a time, only after a yes typed at a terminal: --yes never runs one."
     fi
     return 0
 }
 
 # _disk_group I — where item I goes in the summary, by what you can do about
-# it: ready (--fix offers it now), tier2 (--fix --all or --pick offers it
-# now), held (one of them would, but not now), hand (a command only you run),
-# managed, yours.
+# it: ready (SAFE and --fix offers it now), tier2 (CONFIRM and --fix asks
+# about it now, at a terminal), held (--fix would, but not now), hand (a
+# command only you run), managed, yours.
 _disk_group() {
     local r
     [[ "${DISK_VERDICT[$1]}" != yours ]] || { echo yours; return 0; }
-    if _disk_offerable_tier1 "$1"; then
+    if _disk_offerable "$1"; then
         r="$(_disk_fix_reason "$1")"
-        if [[ -z "$r" ]]; then echo ready; return 0; fi
-        # Tier 1 held back may still be a tier 2 cleanup (pnpm with ~/.npmrc).
-        _disk_offerable_tier2 "$1" || { echo held; return 0; }
-    fi
-    if _disk_offerable_tier2 "$1"; then
-        r="$(_disk_tier2_reason "$1")"
-        if [[ -z "$r" ]]; then echo tier2; else echo held; fi
+        if [[ -n "$r" ]]; then echo held
+        elif _disk_needs_terminal "$1"; then echo tier2
+        else echo ready
+        fi
         return 0
     fi
     if [[ "${DISK_VERDICT[$1]}" == managed ]]; then echo managed; else echo hand; fi
@@ -1974,12 +2007,12 @@ _disk_group() {
 
 _disk_group_title() {
     case "$1" in
-        ready)   echo "Ready to clear|'--fix' asks before each one, default No" ;;
-        tier2)   echo "Heavier cleanups (tier 2)|'--fix --all' or '--fix --pick' asks before each; those marked * only at a terminal, never with --yes" ;;
-        hand)    echo "Safe to clear, by hand|rebuilt or downloaded again when needed; --fix never runs these" ;;
-        held)    echo "Held back right now|--fix (or --fix --all) would offer these, but not as things stand" ;;
-        managed) echo "Another tool's storage|clear it with that tool's own command" ;;
-        yours)   echo "Yours|listed for information, never offered" ;;
+        ready)   echo "SAFE: ready to clear|'--fix' asks before each one, default No; '--fix --yes' runs them" ;;
+        tier2)   echo "CONFIRM: heavier cleanups|'--fix' asks before each, only at a terminal, one at a time; never with --yes" ;;
+        hand)    echo "NEVER automated: safe to clear, by hand|rebuilt or downloaded again when needed; --fix never runs these" ;;
+        held)    echo "Held back right now|--fix would offer these, but not as things stand" ;;
+        managed) echo "NEVER automated: another tool's storage|clear it with that tool's own command" ;;
+        yours)   echo "NEVER: yours|listed for information, never offered: it may hold work that exists nowhere else" ;;
     esac
 }
 
@@ -2038,10 +2071,8 @@ disk_summary() {
             [[ -n "$i" ]] || continue
             case "$g" in
                 ready)   right="$(_disk_cmd_text "$i")" ;;
-                tier2)   right="$(_disk_short "$(_disk_cmd_text "$i")")"
-                         if _disk_needs_terminal "$i"; then right="* $right"; fi ;;
-                held)    if _disk_offerable_tier1 "$i"; then right="$(_disk_fix_reason "$i")"; else right="$(_disk_tier2_reason "$i")"; fi
-                         right="$(_disk_short "$right")" ;;
+                tier2)   right="$(_disk_short "$(_disk_cmd_text "$i")")" ;;
+                held)    right="$(_disk_short "$(_disk_fix_reason "$i")")" ;;
                 managed) right="${DISK_RECLAIM[$i]:-$(_perf_tilde "${DISK_PATH[$i]}")}" ;;
                 yours)   right="$(_perf_tilde "${DISK_PATH[$i]}")" ;;
                 *)       right="$(_disk_short "${DISK_RECLAIM[$i]}")" ;;
@@ -2058,11 +2089,11 @@ disk_summary() {
             (( fn > 0 )) || continue
             printed=$((printed + 1))
             if [[ "$kind" == build && "$g" == tier2 ]]; then
-                printf '  %9s  %s\n' "$(_perf_human $((fkb * 1024)))" "* ignored build output and dependencies in $fn folder(s) of repos untouched for ${TUIDEV_DISK_STALE_DAYS:-30} days (--details lists them)"
+                printf '  %9s  %s\n' "$(_perf_human $((fkb * 1024)))" "ignored build output and dependencies in $fn folder(s) of repos untouched for ${TUIDEV_DISK_STALE_DAYS:-30} days (--details lists them)"
             elif [[ "$kind" == build ]]; then
                 printf '  %9s  %s\n' "$(_perf_human $((fkb * 1024)))" "build output and dependencies in $fn folder(s) of repos untouched for ${TUIDEV_DISK_STALE_DAYS:-30} days, never removed by --fix (--details lists them)"
             elif [[ "$g" == tier2 ]]; then
-                printf '  %9s  %s\n' "$(_perf_human $((fkb * 1024)))" "* $fn clean, idle worktree(s) (--details lists them)"
+                printf '  %9s  %s\n' "$(_perf_human $((fkb * 1024)))" "$fn clean, idle worktree(s): committed, merged or pushed, nothing untracked (--details lists them)"
             else
                 printf '  %9s  %s\n' "$(_perf_human $((fkb * 1024)))" "$fn clean, idle worktree(s) (--details lists them)"
             fi
@@ -2085,59 +2116,52 @@ disk_summary() {
     echo ""
     echo -e "${BOLD}Next${NC}"
     if (( ready > 0 )); then
-        echo "  tuidev disk --fix          clear the tier 1 caches (one question each), then, at a terminal, review tier 2"
+        echo "  tuidev disk --fix          one question each (y/N/all/quit): the SAFE caches first, then, at a terminal, the CONFIRM cleanups"
     elif (( t2 > 0 )); then
-        echo "  Nothing is ready for tier 1 --fix right now; --fix --all or --fix --pick offers the tier 2 cleanups."
+        echo "  tuidev disk --fix          nothing SAFE is ready right now; at a terminal it asks about the CONFIRM cleanups, one at a time"
     else
-        echo "  Nothing is ready for --fix or --fix --all right now (see what holds each back above)."
+        echo "  Nothing is ready for --fix right now (see what holds each back above)."
     fi
-    echo "  tuidev disk --fix --pick   browse every item's What/Does/Impact and select what to clean"
-    echo "  tuidev disk --fix --all    tier 1 and tier 2 together, one question each; * runs only after a yes typed at a terminal"
+    echo "  tuidev disk --fix --yes    run the SAFE cleanups without asking; never a CONFIRM one"
+    echo "  tuidev disk --dry-run      the plan and the commands --fix would run; changes nothing"
+    echo "  tuidev disk --fix --pick   browse every item's What/Does/Impact/Undo and select what to clean"
     echo "  tuidev disk --explain ID   one item: what it is, what clearing it costs, its command (ID: third column)"
     echo "  tuidev disk --details      every item in full"
-    echo "  tuidev disk --agent        ask Claude Code or Codex to look and write you a cleanup plan (read-only)"
+    echo "  tuidev disk --agent        write a prompt with these findings for an agent CLI, and print the command to start it"
     return 0
 }
 
-# disk_agent — hand the audit to the agent CLI on this machine for a plan.
-# The agent runs read-only (Claude Code in plan mode, Codex in its read-only
-# sandbox) and gets the audit as JSON: paths, sizes, verdicts and commands go
-# to that CLI's provider, which is said before it starts. TUIDEV_DISK_AGENT
-# names the CLI (claude, codex, or a command given the prompt as its one
-# argument).
-disk_agent() {
-    local cli="${TUIDEV_DISK_AGENT:-}" prompt
-    if [[ -z "$cli" ]]; then
-        if command_exists claude; then cli=claude
-        elif command_exists codex; then cli=codex
+# disk_findings — the audit as text for a hand-off prompt: one block per
+# listed item with its tier, size, path and command. Paths and sizes only:
+# nothing here reads a file. (The `what` of pnpm's store names ~/.npmrc; a
+# line that names a credential path is withheld by the hand-off's scrub, so
+# only id, size, path, the reason and the command are written.)
+disk_findings() {
+    local i reason cls cmd
+    echo "From 'tuidev disk'. Free: $(_perf_human "$DISK_FREE_BYTES") of $(_perf_human "$DISK_TOTAL_BYTES") on the volume the home folder is on."
+    echo "SAFE and CONFIRM items: 'tuidev disk --fix' asks before each (CONFIRM only at a terminal). NEVER: not automated."
+    echo ""
+    while IFS= read -r i; do
+        [[ -n "$i" ]] || continue
+        cls="$(_disk_class "$i")"; reason=""; cmd="${DISK_RECLAIM[$i]}"
+        if _disk_offerable "$i"; then reason="$(_disk_fix_reason "$i")"; cmd="$(_disk_cmd_text "$i")"; fi
+        echo "- [$(fix_label "$cls")] ${DISK_LABEL[$i]} (${DISK_ID[$i]}), $(_disk_size "${DISK_KB[$i]}"), verdict ${DISK_VERDICT[$i]}"
+        echo "    path: $(_perf_tilde "${DISK_PATH[$i]}")"
+        if [[ "$cls" == never ]]; then
+            echo "    not automated because: $(_disk_fix_reason "$i")"
+        elif [[ -n "$reason" ]]; then
+            echo "    held back right now: $reason"
         fi
-    fi
-    if [[ -z "$cli" ]]; then
-        print_error "--agent needs Claude Code or Codex on PATH (or TUIDEV_DISK_AGENT)"
-        return 1
-    fi
-    prompt="Below is a read-only disk audit of this developer machine, from tuidev's scripts/disk.sh, as JSON.
-Write me a cleanup plan. Rules:
-- Delete nothing and change nothing. You may look (ls, du, git status, git log) to confirm what an item is.
-- Group the items: clear now, worth a look first, leave alone. Give the size of each and a total per group.
-- For each item to clear, give the exact command from its 'reclaim' field. Items with fix_offered true
-  (tier 1) are cleared by 'tuidev disk --fix', which asks before each. Items with tier 2 and heavy_offered
-  true are run only by 'tuidev disk --fix --all' or '--fix --pick', also one question each. Those with
-  needs_terminal true (folder removals with rm -rf, git worktree remove, docker or podman image prune,
-  xcrun simctl delete unavailable, fnm's dead links) cannot be undone and run only after a yes typed at a
-  terminal: --yes never runs them. Never suggest rm for an item whose verdict is yours or managed, and
-  never a command that is not in the audit.
-- Say what looks surprising or risky, and what you would check before clearing it.
-- Plain text, under 50 lines, biggest wins first.
-
-$(disk_json)"
-    print_info "Asking $cli for a plan, read-only. It is sent the audit (paths, sizes, verdicts, commands) and runs no cleanup."
-    case "$cli" in
-        claude) claude -p --permission-mode plan "$prompt" ;;
-        codex)  codex exec --sandbox read-only "$prompt" ;;
-        *)      "$cli" "$prompt" ;;
-    esac
+        [[ -z "$cmd" ]] || echo "    command: $cmd"
+    done <<< "$(_disk_order)"
+    return 0
 }
+
+# disk_handoff — --agent: write the findings and the cleanup rules to a
+# prompt file and print the command that starts an agent CLI with it. At a
+# terminal it asks whether to start one, in its usual asking mode; nothing
+# starts otherwise (scripts/lib/agent_handoff.sh).
+disk_handoff() { fix_handoff disk "disk findings" "$(disk_findings)"; }
 
 _disk_index_of() {
     local i
@@ -2161,28 +2185,23 @@ disk_explain() {
     echo "  size:    $(_perf_human $((DISK_KB[i] * 1024))) (du -sk)"
     echo "  verdict: $(_disk_heading "${DISK_VERDICT[$i]}")"
     echo "  what:    ${DISK_WHAT[$i]}"
-    echo "  why:     ${DISK_WHY[$i]}"
+    echo "  why:     ${DISK_WHY[$i]}$(_disk_confirm_note "$i" "$reason")"
     echo "  cost:    ${DISK_COST[$i]:-none stated}"
-    if _disk_offerable "$i" || _disk_offerable_tier2 "$i"; then
+    echo "  tier:    $(fix_label "$(_disk_class "$i")")"
+    if _disk_offerable "$i"; then
         echo "  command: $(_disk_cmd_text "$i")   ($(_disk_run_label "$i" "$reason"))"
+        echo "  undo:    $(_disk_undo_text "$i")"
     elif [[ -n "${DISK_RECLAIM[$i]}" ]]; then
         echo "  command: ${DISK_RECLAIM[$i]}   ($(_disk_run_label "$i" "$reason"))"
     fi
-    if [[ -z "$reason" ]]; then
-        echo "  --fix:   would ask before running the command above"
-    elif _disk_offerable "$i"; then
-        echo "  --fix:   would skip it now: $reason"
-    elif _disk_offerable_tier2 "$i"; then
-        reason="$(_disk_tier2_reason "$i")"
-        if [[ -n "$reason" ]]; then
-            echo "  --fix --all: would skip it now: $reason"
-        elif _disk_needs_terminal "$i"; then
-            echo "  --fix --all, --fix --pick: would ask before running the command above, at a terminal only: it cannot be undone, so --yes never runs it"
-        else
-            echo "  --fix --all, --fix --pick: would ask before running the command above (--yes answers for you)"
-        fi
-    else
+    if ! _disk_offerable "$i"; then
         echo "  --fix:   never: $reason"
+    elif [[ -n "$reason" ]]; then
+        echo "  --fix:   would skip it now: $reason"
+    elif _disk_needs_terminal "$i"; then
+        echo "  --fix:   would ask before running the command above, at a terminal only: --yes never runs it"
+    else
+        echo "  --fix:   would ask before running the command above (--fix --yes runs it without asking)"
     fi
 }
 
@@ -2198,35 +2217,34 @@ _disk_json_str() {
     printf '"%s"' "$s"
 }
 
-# disk_json — fix_offered is _disk_fix_reason's answer, the same --fix uses
-# (false without a readable process table); fix_reason says why not.
+# disk_json — class is the item's tier (safe, confirm, never). fix_offered
+# is _disk_fix_reason's answer, the same --fix uses (false without a
+# readable process table); fix_reason says why not. needs_terminal is true
+# for a confirm item: --fix runs it only after a yes typed at a terminal.
+# tier (1: SAFE, 2: CONFIRM, 0: NEVER) and heavy_offered (fix_offered of a
+# confirm item) are the names earlier releases used, kept for readers of them.
 disk_json() {
-    local i sep="" safe offered heavy_offered tier why reason tty reclaim saved_heavy="$DISK_INCLUDE_HEAVY"
+    local i sep="" safe offered heavy_offered tier why reason tty reclaim cls undo
     printf '{"generated_at":"%s","free_bytes":%s,"total_bytes":%s,"items":[' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$DISK_FREE_BYTES" "$DISK_TOTAL_BYTES"
     while IFS= read -r i; do
         [[ -n "$i" ]] || continue
         safe=false; [[ "${DISK_VERDICT[$i]}" == regenerable ]] && safe=true
-        DISK_INCLUDE_HEAVY=false
         reason="$(_disk_fix_reason "$i")"
         offered=false; [[ -n "$reason" ]] || offered=true
         why="$(_disk_why_full "$i")"
-        tier=0; heavy_offered=false; tty=false; reclaim="${DISK_RECLAIM[$i]}"
-        if _disk_offerable_tier1 "$i"; then
-            tier=1; reclaim="$(_disk_cmd_text "$i")"
-        elif _disk_offerable_tier2 "$i"; then
-            tier=2; reclaim="$(_disk_cmd_text "$i")"
-            DISK_INCLUDE_HEAVY=true
-            [[ -n "$(_disk_fix_reason "$i")" ]] || heavy_offered=true
-        fi
-        DISK_INCLUDE_HEAVY="$saved_heavy"
-        if (( tier > 0 )) && _disk_needs_terminal "$i"; then tty=true; fi
-        printf '%s{"id":%s,"label":%s,"path":%s,"bytes":%s,"verdict":%s,"what":%s,"why":%s,"cost":%s,"evidence":%s,"reclaim":%s,"safe":%s,"tier":%s,"fix_offered":%s,"heavy_offered":%s,"needs_terminal":%s,"fix_reason":%s}' "$sep" \
+        cls="$(_disk_class "$i")"
+        tier=0; heavy_offered=false; tty=false; reclaim="${DISK_RECLAIM[$i]}"; undo=""
+        case "$cls" in
+            safe)    tier=1; reclaim="$(_disk_cmd_text "$i")"; undo="$(_disk_undo_text "$i")" ;;
+            confirm) tier=2; tty=true; heavy_offered="$offered"; reclaim="$(_disk_cmd_text "$i")"; undo="$(_disk_undo_text "$i")" ;;
+        esac
+        printf '%s{"id":%s,"label":%s,"path":%s,"bytes":%s,"verdict":%s,"what":%s,"why":%s,"cost":%s,"evidence":%s,"reclaim":%s,"undo":%s,"safe":%s,"class":"%s","tier":%s,"fix_offered":%s,"heavy_offered":%s,"needs_terminal":%s,"fix_reason":%s}' "$sep" \
             "$(_disk_json_str "${DISK_ID[$i]}")" "$(_disk_json_str "${DISK_LABEL[$i]}")" \
             "$(_disk_json_str "${DISK_PATH[$i]}")" "$((DISK_KB[i] * 1024))" \
             "$(_disk_json_str "${DISK_VERDICT[$i]}")" "$(_disk_json_str "${DISK_WHAT[$i]}")" \
             "$(_disk_json_str "$why")" "$(_disk_json_str "${DISK_COST[$i]}")" "$(_disk_json_str "$why")" \
-            "$(_disk_json_str "$reclaim")" "$safe" "$tier" "$offered" "$heavy_offered" "$tty" "$(_disk_json_str "$reason")"
+            "$(_disk_json_str "$reclaim")" "$(_disk_json_str "$undo")" "$safe" "$cls" "$tier" "$offered" "$heavy_offered" "$tty" "$(_disk_json_str "$reason")"
         sep=","
     done <<< "$(_disk_order)"
     printf '],"reclaimable_bytes":%s,"in_use":{"bytes":%s,"repos":%s}}\n' \
@@ -2237,27 +2255,12 @@ disk_json() {
 # Fix: plan, ask, check again, run, log
 # ----------------------------------------------------------------------------
 
-# _disk_drain — throw away what was typed at the terminal while the scan ran,
-# so a stray key never answers a question.
-_disk_drain() {
-    [[ -t 0 ]] || return 0
-    perl -MPOSIX=tcflush,TCIFLUSH -e 'tcflush(0, TCIFLUSH)' 2>/dev/null && return 0
-    local _junk
-    while IFS= read -r -t 1 -n 1 _junk; do :; done
-    return 0
-}
-
-# disk_confirm QUESTION — yes only for y or yes typed (then Enter) at a
-# terminal, or --yes. Anything else, an empty answer included, is no.
-disk_confirm() {
-    [[ "$DISK_ASSUME_YES" == true ]] && return 0
-    [[ "$DISK_INTERACTIVE" == true ]] || return 1
-    local reply=""
-    _disk_drain
-    read -r -p "  $1 [y/N] " reply || true
-    case "$reply" in y|Y|yes|Yes|YES) return 0 ;; esac
-    return 1
-}
+# disk_confirm QUESTION — the question for the item _disk_run_plan is at,
+# whose tier is in _DISK_ASK_TIER: fix_ask's answer (0 yes, 1 no, 2 quit).
+# Yes only for y or yes typed (then Enter) at a terminal; a or all is yes to
+# the SAFE items left; --yes answers for a SAFE item and for no other.
+_DISK_ASK_TIER=never
+disk_confirm() { fix_ask "$_DISK_ASK_TIER" "$1"; }
 
 # _disk_argv I — item I's command as words in _DISK_ARGV, and human command in _DISK_CMD_STR.
 _DISK_ARGV=()
@@ -2273,17 +2276,11 @@ _disk_argv() {
     return 0
 }
 
-# _disk_item_tier_label I — human tier badge.
-_disk_item_tier_label() {
-    if _disk_is_tier1_run "$1"; then
-        echo "Tier 1 · Safe"
-    else
-        echo "Tier 2 · Heavy"
-    fi
-}
+# _disk_item_tier_label I — the tier badge: SAFE or CONFIRM.
+_disk_item_tier_label() { fix_label "$(_disk_class "$1")"; }
 
-# _disk_show_item_card I — prints What / Does / Impact before prompting.
-# Does is the command that runs, exactly.
+# _disk_show_item_card I — prints What / Does / Impact / Undo before
+# prompting. Does is the command that runs, exactly.
 _disk_show_item_card() {
     local i="$1" badge
     badge="$(_disk_item_tier_label "$i")"
@@ -2292,12 +2289,13 @@ _disk_show_item_card() {
     echo "    Does:   $(_disk_cmd_text "$i")"
     echo "    Impact: ${DISK_COST[$i]:-none stated}"
     [[ -z "${DISK_HEAVY_WARN[$i]:-}" ]] || echo -e "    ${YELLOW}Note:${NC}   ${DISK_HEAVY_WARN[$i]}"
+    echo "    Undo:   $(_disk_undo_text "$i")"
     if _disk_needs_terminal "$i"; then
-        echo "    Undo:   none: it cannot be undone, so it runs only after a yes typed at a terminal (--yes never runs it)"
+        echo "    Asks:   only after a yes typed at a terminal (--yes never runs it)"
     fi
 }
 
-# _disk_exec_item I — execute verified Tier 1 or Tier 2 cleanup for item I.
+# _disk_exec_item I — execute verified SAFE or CONFIRM cleanup for item I.
 # Run with stdin from /dev/null (_disk_run_plan), so nothing it starts can ask.
 _disk_exec_item() {
     local i="$1" kind="${DISK_HEAVY_KIND[$1]:-}" path="${DISK_PATH[$1]}" target="${DISK_HEAVY_TARGET[$1]:-}"
@@ -2352,12 +2350,26 @@ _disk_du_kb() {
     echo "$kb"
 }
 
-# _disk_run_plan CONFIRM_FN PLAN_INDICES... — prompt, recheck, execute, log.
+# _disk_free_now — free bytes on the volume the home folder is on, from df.
+_disk_free_now() {
+    local b
+    b="$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { printf "%.0f\n", $4 * 1024 }')" || true
+    [[ "$b" =~ ^[0-9]+$ ]] || b=0
+    echo "$b"
+}
+
+# _disk_run_plan CONFIRM_FN PLAN_INDICES... — gate, ask, recheck, execute,
+# log. fix_allows decides for every item whether its tier may run in this
+# mode (scripts/lib/fix.sh); CONFIRM_FN only asks the question. The number
+# of items left as they were is in _DISK_LEFT afterwards.
+_DISK_LEFT=0
 _disk_run_plan() {
     local confirm_fn="$1"; shift
-    local i after rc out f cmd show why reason freed=0 done_lines=() skip_lines=()
-    if [[ "$confirm_fn" == disk_confirm && "$DISK_ASSUME_YES" != true && "$DISK_INTERACTIVE" != true && "$DRY_RUN" != true ]]; then
-        print_info "Not a terminal and no --yes: nothing ran. Run it in a terminal to be asked, or add --yes to run the plan above."
+    local i after rc out f cmd show reason cls freed=0 free_now done_lines=() skip_lines=()
+    _DISK_LEFT=0
+    if [[ "$FIX_MODE" == plan || "$FIX_MODE" == report ]]; then
+        _DISK_LEFT=$#
+        print_info "Not a terminal and no --yes: nothing ran. Run 'tuidev disk --fix' in a terminal to be asked, or 'tuidev disk --fix --yes' for the SAFE cleanups alone."
         return 0
     fi
     echo ""
@@ -2369,20 +2381,30 @@ _disk_run_plan() {
         else
             cmd="$_DISK_CMD_STR"
         fi
-        # What cannot be undone runs only on a yes typed at a terminal.
-        if _disk_needs_terminal "$i" && [[ "$DISK_ASSUME_YES" == true || "$DISK_INTERACTIVE" != true ]]; then
-            if [[ "$DISK_ASSUME_YES" == true ]]; then why="--yes does not cover it"; else why="no terminal to ask at"; fi
-            print_info "skipped: $show: it cannot be undone, so it runs only after a yes typed at a terminal ($why). Run 'tuidev disk --fix --all' or 'tuidev disk --fix --pick' in a terminal, without --yes."
-            skip_lines+=("$show: needs a yes typed at a terminal ($why)")
+        cls="$(_disk_class "$i")"
+        if [[ "$FIX_QUIT" == true ]]; then
+            skip_lines+=("$show: you quit before it")
             continue
         fi
-        if [[ "$DRY_RUN" == true ]]; then
+        # The gate: --yes covers SAFE alone; CONFIRM needs a person at a terminal.
+        if ! fix_allows "$cls"; then
+            print_info "skipped ($(fix_label "$cls")): $show: $(fix_skip_hint "tuidev disk --fix")"
+            skip_lines+=("$show: needs a yes typed at a terminal ($REPLY)")
+            continue
+        fi
+        if [[ "$FIX_MODE" == dry ]]; then
             echo -e "${YELLOW}[DRY RUN]${NC} $show"
-            perf_log disk "${DISK_ID[$i]}" "$cmd" dry-run "$((DISK_KB[i] * 1024))" - -
+            perf_log disk "${DISK_ID[$i]}" "$cmd" dry-run "$((DISK_KB[i] * 1024))" - "$(_disk_undo_text "$i")"
             continue
         fi
         _disk_show_item_card "$i"
-        if ! "$confirm_fn" "Run '$show' ($(_perf_human $((DISK_KB[i] * 1024))))?"; then
+        rc=0
+        _DISK_ASK_TIER="$cls"
+        "$confirm_fn" "Run '$show' ($(_perf_human $((DISK_KB[i] * 1024))))?" || rc=$?
+        if (( rc == 2 )); then
+            skip_lines+=("$show: you quit")
+            continue
+        elif (( rc != 0 )); then
             skip_lines+=("$show: you said no")
             continue
         fi
@@ -2395,10 +2417,17 @@ _disk_run_plan() {
             skip_lines+=("$show: changed since the plan: $reason")
             continue
         fi
+        # The tier again, now that the blocks were worked out again: an item
+        # that turned CONFIRM since the plan does not run on a SAFE yes.
+        if [[ "$(_disk_class "$i")" != "$cls" ]]; then
+            print_warning "skipped, changed since the plan: $show: it is no longer $(fix_label "$cls")"
+            skip_lines+=("$show: changed since the plan")
+            continue
+        fi
         rc=0
         out="$(_disk_exec_item "$i" < /dev/null 2>&1)" || rc=$?
         after="$(_disk_du_kb "${DISK_PATH[$i]}")"
-        perf_log disk "${DISK_ID[$i]}" "$cmd" "$rc" "$((DISK_KB[i] * 1024))" "$((after * 1024))" -
+        perf_log disk "${DISK_ID[$i]}" "$cmd" "$rc" "$((DISK_KB[i] * 1024))" "$((after * 1024))" "$(_disk_undo_text "$i")"
         if (( rc != 0 )); then
             print_warning "failed (exit $rc): $show. Nothing else is tried for this item. Its output:"
             printf '%s\n' "$out" | tail -n 20 | sed 's/^/      /'
@@ -2412,8 +2441,13 @@ _disk_run_plan() {
         print_success "freed $(_perf_human $((f * 1024))): $show"
         done_lines+=("$show: freed $(_perf_human $((f * 1024)))")
     done
+    _DISK_LEFT=${#skip_lines[@]}
     echo ""
-    if [[ "$DRY_RUN" == true ]]; then
+    if [[ "$FIX_MODE" == dry ]]; then
+        if (( ${#skip_lines[@]} > 0 )); then
+            echo "  Would be skipped:"
+            for f in "${skip_lines[@]}"; do echo "    - $f"; done
+        fi
         print_info "Dry run: nothing changed."
         return 0
     fi
@@ -2424,68 +2458,55 @@ _disk_run_plan() {
         echo "  Skipped:"
         for f in "${skip_lines[@]}"; do echo "    - $f"; done
     fi
-    print_success "Freed $(_perf_human $((freed * 1024))) in all (re-measured with du -sk). Log: $(_perf_tilde "$TUIDEV_STATE_DIR/disk.log")"
-    return 0
-}
-
-# _disk_plan_lines I... — the numbered plan: size, tier, the exact command,
-# the path and the cost; what needs a yes typed at a terminal is marked.
-_disk_plan_lines() {
-    local i n=0 mark tty=0
-    for i in "$@"; do
-        n=$((n + 1)); mark=""
-        if _disk_needs_terminal "$i"; then mark=" *"; tty=$((tty + 1)); fi
-        printf '  %2d. %-9s [%-14s] %s%s\n      %s\n' "$n" "$(_perf_human $((DISK_KB[i] * 1024)))" \
-            "$(_disk_item_tier_label "$i")" "$(_disk_cmd_text "$i")" "$mark" "$(_perf_tilde "${DISK_PATH[$i]}"): ${DISK_COST[$i]}"
-    done
-    if (( tty > 0 )); then
-        echo "  * cannot be undone: runs only after a yes typed at a terminal; --yes never runs it"
+    print_success "Freed $(_perf_human $((freed * 1024))) in all (re-measured with du -sk). Log, with each undo: $(_perf_tilde "$TUIDEV_STATE_DIR/disk.log")"
+    if (( ${#done_lines[@]} > 0 && DISK_FREE_BYTES > 0 )); then
+        free_now="$(_disk_free_now)"
+        if (( free_now > 0 )); then
+            print_info "Free on the volume: $(_perf_human "$DISK_FREE_BYTES") before, $(_perf_human "$free_now") now (df, measured again)"
+            DISK_FREE_BYTES="$free_now"
+        fi
     fi
     return 0
 }
 
-# disk_apply [CONFIRM_FN] — Tier 1 safe cleanups, plus Tier 2 heavy cleanups
-# when DISK_INCLUDE_HEAVY=true (or offered interactively after Tier 1 on a TTY).
+# _disk_plan_lines I... — the numbered plan: size, tier, the exact command,
+# the path and the cost, and how to get it back.
+_disk_plan_lines() {
+    local i n=0 tty=0
+    for i in "$@"; do
+        n=$((n + 1))
+        if _disk_needs_terminal "$i"; then tty=$((tty + 1)); fi
+        printf '  %2d. %-9s [%-7s] %s\n      %s\n      undo: %s\n' "$n" "$(_perf_human $((DISK_KB[i] * 1024)))" \
+            "$(_disk_item_tier_label "$i")" "$(_disk_cmd_text "$i")" "$(_perf_tilde "${DISK_PATH[$i]}"): ${DISK_COST[$i]}" "$(_disk_undo_text "$i")"
+    done
+    if (( tty > 0 )); then
+        echo "  CONFIRM: runs only after a yes typed at a terminal, one at a time; --yes never runs it"
+    fi
+    return 0
+}
+
+# disk_apply [CONFIRM_FN] — the fix flow: the plan (SAFE items first, then
+# CONFIRM), then _disk_run_plan, then the offer to hand what is left to an
+# agent CLI. What may run is fix.sh's decision (fix_begin sets the mode).
 disk_apply() {
-    local confirm_fn="${1:-disk_confirm}" i total=0 reason f plan=() skip=()
+    local confirm_fn="${1:-disk_confirm}" i total=0 reason f plan=() late=() skip=() never=0
     _disk_read_ps
     _disk_load_cwds
     while IFS= read -r i; do
         [[ -n "$i" ]] || continue
-        _disk_offerable "$i" || continue
+        if ! _disk_offerable "$i"; then never=$((never + 1)); continue; fi
         reason="$(_disk_fix_reason "$i")"
         if [[ -n "$reason" ]]; then
             skip+=("${DISK_LABEL[$i]} ($(_perf_tilde "${DISK_PATH[$i]}")): $reason")
-        else
-            plan+=("$i")
-            total=$((total + DISK_KB[i]))
+            continue
         fi
+        if _disk_needs_terminal "$i"; then late+=("$i"); else plan+=("$i"); fi
+        total=$((total + DISK_KB[i]))
     done <<< "$(_disk_order)"
+    plan+=(${late[@]+"${late[@]}"})
+    _DISK_LEFT=0
     if (( ${#plan[@]} == 0 )); then
-        if [[ "$DISK_INCLUDE_HEAVY" != true ]]; then
-            local probe_plan=() probe_kb=0 saved_probe="$DISK_INCLUDE_HEAVY"
-            DISK_INCLUDE_HEAVY=true
-            while IFS= read -r i; do
-                [[ -n "$i" ]] || continue
-                _disk_offerable_tier2 "$i" || continue
-                if [[ -z "$(_disk_fix_reason "$i")" ]]; then
-                    probe_plan+=("$i")
-                    probe_kb=$((probe_kb + DISK_KB[i]))
-                fi
-            done <<< "$(_disk_order)"
-            DISK_INCLUDE_HEAVY="$saved_probe"
-            if (( ${#probe_plan[@]} > 0 )); then
-                if [[ "$confirm_fn" == disk_confirm && "$DISK_INTERACTIVE" == true && "$DISK_ASSUME_YES" != true && "$DRY_RUN" != true ]]; then
-                    print_info "No Tier 1 fast cleanups needed right now."
-                else
-                    print_info "No Tier 1 fast cleanups needed; ${#probe_plan[@]} Tier 2 heavy cleanup(s) (up to $(_perf_human $((probe_kb * 1024)))) available with 'tuidev disk --fix --all' or '--fix --pick' (what cannot be undone only at a terminal, never with --yes)."
-                fi
-            else
-                print_info "Nothing to run: no listed item has a tool's own cleanup command that is safe to run now."
-            fi
-        else
-            print_info "Nothing to run: no listed item has a tier 1 or tier 2 cleanup that is safe to run now."
-        fi
+        print_info "Nothing to run: no listed item has a cleanup that is safe to run now."
     else
         print_step "Plan: ${#plan[@]} command(s), up to $(_perf_human $((total * 1024))) in all. Each is asked separately; the default is No."
         _disk_plan_lines "${plan[@]}"
@@ -2494,33 +2515,13 @@ disk_apply() {
         print_info "Not offered now:"
         for f in "${skip[@]}"; do echo "    - $f"; done
     fi
+    if (( never > 0 )); then
+        print_info "$never listed item(s) are NEVER automated (yours, another tool's storage, or by hand): the summary above says why, '--explain ID' says more."
+    fi
     if (( ${#plan[@]} > 0 )); then
         _disk_run_plan "$confirm_fn" "${plan[@]}"
     fi
-
-    # Interactive two-tier flow: offer Tier 2 heavy cleanups after Tier 1 on a TTY.
-    if [[ "$DISK_INCLUDE_HEAVY" != true && "$confirm_fn" == disk_confirm && "$DISK_INTERACTIVE" == true && "$DISK_ASSUME_YES" != true && "$DRY_RUN" != true ]]; then
-        local heavy_plan=() heavy_kb=0 saved="$DISK_INCLUDE_HEAVY"
-        DISK_INCLUDE_HEAVY=true
-        while IFS= read -r i; do
-            [[ -n "$i" ]] || continue
-            _disk_offerable_tier2 "$i" || continue
-            if [[ -z "$(_disk_fix_reason "$i")" ]]; then
-                heavy_plan+=("$i")
-                heavy_kb=$((heavy_kb + DISK_KB[i]))
-            fi
-        done <<< "$(_disk_order)"
-        if (( ${#heavy_plan[@]} > 0 )); then
-            echo ""
-            print_info "Tier 2 heavy cleanups available: ${#heavy_plan[@]} item(s), up to $(_perf_human $((heavy_kb * 1024))) (e.g. Homebrew, Xcode, Go modules, dangling container images, idle repos' ignored build folders, clean idle worktrees)."
-            if disk_confirm "Review Tier 2 heavy cleanups now (each warns about impact before running)?"; then
-                print_step "Tier 2 Plan: ${#heavy_plan[@]} item(s), up to $(_perf_human $((heavy_kb * 1024))). Each asks separately (default No)."
-                _disk_plan_lines "${heavy_plan[@]}"
-                _disk_run_plan "$confirm_fn" "${heavy_plan[@]}"
-            fi
-        fi
-        DISK_INCLUDE_HEAVY="$saved"
-    fi
+    fix_offer_handoff "$(( _DISK_LEFT + ${#skip[@]} + never ))" disk_findings disk "disk findings"
     return 0
 }
 
@@ -2571,11 +2572,11 @@ _disk_pick_num() {
     if [[ -z "$d" ]]; then echo 0; elif (( ${#d} > 9 )); then echo $(( $2 + 1 )); else echo $(( 10#$d )); fi
 }
 
-# disk_pick — interactive picker over Tier 1 + Tier 2 items (fzf with preview,
-# or numbered fallback), then confirms and logs every selected item.
+# disk_pick — interactive picker over the SAFE and CONFIRM items (fzf with
+# preview, or numbered fallback), then the same gate, question and log as
+# disk_apply for every selected item: picking is not a yes.
 disk_pick() {
-    local saved="$DISK_INCLUDE_HEAVY" i ready=() picked=() rows="" line k
-    DISK_INCLUDE_HEAVY=true
+    local i ready=() picked=() rows="" line k
     _disk_read_ps
     _disk_load_cwds
     while IFS= read -r i; do
@@ -2586,10 +2587,9 @@ disk_pick() {
     done <<< "$(_disk_order)"
     if (( ${#ready[@]} == 0 )); then
         print_info "Nothing ready to clean up right now."
-        DISK_INCLUDE_HEAVY="$saved"
         return 0
     fi
-    if [[ "$DISK_INTERACTIVE" == true ]] && command_exists fzf; then
+    if [[ "$FIX_TTY" == true ]] && command_exists fzf; then
         local pdir
         pdir="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-disk-pick.XXXXXX")"
         for i in "${ready[@]}"; do
@@ -2603,31 +2603,30 @@ disk_pick() {
         # shellcheck disable=SC2016  # $TUIDEV_DISK_PICK_DIR expands in fzf's preview subshell
         sel="$(printf '%s' "$rows" | TUIDEV_DISK_PICK_DIR="$pdir" fzf --multi --delimiter=$'\t' --with-nth=2,3,4 \
             --prompt='disk cleanup > ' --reverse --header='TAB toggles · ENTER confirms selection · ESC quits' \
-            --preview='cat "$TUIDEV_DISK_PICK_DIR"/{1}.txt' --preview-window=down,7,wrap)" || sel=""
+            --preview='cat "$TUIDEV_DISK_PICK_DIR"/{1}.txt' --preview-window=down,8,wrap)" || sel=""
         rm -rf "$pdir"
         while IFS=$'\t' read -r i _; do
             [[ -n "$i" ]] && picked+=("$i")
         done <<< "$sel"
     else
         echo ""
-        print_step "Select items to clean up (Tier 1 Safe + Tier 2 Heavy):"
+        print_step "Select items to clean up (SAFE and CONFIRM; each is still asked about):"
         local idx=0
         for i in "${ready[@]}"; do
             idx=$((idx + 1))
-            printf '  %2d) %-9s [%-14s] %-24s %s\n' "$idx" "$(_disk_size "${DISK_KB[$i]}")" \
+            printf '  %2d) %-9s [%-7s] %-24s %s\n' "$idx" "$(_disk_size "${DISK_KB[$i]}")" \
                 "$(_disk_item_tier_label "$i")" "${DISK_LABEL[$i]}" "${DISK_COST[$i]}"
         done
         echo ""
-        if [[ "$DISK_INTERACTIVE" != true ]]; then
-            DISK_INCLUDE_HEAVY="$saved"
-            print_info "Not a terminal: run in a terminal for --pick, or use --fix --all."
+        if [[ "$FIX_TTY" != true ]]; then
+            print_info "Not a terminal: run 'tuidev disk --fix --pick' in a terminal, or 'tuidev disk --fix --yes' for the SAFE cleanups alone."
             return 0
         fi
         while :; do
             printf '  Enter numbers/ranges (e.g. 1 3-5), "all", or q to cancel: '
             read -r line || line=""
             case "$line" in
-                ""|q|Q) DISK_INCLUDE_HEAVY="$saved"; return 0 ;;
+                ""|q|Q) return 0 ;;
                 a|A|all|ALL) picked=("${ready[@]}"); break ;;
             esac
             if _disk_pick_parse "$line" "${#ready[@]}"; then
@@ -2639,9 +2638,7 @@ disk_pick() {
     fi
     if (( ${#picked[@]} == 0 )); then
         print_info "Nothing selected."
-        DISK_INCLUDE_HEAVY="$saved"
         return 0
     fi
     _disk_run_plan disk_confirm "${picked[@]}"
-    DISK_INCLUDE_HEAVY="$saved"
 }
