@@ -21,8 +21,8 @@
 #            installed. --fix asks; --fix --yes runs it.
 #   CONFIRM  agents reap -y: stops the leftover processes agents calls "safe
 #            to stop" (stale trees no agent owns any more), SIGTERM first.
-#            The list is shown first. Only after a yes typed at a terminal;
-#            --yes never runs it. A stopped process is not started again.
+#            The whole list first; after a yes typed at a terminal, only if
+#            agents still lists the same ones. --yes never runs it.
 #   NEVER    the leftovers agents flags "check first" (they may be doing
 #            work), and anything else the doctor reports: printed with the
 #            command, for you.
@@ -122,6 +122,26 @@ mem_collect() {
     return 0
 }
 
+# _mem_reap_set TEXT — the processes an `agents reap -n` plan names, one
+# "PID NAME" per line, sorted: what a later plan is compared with.
+_mem_reap_set() {
+    printf '%s\n' "$1" | awk '/^ +[0-9]+ / { print $1, $2 }' | sort
+}
+
+# _mem_reap_changed — whether `agents reap -n` now names other processes than
+# the plan that was shown (minutes may have passed): REPLY says how.
+_mem_reap_changed() {
+    local now
+    REPLY=""
+    if ! now="$("$AGENTS" reap -n 2>&1 < /dev/null)"; then
+        REPLY="agents reap -n could not be read again"
+        return 0
+    fi
+    [[ "$(_mem_reap_set "$now")" != "$(_mem_reap_set "$MEM_REAP_OUT")" ]] || return 1
+    REPLY="agents reap -n now lists other processes than the ones shown"
+    return 0
+}
+
 mem_report() {
     local i line
     "$AGENTS" mem show 2>&1 < /dev/null | awk '/^INCIDENTS/ { exit } { print }' || true
@@ -139,7 +159,8 @@ mem_report() {
         print_info "Leftover processes: could not be read: $(printf '%s\n' "$MEM_REAP_OUT" | sed -n 1p)"
     elif (( MEM_REAP_N > 0 )); then
         print_warning "Leftover processes: $MEM_REAP_N that agents calls safe to stop"
-        printf '%s\n' "$MEM_REAP_OUT" | sed -n '1,40p' | sed 's/^/    /'
+        # The whole list: the fix stops exactly these, so none is left unshown.
+        printf '%s\n' "$MEM_REAP_OUT" | sed 's/^/    /'
     elif (( MEM_REAP_LEFT > 0 )); then
         print_info "Leftover processes: none safe to stop; $MEM_REAP_LEFT flagged \"check first\""
     else
@@ -213,6 +234,12 @@ mem_apply() {
         fi
         rc=0; fix_ask "$tier" "Apply it?" || rc=$?
         if (( rc != 0 )); then left=$((left + 1)); continue; fi
+        # The yes was for the list shown: ask agents again, and stop nothing
+        # when the leftovers it would stop are not the same ones now.
+        if [[ "${MEM_CMD[$i]}" == "reap -y" && "$FIX_MODE" != dry ]] && _mem_reap_changed; then
+            print_warning "skipped, changed since the plan: ${MEM_TEXT[$i]}: $REPLY. Run 'tuidev mem --fix' again to see the new list."
+            left=$((left + 1)); continue
+        fi
         # The command's words are this script's, one of two; agents asks no
         # question of its own (stdin is /dev/null, and reap has its -y).
         read -r -a words <<< "${MEM_CMD[$i]}"
@@ -250,6 +277,9 @@ if $FIX; then
     echo ""
     mem_apply
 fi
+# The audit's exit status is its own: the hand-off's (an agent's exit, a
+# prompt that could not be written, which it says) is not.
 if $AGENT; then
-    fix_handoff mem "memory and process findings" "$(mem_findings)"
+    fix_handoff mem "memory and process findings" "$(mem_findings)" || true
 fi
+exit 0

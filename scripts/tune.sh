@@ -79,11 +79,14 @@ done
 
 unset TUIDEV_HANDOFF_PART
 if $AGENT; then
-    fix_handoff_parts tune "performance, memory and disk findings" "$work/findings"
+    fix_handoff_parts tune "performance, memory and disk findings" "$work/findings" || true
 elif [[ "$FIX_MODE" == ask && -s "$work/findings" && ! -e "$TUIDEV_FIX_QUIT_FILE" ]]; then
     reply=""
+    tuidev_drain_input
     read -r -p "  Some items are left to your judgement. Write one prompt for an agent CLI to go through them with you? [y/N] " reply || true
     case "$reply" in
-        y|Y|yes|Yes|YES) fix_handoff_parts tune "performance, memory and disk findings" "$work/findings" ;;
+        y|Y|yes|Yes|YES) fix_handoff_parts tune "performance, memory and disk findings" "$work/findings" || true ;;
     esac
 fi
+# tune's exit status is its own: the hand-off's is not.
+exit 0

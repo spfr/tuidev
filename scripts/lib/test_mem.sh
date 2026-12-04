@@ -31,7 +31,9 @@ echo "\$*" >> "$tmp/state/calls"
 if [[ -t 0 ]]; then echo "stdin is a terminal: \$*" >> "$tmp/state/calls"; fi
 case "\$*" in
     "doctor --tsv") cat "$tmp/state/doctor"; ! grep -q '^fail' "$tmp/state/doctor" ;;   # exit 1 on a failed row, as agents does
-    "reap -n")      cat "$tmp/state/reap"; [[ ! -e "$tmp/state/reap.fail" ]] ;;
+    "reap -n")      cat "$tmp/state/reap"
+                    if [[ -e "$tmp/state/reap.next" ]]; then mv "$tmp/state/reap.next" "$tmp/state/reap"; fi
+                    [[ ! -e "$tmp/state/reap.fail" ]] ;;
     "mem show")     printf 'MEMORY  32%% used of 48.0G\nGUARD   on\n\nINCIDENTS\n  an old incident\n' ;;
     "mem restart")  printf 'ok\tmemory guard\ton (pid 77)\t\n' > "$tmp/state/doctor" ;;
     "reap -y")      echo "no stale processes" > "$tmp/state/reap" ;;
@@ -72,6 +74,14 @@ out="$(mem < /dev/null 2>&1)"
     || fail "no guard installed: $out"
 guard_stopped; reap_two; : > "$tmp/state/calls"
 pass "the guard's row is read when doctor exits 1; no guard installed is information with the command"
+
+# 1c. A long list is shown whole: the fix stops every process on it.
+{ for p in $(seq 4300 4349); do printf '  %s   node · stale · safe to stop\n' "$p"; done
+  echo "dry run: would send SIGTERM to 50 process(es), then SIGKILL to any left after 5s"; } > "$tmp/state/reap"
+out="$(mem < /dev/null 2>&1)"
+[[ "$out" == *"    4300   node"* && "$out" == *"    4349   node"* && "$out" == *"would send SIGTERM to 50 process(es)"* ]] || fail "a long list was cut: $out"
+reap_two
+pass "report: a list of 50 leftovers is shown whole, the count line included"
 
 # 2. --fix without a terminal: the plan and the command to run; nothing runs.
 : > "$tmp/state/calls"
@@ -143,6 +153,16 @@ else
     calls | grep -qx "reap -y" || fail "a typed yes did not run the reap: $(calls)"
     ! calls | grep -q "stdin is a terminal: reap -y\|unexpected" || fail "agents was given the terminal: $(calls)"
     pass "at a terminal: no and 'all' leave the leftovers; a typed yes runs agents reap -y, with no terminal of its own"
+    # The yes was for the list shown: when agents would stop other processes
+    # by the time it is typed, nothing is stopped.
+    reap_two
+    printf '  5555   python · stale · safe to stop\ndry run: would send SIGTERM to 1 process(es), then SIGKILL to any left after 5s\n' > "$tmp/state/reap.next"
+    : > "$tmp/state/calls"
+    with_tty 'y\n'
+    [[ "$(grep -cx 'reap -n' "$tmp/state/calls")" -ge 2 ]] || fail "the plan was not read again after the yes: $(calls)"
+    [[ "$(grep -cx 'reap -y' "$tmp/state/calls")" == 0 ]] || fail "a yes to one list stopped another: $(calls)"
+    rm -f "$tmp/state/reap.next"
+    pass "at a terminal: a yes stops nothing when agents' list changed since it was shown"
 fi
 
 # 7. --agent: the findings and the rules in a prompt file; nothing started.
@@ -156,6 +176,35 @@ grep -q "\[CONFIRM\] agents reap -y" "$f" && grep -q "\[NEVER\] 1 leftover proce
 ! calls | grep -qx "mem restart\|reap -y" || fail "--agent ran a fix: $(calls)"
 rm -rf "$TUIDEV_STATE_DIR/handoff"
 pass "--agent: a prompt with the findings and the rules, the command printed, nothing started or fixed"
+
+# 7b. The audit's exit is its own: a prompt that cannot be written is one
+#     line, and an agent that exits non-zero is the agent's outcome.
+touch "$tmp/not-a-dir"
+rc=0; out="$(TUIDEV_STATE_DIR="$tmp/not-a-dir" mem --agent 2>&1 < /dev/null)" || rc=$?
+[[ "$rc" == 0 && "$out" == *"The prompt could not be written under"*"nothing was handed off."* && "$out" != *"agent_handoff:"* ]] \
+    || fail "an unwritable handoff folder: exit $rc: $out"
+printf '#!/bin/bash\necho started >> "%s/state/agent.calls"\nexit 7\n' "$tmp" > "$tmp/bin/claude"
+cat > "$tmp/agent-tty.sh" <<EOF
+export HOME="$HOME" TUIDEV_NO_COLOR=1 TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR" PATH="$PATH" AGENT_HANDOFF_CLI=claude
+if [[ -t 0 && -t 1 ]]; then touch "$tmp/tty.ok"; fi
+rc=0; "$SCRIPT_DIR/../mem.sh" --agent || rc=\$?
+echo "\$rc" > "$tmp/agent.rc"
+EOF
+rm -f "$tmp/tty.ok" "$tmp/agent.rc" "$tmp/state/agent.calls"
+if script -q /dev/null true >/dev/null 2>&1 < /dev/null; then
+    { sleep 1.5; printf 'y\n'; sleep 1.5; } | script -q /dev/null bash "$tmp/agent-tty.sh" >/dev/null 2>&1 || true
+else
+    { sleep 1.5; printf 'y\n'; sleep 1.5; } | script -qec "bash '$tmp/agent-tty.sh'" /dev/null >/dev/null 2>&1 || true
+fi
+if [[ ! -e "$tmp/tty.ok" ]]; then
+    pass "the audit's exit is its own: an unwritable folder is one line, exit 0 (the agent's exit: skipped, script(1) gives no pty here)"
+else
+    [[ -e "$tmp/state/agent.calls" && "$(cat "$tmp/agent.rc" 2>/dev/null)" == 0 ]] \
+        || fail "an agent that exits 7 changed mem's exit: $(cat "$tmp/agent.rc" 2>/dev/null) $(cat "$tmp/state/agent.calls" 2>/dev/null)"
+    pass "the audit's exit is its own: an unwritable folder is one line, an agent that exits 7 leaves exit 0"
+fi
+rm -rf "$TUIDEV_STATE_DIR/handoff" "$tmp/state/agent.calls"
+printf '#!/bin/bash\necho started >> "%s/state/agent.calls"\n' "$tmp" > "$tmp/bin/claude"
 
 # 8. Without the monitoring pack: said, exit 0, nothing run.
 mkdir -p "$tmp/copy"; cp -R "$SCRIPT_DIR/.." "$tmp/copy/scripts"
@@ -204,10 +253,42 @@ f="$(find "$TUIDEV_STATE_DIR/handoff" -name 'tune-*.md' 2>/dev/null | head -n 1)
 [[ "$(grep -c '^## .* findings$' "$f")" == 3 ]] && grep -q "No sudo" "$f" && [[ "$(grep -c 'Ask me before each deletion or change' "$f")" == 1 ]] \
     || fail "tune's prompt is not the rules once and three sections: $(cat "$f")"
 [[ ! -e "$tmp/state/agent.calls" ]] || fail "tune --agent started an agent"
+: > "$tmp/state/tune.calls"; rc=0
+out="$(TUIDEV_STATE_DIR="$tmp/not-a-dir" "$T/tune.sh" --agent 2>&1 < /dev/null)" || rc=$?
+[[ "$rc" == 0 && "$out" == *"nothing was handed off."* ]] || fail "tune --agent with an unwritable handoff folder: exit $rc: $out"
 rc=0; "$T/tune.sh" --bogus >/dev/null 2>&1 || rc=$?
 [[ "$rc" == 2 ]] || fail "tune: a bad option exit $rc"
 [[ -z "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'tuidev-tune.*' -newer "$tmp/bin/agents" 2>/dev/null)" ]] || fail "tune left its work folder behind"
 pass "tune: perf, mem, disk with the same flags; --quick to disk alone; a quit stops the run; --agent is one prompt, nothing started"
+
+# 10. tune at a terminal (a pty from script(1), where there is one): a y
+#     typed while the audits ran does not answer tune's last question.
+cat > "$T/perf.sh" <<EOF
+#!/bin/bash
+echo "perf \$*" >> "$tmp/state/tune.calls"
+sleep 1.5
+printf '## perf findings\n\n- [NEVER] perf item\n\n' >> "\$TUIDEV_HANDOFF_PART"
+exit 0
+EOF
+cat > "$tmp/tune-tty.sh" <<EOF
+export HOME="$HOME" TUIDEV_NO_COLOR=1 TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR" PATH="$PATH"
+if [[ -t 0 && -t 1 ]]; then touch "$tmp/tty.ok"; fi
+"$T/tune.sh" --fix
+touch "$tmp/tune.done"
+EOF
+rm -rf "$tmp/tty.ok" "$tmp/tune.done" "$TUIDEV_STATE_DIR/handoff"
+if script -q /dev/null true >/dev/null 2>&1 < /dev/null; then
+    { sleep 0.3; printf 'y\n'; sleep 3.5; } | script -q /dev/null bash "$tmp/tune-tty.sh" >/dev/null 2>&1 || true
+else
+    { sleep 0.3; printf 'y\n'; sleep 3.5; } | script -qec "bash '$tmp/tune-tty.sh'" /dev/null >/dev/null 2>&1 || true
+fi
+if [[ ! -e "$tmp/tty.ok" ]]; then
+    pass "tune typed ahead: skipped, script(1) gives no pty here"
+else
+    [[ -e "$tmp/tune.done" ]] || fail "tune at a terminal did not finish"
+    [[ ! -e "$TUIDEV_STATE_DIR/handoff" ]] || fail "a y typed while the audits ran answered tune's hand-off question"
+    pass "tune typed ahead: a y typed while the audits ran answers nothing"
+fi
 
 echo ""
 echo "All mem and tune tests passed."

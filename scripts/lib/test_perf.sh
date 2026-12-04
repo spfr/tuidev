@@ -126,6 +126,11 @@ audit
 [[ "$out" == *"Spotlight, by hand"*"System Settings > Spotlight > Search Privacy > +"*"Cmd-Shift-G"*$'\n'"      $HOME/Library/pnpm/store"$'\n'*"Only if you never search code with Spotlight:"$'\n'"      $HOME/workspace"$'\n'* ]] \
     || fail "no copy-paste list for Search Privacy: $out"
 [[ -z "$(find "$HOME" -name .metadata_never_index 2>/dev/null)" ]] || fail "the audit placed a never-index marker"
+# In the prompt for an agent the folders are written from ~, like every
+# other path there.
+findings="$(perf_findings)"
+[[ "$findings" == *"Search Privacy"*$'\n'"  ~/Library/pnpm/store"* && "$findings" != *"$HOME/"* ]] \
+    || fail "the findings name a Spotlight folder by its absolute path: $findings"
 pass "Spotlight: an indexed store is a warning, a repos folder a note; the fix is NEVER automated and the folders are listed to paste"
 
 # 2. Below the threshold, and once excluded, it reads as fine.
@@ -155,6 +160,7 @@ dry; perf_apply > "$tmp/dry.txt"
 [[ ! -f "$tmp/state/tm.excluded" && ! -f "$TUIDEV_STATE_DIR/disk.log" ]] || fail "DRY_RUN excluded a folder or logged"
 grep -q "would log: .*	perf	tm	tmutil addexclusion" "$tmp/dry.txt" && grep -q "Dry run: nothing changed" "$tmp/dry.txt" \
     || fail "DRY_RUN did not print the log line: $(cat "$tmp/dry.txt")"
+! grep -q "Time Machine skips" "$tmp/dry.txt" || fail "a dry run said a store is excluded: $(cat "$tmp/dry.txt")"
 # Without a terminal and without --yes: the plan and the command to run; no
 # question is asked (stdin holds a yes that must not be read) and nothing runs.
 no_terminal; perf_apply > "$tmp/apply.txt" <<< "y"
@@ -297,6 +303,32 @@ audit
 rm "$tmp/state/tuidev.adds"; mv "$tmp/zshrc.keep" "$HOME/.zshrc"; : > "$tmp/state/tuidev.calls"
 pass "open files: fixed only through an existing tuidev block, at a terminal only, and checked again after"
 
+# 7b2. Inside a tuidev update (--perf, the menu), which holds the update
+#      lock: a 'tuidev update --configs' started from there would find the
+#      lock taken by its own parent. It is advice for after the run, never
+#      offered, and nothing says another update is running. (The tuidev stub
+#      here takes the lock as the real one does.)
+mv "$HOME/.zshrc" "$tmp/zshrc.keep"
+printf '# >>> tuidev managed (tuidev-zshrc) >>>\nexport A=1\n# <<< tuidev managed (tuidev-zshrc) <<<\n' > "$HOME/.zshrc"
+stub tuidev 'echo "tuidev $*" >> "'"$tmp"'/state/tuidev.calls"; TUIDEV_STATE_DIR="'"$TUIDEV_STATE_DIR"'" bash -c ". \"'"$SCRIPT_DIR"'/lock.sh\"; tuidev_update_lock"'
+(
+    # shellcheck source=./lock.sh disable=SC1091
+    . "$SCRIPT_DIR/lock.sh"
+    tuidev_update_lock >/dev/null || fail "the test could not take the update lock"
+    audit
+    [[ "$out" == *"⚠ Open files"*"fix: tuidev update --configs, once this update has finished"* && "$out" != *"CONFIRM, --fix asks at a terminal): tuidev update"* ]] \
+        || fail "inside an update the configs refresh is still offered: $out"
+    at_terminal; applied="$(perf_apply 2>&1 <<< "y")"
+    [[ ! -s "$tmp/state/tuidev.calls" && "$applied" != *"another tuidev update is running"* ]] \
+        || fail "inside an update the fix ran tuidev update --configs: $(cat "$tmp/state/tuidev.calls") $applied"
+    tuidev_update_unlock
+)
+# shellcheck disable=SC2016  # expands when the stub runs
+stub tuidev 'echo "tuidev $*" >> "'"$tmp"'/state/tuidev.calls"
+  if [[ "$1 $2" == "update --configs" && -f "'"$tmp"'/state/tuidev.adds" ]]; then echo "  ulimit -n 65536" >> "$HOME/.zshrc"; fi'
+mv "$tmp/zshrc.keep" "$HOME/.zshrc"; : > "$tmp/state/tuidev.calls"
+pass "open files inside a tuidev update: advice for after the run, never started against the update's own lock"
+
 # 7c. npm makes the cache folder it names whenever it runs, so it is asked
 #     only when ~/.npm is there; the audit creates nothing.
 # shellcheck disable=SC2016
@@ -319,11 +351,30 @@ tuidev_manifest_enable
 with_yes; perf_apply >/dev/null
 [[ "$(get core.untrackedCache)" == true ]] || fail "--fix --yes did not set core.untrackedCache"
 tuidev_manifest_values gitconfig | grep -q '^core.untrackedCache true$' || fail "the fix was not recorded"
+# A git that cannot write its global config (here: its folder is missing):
+# the fix fails, is said and logged as failed, is not counted as applied,
+# and nothing is recorded for uninstall.
+git config --global --unset core.untrackedCache
+m_before="$(tuidev_manifest_values gitconfig | grep -c . || true)"
+export GIT_CONFIG_GLOBAL="$tmp/no-such-dir/gitconfig"
+audit
+with_yes; out="$(perf_apply 2>&1)"
+unset GIT_CONFIG_GLOBAL
+[[ "$out" == *"could not apply (exit "*"): git config --global core.untrackedCache true"* && "$out" != *" applied; each is in"* && "$out" == *"Nothing applied."* ]] \
+    || fail "a git fix that failed was reported as applied: $out"
+[[ "$out" != *"✓ git core.untrackedCache = true"* ]] || fail "a failed git fix printed a success line: $out"
+grep -qE "	perf	git	git config --global core.untrackedCache true	[1-9][0-9]*	" "$TUIDEV_STATE_DIR/disk.log" || fail "the failed git fix was not logged with its exit: $(cat "$TUIDEV_STATE_DIR/disk.log")"
+[[ "$(tuidev_manifest_values gitconfig | grep -c . || true)" == "$m_before" ]] || fail "a failed git fix was recorded for uninstall"
+git config --global core.untrackedCache true
 git config --global core.fsmonitor true; audit
 [[ "$out" == *"core.fsmonitor is on globally"* && "$out" == *"✓ git: core.untrackedCache is set"* ]] || fail "fsmonitor not flagged: $out"
-with_yes; perf_apply >/dev/null
-[[ -z "$(get core.fsmonitor)" ]] || fail "--fix --yes did not unset global core.fsmonitor"
-pass "git: untrackedCache is set and recorded by --fix; global fsmonitor is flagged and unset by --fix --yes (both SAFE)"
+[[ "$out" == *"fix (CONFIRM, --fix asks at a terminal): git config --global --unset core.fsmonitor"* ]] || fail "unsetting a global fsmonitor is not CONFIRM: $out"
+with_yes; out="$(perf_apply 2>&1)"
+[[ "$(get core.fsmonitor)" == true && "$out" == *"skipped (CONFIRM): git config --global --unset core.fsmonitor"* ]] \
+    || fail "--fix --yes undid a global core.fsmonitor the person set: $out"
+at_terminal; perf_apply >/dev/null <<< "y"
+[[ -z "$(get core.fsmonitor)" ]] || fail "a typed yes did not unset global core.fsmonitor"
+pass "git: untrackedCache is set and recorded by --fix (SAFE); a global fsmonitor, a setting the person chose, is unset only on a typed yes (CONFIRM)"
 
 # 9. No, an empty answer and quit apply nothing; the script without a
 #    terminal and without --yes prints the plan and changes nothing; with
@@ -517,6 +568,54 @@ echo 1 > "$tmp/state/powermode"; audit
 [[ "$PERF_NEVER_TOTAL" == "$((n + 1))" && "$out" == *", $((n + 1)) by hand. Why"* ]] || fail "the by-hand count is missing: $out"
 echo 0 > "$tmp/state/powermode"; git config --global core.untrackedCache true
 pass "the count line: SAFE always, CONFIRM and by hand only above zero"
+
+# 17. At a terminal (a pty from script(1), where there is one): a y typed
+#     while the audit ran does not answer the offer to open System Settings.
+cat > "$tmp/ahead.sh" <<EOF
+export HOME="$HOME" TUIDEV_NO_COLOR=1 TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR" PATH="$PATH"
+. "$SCRIPT_DIR/ui.sh"; . "$SCRIPT_DIR/manifest.sh"; . "$SCRIPT_DIR/gitconfig.sh"; . "$SCRIPT_DIR/perf.sh"
+if [[ -t 0 && -t 1 ]]; then touch "$tmp/tty.ok"; FIX_TTY=true; fi
+fix_begin true false
+sleep 1.5
+if _perf_yesno "Open System Settings > Spotlight now?"; then touch "$tmp/ahead.yes"; fi
+touch "$tmp/ahead.done"
+EOF
+rm -f "$tmp/tty.ok" "$tmp/ahead.yes" "$tmp/ahead.done"
+if script -q /dev/null true >/dev/null 2>&1 < /dev/null; then
+    { sleep 0.3; printf 'y\n'; sleep 3; } | script -q /dev/null bash "$tmp/ahead.sh" >/dev/null 2>&1 || true
+else
+    { sleep 0.3; printf 'y\n'; sleep 3; } | script -qec "bash '$tmp/ahead.sh'" /dev/null >/dev/null 2>&1 || true
+fi
+if [[ ! -e "$tmp/tty.ok" ]]; then
+    pass "typed ahead: skipped, script(1) gives no pty here"
+else
+    [[ -e "$tmp/ahead.done" && ! -e "$tmp/ahead.yes" ]] || fail "a y typed during the audit answered the System Settings question"
+    pass "typed ahead: a y typed during the audit does not open System Settings"
+fi
+
+# 18. tuidev update --perf offers the fixes whenever there is one to offer:
+#     a CONFIRM fix alone (no SAFE one) is still asked about. update.sh's
+#     run_perf_mode runs against stubs of the lib.
+(
+    eval "$(sed -n '/^run_perf_mode()/,/^}/p' "$SCRIPT_DIR/../update.sh")"
+    declare -F run_perf_mode >/dev/null || fail "run_perf_mode is not in update.sh"
+    # shellcheck disable=SC2317,SC2329  # stubs, called by run_perf_mode
+    { print_section() { :; }; perf_report() { :; }; tuidev_manifest_enable() { :; }; fix_begin() { :; }
+      perf_apply() { echo applied >> "$tmp/state/update-perf"; }; }
+    NON_INTERACTIVE=false
+    for totals in "0 0" "0 1" "1 0"; do
+        # shellcheck disable=SC2317,SC2329
+        perf_collect() { PERF_AUTO_TOTAL="${totals% *}"; PERF_CONFIRM_TOTAL="${totals#* }"; }
+        rm -f "$tmp/state/update-perf"
+        run_perf_mode < /dev/null > /dev/null
+        if [[ "$totals" == "0 0" ]]; then
+            [[ ! -e "$tmp/state/update-perf" ]] || fail "update --perf offered fixes with none to offer"
+        else
+            [[ -e "$tmp/state/update-perf" ]] || fail "update --perf did not offer the fixes (SAFE CONFIRM: $totals)"
+        fi
+    done
+)
+pass "update --perf: a CONFIRM fix alone is offered too; nothing is offered when there is no fix"
 
 echo ""
 echo "All perf lib tests passed."

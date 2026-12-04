@@ -53,7 +53,7 @@
 # before and after (du, measured again) and how to get it back. --agent
 # starts nothing by itself: it writes the prompt (paths, sizes and commands,
 # no file contents), prints the command, and asks at a terminal before it
-# starts an agent, in its usual asking mode. Exit 0, or 2 on a bad option or
+# starts an agent from the handoff folder. Exit 0, or 2 on a bad option or
 # ID. See docs/performance.md#disk.
 # ============================================================================
 
@@ -136,6 +136,9 @@ elif $FIX; then
     echo ""
     disk_apply
 fi
+# The audit's exit status is its own: the hand-off's (an agent's exit, a
+# prompt that could not be written, which it says) is not.
 if $AGENT; then
-    disk_handoff
+    disk_handoff || true
 fi
+exit 0

@@ -5,9 +5,11 @@
 # perf_collect runs every check for this platform and fills the PERF_* arrays;
 # perf_report prints them; perf_apply runs the fixes through the shared fix
 # flow (scripts/lib/fix.sh), where each fix has one tier:
-#   safe     no root, can be undone: git config --global, tmutil
-#            addexclusion. --fix asks; --fix --yes runs them.
-#   confirm  tuidev update --configs (it runs migrations that ask their own
+#   safe     no root, can be undone, a setting no one chose: setting an
+#            unset core.untrackedCache, tmutil addexclusion. --fix asks;
+#            --fix --yes runs them.
+#   confirm  unsetting a global core.fsmonitor (a setting you chose),
+#            tuidev update --configs (it runs migrations that ask their own
 #            questions) and thinning Time Machine's local snapshots (thinned
 #            snapshots cannot be restored). Only after a yes typed at a
 #            terminal; --yes never runs them.
@@ -110,18 +112,20 @@ _perf_add() {
     return 0
 }
 
-# _perf_tilde PATH — PATH with $HOME written as ~, for display.
+# _perf_tilde PATH — PATH with $HOME written as ~, for display and for a
+# prompt: a control character in it is written as ? (agent_handoff_clean).
 # shellcheck disable=SC2088  # a literal ~ is the point
 _perf_tilde() {
     # $HOME as given, and with doubled slashes squeezed (a HOME built from a
     # TMPDIR that ends in / has one, and the paths found under it do not).
-    local h="$HOME" hs
+    local h="$HOME" hs p
     hs="$(printf '%s' "$HOME" | tr -s /)"
     case "$1" in
-        "$h"/*)  printf '~/%s\n' "${1#"$h"/}" ;;
-        "$hs"/*) printf '~/%s\n' "${1#"$hs"/}" ;;
-        *)       printf '%s\n' "$1" ;;
+        "$h"/*)  p="~/${1#"$h"/}" ;;
+        "$hs"/*) p="~/${1#"$hs"/}" ;;
+        *)       p="$1" ;;
     esac
+    agent_handoff_clean "$p"
 }
 
 # perf_log SOURCE ITEM COMMAND EXIT BYTES_BEFORE BYTES_AFTER UNDO — one line
@@ -308,6 +312,12 @@ _perf_nofile_profile() {
     return 1
 }
 
+# _perf_in_update — whether this process is a tuidev update that holds the
+# update lock (scripts/lib/lock.sh): `tuidev update --perf` and the update
+# menu run the fix flow in-process, and a `tuidev update --configs` started
+# from there could only find its own lock taken.
+_perf_in_update() { [[ -n "${_TUIDEV_LOCK_HELD:-}" ]]; }
+
 # The fix refreshes the tuidev-zshrc block, which only `tuidev update
 # --configs` does, and only where the block already is: an older block
 # without the ulimit line. It runs without --yes, so the migrations and
@@ -315,6 +325,10 @@ _perf_nofile_profile() {
 # read again, and it fails when no line raises the limit yet.
 _perf_fix_nofile() {
     local f
+    if _perf_in_update; then
+        print_info "this tuidev update holds the update lock, so it cannot start 'tuidev update --configs': run it once this update has finished"
+        return 1
+    fi
     if [[ "$DRY_RUN" == true ]]; then
         run_cmd tuidev update --configs
         return 0
@@ -339,8 +353,13 @@ _perf_check_nofile() {
         _perf_add ok "Open files: your shell raises the limit ($(_perf_tilde "$f"))"
         return 0
     fi
-    # A fix only where it can work: tuidev on PATH, and its block in ~/.zshrc.
-    if command_exists tuidev && [[ -f "$HOME/.zshrc" ]] && grep -qF '# >>> tuidev managed (tuidev-zshrc) >>>' "$HOME/.zshrc" 2>/dev/null; then
+    # A fix only where it can work: tuidev on PATH, its block in ~/.zshrc, and
+    # not inside a tuidev update (which holds the lock the fix would need).
+    if command_exists tuidev && [[ -f "$HOME/.zshrc" ]] && grep -qF '# >>> tuidev managed (tuidev-zshrc) >>>' "$HOME/.zshrc" 2>/dev/null \
+        && _perf_in_update; then
+        _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
+            "tuidev update --configs, once this update has finished   (this run holds the update lock; it refreshes the tuidev-zshrc block in ~/.zshrc, whose current version raises it to 65536)"
+    elif command_exists tuidev && [[ -f "$HOME/.zshrc" ]] && grep -qF '# >>> tuidev managed (tuidev-zshrc) >>>' "$HOME/.zshrc" 2>/dev/null; then
         _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
             "tuidev update --configs   (refreshes the tuidev-zshrc block in ~/.zshrc, whose current version raises it to 65536)" \
             _perf_fix_nofile "" "your previous ~/.zshrc is in $(_perf_tilde "$TUIDEV_STATE_DIR/backups")" confirm \
@@ -352,7 +371,22 @@ _perf_check_nofile() {
     fi
 }
 
-_perf_fix_git() { tuidev_git_default "$1" true; }
+# _perf_fix_git KEY — set KEY to true while it is unset, as
+# tuidev_git_default does, but with git's own exit status (that one is 0
+# whatever happens): the manifest line, which uninstall acts on, and the
+# success line only after git said yes.
+_perf_fix_git() {
+    local key="$1" rc=0
+    if [[ -n "$(git config --global --includes --get "$key" 2>/dev/null)" ]]; then
+        print_info "git $key is already set: left as it is"
+        return 0
+    fi
+    run_cmd git config --global "$key" true || rc=$?
+    (( rc == 0 )) || return "$rc"
+    [[ "$DRY_RUN" != true ]] || return 0
+    tuidev_manifest_record gitconfig "$key" true
+    print_success "git $key = true"
+}
 _perf_fix_git_unset() { run_cmd git config --global --unset "$1"; }
 
 _perf_check_git() {
@@ -361,8 +395,8 @@ _perf_check_git() {
     if [[ "$(git config --global --includes --get core.fsmonitor 2>/dev/null)" == true ]]; then
         _perf_add warn "git: core.fsmonitor is on globally, so every worktree starts a daemon that outlives it" \
             "git config --global --unset core.fsmonitor   (set it per repo, in the large ones)" \
-            _perf_fix_git_unset core.fsmonitor "git config --global core.fsmonitor true" safe \
-            "stops spawning a background fsmonitor daemon in every small/temporary worktree"
+            _perf_fix_git_unset core.fsmonitor "git config --global core.fsmonitor true" confirm \
+            "undoes a setting you chose: no more fsmonitor daemon in every small or temporary worktree, and no fsmonitor in the large repos either until you set it there (git config core.fsmonitor true, in the repo)"
     fi
     if [[ -z "$(git config --global --includes --get core.untrackedCache 2>/dev/null)" ]]; then
         _perf_add warn "git: core.untrackedCache is unset (about 2x faster status on a large tree)" \
@@ -642,7 +676,10 @@ _perf_check_spotlight() {
     return 0
 }
 
-_perf_fix_tm() { run_cmd tmutil addexclusion "$1" && print_success "Time Machine skips $(_perf_tilde "$1")"; }
+_perf_fix_tm() {
+    run_cmd tmutil addexclusion "$1" || return $?
+    [[ "$DRY_RUN" == true ]] || print_success "Time Machine skips $(_perf_tilde "$1")"
+}
 
 # Only when a backup destination is set up. A sticky exclusion is an attribute
 # on the folder: no root, and `tmutil removeexclusion` undoes it.
@@ -973,7 +1010,7 @@ perf_findings() {
     if (( ${#PERF_SPOTLIGHT_STORES[@]} > 0 )); then
         echo ""
         echo "Folders to add to System Settings > Spotlight > Search Privacy (no command exists for that list; walk me through it):"
-        for d in "${PERF_SPOTLIGHT_STORES[@]}"; do echo "  $d"; done
+        for d in "${PERF_SPOTLIGHT_STORES[@]}"; do echo "  $(_perf_tilde "$d")"; done
     fi
     return 0
 }
@@ -986,6 +1023,7 @@ perf_handoff() { fix_handoff perf "performance findings" "$(perf_findings)"; }
 _perf_yesno() {
     [[ "$FIX_MODE" == ask && "$FIX_QUIT" != true ]] || return 1
     local reply=""
+    tuidev_drain_input
     read -r -p "  $1 [y/N] " reply || true
     case "$reply" in y|Y|yes|Yes|YES) return 0 ;; esac
     return 1
