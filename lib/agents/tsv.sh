@@ -36,11 +36,14 @@
 #   swap pct used_kib total_kib bar  (while swap is high: memory.sh)
 #   denials count top_reason · compacts count  today's, when there are any
 #   lid on|off|stale guard_pid until max_secs  (keep-awake with the lid closed)
-#   cool state mode soc control rpms low high pressure error  (fan control,
-#     only with the cooling pack: cool.sh; error is why the mode isn't
-#     applied, in the daemon's words, "-" while it is, and "old-daemon" when
-#     the daemon predates its status file's proto line and must be rebuilt.
-#     A row without the field, an older agents', reads as "-")
+#   cool state mode soc control rpms low high pressure error starting  (fan
+#     control, only with the cooling pack: cool.sh; error is why the mode
+#     isn't applied, in the daemon's words, "-" while it is, and "old-daemon"
+#     when the daemon predates its status file's proto line and must be
+#     rebuilt; starting is each fan's target while the daemon holds it and it
+#     has not spun up yet, else "-" (always "-" with an error, or from a
+#     daemon older than status proto 3). A row without a field, an older
+#     agents', reads as "-")
 #   memg state guard_pid warn_kib stop_kib last_epoch last_event last_what
 #     last_project last_fp_kib  (the memory guard: memory.sh)
 #   mutes count  how many programs' memory warnings are muted; sent with 0

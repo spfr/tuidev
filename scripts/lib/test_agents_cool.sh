@@ -50,7 +50,7 @@ old_status() {
 }
 
 # --- 1. Not installed ------------------------------------------------------------------
-[[ "$(agents_cool_state)" == "absent${T}-${T}-${T}-${T}-${T}-${T}-${T}-${T}-" ]] || fail "absent state: $(agents_cool_state)"
+[[ "$(agents_cool_state)" == "absent${T}-${T}-${T}-${T}-${T}-${T}-${T}-${T}-${T}-" ]] || fail "absent state: $(agents_cool_state)"
 out="$(agents_cool 2>&1)" && fail "agents cool succeeded without the daemon"
 [[ "$out" == *"--pack cooling"* ]] || fail "absent: no install hint: $out"
 [[ -z "$(_agents_cool_row)" ]] || fail "a cool row without the pack: $(_agents_cool_row)"
@@ -59,7 +59,7 @@ pass "not installed: absent, no tsv row, and agents cool says how to install it"
 # --- 2. Running, and stopped ---------------------------------------------------------------
 touch "$AGENTS_FAN_PLIST"
 status $((NOW - 3)) tuidev
-[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}tuidev${T}3502,3484${T}60${T}95${T}0${T}-" ]] || fail "on state: $(agents_cool_state)"
+[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}tuidev${T}3502,3484${T}60${T}95${T}0${T}-${T}-" ]] || fail "on state: $(agents_cool_state)"
 out="$(agents_cool status)" || fail "status failed: $out"
 [[ "$out" == *"tuidev holds them · mode auto (60–95 °C)"* && "$out" == *"SoC: 78 °C"* && "$out" == *"fan 1: 3484 rpm"* ]] || fail "status text: $out"
 status $((NOW - 45)) tuidev
@@ -75,11 +75,11 @@ pass "running: mode, SoC, fans; a status older than 30 s (or none) is stale"
 REFUSED="fan control failed 3 times, retrying in 5 min: F1Md: the SMC took the write, but it still reads 0 (macOS kept the fan)"
 status $((NOW - 3)) macos
 printf '%s\n' "error${T}$REFUSED" >> "$AGENTS_FAN_DIR/status"
-[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}macos${T}3502,3484${T}60${T}95${T}0${T}$REFUSED" ]] || fail "error state: $(agents_cool_state)"
+[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}macos${T}3502,3484${T}60${T}95${T}0${T}$REFUSED${T}-" ]] || fail "error state: $(agents_cool_state)"
 rc=0; out="$(agents_cool status)" || rc=$?
 [[ $rc -eq 1 ]] || fail "a daemon that can't take the fans reported as fine ($rc)"
 [[ "$out" == *"macOS runs them · mode auto"* && "$out" == *"the daemon can't run the fans: $REFUSED"* ]] || fail "error text: $out"
-[[ "$(_agents_cool_row)" == "cool${T}on${T}auto${T}"*"${T}$REFUSED" ]] || fail "error not in the tsv row: $(_agents_cool_row)"
+[[ "$(_agents_cool_row)" == "cool${T}on${T}auto${T}"*"${T}$REFUSED${T}-" ]] || fail "error not in the tsv row: $(_agents_cool_row)"
 # An error with the fans still tuidev's is a hand-back that failed: never
 # "macOS runs them".
 STUCK="release failed: F0Md: IOKit error 0xe00002c2"
@@ -97,23 +97,77 @@ pass "refused: agents cool says why the daemon doesn't hold the fans (or can't h
 # and how to rebuild it, once, and a healthy one doesn't fail.
 old_status $((NOW - 3)) macos
 printf '%s\n' "error${T}$REFUSED" >> "$AGENTS_FAN_DIR/status"
-[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}macos${T}3502,3484${T}60${T}95${T}0${T}old-daemon" ]] || fail "old daemon state: $(agents_cool_state)"
+[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}macos${T}3502,3484${T}60${T}95${T}0${T}old-daemon${T}-" ]] || fail "old daemon state: $(agents_cool_state)"
 rc=0; out="$(agents_cool status 2>&1)" || rc=$?
 [[ $rc -eq 0 ]] || fail "an old daemon's stale error fails agents cool ($rc): $out"
 [[ "$out" == *"macOS runs them · mode auto"* && "$out" != *"can't run the fans"* && "$out" != *"SMC took the write"* && "$out" != *"not applied"* ]] \
     || fail "an old daemon's stale error is shown: $out"
 [[ "$(printf '%s\n' "$out" | grep -c 'older than this tuidev')" == 1 && "$out" == *"tuidev install --pack cooling"* ]] || fail "old daemon: no rebuild hint, or more than one: $out"
-[[ "$(_agents_cool_row)" == "cool${T}on${T}auto${T}"*"${T}0${T}old-daemon" ]] || fail "old daemon not in the tsv row: $(_agents_cool_row)"
+[[ "$(_agents_cool_row)" == "cool${T}on${T}auto${T}"*"${T}0${T}old-daemon${T}-" ]] || fail "old daemon not in the tsv row: $(_agents_cool_row)"
 old_status $((NOW - 3)) tuidev
 rc=0; out="$(agents_cool status 2>&1)" || rc=$?
 [[ $rc -eq 0 && "$out" == *"tuidev holds them"* && "$out" == *"older than this tuidev"* ]] || fail "a healthy old daemon ($rc): $out"
 # A proto below 2, or one that is no number, is an old daemon's too.
 status $((NOW - 3)) macos
 sed "s/^proto${T}2\$/proto${T}1/" "$AGENTS_FAN_DIR/status" > "$AGENTS_FAN_DIR/status.old" && mv "$AGENTS_FAN_DIR/status.old" "$AGENTS_FAN_DIR/status"
-[[ "$(agents_cool_state)" == *"${T}old-daemon" ]] || fail "proto 1 is not old: $(agents_cool_state)"
+[[ "$(agents_cool_state)" == *"${T}old-daemon${T}-" ]] || fail "proto 1 is not old: $(agents_cool_state)"
 status $((NOW - 3)) macos
-[[ "$(agents_cool_state)" == *"${T}-" ]] || fail "a current daemon reads as old: $(agents_cool_state)"
+[[ "$(agents_cool_state)" == *"${T}0${T}-${T}-" ]] || fail "a current daemon reads as old: $(agents_cool_state)"
+# Proto 3 (the stall guard's) reads as current too.
+sed "s/^proto${T}2\$/proto${T}3/" "$AGENTS_FAN_DIR/status" > "$AGENTS_FAN_DIR/status.new" && mv "$AGENTS_FAN_DIR/status.new" "$AGENTS_FAN_DIR/status"
+[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}macos${T}3502,3484${T}60${T}95${T}0${T}-${T}-" ]] || fail "proto 3 reads as old: $(agents_cool_state)"
 pass "old daemon: its error line is not read, agents cool says how to rebuild it and exits 0, the tsv row says old-daemon"
+
+# --- 2d. Fans that are still spinning up -------------------------------------------------------
+# Just taken from rest, a fan's tachometer reads 0 until it turns: held (manual)
+# with a target and below half its minimum, it is "starting", never "0 rpm".
+# spinning UPDATED CONTROL ACTUAL0 ACTUAL1 [PROTO] — both fans held at 3100
+# rpm, by a daemon with the stall guard (proto 3) unless PROTO says otherwise.
+spinning() {
+    printf '%s\n' "updated${T}$1${T}2" "proto${T}${5:-3}" "mode${T}quiet${T}70${T}100" "soc${T}86.2${T}86.9" "pressure${T}0" \
+        "control${T}$2${T}0" "fan${T}0${T}$3${T}3100${T}1350${T}5777${T}manual" \
+        "fan${T}1${T}$4${T}3100${T}1350${T}5777${T}manual" > "$AGENTS_FAN_DIR/status"
+}
+spinning $((NOW - 3)) tuidev 0 0
+[[ "$(agents_cool_state)" == "on${T}quiet${T}86${T}tuidev${T}0,0${T}70${T}100${T}0${T}-${T}3100,3100" ]] || fail "starting state: $(agents_cool_state)"
+rc=0; out="$(agents_cool status)" || rc=$?
+[[ $rc -eq 0 && "$out" == *"tuidev holds them · mode quiet"* && "$out" == *"fan 0: starting (target 3100 rpm)"* && "$out" == *"fan 1: starting (target 3100 rpm)"* \
+    && "$out" != *": 0 rpm"* ]] || fail "starting fans read as stopped ($rc): $out"
+[[ "$(_agents_cool_row)" == "cool${T}on${T}quiet${T}"*"${T}-${T}3100,3100" ]] || fail "starting not in the tsv row: $(_agents_cool_row)"
+# One spun up, one not; the line is half the minimum (1350 / 2).
+spinning $((NOW - 3)) tuidev 674 675
+[[ "$(agents_cool_state)" == *"${T}674,675${T}"*"${T}3100,-" ]] || fail "half the minimum: $(agents_cool_state)"
+out="$(agents_cool status)"
+[[ "$out" == *"fan 0: starting (target 3100 rpm)"* && "$out" == *"fan 1: 675 rpm"* ]] || fail "one starting, one turning: $out"
+# A fan that reads manual while the daemon holds nothing is no takeover: its 0 stands.
+spinning $((NOW - 3)) macos 0 2900
+[[ "$(agents_cool_state)" == *"${T}-${T}-" ]] || fail "starting without the daemon holding the fans: $(agents_cool_state)"
+out="$(agents_cool status)"
+[[ "$out" == *"fan 0: 0 rpm"* && "$out" == *"fan 1: 2900 rpm"* && "$out" != *starting* ]] || fail "stray manual fan reads as starting: $out"
+# An auto fan (macOS's) at 0 is idle, not starting.
+spinning $((NOW - 3)) tuidev 0 0
+sed "s/${T}manual\$/${T}auto/" "$AGENTS_FAN_DIR/status" > "$AGENTS_FAN_DIR/status.new" && mv "$AGENTS_FAN_DIR/status.new" "$AGENTS_FAN_DIR/status"
+[[ "$(agents_cool_state)" == *"${T}0,0${T}"*"${T}-${T}-" ]] || fail "an auto fan at 0 is starting: $(agents_cool_state)"
+# A daemon without the stall guard (proto 2) never gives a dead fan up, so
+# its fans show their rpm, 0 included, as before.
+spinning $((NOW - 3)) tuidev 0 0 2
+[[ "$(agents_cool_state)" == "on${T}quiet${T}86${T}tuidev${T}0,0${T}70${T}100${T}0${T}-${T}-" ]] || fail "proto 2 shows starting: $(agents_cool_state)"
+out="$(agents_cool status)"
+[[ "$out" == *"fan 0: 0 rpm"* && "$out" == *"fan 1: 0 rpm"* && "$out" != *starting* ]] || fail "proto 2: $out"
+# A stall whose hand-back the SMC refused, as the daemon writes it (its
+# selftest checks the same lines): the fans are still held, manual, at 0 rpm
+# with a target, nobody turning them. That is never "starting".
+STALL="fan 0 read 0 rpm for 30 s at a target of 5777 rpm: gave the fans up to macOS, retrying in 5 min"
+STALL_STUCK="release failed: F0Md: the SMC refused it (0x82); $STALL"
+printf '%s\n' "updated${T}$((NOW - 3))${T}2" "proto${T}3" "mode${T}max${T}60${T}95" "soc${T}50.0${T}50.0" "pressure${T}0" \
+    "input${T}sustained" "control${T}tuidev${T}0" "fan${T}0${T}0${T}5777${T}1350${T}5777${T}manual" \
+    "fan${T}1${T}1400${T}5777${T}1350${T}5777${T}manual" "error${T}$STALL_STUCK" > "$AGENTS_FAN_DIR/status"
+[[ "$(agents_cool_state)" == "on${T}max${T}50${T}tuidev${T}0,1400${T}60${T}95${T}0${T}$STALL_STUCK${T}-" ]] || fail "refused hand-back after a stall: $(agents_cool_state)"
+rc=0; out="$(agents_cool status)" || rc=$?
+[[ $rc -eq 1 && "$out" == *"fan 0: 0 rpm"* && "$out" != *starting* && "$out" == *"the daemon can't hand the fans back to macOS: $STALL_STUCK"* ]] \
+    || fail "refused hand-back after a stall reads as starting, or hides why ($rc): $out"
+STALL_ROW="$(_agents_cool_row)"
+pass "starting: a held fan below half its minimum reads starting (target N rpm), in agents cool and the tsv row; not with an error, from a proto 2 daemon, or for an auto or stray fan at 0"
 
 # --- 3. Switching the mode -------------------------------------------------------------------
 printf 'auto\n' > "$AGENTS_FAN_DIR/mode"
@@ -205,6 +259,22 @@ printf '%s\n' "$sys" "cool${T}on${T}auto${T}55${T}macos${T}1350,1458${T}60${T}95
 [[ "$(menu)" == *"· balanced (macOS below 60 °C) | sfimage=fan bash=\"$tmp/agents-stub\" param1=open-term terminal=false param2=--hold param3=cool param4=status"$'\n'* ]] || fail "old daemon in auto: $(menu | grep -i '^Fans')"
 printf '%s\n' "$sys" "cool${T}on${T}auto${T}55${T}macos${T}1350,1458${T}60${T}95${T}0${T}-" > "$tmp/tsv"
 [[ "$(menu)" != *"Update the fan daemon"* ]] || fail "a current daemon gets the update hint"
+# Fans spinning up: none turning yet reads starting with the target; one
+# turning stands for them all, as before.
+printf '%s\n' "$sys" "cool${T}on${T}quiet${T}86${T}tuidev${T}0,0${T}70${T}100${T}0${T}-${T}3100,3100" > "$tmp/tsv"
+m="$(menu)"
+[[ "$m" == *"Fans starting (target 3100 rpm) · SoC 86 °C · quiet | sfimage=fan"* && "$m" != *"Fans 0 rpm"* ]] || fail "starting in the menu: $(printf '%s\n' "$m" | grep -i '^Fans')"
+printf '%s\n' "$sys" "cool${T}on${T}quiet${T}86${T}tuidev${T}0,2900${T}70${T}100${T}0${T}-${T}3100,-" > "$tmp/tsv"
+[[ "$(menu)" == *"Fans 2900 rpm · SoC 86 °C · quiet | sfimage=fan"* ]] || fail "one fan turning: $(menu | grep -i '^Fans')"
+# The refused hand-back after a stall (2d), through agents' own row: not starting.
+printf '%s\n' "$sys" "$STALL_ROW" > "$tmp/tsv"
+m="$(menu)"
+[[ "$m" == *"Fans 1400 rpm · SoC 50 °C · max · not applied | sfimage=fan"* && "$m" != *starting* && "$m" == *"--The daemon can't hand the fans back to macOS | size=11"* ]] \
+    || fail "refused hand-back after a stall in the menu: $(printf '%s\n' "$m" | grep -i -A2 '^Fans')"
+# Even a row that sends STARTING with an error is read as none starting.
+printf '%s\n' "$sys" "cool${T}on${T}max${T}50${T}tuidev${T}0,0${T}60${T}95${T}0${T}$STALL_STUCK${T}5777,5777" > "$tmp/tsv"
+m="$(menu)"
+[[ "$m" == *"Fans 0 rpm · SoC 50 °C · max · not applied | sfimage=fan"* && "$m" != *starting* ]] || fail "starting with an error in the menu: $(printf '%s\n' "$m" | grep -i '^Fans')"
 printf '%s\n' "$sys" "cool${T}stale${T}auto${T}-${T}-${T}-${T}60${T}95${T}-" > "$tmp/tsv"
 m="$(menu)"
 [[ "$m" == *"Fan control stopped"* && "$m" != *"--Balanced"* ]] || fail "stale menu: $m"
@@ -236,11 +306,13 @@ if [[ "$(uname)" == Darwin ]] && command -v swiftc >/dev/null 2>&1 \
     # --- 6. Takeover and hand-back (tuidev-fan selftest) ------------------------------------
     # The daemon's own ticks against a scripted SMC inside the binary: a fan
     # macOS yields on a later write, one it keeps for all 50 (every fan asked
-    # for is written back, whatever it reads), one it yields late, and a
-    # hand-back the SMC refuses. No hardware is read or written.
+    # for is written back, whatever it reads), one it yields late, a
+    # hand-back the SMC refuses, and a held fan that never spins up (handed
+    # back after the grace period, not taken again until the back-off is
+    # over). No hardware is read or written.
     out="$("$tmp/tuidev-fan" selftest 2>&1)" || fail "tuidev-fan selftest: $out"
     [[ "$out" == "selftest: ok" ]] || fail "tuidev-fan selftest said: $out"
-    pass "selftest: taken on write N; a failed takeover hands every fan back, a late one after two ticks; a refused hand-back is retried"
+    pass "selftest: taken on write N; a failed takeover hands every fan back, a late one after two ticks; a refused hand-back is retried; a fan stopped 30 s is handed back and backs off"
 else
     # With swiftc here, say why it did not build: a skip must not hide an error.
     echo "SKIP: tuidev-fan curve and selftest (needs macOS and swiftc)$(sed -n '1s/^/: /p' "$tmp/swiftc.err" 2>/dev/null)"

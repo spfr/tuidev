@@ -578,7 +578,7 @@ stale_names="" hog_names="" hog_mem=""
 awake_mode=off awake_until=0 thermal=- thermal_name=unknown power=unknown
 lid_state=off lid_until=0 lid_max=28800 BAR_LID=1
 # Fan control (--pack cooling): absent until the cool row says otherwise.
-cool_state=absent cool_mode=- cool_soc=- cool_ctl=- cool_rpms=- cool_low=- cool_high=- cool_err=-
+cool_state=absent cool_mode=- cool_soc=- cool_ctl=- cool_rpms=- cool_low=- cool_high=- cool_err=- cool_start=-
 cpu=- load=- cores=- memfree=- mempress=- batt=- bstate=-
 # The memory guard (the memg row): its state, warning and stop sizes, and the
 # last incident. Hogs are rendered once it is known (hog_rows).
@@ -1027,10 +1027,11 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
         thermal) thermal="$pid"; thermal_name="$kind" ;;
         power)   power="$pid" ;;
         lid)     lid_state="$pid"; lid_until="$age_s"; lid_max="$pcpu" ;;   # lid STATE PID UNTIL MAX
-        # cool STATE MODE SOC CONTROL RPMS LOW HIGH PRESSURE ERROR (fan control;
-        # ERROR: "-", the daemon's own words, or old-daemon: lib/agents/tsv.sh)
+        # cool STATE MODE SOC CONTROL RPMS LOW HIGH PRESSURE ERROR STARTING (fan
+        # control; ERROR: "-", the daemon's own words, or old-daemon;
+        # STARTING: each fan's target while it spins up, else "-": lib/agents/tsv.sh)
         cool)    cool_state="$pid"; cool_mode="$kind"; cool_soc="$age_s"; cool_ctl="$pcpu"
-                 cool_rpms="$avg"; cool_low="$rss"; cool_high="$kids"; cool_err="${ports:--}" ;;
+                 cool_rpms="$avg"; cool_low="$rss"; cool_high="$kids"; cool_err="${ports:--}"; cool_start="${user:--}" ;;
         # job ROOT JOB 0 CPU 0 RSS PROCS START own|sub UNIT KIND CWD NAME PROJECT VIA
         # (NAME and VIA: the MCP server's name and launcher for the mcp job, else "-")
         job)     job_rows+="$kind"$'\t'"$pcpu"$'\t'"$rss"$'\t'"$kids"$'\t'"$herdr"$'\t'"$project"$'\t'"$pid"$'\t'"$start"$'\t'"$cwd"$'\t'"$args"$'\t'"$user"$'\t'"${aflags:--}"$'\n' ;;
@@ -2192,7 +2193,7 @@ section_memguard() {
 # daemon reads a file you can write, and clamps what it holds.
 cool_ck() { REPLY=""; [[ "$cool_mode" == "$1" ]] && REPLY=" checked=true"; return 0; }
 section_fans() {
-    local line rpm="" r m look="" failing=false
+    local line rpm="" r s m i=0 starting="" look="" failing=false
     case "$cool_state" in
         on) ;;
         stale) put "Fan control stopped (the daemon isn't running) | sfimage=fan $TINT_WARN $VIEW param3=cool param4=status"
@@ -2202,9 +2203,19 @@ section_fans() {
         *)  return ;;
     esac
     # The fastest fan stands for them all (a MacBook Pro's two run together).
+    # One the daemon has just taken from rest reads 0 until it spins up: with
+    # none turning yet, the line says starting and the speed asked for.
     IFS=, read -r -a r <<<"$cool_rpms"
-    for m in ${r[@]+"${r[@]}"}; do num "$m" && { [[ -z "$rpm" || $m -gt $rpm ]] && rpm="$m"; }; done
-    line="Fans ${rpm:-?} rpm"
+    # agents sends no STARTING with an error; a row that did is read as none.
+    s=()
+    [[ "$cool_err" == - ]] && IFS=, read -r -a s <<<"$cool_start"
+    for m in ${r[@]+"${r[@]}"}; do
+        if num "${s[$i]:-}"; then [[ -z "$starting" || ${s[$i]} -gt $starting ]] && starting="${s[$i]}"
+        elif num "$m"; then [[ -z "$rpm" || $m -gt $rpm ]] && rpm="$m"; fi
+        i=$((i + 1))
+    done
+    if [[ -z "$rpm" && -n "$starting" ]]; then line="Fans starting (target $starting rpm)"
+    else line="Fans ${rpm:-?} rpm"; fi
     num "$cool_soc" && line+=" · SoC ${cool_soc} °C"
     # The daemon's own error: the mode is set, and not applied. An older
     # daemon's error line is never read (old-daemon): nothing fails, a plain

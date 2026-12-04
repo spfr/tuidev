@@ -29,8 +29,10 @@
 // speed. Every failure, exit signal and system sleep hands the fans back to
 // macOS, and the daemon releases them when it starts (launchd restarts it
 // after a crash). A takeover that gives up writes automatic mode whatever the
-// fan reads and checks it again, because macOS can yield a fan late. The SoC's
-// own thermal protection keeps working underneath.
+// fan reads and checks it again, because macOS can yield a fan late. A fan held
+// with a target that still reads stopped after Daemon.spinUpGrace (it never
+// spun up, or its speed can't be read) hands the fans back and backs off. The
+// SoC's own thermal protection keeps working underneath.
 //
 // Build: swiftc -O -swift-version 5 lib/fan/tuidev-fan.swift -o tuidev-fan
 
@@ -212,6 +214,11 @@ struct Fan {
     var controllable: Bool { min.isFinite && max.isFinite && min > 0 && max > min && max < 20_000 }
     /// What macOS runs it at now (its target, or the actual speed if higher).
     var current: Double { Swift.max(actual.isFinite ? actual : 0, target.isFinite ? target : 0) }
+    /// Not turning, as far as its tachometer says: below half its minimum (a
+    /// fan that turns at all runs near its minimum or above). One just taken
+    /// from rest reads this way until it has spun up. `agents cool` uses the
+    /// same rule (cool.sh) to say "starting" rather than 0 rpm.
+    var stopped: Bool { !(actual.isFinite && actual >= min / 2) }
 }
 
 /// Int(x) traps on NaN and infinity; status lines must never crash the daemon.
@@ -595,6 +602,17 @@ final class Daemon {
     static let busyInterval = 2.0
     static let idleInterval = 10.0
     static let backoff = 300.0
+    /// Seconds a fan we hold and want may read stopped (Fan.stopped) in a
+    /// row, from its first stopped reading, before the fans go back to
+    /// macOS: at the busy interval the 16th such reading trips it. A fan
+    /// taken from rest spins up within a few seconds once its target is
+    /// written; 30 s is ten times that, so a slow ramp or a tachometer that
+    /// lags is never cut short, while a fan that can't turn (a target the
+    /// SMC takes and ignores, a dead tachometer, another tool writing the
+    /// keys) is not held for long. In the common case it stood still under
+    /// macOS a moment before, so those seconds take away no air macOS was
+    /// giving.
+    static let spinUpGrace = 30.0
 
     let m: Machine
     let dir: URL
@@ -611,7 +629,8 @@ final class Daemon {
     var reverts = 0
     var failures = 0
     var hotStreak = 0
-    var backoffUntil: Date?
+    /// On the `uptime` clock, so a wall-clock step neither ends nor stretches it.
+    var backoffUntil: TimeInterval?
     var lastError = ""
     /// A hand-back that failed: the fans may still be ours. It is tried
     /// again every tick, and stands (ahead of lastError) until one works.
@@ -621,6 +640,21 @@ final class Daemon {
     /// (releaseStrays). Another fan tool's fans are never in here.
     var attempted: Set<Int> = []
     var strays: [Int: Int] = [:]
+    /// When (on the `uptime` clock) each fan we hold first read stopped,
+    /// this hold (stalled).
+    var stoppedSince: [Int: TimeInterval] = [:]
+    /// The tick's wall clock (the smoothing), a monotonic one for the stall
+    /// timer and the back-off (systemUptime: a wall-clock step moves neither;
+    /// it stands still in sleep, which releases the fans anyway), and where a
+    /// hand-back the daemon decided on is logged (stderr:
+    /// /var/log/tuidev-fan.log). `selftest` replaces all three.
+    var clock: () -> Date = { Date() }
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var log: (String) -> Void = { line in
+        FileHandle.standardError.write(Data("\(ISO8601DateFormatter().string(from: Date())) tuidev-fan: \(line)\n".utf8))
+    }
+    /// The status file's lines as last written (`selftest` reads them).
+    var lastStatus: [String] = []
     var interval = Daemon.busyInterval
     let timer = DispatchSource.makeTimerSource(queue: .main)
     var watchers: [String: DispatchSourceFileSystemObject] = [:]
@@ -641,6 +675,26 @@ final class Daemon {
         engaged = false
         targets.removeAll()
         strays.removeAll()
+        stoppedSince.removeAll()
+    }
+
+    /// The fans we hold (a target from an earlier tick) and still want that
+    /// have read stopped for spinUpGrace, counted from the first stopped
+    /// reading. Only a reading that turns resets the count, or the fan no
+    /// longer being ours or wanted: one that reads automatic because macOS
+    /// took it back (and is taken again this tick) keeps counting, or a fan
+    /// macOS grabs every tick would never trip it. A fan macOS runs that we
+    /// no longer want has no target, so it never counts. `now` is `uptime`;
+    /// `fans` must be a reading from this tick, taken before any write in it.
+    func stalled(_ fans: [Fan], want: [Int: Double], now: TimeInterval) -> [Fan] {
+        var out: [Fan] = []
+        for f in fans {
+            guard targets[f.id] != nil, want[f.id] != nil, f.stopped else { stoppedSince[f.id] = nil; continue }
+            let since = stoppedSince[f.id] ?? now
+            stoppedSince[f.id] = since
+            if now - since >= Daemon.spinUpGrace { out.append(f) }
+        }
+        return out
     }
 
     /// While we hold nothing and want nothing: a fan this process once asked
@@ -661,8 +715,9 @@ final class Daemon {
     /// One reading and, when it calls for it, one change: the SoC's
     /// temperature, the fans once, the curve, then the status file.
     func tick() {
-        let now = Date()
-        if let until = backoffUntil, now < until {
+        let now = clock()
+        let mono = uptime()
+        if let until = backoffUntil, mono < until {
             // A hand-back that failed is tried here too; the takeover's
             // error stays underneath it.
             if releaseError != nil { releaseAll(lastError) }
@@ -717,11 +772,28 @@ final class Daemon {
                 if targets[f.id] == nil, settings.mode.follows, rpm <= f.current + Curve.deadband { continue }
                 want[f.id] = rpm
             }
+            let stuck = want.isEmpty ? [] : stalled(fans, want: want, now: mono)
             if want.isEmpty {
                 // Nothing to take now: an earlier error (a takeover that
                 // failed, a temperature that was missing) is history, not
                 // the state of things. A hand-back that failed is tried again.
                 if engaged || releaseError != nil { releaseAll("") } else { lastError = ""; releaseStrays(fans) }
+            } else if !stuck.isEmpty {
+                // Held with a target, and still not turning: it never spun
+                // up, stopped, or its speed can't be read. Either way nothing
+                // says it adds air, so the fans go back to macOS (the stalled
+                // ones whatever they read, and checked again, like a takeover
+                // that gives up), and the next try waits out the back-off (a
+                // mode switch tries at once). The reason says what was
+                // decided; whether the hand-back worked is releaseError's.
+                let which = stuck.map { "fan \($0.id) read \(whole($0.actual)) rpm" }.joined(separator: ", ")
+                let target = whole(stuck.map { targets[$0.id] ?? $0.target }.max() ?? 0)
+                let why = "\(which) for \(Int(Daemon.spinUpGrace)) s at a target of \(target) rpm: gave the fans up to macOS, retrying in \(Int(Daemon.backoff / 60)) min"
+                log(why)
+                releaseAll(why, gaveUp: Set(stuck.map { $0.id }))
+                if let failed = releaseError { log(failed) }
+                backoffUntil = mono + Daemon.backoff
+                fans = (try? m.fans()) ?? fans
             } else {
                 for f in fans {
                     guard let rpm = want[f.id] else {
@@ -748,6 +820,9 @@ final class Daemon {
                 engaged = true
                 lastError = ""
                 releaseError = nil   // ours on purpose again
+                // The status shows the fans as the takeover left them, not as
+                // they read before it (up to a few seconds a fan earlier).
+                if !asked.isEmpty { fans = (try? m.fans()) ?? fans }
             }
             failures = 0
         } catch {
@@ -756,7 +831,7 @@ final class Daemon {
             // rather than toggling Ftst every tick, and say so in the status.
             failures += 1
             if failures >= 3 {
-                backoffUntil = now.addingTimeInterval(Daemon.backoff)
+                backoffUntil = mono + Daemon.backoff
                 lastError = "fan control failed \(failures) times, retrying in \(Int(Daemon.backoff / 60)) min: \(error)"
             }
         }
@@ -777,7 +852,10 @@ final class Daemon {
     /// The status file's version, its `proto` line. 2: the `error` line is
     /// there only while it holds. `agents cool` reads it from 2 on; a file
     /// without the line is an older daemon's, whose error could be stale.
-    static let proto = 2
+    /// 3: a fan held and stopped is given up after spinUpGrace, so `agents
+    /// cool` may show such a fan as starting; with 2 it shows its rpm. The
+    /// file's lines are the same in both.
+    static let proto = 3
 
     /// The menu's view: one KEY<TAB>VALUE… line each, replaced atomically.
     /// soc holds the smoothed temperature the curve uses, then the raw one.
@@ -797,8 +875,11 @@ final class Daemon {
         for f in fans {
             lines.append("fan\t\(f.id)\t\(whole(f.actual))\t\(whole(targets[f.id] ?? f.target))\t\(whole(f.min))\t\(whole(f.max))\t\(f.manual || targets[f.id] != nil ? "manual" : "auto")")
         }
-        let shown = releaseError ?? lastError
+        // A hand-back that failed comes first; why the fans were being
+        // handed back (a stall, a takeover that gave up) follows it.
+        let shown = [releaseError ?? "", lastError].filter { !$0.isEmpty }.joined(separator: "; ")
         if !shown.isEmpty { lines.append("error\t\(shown.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " "))") }
+        lastStatus = lines
         let file = dir.appendingPathComponent("status")
         try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
         chmod(file.path, 0o644)
@@ -1103,6 +1184,9 @@ final class ScriptedSMC: SMCAccess {
     var refusesRelease = false
     /// Every one-byte write asked for, in order ("F0Md=1"), refused or not.
     var log: [String] = []
+    /// While set, a fan reaches the target written to it at once (its F<n>Ac
+    /// follows F<n>Tg); otherwise F<n>Ac reads whatever the test sets.
+    var spins = false
 
     func exists(_ key: String) -> Bool { values[key] != nil }
     func keys() throws -> [String] { Array(values.keys) }
@@ -1115,6 +1199,7 @@ final class ScriptedSMC: SMCAccess {
         guard exists(key), let byte = bytes.first else { throw SMCError.notFound(key) }
         if bytes.count == 4 {
             values[key] = Double(bytes.withUnsafeBytes { $0.loadUnaligned(as: Float.self) })
+            if spins, key.hasSuffix("Tg") { values[String(key.dropLast(2)) + "Ac"] = values[key] }
             return
         }
         log.append("\(key)=\(byte)")
@@ -1139,18 +1224,30 @@ func selftest() -> Never {
     // Kept to the end: a daemon's timer is never resumed here, and libdispatch
     // traps when such a source is released.
     var kept: [Daemon] = []
+    // What the daemons log, and the two clocks the stall tests move by hand:
+    // the wall clock `t` and the monotonic `up`.
+    var logged: [String] = []
+    var t = Date(timeIntervalSince1970: 2_000_000_000)
+    var up: TimeInterval = 1_000
     func rig(_ mode: Settings.Mode) -> (ScriptedSMC, Machine, Daemon) {
         let smc = ScriptedSMC()
         let m = Machine(smc: smc)
         m.pause = { _ in }
         let d = Daemon(m, dir: dir)
         d.settings.mode = mode
+        d.log = { logged.append($0) }
+        d.clock = { t }
+        d.uptime = { up }
         kept.append(d)
         return (smc, m, d)
     }
 
     // A fan macOS yields on the third write; one that waits for Ftst.
     var (smc, m, d) = rig(.off)
+    /// Both clocks move SECONDS on (the busy interval), then one tick, N times.
+    func step(_ n: Int = 1, _ seconds: TimeInterval = Daemon.busyInterval) {
+        for _ in 0..<n { t += seconds; up += seconds; d.tick() }
+    }
     smc.keeps["F0Md"] = 2
     check((try? m.takeControl(0)) == 3 && smc.values["F0Md"] == 1, "a fan yielded on the third write is taken on write 3")
     check(!smc.log.contains { $0.hasPrefix("Ftst") }, "no Ftst key, and Ftst was written")
@@ -1220,6 +1317,126 @@ func selftest() -> Never {
     smc.refusesRelease = false
     d.tick()
     check(d.releaseError == nil && d.lastError.isEmpty && smc.values["F0Md"] == 0, "a hand-back that works does not clear the error: \(d.releaseError ?? d.lastError)")
+
+    // Stopped means below half the minimum: a slow fan turns, a NaN doesn't.
+    let probe = Fan(id: 0, actual: 700, target: 3000, min: 1350, max: 5777, manual: true)
+    var still = probe; still.actual = 600
+    var unread = probe; unread.actual = .nan
+    check(!probe.stopped && still.stopped && unread.stopped, "Fan.stopped: 700 \(probe.stopped), 600 \(still.stopped), NaN \(unread.stopped)")
+
+    // The status after a takeover shows the fans as it left them: one that
+    // reached its target reads it, not the 0 it read before.
+    (smc, m, d) = rig(.max)
+    smc.spins = true
+    smc.values["F0Ac"] = 0
+    d.tick()
+    check(d.lastStatus.contains("fan\t0\t5777\t5777\t1350\t5777\tmanual"), "the takeover's status shows the fan as it read before: \(d.lastStatus.filter { $0.hasPrefix("fan") })")
+
+    // A fan that never spins up: held at a target and reading 0, it keeps
+    // its takeover for spinUpGrace (it trips on the 16th stopped reading,
+    // 2 s apart), then the fans go back to macOS with the error and a log
+    // line, and nothing is taken again until the back-off is over.
+    (smc, m, d) = rig(.max)
+    logged.removeAll()
+    smc.values["F0Ac"] = 0
+    d.tick()
+    check(d.engaged && smc.values["F0Md"] == 1 && d.lastStatus.contains("fan\t0\t0\t5777\t1350\t5777\tmanual"), "a stopped fan is not taken, or its row is not 0 rpm at a target: \(d.lastStatus)")
+    check(d.lastStatus.contains("proto\t3"), "the status is not proto 3: \(d.lastStatus)")
+    step(15)
+    check(d.engaged && smc.values["F0Md"] == 1 && logged.isEmpty && d.lastError.isEmpty, "a fan stopped for less than \(Int(Daemon.spinUpGrace)) s is handed back: \(d.lastError)")
+    step()
+    let stallWhy = "fan 0 read 0 rpm for 30 s at a target of 5777 rpm: gave the fans up to macOS, retrying in 5 min"
+    check(!d.engaged && smc.values["F0Md"] == 0 && smc.values["F1Md"] == 0 && d.backoffUntil != nil, "a fan stopped for \(Int(Daemon.spinUpGrace)) s is not handed back")
+    check(d.lastError == stallWhy && logged == [stallWhy] && d.lastStatus.contains("error\t\(stallWhy)"), "a stalled fan's hand-back is not in the error, the log and the status: \(d.lastError) / \(logged)")
+    check(d.lastStatus.contains { $0.hasPrefix("fan\t0\t") && $0.hasSuffix("\tauto") } && d.lastStatus.contains("control\tmacos\t0"), "after a stall the status still shows the fan held: \(d.lastStatus)")
+    smc.log.removeAll()
+    step(20)
+    // The back-off runs on the monotonic clock: a wall-clock step forward
+    // does not end it, nor one back stretch it.
+    t += 86_400; d.tick()
+    check(!smc.log.contains("F0Md=1") && smc.values["F0Md"] == 0 && d.lastError == stallWhy, "a stalled fan is taken again during the back-off: \(smc.log)")
+    t -= 2 * 86_400
+    step(1, Daemon.backoff)
+    check(d.engaged && smc.values["F0Md"] == 1 && d.lastError.isEmpty, "a stalled fan is not tried again after the back-off: \(d.lastError)")
+
+    // A fan that spins up within the grace period is kept, and one that stops
+    // later gets a grace period of its own.
+    (smc, m, d) = rig(.max)
+    logged.removeAll()
+    smc.values["F0Ac"] = 0
+    smc.values["F1Ac"] = 0
+    d.tick()
+    step(10)
+    smc.values["F0Ac"] = 5700
+    smc.values["F1Ac"] = 5690
+    step(30)
+    check(d.engaged && smc.values["F0Md"] == 1 && smc.values["F1Md"] == 1 && logged.isEmpty && d.lastError.isEmpty, "a fan that spun up within the grace period is handed back: \(d.lastError)")
+    smc.values["F0Ac"] = 0
+    step(15)
+    check(d.engaged && logged.isEmpty, "a fan that stops later is handed back before its own grace period: \(d.lastError)")
+    step()
+    check(!d.engaged && logged.count == 1 && smc.values["F0Md"] == 0, "a fan that stops later is never handed back: \(logged)")
+
+    // The stall timer runs on the monotonic clock: a wall-clock step
+    // forward does not trip it early, nor one back hold it off.
+    (smc, m, d) = rig(.max)
+    logged.removeAll()
+    smc.values["F0Ac"] = 0
+    d.tick()
+    step(5)
+    t += 3_600; d.tick()
+    check(d.engaged && logged.isEmpty, "a wall-clock step forward trips the stall timer: \(logged)")
+    step(5)
+    t -= 7_200; d.tick()
+    step(5)
+    check(d.engaged && logged.isEmpty, "the stall timer trips early after a step back: \(logged)")
+    step()
+    check(!d.engaged && logged == [stallWhy], "a wall-clock step back holds the stall timer off: \(logged)")
+
+    // A fan macOS takes back every tick (and the daemon takes again) keeps
+    // its count: reading automatic is no proof it turns. The fans it gives
+    // up are written to automatic whatever they read, and checked again
+    // 300 ms later (one macOS yields late is written back once more).
+    (smc, m, d) = rig(.max)
+    logged.removeAll()
+    smc.values["F0Ac"] = 0
+    d.tick()
+    for _ in 1...15 { smc.values["F0Md"] = 0; step() }
+    check(d.engaged && logged.isEmpty && d.reverts == 15, "a fan macOS takes back trips early, or is not retaken: \(d.reverts) \(logged)")
+    smc.values["F0Md"] = 0
+    smc.log.removeAll()
+    m.pause = { [smc] in if $0 == 300_000 { smc.values["F0Md"] = 1 } }
+    step()
+    m.pause = { _ in }
+    check(!d.engaged && logged == [stallWhy], "a fan macOS takes back every tick never trips the stall timer: \(d.reverts) \(logged)")
+    check(smc.log.filter { $0 == "F0Md=0" }.count == 2 && smc.values["F0Md"] == 0 && d.releaseError == nil, "a stalled fan is not written back whatever it reads, and checked again: \(smc.log)")
+
+    // A fan macOS runs that we no longer want never counts: the mode goes
+    // off with a fan at 0 rpm, and back on takes it with a fresh count.
+    (smc, m, d) = rig(.max)
+    logged.removeAll()
+    smc.values["F0Ac"] = 0
+    d.tick()
+    step(10)
+    d.settings.mode = .off
+    step(20)
+    check(!d.engaged && logged.isEmpty && d.lastError.isEmpty && smc.values["F0Md"] == 0, "a fan we let go trips the stall timer: \(logged) \(d.lastError)")
+    d.settings.mode = .max
+    step(16)
+    check(d.engaged && logged.isEmpty, "a fan taken again keeps its old count: \(logged)")
+
+    // A stall whose hand-back the SMC refuses: the fans are still ours, and
+    // the status says both why it failed and why it was handing them back.
+    (smc, m, d) = rig(.max)
+    logged.removeAll()
+    smc.values["F0Ac"] = 0
+    d.tick()
+    step(15)
+    smc.refusesRelease = true
+    step()
+    let refused = d.releaseError ?? ""
+    check(refused.hasPrefix("release failed") && logged == [stallWhy, refused] && d.lastStatus.contains("control\ttuidev\t0"), "a refused hand-back after a stall: \(refused) \(logged)")
+    check(d.lastStatus.contains("error\t\(refused); \(stallWhy)") && d.lastStatus.contains("fan\t0\t0\t5777\t1350\t5777\tmanual"), "the status hides why the fans were being handed back: \(d.lastStatus)")
 
     print(failed == 0 ? "selftest: ok" : "selftest: \(failed) failed")
     exit(failed == 0 ? 0 : 1)
