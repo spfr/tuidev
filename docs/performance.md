@@ -125,7 +125,7 @@ tuidev mem --agent       # a prompt with the findings for an agent CLI
 | What | Exact command | Tier | Undo |
 |------|---------------|------|------|
 | The memory guard is installed but stopped or stalled | `agents mem restart` | SAFE | None needed; `AGENTS_MEM_GUARD=off` in `~/.config/agents.conf` keeps it off |
-| Leftover processes `agents` calls safe to stop (stale trees no agent owns any more) | `agents reap -y` (SIGTERM, then SIGKILL after 5 s), after the list is shown | CONFIRM | None: a stopped process is not started again |
+| Leftover processes `agents` calls safe to stop (stale trees no agent owns any more) | `agents reap -y` (SIGTERM, then SIGKILL after 5 s), after the whole list is shown, and only while `agents reap -n` still names the same processes once you said yes (else it is skipped as changed since the plan) | CONFIRM | None: a stopped process is not started again |
 | Leftovers `agents` flags "check first" | `agents why PID` explains one; `agents reap --all` is yours to run | NEVER: they may be doing work only you can judge | |
 | Any other failure the doctor reports for the guard | The doctor's own line | NEVER: printed | |
 

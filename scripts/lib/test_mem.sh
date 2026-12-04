@@ -31,7 +31,9 @@ echo "\$*" >> "$tmp/state/calls"
 if [[ -t 0 ]]; then echo "stdin is a terminal: \$*" >> "$tmp/state/calls"; fi
 case "\$*" in
     "doctor --tsv") cat "$tmp/state/doctor" ;;
-    "reap -n")      cat "$tmp/state/reap"; [[ ! -e "$tmp/state/reap.fail" ]] ;;
+    "reap -n")      cat "$tmp/state/reap"
+                    if [[ -e "$tmp/state/reap.next" ]]; then mv "$tmp/state/reap.next" "$tmp/state/reap"; fi
+                    [[ ! -e "$tmp/state/reap.fail" ]] ;;
     "mem show")     printf 'MEMORY  32%% used of 48.0G\nGUARD   on\n\nINCIDENTS\n  an old incident\n' ;;
     "mem restart")  printf 'ok\tmemory guard\ton (pid 77)\t\n' > "$tmp/state/doctor" ;;
     "reap -y")      echo "no stale processes" > "$tmp/state/reap" ;;
@@ -59,6 +61,14 @@ out="$(mem < /dev/null 2>&1)"
 [[ "$out" == *'fix (NEVER automated: they may be doing work only you can judge): agents why PID'* ]] || fail "the check-first leftovers are not NEVER: $out"
 [[ "$(calls | sort -u | tr '\n' ',')" == "doctor --tsv,mem show,reap -n," ]] || fail "the report ran something else: $(calls)"
 pass "report: the guard, the leftovers and each fix's tier; only agents' read-only commands run"
+
+# 1b. A long list is shown whole: the fix stops every process on it.
+{ for p in $(seq 4300 4349); do printf '  %s   node · stale · safe to stop\n' "$p"; done
+  echo "dry run: would send SIGTERM to 50 process(es), then SIGKILL to any left after 5s"; } > "$tmp/state/reap"
+out="$(mem < /dev/null 2>&1)"
+[[ "$out" == *"    4300   node"* && "$out" == *"    4349   node"* && "$out" == *"would send SIGTERM to 50 process(es)"* ]] || fail "a long list was cut: $out"
+reap_two
+pass "report: a list of 50 leftovers is shown whole, the count line included"
 
 # 2. --fix without a terminal: the plan and the command to run; nothing runs.
 : > "$tmp/state/calls"
@@ -130,6 +140,16 @@ else
     calls | grep -qx "reap -y" || fail "a typed yes did not run the reap: $(calls)"
     ! calls | grep -q "stdin is a terminal: reap -y\|unexpected" || fail "agents was given the terminal: $(calls)"
     pass "at a terminal: no and 'all' leave the leftovers; a typed yes runs agents reap -y, with no terminal of its own"
+    # The yes was for the list shown: when agents would stop other processes
+    # by the time it is typed, nothing is stopped.
+    reap_two
+    printf '  5555   python · stale · safe to stop\ndry run: would send SIGTERM to 1 process(es), then SIGKILL to any left after 5s\n' > "$tmp/state/reap.next"
+    : > "$tmp/state/calls"
+    with_tty 'y\n'
+    [[ "$(grep -cx 'reap -n' "$tmp/state/calls")" -ge 2 ]] || fail "the plan was not read again after the yes: $(calls)"
+    [[ "$(grep -cx 'reap -y' "$tmp/state/calls")" == 0 ]] || fail "a yes to one list stopped another: $(calls)"
+    rm -f "$tmp/state/reap.next"
+    pass "at a terminal: a yes stops nothing when agents' list changed since it was shown"
 fi
 
 # 7. --agent: the findings and the rules in a prompt file; nothing started.
