@@ -200,5 +200,37 @@ grep -qF "sudo pmset -c lowpowermode 0" "$f" && grep -qF "thing cache clean" "$f
 rm -rf "$TUIDEV_STATE_DIR/handoff"
 pass "tune: sections collected once and scrubbed, the rules once, one prompt; nothing collected, nothing written; nothing starts"
 
+# 10. At a terminal (a pty from script(1), where there is one): what was
+#     typed while the audit still ran never answers a question, the last
+#     offer included. y is typed during the "scan" (a sleep); the end of
+#     input comes later, and it is the only answer the questions get.
+cat > "$tmp/ahead.sh" <<EOF
+export HOME="$HOME" TUIDEV_NO_COLOR=1 TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR" PATH="$PATH"
+. "$SCRIPT_DIR/ui.sh"; . "$SCRIPT_DIR/fix.sh"
+if [[ -t 0 && -t 1 ]]; then touch "$tmp/tty.ok"; FIX_TTY=true; fi
+fix_begin true false
+found() { echo "- [NEVER] a thing"; }
+sleep 1.5
+fix_offer_handoff 2 found disk "disk findings"
+touch "$tmp/ahead.done"
+EOF
+with_tty() {
+    if script -q /dev/null true >/dev/null 2>&1 < /dev/null; then
+        { sleep 0.3; printf '%b' "$1"; sleep 3; } | script -q /dev/null bash "$tmp/ahead.sh" >/dev/null 2>&1 || true
+    else
+        { sleep 0.3; printf '%b' "$1"; sleep 3; } | script -qec "bash '$tmp/ahead.sh'" /dev/null >/dev/null 2>&1 || true
+    fi
+}
+rm -rf "$TUIDEV_STATE_DIR/handoff" "$tmp/tty.ok" "$tmp/ahead.done"
+with_tty 'y\n'
+if [[ ! -e "$tmp/tty.ok" ]]; then
+    pass "typed ahead: skipped, script(1) gives no pty here"
+else
+    [[ -e "$tmp/ahead.done" ]] || fail "the typed-ahead run did not reach its end"
+    [[ ! -e "$TUIDEV_STATE_DIR/handoff" ]] || fail "a y typed during the scan answered the hand-off offer"
+    [[ ! -e "$tmp/started" ]] || fail "a y typed during the scan started an agent"
+    pass "typed ahead: a y typed while the audit ran answers no question, the hand-off offer included"
+fi
+
 echo ""
 echo "All fix lib tests passed."

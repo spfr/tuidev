@@ -196,5 +196,34 @@ rc=0; "$T/tune.sh" --bogus >/dev/null 2>&1 || rc=$?
 [[ -z "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'tuidev-tune.*' -newer "$tmp/bin/agents" 2>/dev/null)" ]] || fail "tune left its work folder behind"
 pass "tune: perf, mem, disk with the same flags; --quick to disk alone; a quit stops the run; --agent is one prompt, nothing started"
 
+# 10. tune at a terminal (a pty from script(1), where there is one): a y
+#     typed while the audits ran does not answer tune's last question.
+cat > "$T/perf.sh" <<EOF
+#!/bin/bash
+echo "perf \$*" >> "$tmp/state/tune.calls"
+sleep 1.5
+printf '## perf findings\n\n- [NEVER] perf item\n\n' >> "\$TUIDEV_HANDOFF_PART"
+exit 0
+EOF
+cat > "$tmp/tune-tty.sh" <<EOF
+export HOME="$HOME" TUIDEV_NO_COLOR=1 TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR" PATH="$PATH"
+if [[ -t 0 && -t 1 ]]; then touch "$tmp/tty.ok"; fi
+"$T/tune.sh" --fix
+touch "$tmp/tune.done"
+EOF
+rm -rf "$tmp/tty.ok" "$tmp/tune.done" "$TUIDEV_STATE_DIR/handoff"
+if script -q /dev/null true >/dev/null 2>&1 < /dev/null; then
+    { sleep 0.3; printf 'y\n'; sleep 3.5; } | script -q /dev/null bash "$tmp/tune-tty.sh" >/dev/null 2>&1 || true
+else
+    { sleep 0.3; printf 'y\n'; sleep 3.5; } | script -qec "bash '$tmp/tune-tty.sh'" /dev/null >/dev/null 2>&1 || true
+fi
+if [[ ! -e "$tmp/tty.ok" ]]; then
+    pass "tune typed ahead: skipped, script(1) gives no pty here"
+else
+    [[ -e "$tmp/tune.done" ]] || fail "tune at a terminal did not finish"
+    [[ ! -e "$TUIDEV_STATE_DIR/handoff" ]] || fail "a y typed while the audits ran answered tune's hand-off question"
+    pass "tune typed ahead: a y typed while the audits ran answers nothing"
+fi
+
 echo ""
 echo "All mem and tune tests passed."

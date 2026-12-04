@@ -108,15 +108,17 @@ export HOME="$HOME" TUIDEV_NO_COLOR=1 TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR" PATH=
 if [[ -t 0 && -t 1 ]]; then touch "$tmp/tty.ok"; fi
 agent_handoff_offer "$f"
 EOF
-# with_tty ANSWERS [ENV=VALUE] — run offer.sh at a pty with ANSWERS typed. The
-# answers come after a pause: script(1) on macOS passes an early end of input
-# ahead of them.
+# with_tty ANSWERS [ENV=VALUE] [SCRIPT] [BEFORE] [AFTER] — run SCRIPT
+# (offer.sh) at a pty with ANSWERS typed after BEFORE seconds, then AFTER
+# seconds more before the end of input. The answers come after a pause:
+# script(1) on macOS passes an early end of input ahead of them, and the
+# offer throws away what was typed before it asks.
 with_tty() {
-    local answers="$1" extra="${2:-_X=1}"
+    local answers="$1" extra="${2:-_X=1}" s="${3:-$tmp/offer.sh}" before="${4:-1}" after="${5:-0.6}"
     if script -q /dev/null true >/dev/null 2>&1 < /dev/null; then
-        { sleep 0.4; printf '%b' "$answers"; sleep 0.4; } | env "$extra" script -q /dev/null bash "$tmp/offer.sh" >/dev/null 2>&1 || true
+        { sleep "$before"; printf '%b' "$answers"; sleep "$after"; } | env "$extra" script -q /dev/null bash "$s" >/dev/null 2>&1 || true
     else
-        { sleep 0.4; printf '%b' "$answers"; sleep 0.4; } | env "$extra" script -qec "bash '$tmp/offer.sh'" /dev/null >/dev/null 2>&1 || true
+        { sleep "$before"; printf '%b' "$answers"; sleep "$after"; } | env "$extra" script -qec "bash '$s'" /dev/null >/dev/null 2>&1 || true
     fi
 }
 rm -f "$tmp/started" "$tmp/tty.ok"
@@ -133,6 +135,16 @@ else
     [[ "$(head -n 1 "$tmp/started" 2>/dev/null)" == "codex argc=1" ]] || fail "no to claude, yes to codex did not start codex alone with one argument: $(cat "$tmp/started" 2>/dev/null)"
     [[ "$(grep -c 'argc=' "$tmp/started")" == 1 ]] || fail "more than one agent was started: $(cat "$tmp/started")"
     pass "start at a terminal: only after a typed yes, the CLI named, the prompt as its one argument; a dry run starts nothing"
+    # Typed ahead: a y typed while the work before the question still ran
+    # (a scan) is thrown away, so the question waits, and the end of input
+    # is its answer: no.
+    { sed '$d' "$tmp/offer.sh"; printf 'sleep 1.5\nagent_handoff_offer "%s"\ntouch "%s"\n' "$f" "$tmp/ahead.done"; } > "$tmp/ahead.sh"
+    rm -f "$tmp/started" "$tmp/ahead.done"
+    # (One CLI, so one question: a pty gives one end of input.)
+    with_tty 'y\n' AGENT_HANDOFF_CLI=claude "$tmp/ahead.sh" 0.3 3
+    [[ -e "$tmp/ahead.done" ]] || fail "the typed-ahead run did not reach the end of the offer"
+    [[ ! -e "$tmp/started" ]] || fail "a y typed before the question started an agent: $(cat "$tmp/started")"
+    pass "start at a terminal: a y typed before the question is asked is thrown away, never an answer"
 fi
 
 # 7. The scrub: a line that names a credential, history or .env path is

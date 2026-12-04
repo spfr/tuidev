@@ -986,6 +986,7 @@ perf_handoff() { fix_handoff perf "performance findings" "$(perf_findings)"; }
 _perf_yesno() {
     [[ "$FIX_MODE" == ask && "$FIX_QUIT" != true ]] || return 1
     local reply=""
+    tuidev_drain_input
     read -r -p "  $1 [y/N] " reply || true
     case "$reply" in y|Y|yes|Yes|YES) return 0 ;; esac
     return 1

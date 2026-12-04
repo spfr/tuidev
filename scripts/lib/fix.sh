@@ -100,16 +100,6 @@ fix_allows() {
 # fix_skip_hint COMMAND — what to run to be asked about a CONFIRM fix.
 fix_skip_hint() { printf "it runs only after a yes typed at a terminal (%s). Run '%s' in a terminal, without --yes." "$REPLY" "$1"; }
 
-# _fix_drain — throw away what was typed while the audit ran, so a stray key
-# never answers a question.
-_fix_drain() {
-    [[ -t 0 ]] || return 0
-    perl -MPOSIX=tcflush,TCIFLUSH -e 'tcflush(0, TCIFLUSH)' 2>/dev/null && return 0
-    local _junk
-    while IFS= read -r -t 1 -n 1 _junk; do :; done
-    return 0
-}
-
 # fix_ask TIER QUESTION — the one question. Only y or yes (then Enter) is
 # yes; an empty answer or the end of input is no. For a SAFE fix, a or all
 # is yes to it and to every SAFE fix after it. q or quit ends the run: this
@@ -124,7 +114,7 @@ fix_ask() {
         if [[ "$FIX_ALL" == true ]]; then echo "  $2 yes (all)"; return 0; fi
         keys="y/N/a/q"
     fi
-    _fix_drain
+    tuidev_drain_input
     read -r -p "  $2 [$keys] " reply || true
     case "$reply" in
         y|Y|yes|Yes|YES) return 0 ;;
@@ -233,6 +223,7 @@ fix_offer_handoff() {
     fi
     [[ "$FIX_MODE" == ask && "$FIX_QUIT" != true ]] || return 0
     echo ""
+    tuidev_drain_input
     read -r -p "  $1 item(s) are left to your judgement. Write a prompt for an agent CLI to go through them with you? [y/N] " reply || true
     case "$reply" in
         y|Y|yes|Yes|YES) fix_handoff "$3" "$4" "$("$2")" ;;

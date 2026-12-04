@@ -199,6 +199,19 @@ run_cmd() {
 
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 
+# tuidev_drain_input — throw away what was typed at the terminal before a
+# question is asked (during a scan, say), so a key pressed ahead never
+# answers it. Call it right before every yes/no read that follows work the
+# person waited through. Nothing when stdin is not a terminal: a script's
+# input is its answer.
+tuidev_drain_input() {
+    [[ -t 0 ]] || return 0
+    perl -MPOSIX=tcflush,TCIFLUSH -e 'tcflush(0, TCIFLUSH)' 2>/dev/null && return 0
+    local _junk
+    while IFS= read -r -t 1 -n 1 _junk; do :; done
+    return 0
+}
+
 is_macos() { [[ "$(uname)" == "Darwin" ]]; }
 is_linux() { [[ "$(uname)" == "Linux" ]]; }
 

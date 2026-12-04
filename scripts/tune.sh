@@ -82,6 +82,7 @@ if $AGENT; then
     fix_handoff_parts tune "performance, memory and disk findings" "$work/findings"
 elif [[ "$FIX_MODE" == ask && -s "$work/findings" && ! -e "$TUIDEV_FIX_QUIT_FILE" ]]; then
     reply=""
+    tuidev_drain_input
     read -r -p "  Some items are left to your judgement. Write one prompt for an agent CLI to go through them with you? [y/N] " reply || true
     case "$reply" in
         y|Y|yes|Yes|YES) fix_handoff_parts tune "performance, memory and disk findings" "$work/findings" ;;

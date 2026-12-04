@@ -157,6 +157,8 @@ agent_handoff_offer() {
     agent_handoff_print "$f"
     [[ -t 0 && -t 1 && "${DRY_RUN:-false}" != true ]] || return 0
     clis="$(agent_handoff_clis)"
+    # Keys typed while the work before ran are not an answer.
+    tuidev_drain_input
     for c in $clis; do
         reply=""
         printf '  Start %s with this prompt now, here, in its usual asking mode? [y/N] ' "$c" >&2

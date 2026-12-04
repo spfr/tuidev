@@ -518,5 +518,29 @@ echo 1 > "$tmp/state/powermode"; audit
 echo 0 > "$tmp/state/powermode"; git config --global core.untrackedCache true
 pass "the count line: SAFE always, CONFIRM and by hand only above zero"
 
+# 17. At a terminal (a pty from script(1), where there is one): a y typed
+#     while the audit ran does not answer the offer to open System Settings.
+cat > "$tmp/ahead.sh" <<EOF
+export HOME="$HOME" TUIDEV_NO_COLOR=1 TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR" PATH="$PATH"
+. "$SCRIPT_DIR/ui.sh"; . "$SCRIPT_DIR/manifest.sh"; . "$SCRIPT_DIR/gitconfig.sh"; . "$SCRIPT_DIR/perf.sh"
+if [[ -t 0 && -t 1 ]]; then touch "$tmp/tty.ok"; FIX_TTY=true; fi
+fix_begin true false
+sleep 1.5
+if _perf_yesno "Open System Settings > Spotlight now?"; then touch "$tmp/ahead.yes"; fi
+touch "$tmp/ahead.done"
+EOF
+rm -f "$tmp/tty.ok" "$tmp/ahead.yes" "$tmp/ahead.done"
+if script -q /dev/null true >/dev/null 2>&1 < /dev/null; then
+    { sleep 0.3; printf 'y\n'; sleep 3; } | script -q /dev/null bash "$tmp/ahead.sh" >/dev/null 2>&1 || true
+else
+    { sleep 0.3; printf 'y\n'; sleep 3; } | script -qec "bash '$tmp/ahead.sh'" /dev/null >/dev/null 2>&1 || true
+fi
+if [[ ! -e "$tmp/tty.ok" ]]; then
+    pass "typed ahead: skipped, script(1) gives no pty here"
+else
+    [[ -e "$tmp/ahead.done" && ! -e "$tmp/ahead.yes" ]] || fail "a y typed during the audit answered the System Settings question"
+    pass "typed ahead: a y typed during the audit does not open System Settings"
+fi
+
 echo ""
 echo "All perf lib tests passed."
