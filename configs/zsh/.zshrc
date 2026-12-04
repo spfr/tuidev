@@ -399,8 +399,10 @@ unfunction _tuidev_suggest_key
 # cat, ls and top are functions that hand over to the real command whenever
 # stdout is not a terminal (an agent, a pipe, a script). Always `--icons=auto`:
 # a bare `--icons` takes the next word as its value.
-unalias cat ls top 2>/dev/null
-function cat { if [[ -t 1 ]] && (( $+commands[bat] )); then bat "$@"; else command cat "$@"; fi; }
+unalias cat ls top tree 2>/dev/null
+# At a terminal bat is told to act like cat: plain (no header, grid or line
+# numbers) and no pager; only the colour is bat's.
+function cat { if [[ -t 1 ]] && (( $+commands[bat] )); then bat --style=plain --paging=never "$@"; else command cat "$@"; fi; }
 function ls { if [[ -t 1 ]] && (( $+commands[eza] )); then eza --icons=auto "$@"; else command ls "$@"; fi; }
 # Complete them as the tools they run, where those tools' completions exist
 # (Debian's bat completes as batcat, and compdef complains about a name it
@@ -410,7 +412,18 @@ function ls { if [[ -t 1 ]] && (( $+commands[eza] )); then eza --icons=auto "$@"
 alias ll='eza -l --icons=auto --git'
 alias la='eza -la --icons=auto --git'
 alias lt='eza --tree --level=2 --icons=auto'
-alias tree='eza --tree --icons=auto'
+# tree: eza's tree only for a bare `tree` at a terminal. With any argument, or
+# in a pipe, the real tree runs when it is installed, so `tree -L 2`, `-d` and
+# `-I` mean what tree's own manual says; eza stands in only when tree is absent.
+function tree {
+  if [[ -t 1 ]] && (( $+commands[eza] )) && { (( $# == 0 )) || ! (( $+commands[tree] )); }; then
+    eza --tree --icons=auto "$@"
+  elif (( $+commands[tree] )); then
+    command tree "$@"
+  else
+    print -u2 "tree: command not found (eza or tree is needed)"; return 127
+  fi
+}
 
 # Git
 command -v lazygit &>/dev/null && alias lg='lazygit'   # --extras
@@ -698,7 +711,8 @@ setopt HIST_EXPIRE_DUPS_FIRST   # Expire duplicates first
 setopt HIST_IGNORE_DUPS         # Don't record duplicates
 setopt HIST_IGNORE_SPACE        # Don't record commands starting with space
 setopt HIST_VERIFY              # Show command with history expansion before running
-setopt SHARE_HISTORY            # Share history between sessions
+# Appends as typed (safe on a crash) without reading other shells' lines, unlike SHARE_HISTORY.
+setopt INC_APPEND_HISTORY_TIME  # Append to the file as typed, with the real finish time
 
 # ============================================================================
 # ZSH Options
@@ -761,20 +775,23 @@ fi
 # ============================================================================
 # Editor
 # ============================================================================
-# A GUI editor locally, else (and over SSH) the first terminal editor found:
-# nvim, vim, vi, nano. With none of them, EDITOR is left as it was. Override
-# in ~/.zshrc.local.
-if [[ -z "$SSH_CONNECTION" ]] && command -v code >/dev/null 2>&1; then
-  export EDITOR='code --wait'
-elif [[ -z "$SSH_CONNECTION" ]] && command -v cursor >/dev/null 2>&1; then
-  export EDITOR='cursor --wait'
-else
-  for _ed in nvim vim vi nano; do
-    if command -v "$_ed" >/dev/null 2>&1; then export EDITOR="$_ed"; break; fi
-  done
-  unset _ed
+# Only while EDITOR is empty: one you set (in the environment, or above this
+# block) is never replaced. Then a GUI editor locally, else (and over SSH) the
+# first terminal editor found: nvim, vim, vi, nano. With none of them, EDITOR
+# stays empty. VISUAL follows EDITOR only while it is empty too.
+if [[ -z "$EDITOR" ]]; then
+  if [[ -z "$SSH_CONNECTION" ]] && command -v code >/dev/null 2>&1; then
+    export EDITOR='code --wait'
+  elif [[ -z "$SSH_CONNECTION" ]] && command -v cursor >/dev/null 2>&1; then
+    export EDITOR='cursor --wait'
+  else
+    for _ed in nvim vim vi nano; do
+      if command -v "$_ed" >/dev/null 2>&1; then export EDITOR="$_ed"; break; fi
+    done
+    unset _ed
+  fi
 fi
-[[ -n "$EDITOR" ]] && export VISUAL="$EDITOR"
+[[ -n "$EDITOR" && -z "$VISUAL" ]] && export VISUAL="$EDITOR"
 
 # ============================================================================
 # Optional pack shell fragments

@@ -166,8 +166,9 @@ Emacs keymap; put `bindkey -v` in `~/.zshrc.local` for vi mode (and, with `--sug
 
 | Command | Runs |
 |---------|------|
-| `ls`, `cat`, `top` | `eza`, `bat` and `btm` (`--pack monitoring`) at a terminal; the real commands in pipes, scripts and agents |
-| `ll`, `la`, `lt`, `tree` | `eza` long, all, tree (with git status) |
+| `ls`, `cat`, `top` | `eza`, `bat` and `btm` (`--pack monitoring`) at a terminal; the real commands in pipes, scripts and agents. `cat` is `bat --style=plain --paging=never`: no header, no line numbers, no pager |
+| `ll`, `la`, `lt` | `eza` long, all, tree (with git status) |
+| `tree` | `eza --tree` for a bare `tree` at a terminal; with any argument (`tree -L 2`, `-d`, `-I`) or in a pipe, the real `tree` when it is installed (eza only stands in when it is not) |
 | `cd DIR`, `z WORDS`, `zi` | The shell's own `cd`; zoxide's jump; zoxide's pick from a list ([below](#moving-between-directories)) |
 | `v`, `vi`, `vim` | `nvim` (`--pack nvim`) |
 | `gs` `ga` `gc` `gp` `gl` `gd` `gco` `gb` | `git status` / `add` / `commit` / `push` / `pull` / `diff` / `checkout` / `branch` |
@@ -181,6 +182,24 @@ Emacs keymap; put `bindkey -v` in `~/.zshrc.local` for vi mode (and, with `--sug
 | `reload`, `zshconfig` | Re-source / edit `~/.zshrc` |
 
 `procs` and `dust` keep their own names. Personal aliases go in `~/.zshrc.local`.
+
+`$EDITOR` is set only while it is empty (a GUI editor locally, else `nvim`, `vim`, `vi` or `nano`), and `$VISUAL` follows it only while it is empty too: a value from your environment or your own startup files is never replaced.
+
+**Shell options.** The shipped `~/.zshrc` block sets these with `setopt`; undo any in `~/.zshrc.local` with `unsetopt NAME`. Open shells do not share history live: each appends as you type and reads the file only when it starts.
+
+| Option | What it changes |
+|--------|-----------------|
+| `EXTENDED_HISTORY` | Writes each history line with its start time and duration |
+| `HIST_EXPIRE_DUPS_FIRST` | When the history file is full, drops duplicate lines before unique ones |
+| `HIST_IGNORE_DUPS` | Does not record a line identical to the one before it |
+| `HIST_IGNORE_SPACE` | Does not record a line that starts with a space |
+| `HIST_VERIFY` | Shows a line with `!` history expansion for editing before it runs |
+| `INC_APPEND_HISTORY_TIME` | Appends each line to the history file when it finishes, not at shell exit; does not read other shells' lines |
+| `AUTO_CD` | A directory name typed as a command changes into it |
+| `AUTO_PUSHD` | `cd` pushes the old directory onto the stack (`cd -N`, `dirs -v`) |
+| `PUSHD_IGNORE_DUPS` | Keeps a directory only once in that stack |
+| `PUSHD_SILENT` | `pushd` and `popd` do not print the stack |
+| `INTERACTIVE_COMMENTS` | `#` starts a comment at the prompt |
 
 ### Moving between directories
 
