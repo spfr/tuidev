@@ -5,6 +5,9 @@
 #   write_managed_block FILE BLOCK_ID CONTENT_OR_STDIN
 #   read_managed_block  FILE BLOCK_ID
 #   remove_managed_block FILE BLOCK_ID
+#   tuidev_file_read_only FILE
+#                      true for a file the writers above leave alone: not
+#                      writable by this user, or its owner's write bit off
 #   install_config     DEST  SOURCE [--overwrite|--adopt-existing|--managed-block BLOCK_ID
 #                                    |--upgrade-shipped HASHFILE [--shipped-name NAME]
 #                                                                [--merge-json]]
@@ -151,6 +154,22 @@ _tuidev_real_path() {
         esac
     done
     printf '%s\n' "$path"
+}
+
+# tuidev_file_read_only FILE — is FILE (through any links) a file whose
+# owner made it read-only, or one this user may not write? Every writer of a
+# managed block asks this first and leaves such a file as it is: the rename
+# they write with would replace it all the same, since it needs only the
+# directory. The owner's write bit is asked too, because for root `-w` is
+# always true. False for a FILE that is not there or not a regular file.
+tuidev_file_read_only() {
+    local real mode
+    [[ -f "$1" ]] || return 1
+    [[ -w "$1" ]] || return 0
+    real="$(_tuidev_real_path "$1")" || return 1
+    mode="$(file_mode "$real")" || return 1
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
+    (( (${mode:${#mode}-3:1} & 2) == 0 ))
 }
 
 # _tuidev_mktemp_beside REAL — an empty temp file in REAL's directory; prints
@@ -312,11 +331,12 @@ _tuidev_block_render() {
 # the existing block with matching BLOCK_ID; appends one if absent. A FILE
 # whose markers for BLOCK_ID do not pair up (see _tuidev_block_check) is left
 # byte-identical, with a warning on stderr, and this returns 1; so does a
-# failed backup or write, and so does a FILE that exists and that this user
-# may not write (read-only, or a link to such a file): the rename below would
-# replace it all the same, and a file its owner made read-only is not ours
-# to change, on an install or on an update. A FILE that changes is backed up
-# first.
+# failed backup or write, and so does a FILE that is read-only
+# (tuidev_file_read_only: this user may not write it, or its owner's write bit
+# is off, which holds for root too; a link to such a file counts): the rename
+# below would replace it all the same, and a file its owner made read-only is
+# not ours to change, on an install or on an update. A FILE that changes is
+# backed up first.
 write_managed_block() {
     local file="$1"
     local block_id="$2"
@@ -343,7 +363,7 @@ write_managed_block() {
         print_warning "$file is not a regular file, so no managed block was written to it" >&2
         return 1
     fi
-    if [[ -f "$file" && ! -w "$file" ]]; then
+    if tuidev_file_read_only "$file"; then
         print_warning "$file is read-only, so it was left as it is: tuidev's managed block '${block_id}' was not written to it (once it is writable, tuidev update --configs writes it)" >&2
         return 1
     fi
@@ -799,7 +819,8 @@ read_managed_block() {
 # Removes the block (and its markers) if present. No-op if absent. FILE is
 # backed up first. A FILE whose markers for BLOCK_ID do not pair up is left
 # byte-identical, with a warning on stderr, and this returns 1; so does a
-# failed backup or write.
+# read-only FILE that has the block (tuidev_file_read_only: the warning says
+# to remove it by hand), and a failed backup or write.
 remove_managed_block() {
     local file="$1"
     local block_id="$2"
@@ -813,6 +834,11 @@ remove_managed_block() {
         return 1
     fi
     [[ "$state" == one ]] || return 0
+    if tuidev_file_read_only "$file"; then
+        print_warning "$file is read-only, so it was left as it is: tuidev's managed block '${block_id}' is still in it.
+   Remove it by hand (the lines from '$begin' to '$end'), or make the file writable and run this again." >&2
+        return 1
+    fi
 
     if [[ "$DRY_RUN" == true ]]; then
         print_info "[DRY RUN] would remove managed block '${block_id}' from ${file}"
