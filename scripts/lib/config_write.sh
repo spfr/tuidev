@@ -840,7 +840,7 @@ remove_managed_block() {
     [[ "$state" == one ]] || return 0
     if tuidev_file_read_only "$file"; then
         print_warning "$file is read-only, so it was left as it is: tuidev's managed block '${block_id}' is still in it.
-   Remove it by hand (the lines from '$begin' to '$end'), or make the file writable and run this again." >&2
+   Remove it by hand (the lines from '$begin' to '$end'), or chmod u+w it and run tuidev again." >&2
         return 1
     fi
 
@@ -943,7 +943,7 @@ remove_outside_copy() {
         return 1
     fi
     if tuidev_file_read_only "$file"; then
-        print_warning "$file is read-only, so it was left as it is: the copy of tuidev's lines outside its block '$block_id' (lines ${spans// /, }) is still in it. Remove those lines by hand, or make the file writable and run this again." >&2
+        print_warning "$file is read-only, so it was left as it is: the copy of tuidev's lines outside its block '$block_id' (lines ${spans// /, }) is still in it. Remove those lines by hand, or chmod u+w it and run tuidev again." >&2
         return 1
     fi
     if [[ "$DRY_RUN" == true ]]; then
