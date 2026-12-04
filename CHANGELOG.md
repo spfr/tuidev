@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`agents mem mute NAME`: no size warning about a program you know about.** It names a program, not a process, acknowledges the size it holds now and stays quiet only up to the larger of 1.5 times that and 2 GB more; the stop size, fast growth and critical memory pressure are never muted, and a mute ends 30 days after it last applied (`--for 7d`, `--forever`; `agents mem mutes`, `unmute`; `AGENTS_MEM_IGNORE` for a settings file). [Muting a program](docs/agent-workflows.md#muting-a-program-you-know-about)
+- **The menu is the front door.** Settings… is always at the top level, with the switches people flip (memory guard, desktop apps, auto-reap, start at login) and a commented `agents.conf` written when there is none; Guide explains the menu and checks the install; one line says `tuidev X.Y.Z · all good` or the first problem, repaired by a click. [Menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)
+- **SwiftBar starts by itself**, at the end of the install and at every login, through the pack's own LaunchAgent (`dev.tuidev.swiftbar`); `AGENTS_BAR_LOGIN=0` turns it off and `tuidev uninstall` removes it. [Menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)
+- **`agents config set KEY VALUE`** changes one validated line of `agents.conf` and keeps the rest; `agents config get KEY`, `--template`; `agents doctor` adds the menu plugin and SwiftBar-at-login rows on macOS. [Settings](docs/agent-workflows.md#settings-configagentsconf)
+- **One fix flow for the audits: `--fix`, `--fix --yes`, `--dry-run`, `--agent`** on `tuidev perf`, `tuidev disk`, the new `tuidev mem` (memory guard, leftover processes) and `tuidev tune` (all three). Every fix is SAFE (`--yes` may run it), CONFIRM (a yes typed at a terminal, one at a time) or NEVER (printed with the reason); each is logged with its undo and measured again. [Performance](docs/performance.md#fixes)
+- **`--agent` hands the findings to your agent CLI, when you say so.** It writes a prompt (paths, sizes and commands; no file contents) and prints `claude "$(cat FILE)"`; it starts the CLI only after a yes at a terminal, in its usual asking mode, never with a bypass flag. `TUIDEV_DISK_AGENT` is replaced by `AGENT_HANDOFF_CLI`. [Performance](docs/performance.md#hand-off-to-an-agent)
+- **The installer says what in your own zshrc clashes with its block**: before it writes `~/.zshrc` it reads your zsh startup files (never runs them) and lists each clash with its file, line and which of the two wins; `--dry-run` and `tuidev check` show the same list. [An existing zshrc](docs/profiles.md#an-existing-zshrc)
+- **`tuidev install --agent-merge`**: after the normal install, writes a prompt with those findings and prints the command that hands it to Claude Code or Codex; tuidev starts nothing and sends nothing. [An existing zshrc](docs/profiles.md#an-existing-zshrc)
+- **Herdr: `Ctrl+b Ctrl+b` sends a literal `Ctrl+b`** to the program in the pane (Claude Code's "run in the background"), now in the [cheatsheet](docs/CHEATSHEET.md#herdr---pack-herdr).
+
+### Changed
+
+- **`cd` is the shell's own and never jumps; `z` says where it went**, and a failed `cd` names where `z` would go. To keep zoxide as `cd`, put `zoxide init --cmd cd` or `alias cd=z` in `~/.zshrc.local`. [Moving between directories](docs/CHEATSHEET.md#moving-between-directories)
+- **The grey suggestion skips a history `cd` only when its directory can be read off the line and is not there**; anything it can't read is offered, and the walk back through history is bounded. [Moving between directories](docs/CHEATSHEET.md#moving-between-directories)
+- **`--fix --yes` runs less, and nothing runs `sudo`.** `brew cleanup`, `go clean -modcache`, `playwright uninstall`, `fnm uninstall` and `uv python uninstall` now need a typed yes; `sudo pmset` and the inotify drop-in are printed, not run. `--all` and `--heavy` still parse and mean `--fix`. [Performance](docs/performance.md#what---fix-runs)
+- **Spotlight exclusions are listed to paste, not automated.** macOS has no command for the Search Privacy list, so `tuidev perf` prints the Settings path and the folders, one per line. [Performance](docs/performance.md#1-spotlight)
+- **Ghostty: `Cmd+P` now comes with `--pack herdr`, and the global quick-terminal key is no longer bound.** `Cmd+P` types Herdr's prefix (a literal `Ctrl+b` in any other program), and a global ``Ctrl+` `` is taken from every app. To get a key back, add it to `~/.config/ghostty/config` outside tuidev's blocks: `keybind = cmd+p=text:\x02a` or `keybind = global:ctrl+grave_accent=toggle_quick_terminal`. [Cheatsheet](docs/CHEATSHEET.md#macos-hotkeys-desktop-profile)
+- **git: tuidev no longer sets `push.followTags`.** A plain `git push` pushed annotated tags too, and a pushed tag can be a release. The update unsets it where tuidev set it and it is still `true`; to keep it: `git config --global push.followTags true`. [git defaults](docs/profiles.md#git-defaults)
+- **The login shell change can be undone.** The installer records the shell its `chsh` replaces, and `tuidev uninstall` prints the command that puts it back; the README's "What it changes on your machine" now lists the Ghostty block, the global git keys and the login shell. [Uninstall](docs/updating.md#uninstall)
+
+### Fixed
+
+- **The zsh block loads beside lines that used to break it**: an alias named like one of its functions (`mkcd`, `bench`) no longer stops zsh reading `~/.zshrc`, Starship and fnm start once per shell, and a larger `HISTSIZE` or `SAVEHIST` is never lowered. [An existing zshrc](docs/profiles.md#an-existing-zshrc)
+- **A read-only `~/.zshrc`, and a `ZDOTDIR`, are respected**: a read-only file with a managed block is never rewritten (install and `tuidev update --configs`), a `ZDOTDIR` setup is detected, and an editor terminal's temporary `ZDOTDIR` is ignored; each ends the run with the one line to add yourself. [An existing zshrc](docs/profiles.md#an-existing-zshrc)
+- **`_ZO_ECHO` goes only to `zoxide init`** and is no longer exported to child shells. [Moving between directories](docs/CHEATSHEET.md#moving-between-directories)
+
 ## [3.30.0] - 2026-12-04
 
 ### Added
