@@ -195,6 +195,7 @@ pass "three sets at once keep all three settings"
 # The click has no terminal: a read-only file, or a value the environment
 # overrides, is said in one notification; a change that went through says
 # nothing more.
+# shellcheck disable=SC2016  # the stub's own variables
 printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -message ] && echo "$2" >> "%s/notified"; shift; done\n' "$tmp" > "$tmp/bin/tn"
 chmod +x "$tmp/bin/tn"
 notified() { cat "$tmp/notified" 2>/dev/null || true; }
