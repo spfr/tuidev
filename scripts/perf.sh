@@ -61,7 +61,7 @@ while [[ $# -gt 0 ]]; do
         --all|--heavy) FIX=true; shift ;;
         --yes|-y)     ASSUME_YES=true; shift ;;
         --dry-run|-d) export DRY_RUN=true; FIX=true; shift ;;
-        --agent)      AGENT=true; shift ;;
+        --agent)      AGENT=true; export TUIDEV_HANDOFF_AGENT=1; shift ;;
         --help|-h)    sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) print_error "Unknown option: $1"; exit 2 ;;
     esac

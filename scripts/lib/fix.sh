@@ -177,16 +177,33 @@ EOF
 # (agent_handoff_scrub). With TUIDEV_HANDOFF_PART set (tuidev tune), the
 # findings are appended to that file instead, for one prompt at the end.
 fix_handoff() {
-    local name="$1" title="$2" findings f
+    local name="$1" title="$2" findings
     findings="$(printf "%s\n" "${3:-}" | agent_handoff_scrub)"
     if [[ -n "${TUIDEV_HANDOFF_PART:-}" ]]; then
         printf '## %s\n\n%s\n\n' "$title" "$findings" >> "$TUIDEV_HANDOFF_PART"
         return 0
     fi
+    _fix_handoff_emit "$name" "$title" "$(printf '## %s\n\n%s' "$title" "$findings")"
+}
+
+# fix_handoff_parts NAME TITLE FILE — one prompt from the sections several
+# audits collected in FILE (their TUIDEV_HANDOFF_PART), for tuidev tune.
+fix_handoff_parts() {
+    if [[ ! -s "$3" ]]; then
+        print_info "Nothing is left to hand to an agent."
+        return 0
+    fi
+    _fix_handoff_emit "$1" "$2" "$(cat "$3")"
+}
+
+# _fix_handoff_emit NAME TITLE BODY — the rules and BODY (scrubbed sections)
+# to a prompt file, the command to start an agent with it, and the question.
+_fix_handoff_emit() {
+    local name="$1" title="$2" f
     echo ""
     print_step "Hand-off to an agent (nothing starts unless you say so)"
     # The writer runs at the end of a pipe, so its answer is what it prints.
-    f="$({ fix_handoff_rules; printf '\n## %s\n\n%s\n' "$title" "$findings"; } \
+    f="$({ fix_handoff_rules; printf '\n%s\n' "$3"; } \
         | agent_handoff_write "$name" "tuidev: $title")" || return 1
     if [[ "${DRY_RUN:-false}" == true || -z "$f" ]]; then
         echo "  ${f:-nothing written}"
@@ -203,10 +220,13 @@ fix_handoff() {
 # run, when LEFT fixes are still open (declined, CONFIRM without a terminal,
 # NEVER): at a terminal, ask whether to write a prompt for an agent CLI.
 # Under tuidev tune (TUIDEV_HANDOFF_PART) the findings are only collected;
-# tune asks once, at the end.
+# tune asks once, at the end. With --agent (TUIDEV_HANDOFF_AGENT, set by the
+# audit's script) the audit hands its findings off itself, once, so nothing
+# is asked or collected here.
 fix_offer_handoff() {
     local reply=""
     (( $1 > 0 )) || return 0
+    [[ -z "${TUIDEV_HANDOFF_AGENT:-}" ]] || return 0
     if [[ -n "${TUIDEV_HANDOFF_PART:-}" ]]; then
         fix_handoff "$3" "$4" "$("$2")"
         return 0

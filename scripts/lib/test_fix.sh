@@ -175,5 +175,30 @@ out="$(TUIDEV_HANDOFF_PART="$tmp/part" fix_offer_handoff 2 found disk "disk find
 [[ -z "$out" && "$(cat "$tmp/part")" == $'## disk findings\n\n- [NEVER] a thing' && ! -e "$TUIDEV_STATE_DIR/handoff" ]] || fail "the findings were not collected for tune: $out $(cat "$tmp/part" 2>/dev/null)"
 pass "offer: last, at a terminal, on a yes; never with --yes, without a terminal or after quit; collected under tune"
 
+# 9. tuidev tune's one prompt. With --agent each audit adds its findings
+#    itself, so the end of a fix run adds nothing more; the sections are
+#    scrubbed as they are collected; the rules come once; an empty
+#    collection writes nothing.
+: > "$tmp/part"
+out="$(TUIDEV_HANDOFF_PART="$tmp/part" TUIDEV_HANDOFF_AGENT=1 fix_offer_handoff 2 found disk "disk findings" 2>&1)"
+[[ -z "$out" && ! -s "$tmp/part" ]] || fail "with --agent under tune the findings were collected twice: $(cat "$tmp/part")"
+mode true false true false
+out="$(TUIDEV_HANDOFF_AGENT=1 fix_offer_handoff 2 found disk "disk findings" 2>&1 <<< y)"
+[[ -z "$out" && ! -e "$TUIDEV_STATE_DIR/handoff" ]] || fail "with --agent the end of a fix run asked again: $out"
+out="$(fix_handoff_parts tune "all findings" "$tmp/part" 2>&1)"
+[[ "$out" == *"Nothing is left to hand to an agent."* && ! -e "$TUIDEV_STATE_DIR/handoff" ]] || fail "an empty collection wrote a prompt: $out"
+TUIDEV_HANDOFF_PART="$tmp/part" fix_handoff perf "performance findings" "- [NEVER] sudo pmset -c lowpowermode 0" > /dev/null 2>&1
+TUIDEV_HANDOFF_PART="$tmp/part" fix_handoff disk "disk findings" "$findings" > /dev/null 2>&1
+[[ ! -e "$TUIDEV_STATE_DIR/handoff" ]] || fail "collecting wrote a prompt"
+mode true false false false
+out="$(fix_handoff_parts tune "all findings" "$tmp/part" 2>&1 <<< y)"
+f="$(find "$TUIDEV_STATE_DIR/handoff" -name 'tune-*.md' | head -n 1)"
+[[ -n "$f" && "$out" == *"Prompt written: $f"* && ! -e "$tmp/started" ]] || fail "tune's prompt: $out"
+[[ "$(grep -c 'Ask me before each deletion or change' "$f")" == 1 && "$(grep -c '^## ' "$f")" == 2 ]] || fail "tune's prompt is not the rules once and two sections: $(cat "$f")"
+grep -qF "sudo pmset -c lowpowermode 0" "$f" && grep -qF "thing cache clean" "$f" || fail "tune's prompt lacks a section's findings: $(cat "$f")"
+! grep -qF ".aws" "$f" && ! grep -qF ".env.local" "$f" || fail "a credential or .env path reached tune's prompt: $(cat "$f")"
+rm -rf "$TUIDEV_STATE_DIR/handoff"
+pass "tune: sections collected once and scrubbed, the rules once, one prompt; nothing collected, nothing written; nothing starts"
+
 echo ""
 echo "All fix lib tests passed."

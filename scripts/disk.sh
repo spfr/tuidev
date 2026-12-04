@@ -86,7 +86,7 @@ while [[ $# -gt 0 ]]; do
         --dry-run|-d) export DRY_RUN=true; shift ;;
         --json)       JSON=true; shift ;;
         --details)    DETAILS=true; shift ;;
-        --agent)      AGENT=true; shift ;;
+        --agent)      AGENT=true; export TUIDEV_HANDOFF_AGENT=1; shift ;;
         --quick|-q)   QUICK=--quick; shift ;;
         --verbose|-v) DISK_VERBOSE=true; shift ;;
         --explain)
