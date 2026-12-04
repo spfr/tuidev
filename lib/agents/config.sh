@@ -449,6 +449,7 @@ AGENTS_MEM_KILL|0|GB at which a process in an agent tree is stopped; 0 is half t
 AGENTS_MEM_RATE|200|MB/s of growth that gets a process in an agent tree a warning.
 AGENTS_MEM_POLL|5|Seconds between the guard's looks while something needs watching.
 AGENTS_MEM_IDLE|20|Seconds between its looks otherwise.
+AGENTS_MEM_IGNORE||Programs whose size warnings stay quiet, by name, comma-separated (agents mem mute adds one with a ceiling).
 # Keep awake
 AGENTS_AWAKE_POLL|60|Seconds between `agents awake agents` checking that an agent still runs.
 AGENTS_LID|1|1 offers "Lid closed too" under Awake in the menu (macOS); 0 hides it.
@@ -469,6 +470,7 @@ AGENTS_JOB_MCP||Commands that count as MCP servers.
 # Other machines and Herdr
 AGENTS_LINK|1|1 opens here what you click in a Herdr pane of another machine (`agents link`); 0 turns the watcher off.
 AGENTS_REMOTE_HOSTS||ssh hosts that count as your machines besides the ones saved in Herdr, space-separated.
+AGENTS_REX_HOSTS|1|1 counts the hosts Rex knows as your machines; 0 leaves them out.
 AGENTS_HERDR_NAMES|1|1 names Herdr's tabs after what runs in them; 0 leaves Herdr's labels alone.
 AGENTS_HC_MIRROR|0|1 mirrors every agent pane into herdr-core for Herdr's phone app (experimental).
 AGENTS_HC_MIRROR_FIT|1|1 gives a mirrored pane its own size back when you focus it at the desk.
