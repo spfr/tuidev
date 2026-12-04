@@ -502,5 +502,5 @@ _agents_hook_reap() {
         agents_event hook "$reason" "${token%@*}" "$name" "$proj" "$session"
     done <<<"$matches"
     [[ $n -gt 0 ]] || return 0
-    AGENTS_NOTIFY=true _agents_notify "Stopped $n background command$([[ $n -gt 1 ]] && echo s) $who left running$([[ "$proj" != - ]] && echo " in $proj")" "$target" agents-reap
+    AGENTS_NOTIFY=true _AGENTS_NOTIFY_KIND=cleanup _agents_notify "Stopped $n background command$([[ $n -gt 1 ]] && echo s) $who left running$([[ "$proj" != - ]] && echo " in $proj")" "$target" agents-reap
 }

@@ -133,7 +133,7 @@ _agents_kill_message() {
 
 # agents_kill_tokens TREE(true|false) TOKEN... — the kill/reap/term engine.
 agents_kill_tokens() {
-    local tree="$1" snap plan="" roots="" desc="" one token pid start name n left extra waited=0 errf refused cwd; shift
+    local tree="$1" snap plan="" roots="" desc="" one token pid start name n left extra waited=0 errf refused cwd proj; shift
     snap="$(agents_snapshot)"
     [[ -n "$snap" ]] || { echo "agents: cannot read the process table" >&2; _agents_notify "Nothing done: cannot read the process table"; return 1; }
     errf="$(mktemp "${TMPDIR:-/tmp}/agents.XXXXXX")" || errf=/dev/null
@@ -182,10 +182,13 @@ agents_kill_tokens() {
         _agents_signal TERM "$pid" "$start"
     done <<<"$plan"
     _agents_log_cleanups "$desc"    # events.tsv, when the caller set _AGENTS_EV_KIND
-    IFS=$'\t' read -r pid name _ <<<"$desc"
+    # The banner names the project, as the question did: two sessions may
+    # each run a "node".
+    IFS=$'\t' read -r pid name _ proj <<<"$desc"
+    if [[ -z "$proj" || "$proj" == - ]]; then proj=""; else proj=" in $proj"; fi
     if [[ "$tree" != true ]]; then
         echo "sent SIGTERM"
-        _agents_notify "Sent SIGTERM to $name (pid $pid)"
+        _agents_notify "Sent SIGTERM to $name$proj (pid $pid)"
         return 0
     fi
     # Wait up to the grace period, returning as soon as everything is gone.
@@ -204,7 +207,7 @@ agents_kill_tokens() {
     echo "done"
     IFS=$'\t' read -r pid name _ <<<"$desc"
     if [[ "$(printf '%s\n' "$roots" | grep -c .)" -eq 1 ]]; then
-        _agents_notify "Killed $name (pid $pid)$([[ $n -gt 1 ]] && echo " and $((n - 1)) child processes")"
+        _agents_notify "Killed $name$proj (pid $pid)$([[ $n -gt 1 ]] && echo " and $((n - 1)) child processes")"
     else
         _agents_notify "Killed $n processes in $(printf '%s\n' "$roots" | grep -c .) trees"
     fi

@@ -217,7 +217,19 @@ pass "config --edit opens \$VISUAL, else \$EDITOR, else open -t (macOS) or vi; w
     _agents_conf_set AGENTS_DESKTOP 0 >/dev/null
     [[ "$(grep -c . "$tmp/restarted")" == 1 ]] || fail "another key restarted the guard"
     grep -qx 'AGENTS_MEM_GUARD=off' "$CONF" || fail "the guard's mode was not written"
+    # The guard's warnings follow the notification settings, read at its start.
+    _agents_conf_set AGENTS_NOTIFY_QUIET 22:00-07:00 >/dev/null
+    _agents_conf_set AGENTS_NOTIFY_OFF "idle memory" >/dev/null
+    [[ "$(grep -c . "$tmp/restarted")" == 3 ]] || fail "an AGENTS_NOTIFY_* change did not restart the guard"
+    grep -qx 'AGENTS_NOTIFY_QUIET=22:00-07:00' "$CONF" && grep -qx 'AGENTS_NOTIFY_OFF="idle memory"' "$CONF" || fail "the notification settings were not written: $(grep NOTIFY "$CONF")"
+    for bad in 24:00-07:00 22:00 22:60-07:00 9:00-17:00 "22:00 - 07:00" 22:00-07:00x; do
+        if _agents_conf_set AGENTS_NOTIFY_QUIET "$bad" >/dev/null 2>&1; then fail "AGENTS_NOTIFY_QUIET took '$bad'"; fi
+    done
+    for bad in critical action bogus "idle,memory"; do
+        if _agents_conf_set AGENTS_NOTIFY_OFF "$bad" >/dev/null 2>&1; then fail "AGENTS_NOTIFY_OFF took '$bad'"; fi
+    done
+    _agents_conf_set AGENTS_NOTIFY_QUIET "" >/dev/null && _agents_conf_set AGENTS_NOTIFY_OFF "" >/dev/null || fail "the notification settings cannot be emptied"
 ) || exit 1
-pass "an AGENTS_MEM_* change restarts the memory guard when its job is installed, and no other key does"
+pass "an AGENTS_MEM_* or AGENTS_NOTIFY_* change restarts the memory guard when its job is installed, and no other key does; quiet hours and kinds are checked"
 
 echo "All agents config tests passed."

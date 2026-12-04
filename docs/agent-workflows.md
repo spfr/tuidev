@@ -954,6 +954,44 @@ A terminal-notifier that is installed and fails (macOS has its notifications tur
 
 The menu bar's own notifications (kills, reaps, lid mode, a failed jump) use terminal-notifier too, titled "agents". The cleanup hooks' "Stopped N background commands" jumps to its session and never replaces that session's "Needs your approval" banner. tmux also flags any window whose agent rings the bell.
 
+**Which session.** Every notification names its project, so two sessions asking at once can be told apart. The hooks' say it after the subtitle, on every channel: "Permission in billing", "Idle in billing/fix-tax" for a worktree (the name `agents` gives the session's directory: `CLAUDE_PROJECT_DIR`, else the working directory). `TUIDEV_NOTIFY_PROJECT` names another for a script of yours that calls `notify.sh`, and empty names none. `agents`' own say it in the message: "Stopped node in billing: it held 30.0G…", "Killed node in billing (pid 4242)".
+
+### Every banner
+
+All of what tuidev can post, and what turns each off. "Kind" is the word [`AGENTS_NOTIFY_OFF`](#volume-quiet-hours-and-kinds) takes.
+
+| Banner | Posted by | When | A click | Turn it off |
+|---|---|---|---|---|
+| "Claude needs your permission to use Bash" (without `jq`: "Needs your approval"), `Permission in PROJECT` | Claude Code's `Notification` hook, through `notify.sh` | A session needs your approval, or an answer to a dialog | Jumps to the session | Kind `permission` |
+| "Claude is waiting for your input", `Idle in PROJECT` | The same hook | A minute after a turn end, unless the session [waits for its own command](#a-session-that-waits-for-its-own-command) | Jumps to the session | Kind `idle` |
+| "Teammate idle", `Agent Teams in PROJECT` | Claude Code's `TeammateIdle` hook, through `notify.sh` | A teammate goes idle (agent teams on) | Jumps to the session | Kind `teammate` |
+| "Turn complete", `Done in PROJECT` | Codex's `notify`, through `notify.sh` | A Codex turn ends. Opt-in: the line is commented out in `~/.codex/config.toml` | Jumps to the session | Kind `done`, or leave the line commented out |
+| "X.Y.Z is out (you have …)", `Update` | `tuidev`'s daily release check | Once per release | Nothing | Kind `update`; `tuidev latest off` stops the check itself |
+| "NAME in PROJECT holds 9.0G…", "… is growing 600 MB/s" | The [memory guard](#memory-guard-agents-mem) | A process in an agent tree passes `AGENTS_MEM_WARN` (again at each doubling) or grows faster than `AGENTS_MEM_RATE` | Jumps to the session | Kind `memory`; `agents mem mute NAME` for one program |
+| "Stopped NAME in PROJECT: it held 30.0G…", "Could not stop NAME…", "Memory pressure is critical: NAME in PROJECT holds the most" | The memory guard | It stopped a runaway, or could not; memory pressure turned critical | Jumps to the session | Nothing silences these. `AGENTS_MEM_GUARD=warn` stops nothing, `off` turns the guard off |
+| "Auto-reap stopped N: NAME (stale) in PROJECT" | The menu's refresh (`agents reap --auto`) | Only with `AGENTS_AUTO_REAP=1`, when it stopped something | Nothing | Kind `cleanup`; `AGENTS_AUTO_REAP=0` |
+| "Stopped N background commands a subagent left running in PROJECT" | The [cleanup hooks](#cleanup-hooks-claude-code) | They stopped what a finished subagent or a cleared session left running | Jumps to the session | Kind `cleanup`; `AGENTS_HOOK_REAP=0` |
+| "Killed NAME in PROJECT (pid N)", "Sent SIGTERM to …", "Nothing killed", "Nothing to reap" | The menu's kill and reap rows | The answer to your click | Nothing | Nothing: it answers a click |
+| "Awake with the lid closed until 17:30", "Lid sleep restored", "Lid mode failed…", "Fans: asked for quiet…" | The menu's awake and cooling rows | The answer to your click | Nothing | Nothing: it answers a click |
+| "pid N is not running", "could not open Codex" | A click on a banner or a menu row that could not jump | The session is gone, or in no terminal `agents` can find | Nothing | Nothing: it answers a click |
+| "devbox: could not fetch report.pdf", "that file is gone: …" | [`agents link`](remote.md) | A click in a Herdr pane that opened nothing, or a request the watcher refused | Nothing | `AGENTS_LINK=0` turns the watcher off |
+| None: a bell | Ghostty's `notify-on-command-finish = unfocused` (shipped in `~/.config/ghostty/config`, after 10 s) | A command that ran 10 s or more ends in a split you are not looking at | — | `notify-on-command-finish = never` in the Ghostty config |
+
+Ghostty's row is there because it is the one people take for a tuidev banner. With Ghostty's default `notify-on-command-finish-action` (`bell,no-notify`) it rings the bell, which marks the tab and bounces the Dock icon, and posts no banner; it posts one only if you set that action to `notify` yourself.
+
+The hooks' banners are titled after the CLI ("Claude Code", "Codex CLI"), `agents`' own "agents". A Herdr toast or the tmux status line shows the hooks' ones too, under the rules above.
+
+### Volume: quiet hours and kinds
+
+Two settings in `~/.config/agents.conf` (`agents config set KEY VALUE` writes them, and the same names in the environment win):
+
+- `AGENTS_NOTIFY_QUIET="22:00-07:00"`: quiet hours. Between the two times (24-hour, past midnight when the second is the earlier one, the end not included) nothing in the table above that has a kind is shown, on any channel: no banner, no Herdr toast, no tmux message, no ntfy push.
+- `AGENTS_NOTIFY_OFF="idle teammate"`: kinds never shown, at any hour. The kinds are `permission`, `idle`, `teammate`, `done`, `update`, `cleanup` and `memory`.
+
+**Never silenced:** the memory guard stopped a process (or could not), and memory pressure is critical. Those post in quiet hours and with every kind off, and while pressure is critical the guard's size and growth warnings do too. The answer to something you clicked in the menu isn't silenced either: you are there.
+
+A silenced notification changes nothing else. The session still waits and the menu bar still counts it, [the waits report](#waits-how-long-agents-wait-on-you) still records the wait (`notify.tsv` logs only what was shown), the memory guard still prints and records its warning (`agents mem log`), and the cleanup is still in `agents report`. `notify.sh` reads the two keys from `agents.conf` itself, so they work without the monitoring pack. The memory guard reads the file when it starts: `agents config set` restarts it, and after an edit by hand `agents mem restart` does.
+
 ### A session that waits for its own command
 
 Claude Code sends "Claude is waiting for your input" a minute after every turn end. It holds that back itself while a background subagent runs or a `/loop` wake-up is pending, but not while a background command the session started (the Bash tool's `run_in_background`: a build, a test run, an `until …; do sleep 30; done` loop) still runs. That session is waiting for its command, not for you: Claude Code wakes it when the command ends, it takes another turn by itself, and a minute after *that* turn the notification comes again. With several commands or a long orchestration, that is a banner for every step in between.
@@ -1035,7 +1073,7 @@ A stale tree, and a command flagged `stuck`, `long` or `dup`, also carry the [ve
 
 ## Settings: `~/.config/agents.conf`
 
-The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf) once and never overwrites it. Uncomment a line to change it; `agents config` prints what is in effect, and `agents config --edit` opens the file (in your text editor on macOS, `$VISUAL` or `$EDITOR` on Linux). With no file, `--edit` first writes one with every setting at its default, commented out (`agents config --template` prints it). `agents config set KEY VALUE` changes one setting for you, which is what the menu's Settings does: only a known key with a value of its shape, that one line replaced or added under the key's comment, every other line and comment left as it is; an `AGENTS_MEM_*` change restarts the memory guard. `agents config get KEY` prints one value. It is read as `KEY=value` lines, never run as a script: unknown keys and malformed values are reported and ignored. The same names in the environment win, and `AGENTS_CONF` points at another file.
+The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf) once and never overwrites it. Uncomment a line to change it; `agents config` prints what is in effect, and `agents config --edit` opens the file in `$VISUAL`, else `$EDITOR`, else your text editor on macOS (`open -t`) or `vi`; from the menu, where there is no terminal, it is always the macOS text editor. With no file, `--edit` first writes one with every setting at its default, commented out (`agents config --template` prints it). `agents config set KEY VALUE` changes one setting for you, which is what the menu's Settings does: only a known key with a value of its shape, that one line replaced or added under the key's comment, every other line and comment left as it is; an `AGENTS_MEM_*` or `AGENTS_NOTIFY_*` change restarts the memory guard. `agents config get KEY` prints one value. It is read as `KEY=value` lines, never run as a script: unknown keys and malformed values are reported and ignored. The same names in the environment win, and `AGENTS_CONF` points at another file.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -1056,6 +1094,9 @@ The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf)
 | `AGENTS_AUTO_REAP` | `0` | `1` lets the menu bar (where none runs, the sampler) stop, without asking and at most once a minute, the leftovers of ended sessions a sample saw under an agent that listen on no port (needs `AGENTS_HISTORY=1`), and loops stuck twice `AGENTS_WAIT_STUCK` on a quiet file ([auto-reap](#cleaning-up-agents-reap)) |
 | `AGENTS_HOOK_REAP` | `1` | The [cleanup hooks](#cleanup-hooks-claude-code) stop what a finished subagent or a cleared session left running; `0` turns them off |
 | `AGENTS_HOOK_LOG` | `0` | `1` logs each hook run to `hooks.log` in the data directory, to [verify the hooks](#verify-the-cleanup-hooks) |
+| **Notifications** | | |
+| `AGENTS_NOTIFY_QUIET` | (empty) | [Quiet hours](#volume-quiet-hours-and-kinds), as `22:00-07:00`: nothing is shown in them except a stop by the memory guard and critical memory pressure |
+| `AGENTS_NOTIFY_OFF` | (empty) | Kinds of notification never shown, space-separated: `permission idle teammate done update cleanup memory` ([every banner](#every-banner)) |
 | **Memory guard** | | |
 | `AGENTS_MEM_GUARD` | `kill` | The [memory guard](#memory-guard-agents-mem): `kill` warns, records and stops runaways in agent trees; `warn` only warns and records; `off` does neither |
 | `AGENTS_MEM_WARN` | `8` | GB that gets a process in an agent tree a warning (again at each doubling) and makes any process a memory hog; outside every agent tree it is only listed, plainly. The guard warns at this or 60% of its stop size, the smaller |

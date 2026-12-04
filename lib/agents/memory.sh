@@ -265,13 +265,18 @@ _agents_mem_record() {
 # _agents_mem_say MESSAGE PID SNAPSHOT [NOTE] — MESSAGE on stdout and as a
 # notification (unless AGENTS_MEM_QUIET=1), a click going to the session PID
 # runs under (when it runs under one). NOTE follows it in the notification
-# only: what to type about it (_agents_mem_mute_hint).
+# only: what to type about it (_agents_mem_mute_hint). Its kind is
+# "critical" (a stop, a stop that failed, critical pressure: no quiet hours
+# or off switch hides those) unless the caller says _AGENTS_MEM_KIND=memory,
+# as the size and growth warnings do while memory pressure is not critical
+# (notify.sh: _agents_notify_muted).
 _agents_mem_say() {
     local target=""
     printf '%s\n' "$1"
     [[ "${AGENTS_MEM_QUIET:-0}" != 1 ]] || return 0
+    ! _agents_notify_muted "${_AGENTS_MEM_KIND:-critical}" || return 0
     target="$(agents_root_of "$2" "$3" 2>/dev/null)" || target=""
-    AGENTS_NOTIFY=true _agents_notify "$1${4:-}" "$target" memory
+    AGENTS_NOTIFY=true _AGENTS_NOTIFY_KIND="${_AGENTS_MEM_KIND:-critical}" _agents_notify "$1${4:-}" "$target" memory
 }
 
 # _agents_mem_state_get TOKEN — set the caller's step, last, ts, grew, srss and
@@ -545,6 +550,10 @@ agents_mem_tick() {
     stopkib="$(_agents_mem_kill_kib "$total")"; warn="$(_agents_mem_warn_kib "$stopkib")"
     screen=$((warn / 2)); floor=0
     [[ "$level" == warn || "$level" == critical ]] && floor=524288
+    # A size or growth warning can be silenced (notify.sh: quiet hours, the
+    # "memory" kind), but not while memory pressure is critical.
+    local mkind=memory
+    [[ "$level" != critical ]] || mkind=critical
     snap="$(agents_snapshot)"
     cands="$(printf '%s\n' "$snap" | AGENTS_NAMES="$AGENTS_NAMES" \
         _agents_awk "lib_proc memory" -v self="$AGENTS_SELF" -v screen="$screen" -v floor="$floor" -v max=8)"
@@ -662,7 +671,7 @@ agents_mem_tick() {
             else
                 _agents_mem_record warn "$pid" "$name" "$label" "$proj" "$session" "$fp" "$rss" "$free" "$su"
                 _agents_mem_mute_hint "$what"; hint="$REPLY"
-                _agents_mem_say "$msg" "$pid" "$snap" "$hint"
+                _AGENTS_MEM_KIND="$mkind" _agents_mem_say "$msg" "$pid" "$snap" "$hint"
             fi
             [[ $v -le $step ]] || step="$v"
         elif [[ $v -lt $step && $read == 1 ]]; then
@@ -682,7 +691,7 @@ agents_mem_tick() {
                 elif [[ "$dry" == true ]]; then echo "would warn: $msg"
                 else
                     _agents_mem_record grow "$pid" "$name" "$label" "$proj" "$session" "$fp" "$rss" "$free" "$su"
-                    _agents_mem_say "$msg" "$pid" "$snap"; grew=1
+                    _AGENTS_MEM_KIND="$mkind" _agents_mem_say "$msg" "$pid" "$snap"; grew=1
                 fi
             fi
         fi

@@ -326,7 +326,7 @@ _tuidev_notify_once() {
     done
     [[ "$seen" != "$LATEST" ]] || return 0
     [[ ! -x "$HOME/.local/bin/notify.sh" ]] \
-        || "$HOME/.local/bin/notify.sh" "tuidev" "$LATEST is out (you have $INSTALLED). Update: tuidev update" "Update" </dev/null >/dev/null 2>&1 || true
+        || TUIDEV_NOTIFY_PROJECT="" "$HOME/.local/bin/notify.sh" "tuidev" "$LATEST is out (you have $INSTALLED). Update: tuidev update" "Update" </dev/null >/dev/null 2>&1 || true
     [[ ! -x "$HOME/.local/bin/agents" ]] || "$HOME/.local/bin/agents" bar poke >/dev/null 2>&1 || true
 }
 

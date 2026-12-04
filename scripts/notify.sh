@@ -126,6 +126,17 @@
 # there or not. TUIDEV_NOTIFY_BG_WAIT (seconds, default 600) is how long
 # after a background command was first seen running the idle notification
 # is held back for it; 0 never holds one back.
+#
+# Each notification names the project its session works in, after the
+# subtitle ("Permission in billing"): the name agents gives
+# CLAUDE_PROJECT_DIR, else the working directory. TUIDEV_NOTIFY_PROJECT
+# names another, and empty names none.
+#
+# Two agents settings, from the environment, else agents.conf (read here
+# without the monitoring pack), silence a notification on every channel,
+# and nothing is logged for it: AGENTS_NOTIFY_QUIET="22:00-07:00", the
+# hours nothing is shown in, and AGENTS_NOTIFY_OFF, the kinds never shown
+# (permission, idle, teammate, done, update: kind_of).
 # ============================================================================
 
 TITLE="${1:-}"
@@ -137,8 +148,9 @@ SOUND="${4:-Glass}"
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
-# Message with the subtitle folded in, for channels that have no subtitle field.
-BODY=""
+# The subtitle as shown, with the project (name_project), and the message
+# with that folded in, for channels that have no subtitle field.
+SHOWN="" BODY=""
 
 # with_timeout SECS CMD... — CMD (stdin from /dev/null), killed after SECS
 # seconds with every process it started: 124 then. Job control gives CMD
@@ -419,7 +431,7 @@ notify_terminal_notifier() {
         return 1
     fi
     args=(-title "$(tn_text "$TITLE")" -message "$(tn_text "$MESSAGE")" -sound "$SOUND")
-    [[ -z "$SUBTITLE" ]] || args+=(-subtitle "$(tn_text "$SUBTITLE")")
+    [[ -z "$SHOWN" ]] || args+=(-subtitle "$(tn_text "$SHOWN")")
     if session && [[ -n "$CLICK" && "$CLICK" != - ]]; then
         args+=(-group "agents-$TOKEN" -execute "$CLICK")
         [[ -z "$BUNDLE" || "$BUNDLE" == - ]] || args+=(-activate "$BUNDLE")
@@ -455,7 +467,7 @@ notify_osascript() {
     have osascript || return 1
     with_timeout 5 osascript -e 'on run argv' \
         -e 'display notification (item 2 of argv) with title (item 1 of argv) subtitle (item 3 of argv) sound name (item 4 of argv)' \
-        -e 'end run' "$TITLE" "$MESSAGE" "$SUBTITLE" "$SOUND"
+        -e 'end run' "$TITLE" "$MESSAGE" "$SHOWN" "$SOUND"
 }
 
 # terminal-notifier's banner, else osascript's: only when terminal-notifier
@@ -487,15 +499,19 @@ notify_ntfy() {
 # notification held back for a session that waits for its own command;
 # nothing is shown or logged now (held_later). LATE: this is that
 # notification, shown after all.
-CHANNELS="" SKIPPED="-" HELD="" LATE=""
+# MUTED: the settings silence it (muted): nothing is shown on any channel and
+# nothing is logged.
+CHANNELS="" SKIPPED="-" HELD="" LATE="" MUTED=""
 used() { CHANNELS="${CHANNELS:+$CHANNELS,}$1"; }
 
 main() {
     local in_term=false in_herdr=false
     if [[ -z "$LATE" && "$HOOK_TYPE" == idle_prompt ]] && bg_waiting "$HOOK_SID"; then HELD=1; return 0; fi
+    if muted; then MUTED=1; return 0; fi
     [[ -z "$HOOK_MESSAGE" ]] || MESSAGE="$HOOK_MESSAGE"
+    name_project
     BODY="$MESSAGE"
-    [[ -z "$SUBTITLE" ]] || BODY="$SUBTITLE: $MESSAGE"
+    [[ -z "$SHOWN" ]] || BODY="$SHOWN: $MESSAGE"
     if notify_herdr; then in_term=true in_herdr=true; used herdr
     elif notify_tmux; then in_term=true; used tmux; fi
     if is_macos; then
@@ -534,18 +550,102 @@ project_of() {
     printf '%s' "${p:--}"
 }
 
-# history_on — false when AGENTS_HISTORY=0, from the environment, else the
-# first AGENTS_HISTORY line of agents.conf (where lib/agents/config.sh
-# reads it).
+# conf_get VAR KEY SHAPE — set VAR to the agents setting KEY: the
+# environment's, else the first KEY=value line of agents.conf whose value
+# (quotes and a trailing comment taken off, as lib/agents/config.sh reads
+# it; a quoted value may have a comment after it too) matches the extended
+# regex SHAPE, else "".
+conf_get() {
+    local key="$2" line val conf="${AGENTS_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agents.conf}"
+    printf -v "$1" '%s' "${!key-}"
+    [[ -z "${!key+set}" && -r "$conf" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        [[ "$line" == "$key="* ]] || continue
+        val="${line#*=}"
+        case "$val" in
+            \"*\") val="${val#\"}"; val="${val%\"}" ;;
+            \'*\') val="${val#\'}"; val="${val%\'}" ;;
+            *)     val="${val%%[[:space:]]#*}"; val="${val%"${val##*[![:space:]]}"}"
+                   case "$val" in
+                       \"*\") val="${val#\"}"; val="${val%\"}" ;;
+                       \'*\') val="${val#\'}"; val="${val%\'}" ;;
+                   esac ;;
+        esac
+        [[ "$val" =~ $3 ]] || continue
+        printf -v "$1" '%s' "$val"
+        return 0
+    done < "$conf"
+}
+
+# history_on — false when AGENTS_HISTORY=0, from the environment, else
+# agents.conf (where lib/agents/config.sh reads it).
 history_on() {
-    local v="${AGENTS_HISTORY-}" line conf="${AGENTS_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agents.conf}"
-    local re='^[[:space:]]*AGENTS_HISTORY=["'\'']?([01]?)["'\'']?([[:space:]]|#|$)'
-    if [[ -z "${AGENTS_HISTORY+set}" && -r "$conf" ]]; then
-        while IFS= read -r line || [[ -n "$line" ]]; do
-            if [[ "$line" =~ $re ]]; then v="${BASH_REMATCH[1]}"; break; fi
-        done < "$conf"
-    fi
+    local v
+    conf_get v AGENTS_HISTORY '^[01]?$'
     [[ "$v" != 0 ]]
+}
+
+# kind_of — the notification's kind, as AGENTS_NOTIFY_OFF names it: from the
+# hook's own type when it gave one, else the subtitle the shipped hooks pass.
+# A dialog a session asks you to answer counts as a permission prompt.
+kind_of() {
+    case "$HOOK_TYPE" in
+        permission_prompt|elicitation_dialog) echo permission; return ;;
+        idle_prompt) echo idle; return ;;
+    esac
+    case "$SUBTITLE" in
+        Permission)    echo permission ;;
+        Idle)          echo idle ;;
+        "Agent Teams") echo teammate ;;
+        Done)          echo "done" ;;
+        Update)        echo update ;;
+        *)             echo other ;;
+    esac
+}
+
+# quiet_now WINDOW HHMM — true when the clock HHMM (four digits) is inside
+# WINDOW, HH:MM-HH:MM: from its start up to, not at, its end, past midnight
+# when the end is the earlier one (22:00-07:00). False for a window of no
+# length and for anything that is not one. lib/agents/notify.sh's
+# _agents_quiet_now is the same; this script stands alone.
+quiet_now() {
+    local a b n
+    [[ "${2:-}" =~ ^([01][0-9]|2[0-3])[0-5][0-9]$ ]] || return 1
+    n=$((10#$2))
+    [[ "${1:-}" =~ ^([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])$ ]] || return 1
+    a=$((10#${BASH_REMATCH[1]}${BASH_REMATCH[2]})) b=$((10#${BASH_REMATCH[3]}${BASH_REMATCH[4]}))
+    if [[ $a -lt $b ]]; then [[ $n -ge $a && $n -lt $b ]]
+    elif [[ $a -gt $b ]]; then [[ $n -ge $a || $n -lt $b ]]
+    else return 1; fi
+}
+
+# muted — true when the settings silence this notification: its kind is a
+# word of AGENTS_NOTIFY_OFF, or the clock is inside AGENTS_NOTIFY_QUIET (the
+# environment, else agents.conf). Nothing this script shows is one of the
+# critical ones no setting silences: those are the memory guard's
+# (lib/agents/notify.sh).
+muted() {
+    local off quiet
+    conf_get off AGENTS_NOTIFY_OFF '^[a-z ]*$'
+    case " $off " in *" $(kind_of) "*) return 0 ;; esac
+    conf_get quiet AGENTS_NOTIFY_QUIET '^([0-9:-]+)?$'
+    [[ -n "$quiet" ]] && quiet_now "$quiet" "$(date +%H%M)"
+}
+
+# name_project — SHOWN, the subtitle a channel shows: SUBTITLE and the
+# project the session works in ("Permission in billing"), so two sessions'
+# notifications can be told apart. The project is the name agents gives the
+# session's directory (project_of; CLAUDE_PROJECT_DIR, else the working
+# directory), or TUIDEV_NOTIFY_PROJECT when set: a name, or empty for none
+# (a notification about the machine, not a project: tuidev's "update").
+name_project() {
+    local p
+    if [[ -n "${TUIDEV_NOTIFY_PROJECT+set}" ]]; then p="$TUIDEV_NOTIFY_PROJECT"
+    else p="$(project_of "${CLAUDE_PROJECT_DIR:-$PWD}")"; fi
+    field p "$p" 60
+    SHOWN="$SUBTITLE"
+    [[ "$p" == - ]] || SHOWN="${SUBTITLE:+$SUBTITLE in }$p"
 }
 
 # log_notify — one line in the monitoring pack's notify.tsv (see the top),
@@ -600,7 +700,7 @@ held_later() {
             rm -f "$mark"
             LATE=1
             main
-            log_notify
+            [[ -n "$MUTED" ]] || log_notify
             agents="$(agents_cmd)"
             if [[ -n "$agents" && "$TOKEN" =~ ^[0-9]+@[A-Za-z0-9_:]+$ ]]; then
                 printf '%s' "$HOOK_INPUT" | "$agents" hook wait-start "--session=$TOKEN"
@@ -610,5 +710,6 @@ held_later() {
 }
 
 main >/dev/null 2>&1 </dev/null
-if [[ -n "$HELD" ]]; then held_later >/dev/null 2>&1 </dev/null; else log_notify >/dev/null 2>&1 </dev/null; fi
+if [[ -n "$HELD" ]]; then held_later >/dev/null 2>&1 </dev/null
+elif [[ -z "$MUTED" ]]; then log_notify >/dev/null 2>&1 </dev/null; fi
 exit 0

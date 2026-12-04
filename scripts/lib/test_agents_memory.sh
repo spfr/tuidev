@@ -351,6 +351,58 @@ out="$(AGENTS_DRY_RUN=true loud 8800)"
 FPS=""; psfix="$psfix_small"
 pass "notifications and incidents: a process in an agent tree as ever; outside every agent tree none, whatever its size or growth"
 
+# (c3) Volume (AGENTS_NOTIFY_QUIET, AGENTS_NOTIFY_OFF): a size or growth
+#      warning is silenced (said and recorded as ever, not notified); a stop,
+#      a stop that failed and critical pressure never are. The window covers
+#      the test's clock in any timezone (its minute is never :59).
+ALLDAY=00:00-23:59
+reset; rm -f "$tmp/notified"
+psfix="$(fix $((9 * G)) 1000)"; FPS=""
+out="$(AGENTS_NOTIFY_QUIET="$ALLDAY" loud 8500)"
+[[ -z "$(notified)" && "$out" == *"node (invoiceTotalSum.test.js) in store holds 9.0G"* ]] || fail "a size warning in quiet hours: '$(notified)' $out"
+[[ "$(cut -f2,3 "$AGENTS_DATA_DIR/memory.tsv")" == $'warn\t620' ]] || fail "a silenced warning is still recorded"
+reset; rm -f "$tmp/notified"
+out="$(AGENTS_NOTIFY_OFF="idle memory" loud 8500)"
+[[ -z "$(notified)" && "$out" == *"holds 9.0G"* ]] || fail "a size warning with the memory kind off: '$(notified)'"
+reset; rm -f "$tmp/notified"
+out="$(AGENTS_NOTIFY_OFF="idle cleanup" loud 8500)"
+[[ "$(notified)" == *"holds 9.0G"* ]] || fail "other kinds off silenced a memory warning"
+reset; rm -f "$tmp/notified"
+FPS=$'620\t'$((9 * G))
+AGENTS_MEM_WARN=16 AGENTS_NOTIFY_QUIET="$ALLDAY" loud 8700 >/dev/null
+FPS=$'620\t'$((12 * G))
+AGENTS_MEM_WARN=16 AGENTS_NOTIFY_QUIET="$ALLDAY" loud 8705 >/dev/null
+[[ -z "$(notified)" ]] || fail "a growth warning in quiet hours: $(notified)"
+grep -q $'\tgrow\t620\t' "$AGENTS_DATA_DIR/memory.tsv" || fail "silenced growth is still recorded"
+# A stop is notified whatever the settings say.
+reset; rm -f "$tmp/notified"
+psfix="$(fix $((30 * G)) 1000)"; FPS=$'620\t'$((30 * G))
+out="$(AGENTS_NOTIFY_QUIET="$ALLDAY" AGENTS_NOTIFY_OFF="memory cleanup" loud 8900)"
+[[ "$(notified)" == "Stopped node (invoiceTotalSum.test.js) in store: it held 30.0G"* && -s "$tmp/killed" ]] || fail "a stop in quiet hours is not notified: '$(notified)' $out"
+# Critical pressure too, and with it the size warning (warn mode stops nothing).
+reset; rm -f "$tmp/notified"
+psfix="$(fix $((10 * G)) 1000)"; FPS=""
+MACH=$'50331648\t3\tcritical\t2097152\t2097152'
+out="$(AGENTS_MEM_GUARD=warn AGENTS_NOTIFY_QUIET="$ALLDAY" AGENTS_NOTIFY_OFF=memory loud 9000)"
+MACH=$'50331648\t40\tnormal\t1048576\t2097152'
+[[ "$(notified)" == *"Memory pressure is critical: node (invoiceTotalSum.test.js) in store holds the most"* ]] || fail "critical pressure in quiet hours is not notified: '$(notified)' $out"
+[[ "$(notified)" == *"in store holds 10.0G"* ]] || fail "under critical pressure the size warning is not silenced either: $(notified)"
+FPS=""; psfix="$psfix_small"
+# The kinds: the two nothing silences, the default (the answer to a click).
+# shellcheck disable=SC2034  # the settings _agents_notify_muted reads
+(
+    AGENTS_NOTIFY_QUIET="$ALLDAY" AGENTS_NOTIFY_OFF="permission idle teammate done update cleanup memory" AGENTS_NOW=8500
+    for k in critical action ""; do ! _agents_notify_muted "$k" || fail "kind '$k' can be silenced"; done
+    for k in cleanup memory; do _agents_notify_muted "$k" || fail "kind '$k' is not silenced"; done
+    AGENTS_NOTIFY_OFF=""
+    _agents_notify_muted cleanup || fail "quiet hours do not silence a cleanup"
+    AGENTS_NOTIFY_QUIET=""
+    ! _agents_notify_muted cleanup || fail "silenced with no setting"
+    AGENTS_NOTIFY_OFF=memory
+    _agents_notify_muted memory && ! _agents_notify_muted cleanup || fail "AGENTS_NOTIFY_OFF=memory"
+) || exit 1
+pass "quiet hours and AGENTS_NOTIFY_OFF silence a size or growth warning (still said and recorded); never a stop, critical pressure, or the answer to a click"
+
 # (d) Under critical pressure every candidate is sampled, and the largest
 #     agent-tree process past the warning is stopped; free memory falling
 #     faster than AGENTS_MEM_RATE samples them all too.

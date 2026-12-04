@@ -4,10 +4,12 @@
 # Owns: the y/N prompt, the macOS confirmation dialog (the menu bar's
 #   kills), and macOS notifications (--notify; clickable through
 #   terminal-notifier, a click jumping to the session one is about).
-# Uses: config.sh (AGENTS_YES, AGENTS_NOTIFY), bin/agents (AGENTS_PATH),
-#   util.sh (_agents_timeout, _agents_token, _agents_quote).
+# Uses: config.sh (AGENTS_YES, AGENTS_NOTIFY, AGENTS_NOTIFY_QUIET,
+#   AGENTS_NOTIFY_OFF), bin/agents (AGENTS_PATH), util.sh (_agents_timeout,
+#   _agents_token, _agents_quote, _agents_now, _agents_strftime).
 # Public: _agents_confirm, _agents_gui_confirm, _agents_notifier,
-#   _agents_tn_text, _agents_jump_command, _agents_notify.
+#   _agents_tn_text, _agents_jump_command, _agents_quiet_now,
+#   _agents_notify_muted, _agents_notify.
 
 _agents_confirm() {
     [[ "$AGENTS_YES" == true ]] && return 0
@@ -75,8 +77,43 @@ _agents_jump_command() {
     printf 'PATH=%s %s jump --notify %s\n' "$(_agents_quote "$PATH")" "$(_agents_quote "$AGENTS_PATH")" "$1"
 }
 
+# _agents_quiet_now WINDOW HHMM — true when the clock HHMM (four digits) is
+# inside WINDOW, HH:MM-HH:MM: from its start up to, not at, its end, past
+# midnight when the end is the earlier one (22:00-07:00). False for a window
+# of no length and for anything that is not one. scripts/notify.sh's
+# quiet_now is the same (it runs without this module; test_notify.sh holds
+# the two together).
+_agents_quiet_now() {
+    local a b n
+    [[ "${2:-}" =~ ^([01][0-9]|2[0-3])[0-5][0-9]$ ]] || return 1
+    n=$((10#$2))
+    [[ "${1:-}" =~ ^([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])$ ]] || return 1
+    a=$((10#${BASH_REMATCH[1]}${BASH_REMATCH[2]})) b=$((10#${BASH_REMATCH[3]}${BASH_REMATCH[4]}))
+    if [[ $a -lt $b ]]; then [[ $n -ge $a && $n -lt $b ]]
+    elif [[ $a -gt $b ]]; then [[ $n -ge $a || $n -lt $b ]]
+    else return 1; fi
+}
+
+# _agents_notify_muted KIND — true when a notification of KIND is not to be
+# shown now: KIND is in AGENTS_NOTIFY_OFF, or the clock is inside
+# AGENTS_NOTIFY_QUIET. Never for the two kinds no setting quiets: "critical"
+# (the memory guard stopped a process, or could not; memory pressure is
+# critical) and "action", the answer to a click of yours in the menu (the
+# default: a caller that names no kind is one of those).
+_agents_notify_muted() {
+    local kind="${1:-action}" now hhmm
+    case "$kind" in action|critical) return 1 ;; esac
+    case " ${AGENTS_NOTIFY_OFF:-} " in *" $kind "*) return 0 ;; esac
+    [[ -n "${AGENTS_NOTIFY_QUIET:-}" ]] || return 1
+    _agents_now now
+    _agents_strftime hhmm %H%M "$now"
+    _agents_quiet_now "$AGENTS_NOTIFY_QUIET" "$hhmm"
+}
+
 # _agents_notify MESSAGE [TARGET [GROUP]] — a macOS notification, when asked
-# for (--notify). With terminal-notifier and a TARGET (agents_root_of's
+# for (--notify), unless its kind is muted (_AGENTS_NOTIFY_KIND, set by the
+# caller for that one call: _agents_notify_muted; the kinds are config.sh's
+# _AGENTS_NOTIFY_KINDS). With terminal-notifier and a TARGET (agents_root_of's
 # line for a session), a click goes there (agents jump) and brings its
 # terminal app forward; notifications with the same GROUP about one session
 # replace each other (group GROUP-PID@START). Else an osascript banner, which
@@ -86,6 +123,7 @@ _agents_jump_command() {
 # Under the test harness (AGENTS_TESTING) the real osascript is never run.
 _agents_notify() {
     [[ "${AGENTS_NOTIFY:-false}" == true ]] || return 0
+    ! _agents_notify_muted "${_AGENTS_NOTIFY_KIND:-}" || return 0
     local tn tok _app bundle _click cmd args rc
     tn="$(_agents_notifier)"
     if [[ -n "$tn" ]]; then

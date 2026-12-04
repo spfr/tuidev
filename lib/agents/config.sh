@@ -31,6 +31,7 @@ _AGENTS_CONF_KEYS+=" AGENTS_LID AGENTS_LID_MAX AGENTS_LID_MIN_BATTERY"
 _AGENTS_CONF_KEYS+=" AGENTS_HISTORY AGENTS_HISTORY_DAYS AGENTS_AUTO_REAP AGENTS_PRICES"
 _AGENTS_CONF_KEYS+=" AGENTS_SAMPLER"
 _AGENTS_CONF_KEYS+=" AGENTS_HOOK_REAP AGENTS_HOOK_LOG AGENTS_STATUSLINE_CMD"
+_AGENTS_CONF_KEYS+=" AGENTS_NOTIFY_QUIET AGENTS_NOTIFY_OFF"
 _AGENTS_CONF_KEYS+=" AGENTS_MEM_GUARD AGENTS_MEM_WARN AGENTS_MEM_KILL AGENTS_MEM_RATE AGENTS_MEM_POLL AGENTS_MEM_IDLE AGENTS_MEM_IGNORE"
 _AGENTS_CONF_KEYS+=" AGENTS_LINK AGENTS_REMOTE_HOSTS AGENTS_REX_HOSTS AGENTS_GLYPHS AGENTS_HERDR_NAMES AGENTS_HC_MIRROR AGENTS_HC_MIRROR_FIT AGENTS_HC_UP AGENTS_HC_AUTO"
 _AGENTS_CONF_KEYS+=" AGENTS_JOB_TEST AGENTS_JOB_BUILD AGENTS_JOB_SERVER AGENTS_JOB_BROWSER AGENTS_JOB_MCP"
@@ -40,6 +41,11 @@ _AGENTS_BAR_TOKENS="triage count cpu mem load battery thermal temp awake warn li
 # agents, usage and jobs are the names before the menu's triage (3.19): the
 # plugin reads them as running and parked, limits, and today.
 _AGENTS_BAR_SECTION_NAMES="needs review running parked limits today stale hogs machines awake system agents usage jobs"
+# The kinds of notification AGENTS_NOTIFY_OFF can turn off. The first five
+# are the hooks' (scripts/notify.sh: kind_of), the last two agents' own
+# (notify.sh: _agents_notify_muted, which also has the two kinds nothing
+# turns off, critical and action).
+_AGENTS_NOTIFY_KINDS="permission idle teammate done update cleanup memory"
 
 # _agents_ere_ok VALUE — empty, or a printable extended regex that compiles in
 # the awk that will use it, read the same way (ENVIRON, LC_ALL=C). Some awks
@@ -94,6 +100,8 @@ _agents_conf_valid() {
         AGENTS_BAR_REFRESH) [[ "$2" =~ ^[1-9][0-9]*[smhd]$ ]] ;;
         AGENTS_BAR_TITLE)    allowed="$_AGENTS_BAR_TOKENS" ;;
         AGENTS_BAR_SECTIONS) allowed="$_AGENTS_BAR_SECTION_NAMES" ;;
+        AGENTS_NOTIFY_QUIET) [[ -z "$2" || "$2" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ;;
+        AGENTS_NOTIFY_OFF)   allowed="$_AGENTS_NOTIFY_KINDS" ;;
         *) return 1 ;;
     esac || return 1
     [[ -n "$allowed" ]] || return 0
@@ -385,6 +393,16 @@ _agents_env_check AGENTS_HOOK_REAP 1
 # check on your machine when the hooks fire; off by default.
 AGENTS_HOOK_LOG="${AGENTS_HOOK_LOG:-0}"
 _agents_env_check AGENTS_HOOK_LOG 0
+# Notifications (notify.sh here, and scripts/notify.sh, which reads the same
+# two keys from the environment or the file by itself): the hours nothing is
+# shown in, as HH:MM-HH:MM (past midnight when the end is the earlier one),
+# and the kinds never shown (_AGENTS_NOTIFY_KINDS). Neither silences the
+# memory guard's stops or critical memory pressure, or the answer to a click
+# of yours in the menu.
+AGENTS_NOTIFY_QUIET="${AGENTS_NOTIFY_QUIET:-}"
+_agents_env_check AGENTS_NOTIFY_QUIET ""
+AGENTS_NOTIFY_OFF="${AGENTS_NOTIFY_OFF:-}"
+_agents_env_check AGENTS_NOTIFY_OFF ""
 # Your own Claude Code status line, run by `agents statusline` (with the same
 # JSON on stdin, its output shown as is) once that has recorded Claude's
 # limits: /bin/sh runs it. Empty: agents prints a compact one.
@@ -442,6 +460,9 @@ AGENTS_GRACE|3|Seconds between SIGTERM and SIGKILL when a tree is stopped.
 AGENTS_AUTO_REAP|0|1 stops the leftovers of ended sessions without asking (never a server, never a long command).
 AGENTS_HOOK_REAP|1|1 lets the Claude Code hooks stop what a finished subagent or a cleared session left running.
 AGENTS_HOOK_LOG|0|1 logs each hook run to hooks.log in the data directory.
+# Notifications
+AGENTS_NOTIFY_QUIET||Hours no notification is shown in, as 22:00-07:00; a stop by the memory guard still is.
+AGENTS_NOTIFY_OFF||Kinds never shown, space-separated: permission idle teammate done update cleanup memory.
 # Memory guard (`agents mem`)
 AGENTS_MEM_GUARD|kill|kill warns about and stops a runaway in an agent tree; warn only warns; off does neither.
 AGENTS_MEM_WARN|8|GB a process in an agent tree may hold before it gets a warning.
@@ -526,7 +547,8 @@ _agents_conf_create() {
 # own reader, and only then renamed over it: a reader never sees half a file,
 # and a line that would not read back as VALUE is never written. Then what
 # the change needs to take effect: the memory guard is restarted for an
-# AGENTS_MEM_* key (it reads the file when it starts).
+# AGENTS_MEM_* or AGENTS_NOTIFY_* key (it reads the file when it starts, and
+# its warnings follow the notification settings).
 _agents_conf_set() {
     local key="${1:-}" val="${2-}" file line new tmp t='~' n=0 i at=-1 doc=-1
     local lines=()
@@ -574,7 +596,7 @@ _agents_conf_set() {
     printf '%s (in %s)\n' "$new" "${file/#"$HOME"/$t}"
     # This process read the old file: what applies the change starts again.
     case "$key" in
-        AGENTS_MEM_*)
+        AGENTS_MEM_*|AGENTS_NOTIFY_*)
             if declare -F _agents_mem_unit >/dev/null && [[ -f "$(_agents_mem_unit)" ]]; then
                 "${BASH:-bash}" "$AGENTS_PATH" mem restart >/dev/null 2>&1 \
                     || echo "agents: the memory guard did not restart: agents mem restart" >&2

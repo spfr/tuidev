@@ -2013,6 +2013,27 @@ grep -q 'Killed node (pid 1)' "$tmp/osa.log" || fail "notification text"
 : > "$tmp/osa.log"
 ( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=false _agents_notify "quiet" )
 [[ ! -s "$tmp/osa.log" ]] || fail "notification sent without --notify"
+# Volume (AGENTS_NOTIFY_OFF, AGENTS_NOTIFY_QUIET): a cleanup's or a memory
+# warning's banner can be silenced; a critical one and the answer to a click
+# (a caller that names no kind) never. The window holds the clock in any
+# timezone (its minute is never :59).
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_OFF="idle cleanup" _AGENTS_NOTIFY_KIND=cleanup _agents_notify "Auto-reap stopped 1: node" )
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_QUIET=00:00-23:59 AGENTS_NOW=8500 _AGENTS_NOTIFY_KIND=cleanup _agents_notify "Stopped 1 background command" )
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_QUIET=00:00-23:59 AGENTS_NOW=8500 _AGENTS_NOTIFY_KIND=memory _agents_notify "node holds 9.0G" )
+[[ ! -s "$tmp/osa.log" ]] || fail "a silenced kind, or one in quiet hours, was notified: $(cat "$tmp/osa.log")"
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_OFF=memory _AGENTS_NOTIFY_KIND=cleanup _agents_notify "cleanup-shown" )
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_QUIET=00:00-23:59 AGENTS_NOTIFY_OFF="cleanup memory" AGENTS_NOW=8500 _AGENTS_NOTIFY_KIND=critical _agents_notify "critical-shown" )
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_QUIET=00:00-23:59 AGENTS_NOTIFY_OFF="cleanup memory" AGENTS_NOW=8500 _agents_notify "click-shown" )
+for shown in cleanup-shown critical-shown click-shown; do
+    grep -q "$shown" "$tmp/osa.log" || fail "a kind that is not off, a critical one or the answer to a click was silenced ($shown): $(cat "$tmp/osa.log")"
+done
+[[ "$(grep -c 'display notification' "$tmp/osa.log")" == 3 ]] || fail "more than the three banners expected: $(cat "$tmp/osa.log")"
+# What cleans up on its own names its kind; the memory guard's stops are critical.
+grep -q '_AGENTS_NOTIFY_KIND=cleanup _agents_notify "Auto-reap stopped' "$REPO_DIR/lib/agents/reap.sh" || fail "auto-reap's banner has no kind"
+grep -q '_AGENTS_NOTIFY_KIND=cleanup _agents_notify "Stopped \$n background command' "$REPO_DIR/lib/agents/hooks.sh" || fail "the cleanup hooks' banner has no kind"
+# shellcheck disable=SC2016  # the source's own text
+grep -q '_AGENTS_NOTIFY_KIND="${_AGENTS_MEM_KIND:-critical}" _agents_notify' "$REPO_DIR/lib/agents/memory.sh" || fail "the memory guard's banners are not critical by default"
+: > "$tmp/osa.log"
 # terminal-notifier (a stub that logs one argument per line): a notification
 # about a session jumps there when clicked; nothing else reaches the shell.
 mkdir -p "$tmp/tn" "$tmp/odd'dir \$(touch $tmp/pwned)"
@@ -2075,10 +2096,14 @@ if ps -o lstart= -p $$ >/dev/null 2>&1; then
     [[ -n "$(_agents_start "$root")" ]] || fail "Cancel still killed the session"
     [[ "$out" == *cancelled* ]] || fail "Cancel not reported: $out"
     : > "$tmp/osa.log"
+    # The banner names the project the process ran in, as the question did.
+    kproj="$(_agents_cwds "$root" | cut -f2)"
+    if [[ "$kproj" == /* ]]; then kproj=" in $(agents_project "$kproj")"; else kproj=""; fi
+    [[ "$kproj" != " in -" ]] || kproj=""
     out="$(PATH="$tmp/osa:$PATH" OSA_ANSWER=Kill AGENTS_SELF=$$ AGENTS_UID="$(id -u)" AGENTS_CONFIRM_GUI=true AGENTS_NOTIFY=true \
         AGENTS_YES=false AGENTS_DRY_RUN=false AGENTS_GRACE=3 agents_kill_tokens true "$root" 2>&1)" || fail "kill after Kill failed: $out"
     [[ -z "$(_agents_start "$root")" ]] || fail "Kill did not kill"
-    grep -q "Killed bash (pid $root) and 1 child processes" "$tmp/osa.log" || fail "result notification: $(cat "$tmp/osa.log")"
+    grep -qF "Killed bash$kproj (pid $root) and 1 child processes" "$tmp/osa.log" || fail "result notification (expected 'Killed bash$kproj (pid $root) …'): $(cat "$tmp/osa.log")"
     pass "live: Cancel in the dialog kills nothing; Kill kills and notifies"
 else
     echo "SKIP: ps unavailable here (sandbox?): live dialog test not run"

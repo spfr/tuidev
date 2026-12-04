@@ -67,7 +67,7 @@ agents_reap_auto() {
     # shellcheck disable=SC2086  # one token per word, none has spaces
     _AGENTS_EV_KIND=auto _AGENTS_EV_REASONS="$reasons" _agents_kill_unattended $tokens || return $?
     [[ "${_AGENTS_EV_N:-0}" -gt 0 ]] || return 0
-    AGENTS_NOTIFY="$notify" _agents_notify "Auto-reap stopped $_AGENTS_EV_N: $_AGENTS_EV_DONE"
+    AGENTS_NOTIFY="$notify" _AGENTS_NOTIFY_KIND=cleanup _agents_notify "Auto-reap stopped $_AGENTS_EV_N: $_AGENTS_EV_DONE"
 }
 
 # _agents_reap_left N — what to say about N items left out as "check first".
