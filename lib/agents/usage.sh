@@ -90,7 +90,7 @@ LOOK
                                it, informational; --copy puts it on the clipboard.
                                Without a PID: every flagged item, one line each
 
-OTHER MACHINES (over ssh: Herdr's saved machines, and AGENTS_REMOTE_HOSTS)
+OTHER MACHINES (over ssh: Herdr's saved machines, AGENTS_REMOTE_HOSTS, Rex's hosts)
   agents board [MACHINE|local] every session on every machine in one list, by what
                                you would do about it: Needs you, To review, Working,
                                the parked folded away; the right side follows the

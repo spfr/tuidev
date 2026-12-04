@@ -18,20 +18,25 @@
 # Terminal; any other app is only brought forward). A terminal of Rex is
 # found by the session and pane its environment names (REX_SESSION,
 # REX_BLOCK): `rex focus` selects its tab and pane, and Rex's AppleScript
-# shows that session.
+# shows that session. A session on another machine that is a host Rex knows
+# (remote.sh's machine list) is found in Rex's own listing of that host's
+# panes and shown the same way: Rex.app here shows it.
 #
 # Owns: the tmux pane map, a process's place, the session a notification
-#   jumps to (`agents root-of`), `agents jump` and `agents peek`.
+#   jumps to (`agents root-of`), `agents jump` and `agents peek`, the rex
+#   command, and a Rex pane on another machine (found, shown, read).
 # Uses: config.sh, util.sh (_agents_awk, _agents_timeout, _agents_token,
 #   _AGENTS_TOKEN_RE), snapshot.sh (agents_snapshot, _agents_start,
 #   agents_secs, _agents_pane_env, _agents_rex_env_raw,
 #   _agents_rex_env_parse), activity.sh (_agents_session_of), terminal.sh
 #   (agents_terminal: the app to bring forward when none is found), notify.sh
-#   (_agents_notify, _agents_jump_command);
+#   (_agents_notify, _agents_jump_command), remote.sh (_agents_ssh_mux: a
+#   process's ancestors on another machine);
 #   awk/lib_where.awk, awk/where.awk, awk/root.awk.
 # Public: _agents_tmux_up, _agents_panes, agents_where, agents_root_of,
-#   _agents_app_bundle, _agents_pid_token, _agents_rex_env, agents_jump,
-#   agents_peek.
+#   _agents_app_bundle, _agents_pid_token, _agents_rex_env, _agents_rex,
+#   _agents_rex_remote_pane, _agents_rex_remote_show, _agents_rex_remote_peek,
+#   agents_jump, agents_peek.
 
 # _agents_tmux_up — true when a tmux server runs: the socket of the one this
 # shell is in ($TMUX), or the default one, exists (no fork), and tmux is here.
@@ -211,29 +216,45 @@ _agents_rex() {
 }
 
 # _agents_rex_show PID... — show the Rex session the first of PID... that
-# runs in a Rex terminal (_agents_rex_env) lives in, and bring Rex forward:
-#   1. `rex focus`, which asks Rex's server for that pane and its tab (what
-#      every app showing the session then shows); never starting a server;
-#   2. Rex's AppleScript `show`, which brings Rex forward on that session
-#      (the first time, macOS asks whether the caller may control Rex);
-#   3. when that did not work, the app's "Go to Session" action through the
-#      CLI, which Rex takes only with Remote Control on in its settings.
-# True when 2 showed it; else the caller brings Rex forward as any app.
+# runs in a Rex terminal (_agents_rex_env) lives in, and bring Rex forward
+# (_agents_rex_show_at). False when none does.
 _agents_rex_show() {
-    local p sid="" blk srv rex opts=(--autostart=false --timeout 2s) client label=""
+    local p sid="" blk srv
     for p in "$@"; do
         [[ "$p" =~ ^[0-9]+$ ]] || continue
         IFS=$'\t' read -r sid blk srv <<<"$(_agents_rex_env "$p")"
         [[ -z "$sid" ]] || break
     done
     [[ -n "$sid" ]] || return 1
+    _agents_rex_show_at "$sid" "$blk" "$srv"
+}
+
+# _agents_rex_show_at SESSION BLOCK SERVER [remote] — show that Rex session
+# and bring Rex forward. SERVER is what `rex -S` takes ("-": this machine's
+# own server): a terminal's REX_SERVER, or, with remote, the label of a host
+# Rex knows (a session that runs on another machine, which Rex.app shows
+# here; each call is then given 5 s, not 2):
+#   1. `rex focus`, which asks Rex's server for that pane and its tab (what
+#      every app showing the session then shows); never starting a server;
+#   2. Rex's AppleScript `show`, which brings Rex forward on that session
+#      (the first time, macOS asks whether the caller may control Rex);
+#   3. when that did not work, the app's "Go to Session" action through the
+#      CLI, which Rex takes only with Remote Control on in its settings (for
+#      a remote session: asked only of this Mac's own Rex among the apps
+#      attached to that server, by the name its own server has for it).
+# True when 2 showed it; else the caller brings Rex forward as any app.
+_agents_rex_show_at() {
+    local sid="$1" blk="${2:--}" srv="${3:--}" rem=false t=3 rex opts=(--autostart=false --timeout 2s) client label="" me=""
+    [[ "$sid" =~ ^session:[A-Za-z0-9-]+$ ]] || return 1
+    [[ "${4:-}" != remote ]] || { rem=true t=6; opts=(--autostart=false --timeout 5s); }
     rex="$(_agents_rex)"
     [[ -z "$srv" || "$srv" == - ]] || opts+=(-S "$srv")
-    [[ -z "$rex" || -z "$blk" || "$blk" == - ]] || _agents_timeout 3 "$rex" "${opts[@]}" focus -s "$sid" "$blk" >/dev/null 2>&1 || true
+    [[ -z "$rex" || -z "$blk" || "$blk" == - ]] || _agents_timeout "$t" "$rex" "${opts[@]}" focus -s "$sid" "$blk" >/dev/null 2>&1 || true
     # Rex's AppleScript: the session by its id as the server names it or
     # without its "session:", as a session object, else as the text its show
-    # command looks up itself; then by its name, when one local session has it.
-    [[ -z "$rex" ]] || label="$(_agents_timeout 3 "$rex" "${opts[@]}" session inspect "$sid" --json 2>/dev/null | jq -r '.label // empty' 2>/dev/null)"
+    # command looks up itself; then by its name, when one session on this Mac
+    # (remote: one on another machine) has it.
+    [[ -z "$rex" ]] || label="$(_agents_timeout "$t" "$rex" "${opts[@]}" session inspect "$sid" --json 2>/dev/null | jq -r '.label // empty' 2>/dev/null)"
     if command -v osascript >/dev/null 2>&1 && [[ "$(_agents_timeout 4 osascript -e 'on run argv
             tell application "Rex"
                 set ss to (every session whose id contains (item 2 of argv))
@@ -243,7 +264,7 @@ _agents_rex_show() {
                     return "ok id"
                 end if
                 if (item 3 of argv) is not "" then
-                    set ss to (every session whose name is (item 3 of argv) and remote is false)
+                    set ss to (every session whose name is (item 3 of argv) and remote is '"$rem"')
                     if (count of ss) is 1 then
                         show (item 1 of ss)
                         activate
@@ -256,12 +277,94 @@ _agents_rex_show() {
         return 0
     fi
     [[ -n "$rex" ]] && command -v jq >/dev/null 2>&1 || return 1
-    client="$(_agents_timeout 3 "$rex" "${opts[@]}" client ls --json 2>/dev/null | jq -r --arg s "$sid" '
-        [.clients[]? | select(.info.kind == "app")]
+    if [[ "$rem" == true ]]; then
+        me="$(_agents_timeout 3 "$rex" --autostart=false --timeout 2s client ls --json 2>/dev/null \
+            | jq -r '[.clients[]? | select(.info.kind == "app") | .info.label // empty][0] // empty' 2>/dev/null)"
+        [[ -n "$me" ]] || return 1
+    fi
+    client="$(_agents_timeout "$t" "$rex" "${opts[@]}" client ls --json 2>/dev/null | jq -r --arg s "$sid" --arg me "$me" '
+        [.clients[]? | select(.info.kind == "app") | select($me == "" or .info.label == $me)]
         | (map(select((.session_ids // []) | index($s) != null)) + .) | .[0].client_id // empty' 2>/dev/null)"
     [[ "$client" =~ ^client:[A-Za-z0-9-]+$ ]] || return 1
-    _agents_timeout 3 "$rex" "${opts[@]}" -C "$client" "do" session.select "session_id=$sid" >/dev/null 2>&1 || true
+    _agents_timeout "$t" "$rex" "${opts[@]}" -C "$client" "do" session.select "session_id=$sid" >/dev/null 2>&1 || true
     return 1
+}
+
+# _agents_rex_remote_pane HOST TARGET PID — "SESSION<TAB>BLOCK": the pane, on
+# the Rex host labelled HOST, that process PID over there runs in. From
+# Rex's own listing, read-only and never starting a server: its sessions
+# (`rex -S HOST ls`), each one's blocks (`block ls`), each block's shell and
+# foreground process (`block call process`); at most 16 sessions and 64
+# blocks, six calls at a time (each is a connection to that machine), 6 s a
+# call. The pane is the one whose foreground process or shell PID is; else,
+# with a TARGET, the one an ancestor of PID is (that machine's `ps`, over
+# ssh). Nothing when Rex there does not answer this rex (unreachable, or a
+# server this rex is too old or too new for) or no pane of it holds PID.
+# Asked when you go to a session or peek at it, never on a refresh.
+_agents_rex_remote_pane() {
+    local host="$1" target="${2:-}" pid="${3:-}" rex dir s b n=0 opts blocks hit="" re=$'^session:[A-Za-z0-9-]+\tblock:[A-Za-z0-9-]+$'
+    [[ -n "$host" && "$pid" =~ ^[0-9]+$ ]] && command -v jq >/dev/null 2>&1 || return 0
+    rex="$(_agents_rex)"
+    [[ -n "$rex" ]] || return 0
+    opts=(--autostart=false --timeout 5s -S "$host")
+    dir="$(mktemp -d "${TMPDIR:-/tmp}/agents-rex.XXXXXX")" || return 0
+    while IFS= read -r s; do
+        [[ "$s" =~ ^session:[A-Za-z0-9-]+$ ]] || continue
+        n=$((n + 1)); [[ $n -le 16 ]] || break
+        ( _agents_timeout 6 "$rex" "${opts[@]}" block ls -s "$s" --json 2>/dev/null \
+            | jq -r --arg s "$s" '.blocks[]? | [$s, (.block_id // "-")] | @tsv' > "$dir/s.$n" 2>/dev/null ) </dev/null &
+        [[ $((n % 6)) -ne 0 ]] || wait
+    done < <(_agents_timeout 6 "$rex" "${opts[@]}" ls --json 2>/dev/null | jq -r '.sessions[]?.session_id // empty' 2>/dev/null)
+    wait
+    n=0
+    while IFS=$'\t' read -r s b; do
+        [[ "$b" =~ ^block:[A-Za-z0-9-]+$ ]] || continue
+        n=$((n + 1)); [[ $n -le 64 ]] || break
+        ( _agents_timeout 6 "$rex" "${opts[@]}" block call -s "$s" -b "$b" process 2>/dev/null \
+            | jq -r --arg s "$s" --arg b "$b" '[$s, $b, (.foreground.pid // 0), (.child.pid // 0)] | @tsv' > "$dir/b.$n" 2>/dev/null ) </dev/null &
+        [[ $((n % 6)) -ne 0 ]] || wait
+    done < <(cat "$dir"/s.* 2>/dev/null)
+    wait
+    blocks="$(cat "$dir"/b.* 2>/dev/null)"
+    rm -rf "$dir"
+    [[ -n "$blocks" ]] || return 0
+    hit="$(awk -F '\t' -v p="$pid" '$3 == p || $4 == p { print $1 "\t" $2; exit }' <<<"$blocks")"
+    if [[ -z "$hit" && -n "$target" ]]; then
+        # Its ancestors over there: only digits are read of what that machine says.
+        hit="$({ printf '%s\n\n' "$blocks"; _agents_timeout 8 _agents_ssh_mux "$target" 'ps -A -o pid=,ppid=' 2>/dev/null; } | awk -v p="$pid" '
+            !ps && NF == 0 { ps = 1; next }
+            !ps { split($0, f, "\t"); if (f[4] + 0 > 1) at[f[4] + 0] = f[1] "\t" f[2]; if (f[3] + 0 > 1) at[f[3] + 0] = f[1] "\t" f[2]; next }
+            $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { par[$1 + 0] = $2 + 0 }
+            END { p += 0; for (i = 0; i < 64 && p > 1; i++) { if (p in at) { print at[p]; exit } if (!(p in par)) exit; p = par[p] } }')"
+    fi
+    [[ "$hit" =~ $re ]] && printf '%s\n' "$hit"
+    return 0
+}
+
+# _agents_rex_remote_show HOST TARGET PID — go to that pane
+# (_agents_rex_remote_pane) in Rex here: `rex -S HOST focus`, then the
+# session shown by Rex.app, which is brought forward as any app when its
+# AppleScript does not answer. Prints what it went to; false, with nothing
+# done, when no pane was found.
+_agents_rex_remote_show() {
+    local pane
+    pane="$(_agents_rex_remote_pane "$1" "$2" "$3")"
+    [[ -n "$pane" ]] || return 1
+    _agents_rex_show_at "${pane%%$'\t'*}" "${pane#*$'\t'}" "$1" remote || _agents_app_front Rex || true
+    printf 'Rex %s on %s\n' "${pane%%$'\t'*}" "$1"
+}
+
+# _agents_rex_remote_peek HOST TARGET PID LINES — the last LINES lines of
+# that pane (`rex -S HOST capture`), under a line saying whose they are;
+# false when no pane was found or Rex did not hand it over.
+_agents_rex_remote_peek() {
+    local pane rex out
+    pane="$(_agents_rex_remote_pane "$1" "$2" "$3")"
+    rex="$(_agents_rex)"
+    [[ -n "$pane" && -n "$rex" ]] || return 1
+    out="$(_agents_timeout 8 "$rex" --autostart=false --timeout 5s -S "$1" capture -s "${pane%%$'\t'*}" -b "${pane#*$'\t'}" --trim 2>/dev/null | tail -n "$4")"
+    [[ -n "$out" ]] || return 1
+    printf '%s── Rex %s on %s · pid %s ──%s\n%s\n' "${C_DIM:-}" "${pane#*$'\t'}" "$1" "$3" "${C_0:-}" "$out"
 }
 
 # _agents_tmux_client — "PID<TAB>TTY" of the tmux client used last.

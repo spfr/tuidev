@@ -133,9 +133,11 @@ _agents_board_fetch() {
 # _agents_board_all [MACHINE|local] — every machine's rows, each prefixed
 # with its label: this one now, the others from their last answer. A machine
 # never asked is asked and waited for (all of them at once); one whose answer
-# is old is asked again in the background, for the next reload.
+# is old is asked again in the background, for the next reload. A machine
+# that is a host Rex knows gets a "rex<TAB>HOST" row after its own (the
+# machine list's word: one another machine sent is dropped).
 _agents_board_all() {
-    local only="${1:-}" dir now label target key f at pids=() max="${AGENTS_BOARD_REMOTE:-20}"
+    local only="${1:-}" dir now label target rexh key f at pids=() max="${AGENTS_BOARD_REMOTE:-20}"
     _agents_board_dir; dir="$REPLY"
     [[ "$max" =~ ^[0-9]+$ ]] || max=20
     _agents_now now
@@ -143,11 +145,11 @@ _agents_board_all() {
         _agents_board_rows 2>/dev/null | awk '{ print "local\t" $0 }'
     fi
     [[ "$only" != local ]] || return 0
-    while IFS=$'\t' read -r label target _; do
+    while IFS=$'\t' read -r label target _ rexh; do
         [[ -n "$label" && -n "$target" ]] || continue
         [[ -z "$only" || "$only" == "$label" ]] || continue
         key="$(printf '%s' "$label" | cksum)"; f="$dir/m.${key%% *}"
-        printf '%s\t%s\n' "$label" "$f"
+        printf '%s\t%s\t%s\n' "$label" "$f" "$rexh"
         at=""
         [[ ! -r "$f" ]] || { IFS=$'\t' read -r _ at _ < "$f"; } 2>/dev/null
         if [[ ! "$at" =~ ^[0-9]+$ ]]; then
@@ -162,9 +164,10 @@ _agents_board_all() {
         fi
     done < <(_agents_machines 2>/dev/null) > "$dir/machines.$$"
     [[ ${#pids[@]} -eq 0 ]] || wait "${pids[@]}" 2>/dev/null
-    while IFS=$'\t' read -r label f; do
+    while IFS=$'\t' read -r label f rexh; do
         [[ -r "$f" ]] || continue
-        awk -v l="$label" 'NR > 1 { print l "\t" $0 }' "$f"
+        awk -F '\t' -v l="$label" 'NR > 1 && $1 != "rex" { print l "\t" $0 }' "$f"
+        [[ -z "$rexh" ]] || printf '%s\trex\t%s\n' "$label" "$rexh"
     done < "$dir/machines.$$"
     rm -f "$dir/machines.$$"
 }

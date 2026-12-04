@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A host Rex knows is one of your machines**: `agents map`, `agents board`, `agents ports` and the menu list it like a Herdr machine (once, when it is both), `enter` on a session there shows its pane in Rex on this Mac, and `agents map --rex MACHINE PID` prints the join key with its `rex_host`. [Rex hosts](docs/remote.md#rex-hosts)
 - **A Rex join key in `agents json` and `agents tsv`**: each agent carries `rex_session` and `rex_block`, the ids Rex gives the terminal it runs in (null outside Rex), next to `herdr_pane` and `session_id`; the `ident` record gains the same two fields. [The JSON schema](docs/agent-workflows.md#json-schema)
 
 ### Changed

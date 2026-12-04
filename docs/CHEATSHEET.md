@@ -58,6 +58,7 @@ agents config [--edit]             # the settings in effect (~/.config/agents.co
 
 ```bash
 agents map                         # what runs where on every machine; enter go, ctrl-k stop, ctrl-s sweep (Herdr: prefix+m)
+agents map --rex devbox PID        # a session on a Rex host: its rex_host, rex_session and rex_block, as JSON
 agents ports [--pick]              # what listens where, here and on your machines (Herdr: prefix+shift+o)
 agents forward open workbox 5173   # that port, here, in your browser
 agents forward                     # the forwards; close --all | --dead | PORT

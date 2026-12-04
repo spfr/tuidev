@@ -18,7 +18,9 @@
 #   card   the top of a session's card (-v cm= its machine, -v cid= its id)
 #   kid    the same for what runs under one (-v cowner= its session)
 #   group  a group's roll-up (-v cid= the group)
-#   mach   a machine's (-v cm=)
+#   mach   a machine's (-v cm=), with the name Rex has for it when it is one
+#          of Rex's hosts (its "rex" row, which board.sh adds: lib_maprows'
+#          mr_rex)
 # -v glyphs= the kinds' marks (glyph.sh). ENVIRON: the colors (B DIM NEED DONE
 # RUN WARN ACC N), AGENTS_ASCII. Needs lib_fmt and lib_maprows.
 # A session Herdr's phone app reaches (its phone row: hosted or mirror) has
@@ -181,6 +183,7 @@ BEGIN {
 { $1 = txt($1, 64) }
 $1 == "" { next }
 $2 == "sys" { seen($1); msys[$1] = txt($3, 120); next }
+$2 == "rex" { if (mr_rex()) mrex[$1] = R_rexhost; next }
 $2 == "ses" {
     if (!mr_idok($3) || !okstate($4) || $7 !~ /^[a-z0-9-]+$/ || length($7) > 24) next
     seen($1)
@@ -252,6 +255,7 @@ END {
     if (mode == "mach") {
         printf "\n %s%s%s\n %s%s%s\n", B, cm, N, DIM, rollup(cm), N
         if (cm in msys) printf "\n  %s\n", msys[cm]
+        if (cm in mrex) printf "\n  %sRex host %s: enter on a session there shows its pane in Rex%s\n", DIM, mrex[cm], N
         for (i = 1; i <= nw; i++) if (wm[i] == cm) printf "\n  %s%s %s%s\n", WARN, mk("warn"), wt[i], N
         exit
     }

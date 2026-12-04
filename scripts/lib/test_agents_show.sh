@@ -240,6 +240,8 @@ out="$(agents_jump 980)" || fail "jump to Rex failed: $out"
 [[ "$(log rex)" == "--autostart=false --timeout 2s -S unix:///h/rex/server.sock focus -s session:0a1-b2 block:0c3-d4"$'\n'"--autostart=false --timeout 2s -S unix:///h/rex/server.sock session inspect session:0a1-b2 --json" ]] || fail "Rex's pane is not focused: $(log rex)"
 [[ "$(log osascript)" == *'tell application "Rex"'*"whose id contains (item 2 of argv)"*"show (item 1 of ss)"*"session:0a1-b2 0a1-b2 api work" ]] || fail "Rex's session is not shown: $(log osascript)"
 [[ -z "$(log open)" ]] || fail "Rex was opened as a plain app after its session was shown: $(log open)"
+# By name, only a session on this Mac (one on another machine is the map's: test_agents_remote.sh).
+[[ "$(log osascript)" == *"whose name is (item 3 of argv) and remote is false)"* ]] || fail "a local Rex session could be shown as a remote one of that name: $(log osascript)"
 # Rex's AppleScript does not answer (not allowed, an older Rex): the app's Go
 # to Session action, on the app that shows the session, then Rex forward.
 # (An app is brought forward with macOS's open: nowhere else.)

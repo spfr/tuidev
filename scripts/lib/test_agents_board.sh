@@ -179,6 +179,9 @@ has "$(view kid -v cm=local -v cid=abc123 -v cowner="$A")" "a sub-agent of Fix f
 has "$(view kid -v cm=local -v cid='50@Mon_Jan_01_00:10:00_2026' -v cowner="$A")" "a command of Fix flaky cache test" || fail "a command's card"
 has "$(view group -v cid=parked)" "Old notes" || fail "the parked group's card lists them"
 has "$(view mach -v cm=devbox)" "memory 20% free" || fail "a machine's card: its summary"
+has "$(view mach -v cm=devbox)" "Rex host" && fail "a machine that is no Rex host says it is one"
+rexcard="$( { fixture; printf 'devbox\trex\tme@devbox.example\ndevbox\trex\tbad\033]0;x\007host\n'; } | _agents_board_view mach -v cm=devbox)"
+{ has "$rexcard" "Rex host me@devbox.example" && ! has "$rexcard" "bad"; } || fail "a Rex host's card: $rexcard"
 pass "card: why it waits and what runs under it; one for a kid, a group and a machine"
 
 # The end of a pane is its output: the agent's input box and status lines,
@@ -296,6 +299,16 @@ sleep 1.5
 [[ "$(wc -l < "$tmp/fetches" | tr -d ' ')" == 1 ]] || fail "three reloads while one machine is asked: one ssh, not $(wc -l < "$tmp/fetches")"
 rm -rf "$AGENTS_RUN_DIR/board/m.${key%% *}".lock
 pass "machines: a reload that finds a machine being asked does not ask again (the fetcher holds the lock)"
+
+# A machine that is a host Rex knows: its "rex" row is the machine list's
+# word, after its own rows; one the machine sent is dropped.
+( _agents_machines() { printf 'devbox\tdevbox\t0\tme@devbox.example\n'; }
+  printf 'at\t%s\nsys\tok\nrex\tfake-host\n' "$AGENTS_NOW" > "$AGENTS_RUN_DIR/board/m.${key%% *}"
+  out="$(_agents_board_rows() { :; }; _agents_board_all devbox)"
+  [[ "$out" == "devbox${T}sys${T}ok"$'\n'"devbox${T}rex${T}me@devbox.example" ]] || fail "a Rex host's rows: $out"
+  printf 'at\t%s\nsys\told\n' $((AGENTS_NOW - 100)) > "$AGENTS_RUN_DIR/board/m.${key%% *}" ) || exit 1
+sleep 1.5; rm -rf "$AGENTS_RUN_DIR/board/m.${key%% *}".lock
+pass "machines: a Rex host's row is this machine's word, never one a machine sent"
 
 mkdir -p "$tmp/rh/.local/bin"
 remote() { HOME="$tmp/rh" sh -c "$_AGENTS_BOARD_REMOTE_CMD"; }

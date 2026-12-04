@@ -6,7 +6,8 @@
 # with a thing, not by where it is: previews and dev servers first (what was
 # started to be looked at), then what was left behind, then the sessions
 # (one line each), then the machines. In fzf:
-#   enter   go: your session's pane (here), a peek at it (elsewhere), a
+#   enter   go: your session's pane (here), a peek at it (elsewhere; on a
+#           machine that is a host Rex knows, its pane in Rex here), a
 #           server or forward in your browser
 #   ctrl-k  (or ctrl-x, or delete) stop what is under the cursor: a process tree (agents kill: its
 #           refusals and its y/N question, on the machine that runs it), a
@@ -24,6 +25,8 @@
 #   agents_snapshot), classify.sh (_agents_test_pids), pick.sh
 #   (_agents_pick_list, _agents_fzf), remote.sh (machines, ssh, ports),
 #   forward.sh, link.sh (agents_link_click), system.sh (agents_system),
+#   where.sh (_agents_rex_remote_pane, _agents_rex_remote_show,
+#   _agents_rex_remote_peek: a pane of Rex on another machine),
 #   kill.sh/reap.sh/where.sh through agents_main.
 # Public: agents_map.
 
@@ -144,11 +147,14 @@ _agents_map_ports() {
 
 # _agents_map_all [--cached] [MACHINE|local] — every machine's rows, each
 # prefixed with its label: this one first, the others in the machine list's
-# order, asked at the same time and given 12 s; then "fwd" rows for the
-# forwards open here, checked meanwhile (_agents_forward_states; --cached,
-# the menu bar's board: no probe, the link watcher's last finding).
+# order, asked at the same time and given 12 s; then a "rex<TAB>HOST" row
+# for each machine that is a host Rex knows (the machine list's word, HOST
+# the label Rex has for it: a row of that kind another machine sent is
+# dropped); then "fwd" rows for the forwards open here, checked meanwhile
+# (_agents_forward_states; --cached, the menu bar's board: no probe, the
+# link watcher's last finding).
 _agents_map_all() {
-    local cached="" only dir label target f l lab _t rp e _k now state
+    local cached="" only dir label target f l lab _t rp e _k now state tab=$'\t'
     if [[ "${1:-}" == --cached ]]; then cached=--cached; shift; fi
     only="${1:-}"
     dir="$(mktemp -d "${TMPDIR:-/tmp}/agents-map.XXXXXX")" || return 1
@@ -158,7 +164,7 @@ _agents_map_all() {
     if [[ "$only" != local ]]; then
         if [[ -n "$only" ]]; then
             _agents_machine "$only" || { rm -rf "$dir"; return 1; }
-            printf '%s\t%s\n' "$_AGENTS_M_LABEL" "$_AGENTS_M_TARGET"
+            printf '%s\t%s\t0%s\n' "$_AGENTS_M_LABEL" "$_AGENTS_M_TARGET" "${_AGENTS_M_REX:+$tab$_AGENTS_M_REX}"
         else
             _agents_machines
         fi > "$dir/machines"
@@ -176,8 +182,9 @@ _agents_map_all() {
     for f in "$dir"/[0-9]*.*; do
         [[ -f "$f" ]] || continue
         label="${f##*/}"; label="${label#*.}"
-        awk -v l="$label" '{ print l "\t" $0 }' "$f"
+        awk -F '\t' -v l="$label" '$1 != "rex" { print l "\t" $0 }' "$f"
     done
+    [[ ! -r "$dir/machines" ]] || awk -F '\t' '$4 != "" { print $1 "\trex\t" $4 }' "$dir/machines"
     _agents_now now
     while IFS=$'\t' read -r l lab _t rp e _k state; do
         [[ -n "$l" ]] || continue
@@ -197,7 +204,8 @@ _agents_map_all() {
 #   SESSIONS                   one line a session, with a count of what it
 #       runs (--all lists those under it)
 #   FORWARDS                   only those that lead to no server listed above
-#   MACHINES                   each machine's CPU, memory and counts
+#   MACHINES                   each machine's CPU, memory and counts, and the
+#       name Rex has for one that is a host of its
 # Rows from another machine keep only an id of the right shape and printable
 # text. Bold and dim come from the terminal's own colors, none with NO_COLOR.
 _agents_map_list() {
@@ -252,6 +260,7 @@ _agents_map_list() {
             for (k in gmap) if (dw(gmap[k]) > gwid) gwid = dw(gmap[k])
         }
         $2 == "sys"  { mr_sys(); if (!($1 in mseen)) { mseen[$1] = 1; mo[++nm] = $1 } msys[$1] = R_text; next }
+        $2 == "rex"  { if (mr_rex()) mrex[$1] = R_rexhost; next }
         $2 == "proc" {
             if (!mr_proc()) next
             line = R_line; parse(line)
@@ -338,15 +347,21 @@ _agents_map_list() {
             }
             print "-\thead\t-\t"
             group("MACHINES", "ctrl-s sweeps what sessions left behind on one")
-            for (i = 1; i <= nm; i++) printf "%s\thead\t-\t   %-12s %s\n", mo[i], mo[i], msys[mo[i]]
+            for (i = 1; i <= nm; i++) printf "%s\thead\t-\t   %-12s %s%s\n", mo[i], mo[i], msys[mo[i]], ((mo[i] in mrex) ? " \302\267 Rex host " mrex[mo[i]] : "")
         }' -F '\t' -v home="$HOME" -v all="$all" -v B="$b" -v D="$d" -v N="$n" -v glyphs="$(_agents_glyph_map)"
 }
 
-# _agents_map_target MACHINE — set _AGENTS_M_TARGET for a list row's machine;
-# false for "local" (this machine) and for a label that is no machine now.
+# _agents_map_target MACHINE — set _AGENTS_M_TARGET (and _AGENTS_M_LABEL,
+# _AGENTS_M_REX) for a list row's machine; false for "local" (this machine)
+# and for a label that is no machine now. The machine list is read once a
+# machine: asked again for the one it last answered for, it only checks that
+# the answer is still in place.
 _agents_map_target() {
     [[ "$1" != local && "$1" != - ]] || return 1
-    _agents_machine "$1" 2>/dev/null
+    [[ "${_AGENTS_MAP_T:-}" != "$1"$'\t'"${_AGENTS_M_LABEL:-}"$'\t'"${_AGENTS_M_TARGET:-}" ]] || return 0
+    _AGENTS_MAP_T=""
+    _agents_machine "$1" 2>/dev/null || return 1
+    _AGENTS_MAP_T="$1"$'\t'"$_AGENTS_M_LABEL"$'\t'"$_AGENTS_M_TARGET"
 }
 
 # _agents_map_remote [-t] MACHINE ARGS... — `agents ARGS` on MACHINE; -t gives
@@ -376,6 +391,53 @@ _agents_map_remote() {
 # prints can restyle, retitle or link this terminal.
 _agents_map_plain() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 
+# _agents_map_rex_go MACHINE ID — go to a session on a machine that is a host
+# Rex knows: its pane, in Rex here (where.sh: _agents_rex_remote_show).
+# False, with nothing done, for any other machine and when Rex has no pane
+# that holds it (a session there in tmux, in Herdr or on a plain ssh login).
+_agents_map_rex_go() {
+    _agents_map_target "$1" && [[ -n "$_AGENTS_M_REX" ]] || return 1
+    _agents_rex_remote_show "$_AGENTS_M_REX" "$_AGENTS_M_TARGET" "${2%%@*}"
+}
+
+# _agents_map_peek MACHINE ID LINES — the end of a session's pane on another
+# machine, as plain text: what `agents peek` says there (its tmux or Herdr
+# pane); when that has none and the machine is a host Rex knows, its pane of
+# Rex, read from here (_agents_rex_remote_peek); else that machine's reason.
+_agents_map_peek() {
+    local out rp
+    _agents_map_target "$1" || return 1
+    if out="$(_agents_map_remote "$1" peek "$2" "$3" 2>&1)"; then
+        printf '%s\n' "$out" | _agents_map_plain
+        return 0
+    fi
+    if [[ -n "$_AGENTS_M_REX" ]] && rp="$(_agents_rex_remote_peek "$_AGENTS_M_REX" "$_AGENTS_M_TARGET" "${2%%@*}" "$3")"; then
+        printf '%s\n' "$rp" | _agents_map_plain
+        return 0
+    fi
+    printf '%s\n' "$out" | _agents_map_plain
+    return 1
+}
+
+# _agents_map_rex_json MACHINE ID — the Rex join key of a session on another
+# machine, one JSON object on one line:
+#   {"machine", "rex_host", "rex_session", "rex_block"}
+# rex_host the label Rex has for that machine (null: no host of Rex's),
+# rex_session and rex_block its pane there, from Rex's own listing (null:
+# Rex has no pane that holds it, or did not answer). `rex -S REX_HOST focus
+# -s REX_SESSION REX_BLOCK` is what enter runs. Read-only: nothing is
+# focused or shown. False unless all three are known.
+_agents_map_rex_json() {
+    local pane=""
+    [[ "$2" =~ $_AGENTS_MAP_ID_RE ]] || { echo "agents: not a process id: $2" >&2; return 2; }
+    command -v jq >/dev/null 2>&1 || { echo "agents: map --rex needs jq" >&2; return 1; }
+    _agents_map_target "$1" || { echo "agents: '$1' is not another machine of yours (agents json has this machine's rex_session and rex_block)" >&2; return 1; }
+    [[ -z "$_AGENTS_M_REX" ]] || pane="$(_agents_rex_remote_pane "$_AGENTS_M_REX" "$_AGENTS_M_TARGET" "${2%%@*}")"
+    jq -cn --arg m "$_AGENTS_M_LABEL" --arg h "$_AGENTS_M_REX" --arg s "${pane%%$'\t'*}" --arg b "${pane#*$'\t'}" \
+        '{machine: $m, rex_host: $h, rex_session: $s, rex_block: $b} | map_values(if . == "" then null else . end)'
+    [[ -n "$pane" ]]
+}
+
 # _agents_map_act ACTION MACHINE KIND ID — one key's action on one row.
 # shellcheck disable=SC2086  # $PAGER is a command line
 _agents_map_act() {
@@ -394,10 +456,11 @@ _agents_map_act() {
     case "$act:$kind" in
         go:proc)
             if [[ "$m" == local ]]; then agents_main jump "$id"
-            else _agents_map_remote "$m" peek "$id" 60 2>&1 | _agents_map_plain | ${PAGER:-less -R}; fi ;;
+            elif _agents_map_rex_go "$m" "$id"; then :
+            else _agents_map_peek "$m" "$id" 60 | ${PAGER:-less -R}; fi ;;
         peek:proc)
             if [[ "$m" == local ]]; then agents_main peek "$id" 200 | ${PAGER:-less -R}
-            else _agents_map_remote "$m" peek "$id" 200 2>&1 | _agents_map_plain | ${PAGER:-less -R}; fi ;;
+            else _agents_map_peek "$m" "$id" 200 | ${PAGER:-less -R}; fi ;;
         # What you stopped on another machine takes its forwards here with
         # it: a server's own (its machine's label and its port), at once,
         # yours too; then, after it and after a process or a sweep (which may
@@ -464,7 +527,8 @@ _agents_map_preview() {
 
 # _agents_map_bar — the board as the menu bar reads it (`agents map --cache`
 # writes it, `agents tsv` passes it on), from every machine's rows:
-#   mach<TAB>LABEL<TAB>SUMMARY
+#   mach<TAB>LABEL<TAB>SUMMARY<TAB>REXHOST|-   (REXHOST: the label Rex has
+#       for a machine that is one of its hosts)
 #   port<TAB>LABEL<TAB>PORT<TAB>COMMAND<TAB>PROJECT<TAB>LOCALPORT|-<TAB>stale|-
 #   left<TAB>LABEL<TAB>COUNT          (stale processes there)
 #   fwd<TAB>LOCALPORT<TAB>LABEL<TAB>PORT<TAB>active|unanswered|dead
@@ -475,6 +539,7 @@ _agents_map_bar() {
     # shellcheck disable=SC2016
     _agents_map_all --cached | _agents_awk_eval "lib_maprows" '
         $2 == "sys"  { mr_sys(); if (!($1 in seen)) { seen[$1] = 1; mo[++nm] = $1 } msys[$1] = R_text; next }
+        $2 == "rex"  { if (mr_rex()) mrex[$1] = R_rexhost; next }
         $2 == "proc" {
             if (!mr_proc() || R_line ~ /^  /) next
             line = R_line; sub(/^ +/, "", line)
@@ -493,7 +558,7 @@ _agents_map_bar() {
             if (R_fstate == "active") fwd[R_flabel, R_fremote] = R_flocal
         }
         END {
-            for (i = 1; i <= nm; i++) printf "mach\t%s\t%s\n", mo[i], msys[mo[i]]
+            for (i = 1; i <= nm; i++) printf "mach\t%s\t%s\t%s\n", mo[i], msys[mo[i]], ((mo[i] in mrex) ? mrex[mo[i]] : "-")
             for (i = 1; i <= np; i++)
                 printf "port\t%s\t%s\t%s\t%s\t%s\t%s\n", pm[i], pp[i], (pc[i] == "" ? "-" : substr(pc[i], 1, 24)), (pw[i] == "" ? "-" : substr(pw[i], 1, 32)), \
                     (((pm[i], pp[i]) in fwd) ? fwd[pm[i], pp[i]] : "-"), (((pm[i], ppid[i]) in stale) ? "stale" : "-")
@@ -540,6 +605,8 @@ _agents_map_tsv() {
 #   --rows                      this machine's rows (what the others ask for)
 #   --list [MACHINE]            the list, as fzf gets it
 #   --cache [MAXAGE]            refresh the menu bar's copy (_agents_map_cache)
+#   --rex MACHINE PID[@START]   the Rex join key of a session on another
+#                               machine, as JSON (_agents_map_rex_json)
 #   --act ACTION MACHINE KIND ID, --preview MACHINE KIND ID   fzf's bindings
 agents_map() {
     local a list list_all name=""
@@ -547,6 +614,8 @@ agents_map() {
         --rows)    _agents_map_rows; return ;;
         --list)    shift; _agents_map_list "$@"; return ;;
         --cache)   _agents_map_cache "${2:-}"; return ;;
+        --rex)     [[ $# -eq 3 ]] || { echo "usage: agents map --rex MACHINE PID[@START]" >&2; return 2; }
+                   _agents_map_rex_json "$2" "$3"; return ;;
         --act)     [[ $# -eq 5 ]] || { echo "usage: agents map --act go|peek|stop|sweep MACHINE KIND ID" >&2; return 2; }
                    _agents_map_act "$2" "$3" "$4" "$5"; return ;;
         --preview) [[ $# -eq 4 ]] || return 2

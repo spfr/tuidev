@@ -208,7 +208,8 @@ _agents_env_check AGENTS_MEM_IDLE 20
 # default) lets `agents link watch` follow them, so a click on a localhost
 # link in one of their Herdr panes opens here through a tunnel; 0 turns the
 # watcher off. AGENTS_REMOTE_HOSTS: ssh hosts to treat as machines besides the
-# ones saved in Herdr (`herdr machine list`), space-separated.
+# ones saved in Herdr (`herdr machine list`) and the hosts Rex knows (`rex
+# hosts`), space-separated.
 AGENTS_LINK="${AGENTS_LINK:-1}"
 AGENTS_REMOTE_HOSTS="${AGENTS_REMOTE_HOSTS:-}"
 _agents_env_check AGENTS_LINK 1

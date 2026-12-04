@@ -3,7 +3,9 @@
 # there, and files to and from them.
 #
 # A machine is a saved Herdr machine (`herdr machine list`: its label and SSH
-# target) or a host in AGENTS_REMOTE_HOSTS. Everything goes over plain ssh,
+# target), a host in AGENTS_REMOTE_HOSTS, or a host Rex knows (`rex hosts`:
+# its label and its ssh:// address); one known more than one way is one
+# machine. Everything goes over plain ssh,
 # with BatchMode: nothing here asks for a password, and a machine that needs
 # one is reported, not prompted for. File contents travel on ssh's own
 # stdin/stdout (`cat`), so no path is ever expanded by a remote scp.
@@ -12,10 +14,10 @@
 #   and `agents open`.
 # Uses: config.sh, util.sh, snapshot.sh (_agents_listeners, _agents_cwds),
 #   forward.sh (the forwards a port list marks), link.sh (agents_link_click),
-#   pick.sh (_agents_fzf).
+#   pick.sh (_agents_fzf), where.sh (_agents_rex: the rex command).
 # Public: agents_ports, agents_push, _agents_push_one, agents_remote_open, _agents_machines,
 #   _agents_machine, _agents_ssh, _agents_ssh_mux, _agents_open_local, _agents_open_ext,
-#   _agents_remote_fetch_open.
+#   _agents_remote_fetch_open, _agents_rex_hosts.
 
 # What `agents open` and a clicked file link may hand to the desktop: formats a
 # viewer shows. Nothing the desktop would run (.command, .app, .terminal…).
@@ -63,19 +65,76 @@ _agents_label() {
     printf -v "$1" '%s' "$_l"
 }
 
-# _agents_machines — "LABEL<TAB>TARGET<TAB>SELECTED" for each machine: Herdr's
-# enabled saved machines (SELECTED 1 for the one its window shows), then
-# AGENTS_REMOTE_HOSTS (label and target the same). A target that fails
+# _agents_rex_hosts_raw — `rex hosts --json`: the hosts Rex's server on this
+# machine knows, asked of that server only, never starting one, given 2 s.
+# Never under the test harness (AGENTS_TESTING): a test redefines it.
+_agents_rex_hosts_raw() {
+    [[ -z "${AGENTS_TESTING:-}" ]] || return 0
+    local rex
+    rex="$(_agents_rex)"
+    [[ -n "$rex" ]] || return 0
+    _agents_timeout 3 "$rex" --autostart=false --timeout 2s hosts --json 2>/dev/null
+}
+
+# _agents_rex_hosts — "LABEL<TAB>TARGET" for each host Rex knows that ssh
+# reaches: LABEL as Rex has it (what `rex -S` takes: at most 128 characters,
+# none a control character or a backslash, no leading "-"), TARGET its first
+# ssh:// address as an ssh destination (user@host; the URL when it names a
+# port). A host with no such address is left out: a machine here is asked
+# over ssh. Nothing without rex or jq.
+_agents_rex_hosts() {
+    local label ep re='^ssh://(([A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+)(:[0-9]{1,5})?/?$'
+    command -v jq >/dev/null 2>&1 || return 0
+    while IFS=$'\t' read -r label ep; do
+        [[ -n "$label" && ${#label} -le 128 && "$label" != -* && "$label" != *[[:cntrl:]\\]* ]] || continue
+        [[ "$ep" =~ $re ]] || continue
+        if [[ -n "${BASH_REMATCH[3]}" ]]; then ep="${ep%/}"; else ep="${BASH_REMATCH[1]}"; fi
+        _agents_target_ok "$ep" || continue
+        printf '%s\t%s\n' "$label" "$ep"
+    done < <(_agents_rex_hosts_raw | jq -r '.hosts[]?.host | select((.label | type) == "string")
+        | [.label, ([.endpoints[]? | select(type == "string" and startswith("ssh://"))][0] // "-")] | @tsv' 2>/dev/null)
+}
+
+# _agents_ssh_dest TARGET — REPLY: "user@host:port", in lower case, as ssh
+# itself resolves TARGET (`ssh -G`: your ssh config's aliases, users and
+# ports; no connection is made), so two names for one machine compare equal.
+# TARGET without its ssh:// when ssh does not say.
+_agents_ssh_dest() {
+    local ssh=ssh
+    [[ -z "${AGENTS_TESTING:-}" || -z "${AGENTS_SSH:-}" ]] || ssh="$AGENTS_SSH"
+    REPLY="$({ _agents_timeout 2 "$ssh" -G "$1" 2>/dev/null || true; } | awk -v t="${1#ssh://}" '
+        $1 == "user" { u = $2 } $1 == "hostname" { h = $2 } $1 == "port" { p = $2 }
+        END { print tolower(h != "" ? u "@" h ":" p : t) }')"
+}
+
+# _agents_self_host — this machine's short host name, in lower case: a host
+# Rex lists under that name is this machine (a home's hosts are the same on
+# every device that follows it). Never under the test harness
+# (AGENTS_TESTING): a test redefines it.
+_agents_self_host() {
+    [[ -z "${AGENTS_TESTING:-}" && -n "${HOSTNAME:-}" ]] || return 0
+    printf '%s\n' "${HOSTNAME%%.*}" | tr '[:upper:]' '[:lower:]'
+}
+
+# _agents_machines — "LABEL<TAB>TARGET<TAB>SELECTED[<TAB>REXHOST]" for each
+# machine: Herdr's enabled saved machines (SELECTED 1 for the one its window
+# shows), then AGENTS_REMOTE_HOSTS (label and target the same), then the
+# hosts Rex knows (_agents_rex_hosts). REXHOST is the label Rex has for a
+# machine that is one of its hosts. A Rex host that is already listed (the
+# same label, the same target, or a target ssh resolves to the same user,
+# host and port: _agents_ssh_dest, asked only when there is a Rex host no
+# name matches) adds REXHOST to that line and no line of its own; one that
+# is this machine (_agents_self_host) adds nothing. A target that fails
 # _agents_target_ok is left out.
 _agents_machines() {
-    local label target sel h seen=" "
+    local label target sel h seen=" " n=0 i hit rl rt key hk self="" tab=$'\t' L=() T=() S=() R=() K=()
     if [[ -z "${AGENTS_NO_HERDR:-}" ]] && command -v herdr >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
         while IFS=$'\t' read -r label target sel; do
             _agents_label label "$label"
             if [[ -z "$label" ]] || ! _agents_target_ok "$target"; then continue; fi
             case "$seen" in *" $label "*) continue ;; esac
             seen+="$label "
-            printf '%s\t%s\t%s\n' "$label" "$target" "$sel"
+            L[n]="$label" T[n]="$target" S[n]="$sel" R[n]="" K[n]=""; n=$((n + 1))
         done < <(_agents_timeout 5 herdr machine list --json 2>/dev/null \
             | jq -r '.[]? | select(.enabled != false) | [.label, .target, (if .selected then 1 else 0 end)] | @tsv' 2>/dev/null)
     fi
@@ -84,32 +143,60 @@ _agents_machines() {
         _agents_label label "$h"
         case "$seen" in *" $label "*) continue ;; esac
         seen+="$label "
-        printf '%s\t%s\t0\n' "$label" "$h"
+        L[n]="$label" T[n]="$h" S[n]=0 R[n]="" K[n]=""; n=$((n + 1))
+    done
+    while IFS=$'\t' read -r rl rt; do
+        [[ -n "$rl" && -n "$rt" ]] || continue
+        _agents_label label "$rl"
+        hit=-1 key=""
+        for ((i = 0; i < n; i++)); do
+            if [[ "${L[i]}" == "$label" || "${T[i]#ssh://}" == "${rt#ssh://}" ]]; then hit=$i; break; fi
+        done
+        if [[ $hit -lt 0 ]]; then
+            _agents_ssh_dest "$rt"; key="$REPLY"
+            [[ -n "$self" ]] || self="$(_agents_self_host)."
+            hk="${key#*@}"; hk="${hk%%:*}"
+            [[ "$self" == . || "${hk%%.*}." != "$self" ]] || continue
+            for ((i = 0; i < n; i++)); do
+                [[ -n "${K[i]}" ]] || { _agents_ssh_dest "${T[i]}"; K[i]="$REPLY"; }
+                if [[ "${K[i]}" == "$key" ]]; then hit=$i; break; fi
+            done
+        fi
+        if [[ $hit -ge 0 ]]; then
+            [[ -n "${R[hit]}" ]] || R[hit]="$rl"
+            continue
+        fi
+        L[n]="$label" T[n]="$rt" S[n]=0 R[n]="$rl" K[n]="$key"; n=$((n + 1))
+    done < <(_agents_rex_hosts)
+    for ((i = 0; i < n; i++)); do
+        printf '%s\t%s\t%s%s\n' "${L[i]}" "${T[i]}" "${S[i]}" "${R[i]:+$tab${R[i]}}"
     done
 }
 
-# _agents_machine NAME — set _AGENTS_M_LABEL and _AGENTS_M_TARGET for NAME: a
-# machine's label, or any ssh host. Without NAME: the machine Herdr's window
-# shows, else the only machine there is. False (with the reason on stderr)
-# when it names nothing usable.
+# _agents_machine NAME — set _AGENTS_M_LABEL, _AGENTS_M_TARGET and
+# _AGENTS_M_REX (the label Rex has for it, "" when it is no host of Rex's)
+# for NAME: a machine's label, its target, the label Rex has for it, or any
+# ssh host. Without NAME: the machine Herdr's window shows, else the only
+# machine there is. False (with the reason on stderr) when it names nothing
+# usable.
 _agents_machine() {
-    local name="${1:-}" label target sel list n=0
+    local name="${1:-}" label target sel rexh list n=0
     list="$(_agents_machines)"
-    _AGENTS_M_LABEL="" _AGENTS_M_TARGET=""
-    while IFS=$'\t' read -r label target sel; do
+    _AGENTS_M_LABEL="" _AGENTS_M_TARGET="" _AGENTS_M_REX=""
+    while IFS=$'\t' read -r label target sel rexh; do
         [[ -n "$label" ]] || continue
         n=$((n + 1))
         if [[ -n "$name" ]]; then
-            [[ "$label" == "$name" || "$target" == "$name" ]] || continue
+            [[ "$label" == "$name" || "$target" == "$name" || ( -n "$rexh" && "$rexh" == "$name" ) ]] || continue
         else
             [[ "$sel" == 1 ]] || continue
         fi
-        _AGENTS_M_LABEL="$label" _AGENTS_M_TARGET="$target"
+        _AGENTS_M_LABEL="$label" _AGENTS_M_TARGET="$target" _AGENTS_M_REX="$rexh"
         return 0
     done <<<"$list"
     if [[ -z "$name" ]]; then
         if [[ $n -eq 1 ]]; then
-            IFS=$'\t' read -r _AGENTS_M_LABEL _AGENTS_M_TARGET _ <<<"$list"
+            IFS=$'\t' read -r _AGENTS_M_LABEL _AGENTS_M_TARGET _ _AGENTS_M_REX <<<"$list"
             return 0
         fi
         echo "agents: which machine? ($(printf '%s' "$list" | cut -f1 | tr '\n' ' ' | sed 's/ $//'))" >&2

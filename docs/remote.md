@@ -69,7 +69,7 @@ agents push -m workbox shot.png    # into workbox's ~/.cache/tuidev/drop; prints
 agents open workbox /srv/app/report.html   # fetch one file and open it here
 ```
 
-Your machines are the ones saved in Herdr (`herdr machine list`) plus any ssh hosts in `AGENTS_REMOTE_HOSTS` (`~/.config/agents.conf`); any ssh host works by name too. Each piece stands alone:
+Your machines are the ones saved in Herdr (`herdr machine list`), any ssh hosts in `AGENTS_REMOTE_HOSTS` (`~/.config/agents.conf`) and the [hosts Rex knows](#rex-hosts); any ssh host works by name too. A machine known more than one way is listed once. Each piece stands alone:
 
 | Feature | Needs | Works without Herdr? |
 |---|---|---|
@@ -101,7 +101,7 @@ A test's listener is there for the test and gone with it, sometimes seconds late
 
 | Key | On a preview or dev server | On something left behind | On a session | On a machine |
 |---|---|---|---|---|
-| `enter` | open it in your browser, forwarding first when it is remote | | go to its pane (here) or peek at it (elsewhere) | |
+| `enter` | open it in your browser, forwarding first when it is remote | | go to its pane (here), peek at it (elsewhere), or show its pane in Rex (on a [Rex host](#rex-hosts)) | |
 | `ctrl-k` (also `ctrl-x`, `delete`) | stop the process that holds it | stop its tree | stop its tree | |
 | `ctrl-s` | sweep its machine | sweep its machine | | sweep it: `agents reap` stops what sessions left behind that is safe to stop, asked first |
 | `ctrl-p` | | | peek at its pane | |
@@ -109,6 +109,23 @@ A test's listener is there for the test and gone with it, sometimes seconds late
 | `ctrl-r` | reload the list | | | |
 
 On a forward, `enter` opens it and `ctrl-k` closes it. Stopping a port on another machine also closes any forward to it, and a stop or sweep closes click-made forwards to that machine with nothing behind them. A stop is `agents kill` on the machine that runs the thing, with its refusals and its y/N question. `esc` quits.
+
+### Rex hosts
+
+A host you added to Rex (`rex hosts`) is one of your machines when it has an `ssh://` address. tuidev asks it over ssh like any other machine, so it needs `--pack monitoring` there too; Rex is asked only for what Rex alone knows. The map's Machines group says which machine Rex has under which name:
+
+```
+MACHINES  ctrl-s sweeps what sessions left behind on one
+   local        cpu 12% · memory 40% free · 3 sessions · 0 left behind
+   devbox       cpu 3% · memory 42% free · 1 session · 0 left behind · Rex host me@devbox.example
+```
+
+- **One machine, one line.** A Rex host that is already a machine (the same label, the same address, or two names that `ssh -G` resolves to the same user, host and port, such as an alias in your ssh config and the full name Rex has) adds its Rex name to that line. A Rex host whose host name is this machine's own is this machine, and is left out (every device that follows one Rex home sees the same hosts). So is one without an ssh address.
+- **`enter` on a session there shows its pane in Rex on this Mac.** tuidev finds the pane in Rex's own listing of that host (`rex -S HOST ls`, `block ls`, `block call process`: the pane whose foreground process or shell is the session, or an ancestor of it), selects it there (`rex -S HOST focus -s SESSION BLOCK`) and has Rex show that session, as [`agents jump`](agent-workflows.md#one-process-in-detail-show-jump-peek-pick) does for a session on this machine. A session there that runs in tmux, in Herdr or on a plain ssh login has no pane of Rex, and `enter` peeks at it as on any machine. So it does when Rex there does not answer the `rex` on this machine.
+- **`ctrl-p` reads the pane through Rex** (`rex capture`) when that machine's own `agents peek` has none to read.
+- **`agents map --rex MACHINE PID`** prints the join key and goes nowhere: `{"machine":"devbox","rex_host":"me@devbox.example","rex_session":"session:…","rex_block":"block:…"}`, with `null` for what is not known, and exit 1 unless all of it is. `rex_session` and `rex_block` are the ids [`agents json`](agent-workflows.md#machine-readable-output-agents-json) gives a session on this machine; `rex_host` is what `rex -S` takes.
+
+Rex is asked about another host only when you press a key on one of its sessions: a few read-only calls, a second or two, each a connection to that host. Listing your machines asks only the Rex server on this machine (`rex hosts`), never starting one, and nothing asks Rex on the menu bar's timer.
 
 ### Ctrl-click opens it here
 
@@ -148,6 +165,7 @@ Nothing goes to a service of tuidev's: there is none, and no telemetry. Between 
 | Feature | What crosses the wire | Who sends it |
 |---|---|---|
 | The map, `agents ports` and the menu's Machines row | The other machine's process list: command line, directory, ports | The other machine, when you ask |
+| `enter` or `ctrl-p` on a session of a [Rex host](#rex-hosts) | That host's Rex sessions and panes, each pane's process (pid, name, directory), and for `ctrl-p` the pane's text | That host's Rex server, to the `rex` on this machine, when you press the key |
 | A click | A URL or a file path; your machine makes the tunnel or fetches the file | The other machine; the tunnel and the fetch are yours |
 | A dropped file | That one file, after you click **Send** | You, to the machine that asked |
 | `agents push` | The files you name | You |

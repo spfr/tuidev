@@ -9,7 +9,7 @@
 #              reorder or break text (bidi embeddings, overrides and isolates,
 #              U+2028, U+2029), each as a space;
 #   tilde(p)   p with the home directory (-v home) written as ~;
-#   mr_sys()   mr_proc()   mr_port()   mr_file()   mr_fwd()
+#   mr_sys()   mr_proc()   mr_port()   mr_file()   mr_fwd()   mr_rex()
 #              check the current record ($1 is the machine, $2 the kind) and
 #              return 1 with the row's fields in R_*, or 0 for no row.
 #
@@ -21,6 +21,8 @@
 # R_flocal, R_flabel, R_fremote, R_fstate, R_fage   fwd: the local port, the
 #              machine, its port, active|unanswered|dead (unanswered: its ssh
 #              is alive and nothing answers over there), minutes open
+# R_rexhost  rex: the label Rex has for that machine (at most 128 characters,
+#              none of them one clean() would replace)
 #
 # The awk here runs under LC_ALL=C, so a character is its bytes.
 
@@ -67,5 +69,12 @@ function mr_file() {
 function mr_fwd() {
     if ($1 != "local" || !mr_numok($3, 5) || $4 !~ /^[A-Za-z0-9._-]+$/ || length($4) > 64 || !mr_numok($5, 5) || $6 !~ /^(active|unanswered|dead)$/ || !mr_numok($7, 9)) return 0
     R_flocal = $3; R_flabel = $4; R_fremote = $5; R_fstate = $6; R_fage = $7
+    return 1
+}
+# A machine's Rex host is this machine's own word (remote.sh's machine list):
+# map.sh and board.sh drop a row of this kind that another machine sent.
+function mr_rex() {
+    if ($3 == "" || length($3) > 128 || clean($3) != $3) return 0
+    R_rexhost = $3
     return 1
 }

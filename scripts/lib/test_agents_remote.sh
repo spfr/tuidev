@@ -7,7 +7,9 @@
 #
 # No network and no real ssh: AGENTS_SSH is a stand-in that records its
 # arguments and plays the far end, AGENTS_OPEN records what would have been
-# opened, AGENTS_BUSY_PORTS says which local ports are taken.
+# opened, AGENTS_BUSY_PORTS says which local ports are taken. No real Rex
+# either: its hosts are a fixture, and rex, osascript and open are stand-ins
+# on the PATH of the tests that reach them.
 
 # Tests change variables inside ( … ) on purpose; the stand-ins for
 # _agents_listeners, _agents_cwds and ps are called by the code under test;
@@ -40,15 +42,18 @@ T=$'\t'
 cat > "$tmp/ssh" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "$FAKE/ssh.log"
-sock="" op="" fwd="" args=()
+sock="" op="" fwd="" conf="" args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -o|-S|-O|-L) [[ "$1" == -S ]] && sock="$2"; [[ "$1" == -O ]] && op="$2"; [[ "$1" == -L ]] && fwd="$2"; shift 2 ;;
+        -G) conf=1; shift ;;
         -*) shift ;;
         *)  args+=("$1"); shift ;;
     esac
 done
 target="${args[0]}" cmd="${args[1]:-}"
+# ssh -G: what your ssh config makes of a name (a file per name; none: nothing).
+if [[ -n "$conf" ]]; then cat "$FAKE/G.${target//[^A-Za-z0-9._@-]/_}" 2>/dev/null; exit 0; fi
 mark="$FAKE/up.${sock##*/}"
 case "$op" in
     check) [[ -e "$mark" ]]; exit ;;
@@ -62,6 +67,7 @@ case "$cmd" in
     *"link serve"*)  cat "$FAKE/serve.$target" 2>/dev/null || exit 255 ;;
     *"ports --tsv"*) cat "$FAKE/ports.$target" 2>/dev/null || exit 255 ;;
     *"map --rows"*)  cat "$FAKE/map.$target" 2>/dev/null || exit 255 ;;
+    "ps -A -o pid=,ppid=") cat "$FAKE/ps.$target" 2>/dev/null || exit 255 ;;
     *'.local/bin/agents"'*) printf '%s|%s\n' "$target" "${args[*]:1}" >> "$FAKE/remote.log"; [[ ! -e "$FAKE/cancel" ]] || exit 1 ;;
     *"cat > "*)      name="${cmd##*/}"; cat > "$FAKE/pushed.$name"; echo "/srv/u/.cache/tuidev/drop/$name" ;;
     # A far end that swallows whatever stdin it is given, and sends its file
@@ -974,6 +980,160 @@ b="$(_agents_map_bar)"
   [[ "$(_agents_map_rows | grep -c '^port')" -eq 8 ]] ) || fail "map rows: no process table, and a listener was dropped"
 pass "map: a test run's listeners (go test, cargo test, node --test, what a test starts) are not previews; a go run server and a seconds-old one are"
 
+# --- 8b. A host Rex knows is a machine -----------------------------------------------------------
+# Rex's hosts (`rex hosts --json`) join the machine list: one already there
+# under another name (ssh resolves both to the same user, host and port) or
+# under the same label gains the label Rex has for it, the rest are machines
+# of their own, by their ssh:// address. Never: a host without one, a label
+# or an address that could be an option, this machine itself.
+if command -v jq >/dev/null 2>&1; then
+    cat > "$tmp/rex-hosts.json" <<'EOF'
+{"home":{"label":"","this_machine":true,"reached":true},"warnings":[],"hosts":[
+ {"host":{"label":"me@devbox.example","endpoints":["ssh://me@devbox.example"],"id":"host:1"},"from":"home","held":false},
+ {"host":{"label":"workbox","endpoints":["ssh://other@elsewhere.example"]},"from":"home"},
+ {"host":{"label":"Side box","endpoints":["unix:///tmp/x.sock","ssh://me@sidebox.example:2222/"]}},
+ {"host":{"label":"nossh","endpoints":["https://nossh.example:7297"]}},
+ {"host":{"label":"-oProxyCommand=x","endpoints":["ssh://evil.example"]}},
+ {"host":{"label":"evil","endpoints":["ssh://-oProxyCommand=x"]}},
+ {"host":{"label":"path","endpoints":["ssh://me@pathbox.example/tmp/rex.sock"]}},
+ {"host":{"label":"a\tb","endpoints":["ssh://tabbox.example"]}},
+ {"host":{"label":"selfbox","endpoints":["ssh://me@SelfBox.example"]}},
+ {"host":{"endpoints":["ssh://nolabel.example"]}}
+]}
+EOF
+    _agents_rex_hosts_raw() { cat "$tmp/rex-hosts.json"; }
+    _agents_self_host() { echo selfbox; }
+    [[ "$(_agents_rex_hosts)" == "me@devbox.example${T}me@devbox.example"$'\n'"workbox${T}other@elsewhere.example"$'\n'"Side box${T}ssh://me@sidebox.example:2222"$'\n'"selfbox${T}me@SelfBox.example" ]] \
+        || fail "Rex's hosts: $(_agents_rex_hosts)"
+    # Your ssh config's alias "devbox" is the host Rex has under its full name.
+    printf 'user me\nhostname devbox.example\nport 22\n' > "$FAKE/G.devbox"
+    printf 'user me\nhostname devbox.example\nport 22\n' > "$FAKE/G.me@devbox.example"
+    reset
+    out="$(_agents_machines)"
+    [[ "$out" == "devbox${T}devbox${T}0${T}me@devbox.example"$'\n'"workbox${T}workbox${T}0${T}workbox"$'\n'"Side_box${T}ssh://me@sidebox.example:2222${T}0${T}Side box" ]] \
+        || fail "machines with Rex's hosts: $out"
+    grep -q -- "-G " "$FAKE/ssh.log" || fail "ssh was not asked what a name resolves to"
+    ! grep -v -- "-G " "$FAKE/ssh.log" | grep -q . || fail "listing machines connected somewhere: $(cat "$FAKE/ssh.log")"
+    _agents_machine devbox && [[ "$_AGENTS_M_REX" == "me@devbox.example" && "$_AGENTS_M_TARGET" == devbox ]] || fail "a machine's Rex host: $_AGENTS_M_REX"
+    _agents_machine "me@devbox.example" && [[ "$_AGENTS_M_LABEL" == devbox ]] || fail "a machine by the label Rex has for it: $_AGENTS_M_LABEL"
+    _agents_machine "Side box" && [[ "$_AGENTS_M_LABEL" == Side_box && "$_AGENTS_M_REX" == "Side box" ]] || fail "a Rex host of its own: $_AGENTS_M_LABEL"
+    _agents_machine me@otherbox && [[ -z "$_AGENTS_M_REX" ]] || fail "any ssh host has no Rex host: $_AGENTS_M_REX"
+    # Without ssh's word, only the same label or the same address is the same machine.
+    rm -f "$FAKE"/G.*
+    [[ "$(_agents_machines | cut -f1 | tr '\n' ' ')" == "devbox workbox me_devbox.example Side_box " ]] || fail "machines, ssh resolving nothing: $(_agents_machines)"
+    [[ "$(AGENTS_REMOTE_HOSTS="me@devbox.example" _agents_machines | sed -n 1p)" == "me_devbox.example${T}me@devbox.example${T}0${T}me@devbox.example" ]] || fail "the same address is the same machine"
+    # No Rex host: nothing is asked of ssh, and a line has three fields, as before.
+    ( _agents_rex_hosts_raw() { :; }; reset
+      [[ "$(_agents_machines)" == "devbox${T}devbox${T}0"$'\n'"workbox${T}workbox${T}0" && ! -e "$FAKE/ssh.log" ]] ) || fail "machines without a Rex host changed"
+    printf 'user me\nhostname devbox.example\nport 22\n' > "$FAKE/G.devbox"
+    printf 'user me\nhostname devbox.example\nport 22\n' > "$FAKE/G.me@devbox.example"
+
+    # The map says which machine is a Rex host; the menu bar's board carries
+    # it as the mach row's fourth field. Only this machine's own word counts:
+    # a "rex" row another machine sent is dropped.
+    export AGENTS_GLYPHS=off
+    _agents_map_rows() { printf 'sys\tcpu 12%% · memory 60%% free · 1 session · 0 left behind\n'; }
+    printf 'rex\tfake-host\n' >> "$FAKE/map.devbox"
+    list="$(NO_COLOR=1 agents_map --list | tr -s ' ')"
+    [[ "$list" == *"devbox${T}head${T}-${T} devbox cpu 40% · memory 20% free · 2 sessions · 0 left behind · Rex host me@devbox.example"* ]] || fail "map: a Rex host's line: $list"
+    [[ "$list" == *"workbox${T}head${T}-${T} workbox needs tuidev there (./install.sh --pack monitoring) · Rex host workbox"* && "$list" == *"Side_box${T}head${T}-${T} Side_box no answer (ssh ssh://me@sidebox.example:2222) · Rex host Side box"* ]] \
+        || fail "map: the other Rex hosts: $list"
+    [[ "$list" != *fake-host* && "$list" == *"local${T}head${T}-${T} local cpu 12% · memory 60% free · 1 session · 0 left behind"$'\n'* ]] || fail "map: a rex row another machine sent, or one for this machine: $list"
+    [[ "$(NO_COLOR=1 agents_map --list devbox | tr -s ' ')" == *"devbox cpu 40%"*"· Rex host me@devbox.example"* ]] || fail "map of one machine: its Rex host"
+    bar="$(_agents_map_bar)"
+    [[ "$bar" == *"mach${T}local${T}cpu 12% · memory 60% free · 1 session · 0 left behind${T}-"$'\n'* && "$bar" == *"mach${T}devbox${T}cpu 40% · memory 20% free · 2 sessions · 0 left behind${T}me@devbox.example"$'\n'* && "$bar" != *fake-host* ]] \
+        || fail "map bar: rex_host on the mach row: $bar"
+
+    # Enter on a session of a Rex host: its pane, found in Rex's own listing
+    # of that host (sessions, blocks, each block's process), focused there,
+    # then that session shown by Rex here. The stand-in rex plays the host.
+    mkdir -p "$tmp/rbin" "$tmp/rlog"
+    rstub() { printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/rlog/%s"\n%s\n' "$tmp" "$1" "$2" > "$tmp/rbin/$1"; chmod +x "$tmp/rbin/$1"; }
+    rstub rex '[[ ! -e "'"$tmp"'/rex-down" || "$*" != *" -S "* ]] || { echo "Error: connecting to Rex server" >&2; exit 4; }
+case "$*" in
+    *"-S me@devbox.example ls --json")     echo "{\"sessions\":[{\"session_id\":\"session:0a1\",\"label\":\"one\"},{\"session_id\":\"session:0b2\",\"label\":\"two\"},{\"session_id\":\"session:x;y\"}]}" ;;
+    *"block ls -s session:0a1 --json")     echo "{\"blocks\":[{\"block_id\":\"block:0c1\"}]}" ;;
+    *"block ls -s session:0b2 --json")     echo "{\"blocks\":[{\"block_id\":\"block:0c2\"},{\"block_id\":\"block:0c3\"},{\"block_id\":\"block:bad id\"}]}" ;;
+    *"-b block:0c1 process")               echo "{\"child\":{\"pid\":9},\"foreground\":{\"pid\":10}}" ;;
+    *"-b block:0c2 process")               echo "{\"child\":{\"pid\":70},\"foreground\":{\"pid\":77}}" ;;
+    *"-b block:0c3 process")               echo "{\"child\":{\"pid\":300},\"foreground\":{\"pid\":300}}" ;;
+    *"session inspect"*)                   echo "{\"label\":\"api work\"}" ;;
+    *" -S "*"client ls --json")            echo "{\"clients\":[{\"client_id\":\"client:0-theirs\",\"info\":{\"kind\":\"app\",\"label\":\"Other Mac\"},\"session_ids\":[\"session:0b2\"]},{\"client_id\":\"client:0-mine\",\"info\":{\"kind\":\"app\",\"label\":\"My Mac\"}}]}" ;;
+    *"client ls --json")                   echo "{\"clients\":[{\"client_id\":\"client:0-local\",\"info\":{\"kind\":\"app\",\"label\":\"My Mac\"}}]}" ;;
+    *" capture "*)                         printf "line one\\nline two\\nline \\033]0;T\\007three\\n" ;;
+esac
+exit 0'
+    rstub osascript '[[ -e "'"$tmp"'/as-none" ]] && echo none || echo "ok id"'
+    rstub open 'exit 0'
+    rlog() { cat "$tmp/rlog/$1" 2>/dev/null || true; }
+    rclear() { rm -f "$tmp/rlog"/* "$FAKE/remote.log"; reset; }
+    R5="--autostart=false --timeout 5s -S me@devbox.example"
+    (
+        PATH="$tmp/rbin:$PATH"; export PAGER=cat
+        # The foreground process of a pane is the session.
+        rclear; out="$(agents_map --act go devbox proc 77@Tue_2)" || fail "go to a Rex host's session failed: $out"
+        [[ "$out" == "Rex session:0b2 on me@devbox.example" ]] || fail "go to a Rex host's session said: $out"
+        [[ "$(rlog rex | sed -n 1p)" == "$R5 ls --json" ]] || fail "Rex's sessions were not asked of the host, without starting a server: $(rlog rex)"
+        [[ "$(rlog rex | grep -c ' block call ')" -eq 3 && "$(rlog rex)" != *"x;y"* && "$(rlog rex)" != *"bad id"* ]] || fail "each block's process, and no id of another shape: $(rlog rex)"
+        [[ "$(rlog rex)" == *$'\n'"$R5 focus -s session:0b2 block:0c2"$'\n'"$R5 session inspect session:0b2 --json" ]] || fail "the pane was not focused on its host: $(rlog rex)"
+        [[ "$(rlog osascript)" == *'tell application "Rex"'*"whose id contains (item 2 of argv)"*"remote is true"*"session:0b2 0b2 api work" ]] || fail "the remote session is not shown by Rex: $(rlog osascript)"
+        [[ ! -e "$FAKE/remote.log" && -z "$(rlog open)" && -z "$(grep -v -- '-G ' "$FAKE/ssh.log")" ]] || fail "a session shown in Rex was also peeked at, or its machine connected to: $(cat "$FAKE/remote.log" "$FAKE/ssh.log" 2>/dev/null)"
+        # A session under a pane's shell: by its ancestors over there.
+        rclear; printf '  78   301\n 301   300\n 300     1\n  77    70\n' > "$FAKE/ps.devbox"
+        out="$(agents_map --act go devbox proc 78@Tue_3)"
+        [[ "$out" == "Rex session:0b2 on me@devbox.example" && "$(rlog rex)" == *"$R5 focus -s session:0b2 block:0c3"* ]] || fail "a session under a pane's shell: $out / $(rlog rex)"
+        grep -q "devbox ps -A -o pid=,ppid=" "$FAKE/ssh.log" || fail "its ancestors were not asked of its machine: $(cat "$FAKE/ssh.log")"
+        # Rex's AppleScript does not answer: Go to Session, asked of this Mac's
+        # own Rex among the apps attached to that host, then Rex forward.
+        rclear; : > "$tmp/as-none"
+        out="$(agents_map --act go devbox proc 77@Tue_2)"
+        rm -f "$tmp/as-none"
+        [[ "$(rlog rex)" == *$'\n'"--autostart=false --timeout 2s client ls --json"$'\n'"$R5 client ls --json"$'\n'"$R5 -C client:0-mine do session.select session_id=session:0b2" ]] \
+            || fail "Go to Session was not asked of this Mac's Rex: $(rlog rex)"
+        [[ "$out" == "Rex session:0b2 on me@devbox.example" ]] || fail "without Rex's AppleScript: $out"
+        if [[ "${OSTYPE:-}" == darwin* ]]; then [[ "$(rlog open)" == "-a Rex" ]] || fail "Rex was not brought forward: $(rlog open)"; fi
+        # No pane of Rex holds it (a session in tmux or Herdr there), or Rex
+        # there does not answer this rex: a peek at it, as on any machine.
+        rclear; out="$(agents_map --act go devbox proc 500)"
+        [[ "$(rlog rex)" != *focus* && -z "$(rlog osascript)" ]] || fail "a session in no pane of Rex was focused: $(rlog rex)"
+        [[ "$(sed 's/"$HOME\/.local\/bin\/agents" //' "$FAKE/remote.log")" == "devbox|peek 500 60" ]] || fail "no pane of Rex: not peeked at: $(cat "$FAKE/remote.log" 2>&1)"
+        rclear; : > "$tmp/rex-down"
+        agents_map --act go devbox proc 77@Tue_2 >/dev/null
+        [[ "$(rlog rex)" != *focus* && -z "$(rlog osascript)$(rlog open)" && "$(sed 's/"$HOME\/.local\/bin\/agents" //' "$FAKE/remote.log")" == "devbox|peek 77@Tue_2 60" ]] \
+            || fail "a Rex host that does not answer: $(rlog rex) / $(cat "$FAKE/remote.log" 2>&1)"
+        rm -f "$tmp/rex-down"
+        # A machine that is no Rex host: Rex is never asked. (A process reads
+        # the machine list once a machine: this one is asked afresh.)
+        ( _agents_rex_hosts_raw() { :; }; _AGENTS_MAP_T=""; rclear
+          agents_map --act go devbox proc 77@Tue_2 >/dev/null
+          [[ -z "$(rlog rex)" && -s "$FAKE/remote.log" ]] ) || fail "a machine that is no Rex host asked Rex: $(rlog rex)"
+        # ctrl-p: that machine's own peek first (its tmux or Herdr pane); when
+        # it has none, the pane of Rex, read from here, as plain text.
+        rclear; out="$(agents_map --act peek devbox proc 77@Tue_2)"
+        [[ -z "$(rlog rex)" && "$(sed 's/"$HOME\/.local\/bin\/agents" //' "$FAKE/remote.log")" == "devbox|peek 77@Tue_2 200" ]] || fail "peek: the machine's own first: $(rlog rex)"
+        rclear; : > "$FAKE/cancel"
+        out="$(agents_map --act peek devbox proc 77@Tue_2)"
+        rm -f "$FAKE/cancel"
+        [[ "$(rlog rex)" == *"$R5 capture -s session:0b2 -b block:0c2 --trim" ]] || fail "peek: Rex's pane was not read: $(rlog rex)"
+        [[ "$out" == *"Rex block:0c2 on me@devbox.example · pid 77"*"line one"$'\n'"line two"$'\n'"line ]0;Tthree" && "$out" != *$'\033'* && "$out" != *$'\007'* ]] || fail "peek: Rex's pane: $(printf '%s' "$out" | cat -v)"
+        # The join key of a session on another machine, read-only.
+        rclear; out="$(agents_map --rex devbox 77@Tue_2)" || fail "map --rex failed: $out"
+        [[ "$out" == '{"machine":"devbox","rex_host":"me@devbox.example","rex_session":"session:0b2","rex_block":"block:0c2"}' ]] || fail "map --rex: $out"
+        [[ "$(rlog rex)" != *focus* && -z "$(rlog osascript)$(rlog open)" ]] || fail "map --rex changed what Rex shows: $(rlog rex)"
+        out="$(agents_map --rex devbox 500)" && fail "map --rex: a session in no pane of Rex succeeded"
+        [[ "$out" == '{"machine":"devbox","rex_host":"me@devbox.example","rex_session":null,"rex_block":null}' ]] || fail "map --rex, no pane: $out"
+        out="$( _agents_rex_hosts_raw() { :; }; _AGENTS_MAP_T=""; agents_map --rex devbox 77 )" && fail "map --rex: no Rex host succeeded"
+        [[ "$out" == '{"machine":"devbox","rex_host":null,"rex_session":null,"rex_block":null}' ]] || fail "map --rex, no Rex host: $out"
+        agents_map --rex local 77 >/dev/null 2>&1 && fail "map --rex took this machine"
+        agents_map --rex devbox '77;id' >/dev/null 2>&1 && fail "map --rex took the id '77;id'"
+        exit 0
+    ) || exit 1
+    unset AGENTS_GLYPHS
+    rm -f "$FAKE"/G.* "$FAKE/ps.devbox"
+    _agents_rex_hosts_raw() { :; }
+    pass "a Rex host is a machine: one line with the machine it already is; enter focuses its pane on the host and shows it in Rex, else peeks; map --rex is its join key"
+fi
+
 # --- 9. The Herdr plugin ---------------------------------------------------------------------
 plugin="$REPO_DIR/configs/herdr/plugins/tuidev-link"
 [[ -f "$plugin/herdr-plugin.toml" && -f "$plugin/run.sh" ]] || fail "the plugin's files are missing"
@@ -1010,7 +1170,7 @@ menu_sh="$REPO_DIR/configs/swiftbar/agents.10s.sh"
 mkdir -p "$tmp/mbin" "$tmp/sbcache"
 { printf 'sys\t5\t1.0\t8\t60\tnormal\t-\t-\n'
   printf 'map\tat\t%s\n' "$(date +%s)"
-  printf 'map\tmach\tlocal\tcpu 5%% · 1 session\nmap\tmach\tdevbox\tcpu 40%% · 2 sessions\nmap\tmach\tbad|box;x\tevil\n'
+  printf 'map\tmach\tlocal\tcpu 5%% · 1 session\t-\nmap\tmach\tdevbox\tcpu 40%% · 2 sessions\tme@devbox.example\nmap\tmach\tbad|box;x\tevil\n'
   printf 'map\tport\tlocal\t5173\tnode\tshop\t-\t-\nmap\tport\tdevbox\t8000\tpython3\tapp\t-\tstale\nmap\tport\tdevbox\t80;id\tsh\tx\t-\t-\n'
   printf 'map\tleft\tdevbox\t2\nmap\tfwd\t47000\tdevbox\t3000\tactive\nmap\tfwd\t47001\tdevbox\t3001\tunanswered\n'; } > "$tmp/menu.tsv"
 # shellcheck disable=SC2016  # the stub's own variables
@@ -1027,6 +1187,8 @@ menu="$(mbar env)"
 [[ "$menu" == *$'\n'"--Forwards open here (2) | "*$'\n'"----localhost:47000 → devbox:3000 | href=http://localhost:47000"* && "$menu" == *"param2=map param3=devbox"* ]] || fail "menu: forwards and the machine's row: $menu"
 [[ "$(printf '%s\n' "$menu" | grep 47001)" == "----localhost:47001 → devbox:3001 · nothing answers | href=http://localhost:47001 sfimage=arrow.left.arrow.right symbolize=false"$'\n'"----Close localhost:47001 | "*"param1=forward param2=close param3=47001 sfimage=xmark.circle symbolize=false" ]] || fail "menu: a forward nothing answers: $(printf '%s\n' "$menu" | grep 47001)"
 [[ "$menu" != *"80;id"* && "$menu" != *"box;x"* ]] || fail "menu: a row of another shape got in"
+# A mach row's fourth field (the label Rex has for a machine that is one of its hosts) is not menu text.
+[[ "$menu" == *$'\n'"--devbox · cpu 40% · 2 sessions | sfimage=desktopcomputer "*"param2=map param3=devbox"* && "$menu" != *"me@devbox.example"* ]] || fail "menu: a machine's row with a Rex host: $(printf '%s\n' "$menu" | grep devbox)"
 # Its timer asked agents for the snapshot and nothing else.
 [[ "$(cat "$tmp/mbin/calls")" == tsv ]] || fail "menu: a timed refresh ran more than agents tsv: $(cat "$tmp/mbin/calls")"
 # Opening it prints the last output without asking anything, then loads the board and refreshes.
