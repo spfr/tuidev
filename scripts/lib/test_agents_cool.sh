@@ -197,12 +197,12 @@ m="$(menu)"
 # An old daemon: nothing is said to fail, and a plain row says how to rebuild it.
 printf '%s\n' "$sys" "cool${T}on${T}max${T}72${T}macos${T}1521,1642${T}60${T}95${T}0${T}old-daemon" > "$tmp/tsv"
 m="$(menu)"
-[[ "$m" == *"Fans 1642 rpm · SoC 72 °C · max | sfimage=fan refresh=true"* && "$m" != *"not applied"* && "$m" != *"fan control failing"* && "$m" != *"can't run the fans"* ]] \
+[[ "$m" == *"Fans 1642 rpm · SoC 72 °C · max | sfimage=fan bash=\"$tmp/agents-stub\" param1=open-term terminal=false param2=--hold param3=cool param4=status"$'\n'* &&"$m" != *"not applied"* && "$m" != *"fan control failing"* && "$m" != *"can't run the fans"* ]] \
     || fail "old daemon: the Fans line warns: $(printf '%s\n' "$m" | grep -i fan)"
 [[ "$m" == *"--Update the fan daemon (older than this tuidev): tuidev install --pack cooling | size=11"* && "$m" == *"--Max: full speed | "*"checked=true"* ]] \
     || fail "old daemon: no hint row: $(printf '%s\n' "$m" | grep -i -A3 '^Fans')"
 printf '%s\n' "$sys" "cool${T}on${T}auto${T}55${T}macos${T}1350,1458${T}60${T}95${T}0${T}old-daemon" > "$tmp/tsv"
-[[ "$(menu)" == *"· balanced (macOS below 60 °C) | sfimage=fan refresh=true"* ]] || fail "old daemon in auto: $(menu | grep -i '^Fans')"
+[[ "$(menu)" == *"· balanced (macOS below 60 °C) | sfimage=fan bash=\"$tmp/agents-stub\" param1=open-term terminal=false param2=--hold param3=cool param4=status"$'\n'* ]] || fail "old daemon in auto: $(menu | grep -i '^Fans')"
 printf '%s\n' "$sys" "cool${T}on${T}auto${T}55${T}macos${T}1350,1458${T}60${T}95${T}0${T}-" > "$tmp/tsv"
 [[ "$(menu)" != *"Update the fan daemon"* ]] || fail "a current daemon gets the update hint"
 printf '%s\n' "$sys" "cool${T}stale${T}auto${T}-${T}-${T}-${T}60${T}95${T}-" > "$tmp/tsv"

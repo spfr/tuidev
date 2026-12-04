@@ -6,7 +6,7 @@
 #   starting that check when it is due.
 # Uses: util.sh (_agents_now, _agents_detach), config.sh (AGENTS_RUN_DIR).
 # Public: _agents_release, _agents_release_row, _agents_release_line,
-#   _agents_release_newer.
+#   _agents_release_newer, agents_version.
 #
 # The check itself is `tuidev latest` (bin/tuidev): one request a day to
 # github.com for the latest release's tag, off with `tuidev latest off`.
@@ -17,6 +17,21 @@
 #   ~/.cache/tuidev/latest            "X.Y.Z NEXT CHECKED" ("-" for none yet)
 # Their paths and the comparison are copies of bin/tuidev's (this module runs
 # without it and without the repo); test_contract.sh keeps them in step.
+
+# agents_version — `agents --version`: "agents X.Y.Z (tuidev)", the tuidev
+# this agents came with: a checkout's own VERSION when it runs from one
+# (lib/agents beside it), else what install or update recorded; "unknown"
+# when neither says. Builtins only.
+agents_version() {
+    local v="" f="${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}/version"
+    case "${_AGENTS_LIB:-}" in
+        */lib/tuidev/agents) ;;
+        */lib/agents) [[ ! -r "${_AGENTS_LIB%/lib/agents}/VERSION" ]] || f="${_AGENTS_LIB%/lib/agents}/VERSION" ;;
+    esac
+    { IFS=$' \t\n' read -r v < "$f"; } 2>/dev/null || true
+    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || v=unknown
+    printf 'agents %s (tuidev)\n' "$v"
+}
 
 # _agents_release — true when a release newer than the installed one is
 # known: REPLY its version, REPLY_HAVE the installed one. Starts the check

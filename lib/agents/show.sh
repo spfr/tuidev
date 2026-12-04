@@ -32,8 +32,9 @@ agents_show() {
         case "$a" in
             --json)  json=1 ;;
             --watch) watch=1 ;;
-            -*)      echo "agents: unknown option $a" >&2; return 2 ;;
-            *)       token="$a" ;;
+            -*)      echo "agents show: unknown option $a (agents show --help)" >&2; return 2 ;;
+            *)       [[ -z "$token" ]] || { _agents_no_args "agents show" "$a"; return; }
+                     token="$a" ;;
         esac
     done
     _agents_pid_token pid "$token" "agents show [--json] [--watch] PID[@START]" || return

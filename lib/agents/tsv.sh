@@ -7,7 +7,8 @@
 #   assess.sh (_agents_with_needs), system.sh, awake.sh, lid.sh, history.sh
 #   (_agents_hist_line), report.sh (_agents_insight_line,
 #   _agents_tokens_line), mcp.sh (_agents_mcp_load, agents_mcp_tsv), cool.sh
-#   (_agents_cool_row), memory.sh (_agents_mem_tsv_row, _agents_swap_row),
+#   (_agents_cool_row), memory.sh (_agents_mem_tsv_row, _agents_mem_mute_rows,
+#   _agents_swap_row),
 #   palette.sh (_agents_palette_row), glyph.sh (_agents_glyphs_tsv),
 #   triage.sh (_agents_waitsum_line),
 #   map.sh (_agents_map_tsv), doctor.sh (_agents_health_rows).
@@ -42,6 +43,12 @@
 #     A row without the field, an older agents', reads as "-")
 #   memg state guard_pid warn_kib stop_kib last_epoch last_event last_what
 #     last_project last_fp_kib  (the memory guard: memory.sh)
+#   mutes count  how many programs' memory warnings are muted; sent with 0
+#     too: it tells the menu this agents takes its mute and unmute clicks.
+#     Then, for each mute that holds (memory.sh: _agents_mem_mute_rows),
+#   mute name level_kib ceil_kib muted_epoch  the program (or "name
+#     (script)"), the size it was muted at, the size past which the guard
+#     speaks again, and when it was muted
 #   health version X.Y.Z LOGIN · health problem NAME TEXT  the installed
 #     tuidev, whether SwiftBar starts at login, and what is not working
 #     (doctor.sh: _agents_health_rows)
@@ -86,6 +93,7 @@ agents_tsv() {
     printf '%s\n' "$lid"
     [[ -z "$cool" ]] || printf '%s\n' "$cool"
     _agents_mem_tsv_row
+    _agents_mem_mute_rows
     [[ -z "$swap" ]] || printf '%s\n' "$swap"
     # Herdr: "hhealth server stale" and "hhealth outdated NAME…" while
     # Herdr's server or integrations need an update (an hourly check, never

@@ -74,7 +74,7 @@ palettes do.
 
 ## How `apply` writes your configs
 
-1. **Render to a staging directory.** All four snippets are generated into a
+1. **Render to a staging directory.** All five snippets are generated into a
    temp dir and sanity-checked before anything in `$HOME` is touched, so a
    broken palette cannot leave you half-themed.
 2. **Write managed blocks.** Each snippet is written as a fenced region, using
@@ -111,6 +111,39 @@ the shipped `tmux.conf` sources `theme.conf` *above* its TPM block (with
 `tuidev update --configs`. It also removes a theme block left in `tmux.conf` by an
 earlier release, and migration `202609222000_tmux_theme_file` does the same on
 upgrade.
+
+### fzf and glow: a shell fragment
+
+fzf and glow have no config block to write into, so `apply` also writes one
+file tuidev owns outright, `~/.config/tuidev/shell.d/theme.zsh`. The shipped
+`.zshrc` sources every `shell.d/*.zsh` last, after it sets its own
+`FZF_DEFAULT_OPTS`, so the fragment needs no change to your `.zshrc`. It is
+written with `install_config --overwrite`: recorded in the install manifest and
+removed by `uninstall.sh`, and a `--dry-run` only previews it.
+
+- **fzf:** the fragment appends one `--color=...` option built from the
+  palette. fzf applies later options over earlier ones, so every other option of
+  `FZF_DEFAULT_OPTS` (height, layout, border) stays, and sourcing the fragment
+  again (`reload`) or after a theme switch replaces its own suffix rather than
+  growing the variable. For `tokyo-night` the colors equal the ones the
+  `.zshrc` ships, except `border`: that is `#565f89` there, a color with no
+  palette key, and the palette's `ansi_bright_black` (`#414868`) here.
+- **glow:** glow 3.x takes its style only from `--style` or `style:` in its own
+  `glow.yml`; it ignores `GLAMOUR_STYLE`. So the fragment defines a `glow`
+  function that adds `--style light` or `--style dark`, picked from the palette:
+  a `variant = "light"` or `"dark"` line in its `[theme]` table, else the
+  brightness of `bg`. It stands down when you pass `-s`/`--style`, run a
+  subcommand (`glow config`), or have a `style:` in your `glow.yml`, and an
+  exported `GLAMOUR_STYLE` (say `dark`, or a style JSON path) picks the style
+  instead. Nothing is written to `glow.yml`, and tuidev does not export
+  `GLAMOUR_STYLE` itself, since `gh` and other tools read it too.
+- **Absent tools:** with no `fzf` the extra option is unused; the `glow`
+  function is defined only when glow is on `PATH`.
+
+Both take effect in new shells. In an open one, run `exec zsh` (or `reload`).
+To keep your own fzf colors, set `--color` after the fragment loads (for example
+from a later-sorting `shell.d/zz-mine.zsh`), or delete the file's lines; the
+next `tuidev theme` rewrites it.
 
 Ghostty needs a config reload (its reload keybind, or restarting the app);
 Starship applies in new shells; Herdr reloads with `herdr server reload-config`.

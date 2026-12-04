@@ -35,7 +35,12 @@ mkdir -p "$tmp/bin" "$tmp/log" "$tmp/home"
 unset TMUX HERDR_ENV SSH_CONNECTION NTFY_URL TN TN_FAIL TN_HANG TN_RC TN_OUT TN_ERR AGENTS_OUT STUB_UNAME \
     STUB_LOCKED STUB_IDLE STUB_FRONT STUB_PROBE_FAIL TUIDEV_NOTIFY_BANNER TUIDEV_NOTIFY_PRESENT_IDLE STDIN CLAUDE_PROJECT_DIR \
     AGENTS_DATA_DIR XDG_STATE_HOME AGENTS_HISTORY AGENTS_CONF HERDR_PANE_ID STUB_FOCUS STUB_HERDR \
-    TUIDEV_STATE_DIR XDG_CONFIG_HOME TUIDEV_NOTIFY_BG_WAIT AGENTS_RUN_DIR
+    TUIDEV_STATE_DIR XDG_CONFIG_HOME TUIDEV_NOTIFY_BG_WAIT AGENTS_RUN_DIR \
+    AGENTS_NOTIFY_QUIET AGENTS_NOTIFY_OFF STUB_HHMM TUIDEV_NOTIFY_PROJECT
+# The project a notification names (TUIDEV_NOTIFY_PROJECT, which run passes
+# on): none, so that what the tests below read is what they passed; "its
+# project" further down unsets NAMED to get the session's own.
+NAMED=""
 # The pane a Herdr session runs in (Herdr sets HERDR_PANE_ID in each pane):
 # run passes it on, and it is the herdr stub's focused pane unless a test
 # says otherwise.
@@ -136,6 +141,8 @@ run() {
         ${AGENTS_DATA_DIR:+AGENTS_DATA_DIR="$AGENTS_DATA_DIR"} ${XDG_STATE_HOME:+XDG_STATE_HOME="$XDG_STATE_HOME"} \
         ${AGENTS_HISTORY+AGENTS_HISTORY="$AGENTS_HISTORY"} ${AGENTS_CONF:+AGENTS_CONF="$AGENTS_CONF"} \
         ${TUIDEV_NOTIFY_BG_WAIT+TUIDEV_NOTIFY_BG_WAIT="$TUIDEV_NOTIFY_BG_WAIT"} ${AGENTS_RUN_DIR:+AGENTS_RUN_DIR="$AGENTS_RUN_DIR"} \
+        ${AGENTS_NOTIFY_QUIET+AGENTS_NOTIFY_QUIET="$AGENTS_NOTIFY_QUIET"} ${AGENTS_NOTIFY_OFF+AGENTS_NOTIFY_OFF="$AGENTS_NOTIFY_OFF"} \
+        ${STUB_HHMM:+STUB_HHMM="$STUB_HHMM"} ${NAMED+TUIDEV_NOTIFY_PROJECT="$NAMED"} \
         /bin/bash "$NOTIFY" "$@" < "${STDIN:-/dev/null}" > "$tmp/out" 2>&1
     echo $? > "$tmp/rc"
     set -e
@@ -424,6 +431,102 @@ chmod 700 "$state/tuidev/agents"
 rm -rf "$state" "$tmp/xdg" "$tmp/own"
 pass "notify.tsv: off with AGENTS_HISTORY=0 (environment, then agents.conf); XDG_STATE_HOME and AGENTS_DATA_DIR as agents resolves them; silent when it can't write"
 
+# --- Its project: two sessions' notifications can be told apart ---------------------------
+unset NAMED
+CLAUDE_PROJECT_DIR=/Users/NAME/code/billing AGENTS_OUT="$GHOSTTY" run "Claude Code" "Needs your approval" "Permission"
+[[ "$(arg -title)" == "Claude Code" && "$(arg -subtitle)" == "Permission in billing" && "$(arg -message)" == "Needs your approval" ]] \
+    || fail "the banner does not name the project: $(log terminal-notifier)"
+CLAUDE_PROJECT_DIR=/Users/NAME/code/billing/.claude/worktrees/fix-tax run "Claude Code" "Waiting for your input" "Idle"
+[[ "$(arg -subtitle)" == "Idle in billing/fix-tax" ]] || fail "a worktree's banner: $(arg -subtitle)"
+CLAUDE_PROJECT_DIR=/Users/NAME/code/billing run "Claude Code" "Task completed"
+[[ "$(arg -subtitle)" == billing ]] || fail "with no subtitle the project is the subtitle: $(arg -subtitle)"
+# Without CLAUDE_PROJECT_DIR (Codex's notify, a script of yours) it is the
+# working directory's name.
+mkdir -p "$tmp/code/shop"
+( cd "$tmp/code/shop" && run "Codex CLI" "Turn complete" "Done" )
+[[ "$(arg -subtitle)" == "Done in shop" ]] || fail "the working directory's project: $(arg -subtitle)"
+# The channels with no subtitle field carry it in front of the message.
+CLAUDE_PROJECT_DIR=/Users/NAME/code/billing HERDR_ENV=1 STUB_IDLE=1 run "Claude Code" "Needs your approval" "Permission"
+[[ "$(log herdr)" == $'notification\nshow\nClaude Code\n--body\nPermission in billing: Needs your approval' ]] || fail "the toast does not name the project: $(log herdr)"
+CLAUDE_PROJECT_DIR=/Users/NAME/code/billing TN="" run "Claude Code" "Needs your approval" "Permission"
+[[ "$(log osascript)" == *$'Claude Code\nNeeds your approval\nPermission in billing\nGlass' ]] || fail "osascript's banner does not name the project: $(log osascript)"
+# TUIDEV_NOTIFY_PROJECT: another name, or none (tuidev's own "update").
+NAMED="the shop" CLAUDE_PROJECT_DIR=/Users/NAME/code/billing run "T" "M" "Permission"
+[[ "$(arg -subtitle)" == "Permission in the shop" ]] || fail "TUIDEV_NOTIFY_PROJECT names it: $(arg -subtitle)"
+NAMED="" CLAUDE_PROJECT_DIR=/Users/NAME/code/billing run "tuidev" "9.9.9 is out" "Update"
+[[ "$(arg -subtitle)" == Update ]] || fail "an empty TUIDEV_NOTIFY_PROJECT names none: $(arg -subtitle)"
+NAMED=$'a\tb\nc' run "T" "M" "S"
+[[ "$(arg -subtitle)" == "S in a b c" ]] || fail "control characters in a project's name: $(arg -subtitle)"
+grep -q 'TUIDEV_NOTIFY_PROJECT="" "$HOME/.local/bin/notify.sh" "tuidev"' "$REPO_DIR/bin/tuidev" || fail "tuidev's update notification would name the directory it ran in"
+# The log's kind stays the subtitle as passed: the waits report counts by it.
+mkdir -p "$state/tuidev/agents"
+CLAUDE_PROJECT_DIR=/Users/NAME/code/billing run "Claude Code" "Needs your approval" "Permission"
+[[ "$(nlast | cut -f3,4)" == $'billing\tPermission' ]] || fail "the log's project and kind: $(nlast)"
+pass "a notification names its session's project after the subtitle, on every channel; TUIDEV_NOTIFY_PROJECT names another or none"
+NAMED=""
+
+# --- Volume: kinds turned off, quiet hours ------------------------------------------------
+stub date 'if [[ "$1" == +%H%M && -n "$STUB_HHMM" ]]; then echo "$STUB_HHMM"; else exec /bin/date "$@"; fi'
+# shown — did the last run show anything, on any channel, or log it?
+shown() { called terminal-notifier || called osascript || called herdr || called tmux || called notify-send || called curl; }
+n0="$(nlines)"
+AGENTS_NOTIFY_OFF="idle teammate" run "Claude Code" "Waiting for your input" "Idle"
+if shown; then fail "a kind turned off was shown"; fi
+quiet "a kind turned off"
+AGENTS_NOTIFY_OFF="idle teammate" HERDR_ENV=1 TMUX=x NTFY_URL=https://ntfy.invalid/t run "Claude Code" "Teammate idle" "Agent Teams"
+if shown; then fail "a kind turned off was shown in the terminal or pushed"; fi
+[[ "$(nlines)" == "$n0" ]] || fail "a silenced notification was logged: $(nlast)"
+AGENTS_NOTIFY_OFF="idle teammate" run "Claude Code" "Needs your approval" "Permission"
+called terminal-notifier && [[ "$(nlines)" == $((n0 + 1)) ]] || fail "a kind that is not off was not shown"
+for pair in "permission:Permission" "idle:Idle" "teammate:Agent Teams" "done:Done" "update:Update"; do
+    AGENTS_NOTIFY_OFF="${pair%%:*}" run "T" "M" "${pair#*:}"
+    if shown; then fail "AGENTS_NOTIFY_OFF=${pair%%:*} still shows '${pair#*:}'"; fi
+    AGENTS_NOTIFY_OFF="cleanup memory" run "T" "M" "${pair#*:}"
+    called terminal-notifier || fail "other kinds off silenced '${pair#*:}'"
+done
+AGENTS_NOTIFY_OFF="permission idle teammate done update" run "Build" "Tests passed" "CI"
+called terminal-notifier || fail "a subtitle of your own was taken for a kind"
+if [[ -n "$JQ" ]]; then
+    # The hook's own type decides: a dialog to answer is a permission prompt,
+    # whatever subtitle the hook entry passes.
+    printf '{"session_id":"s1","notification_type":"elicitation_dialog","message":"A server asks"}' > "$tmp/hook.json"
+    AGENTS_NOTIFY_OFF=idle STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/p run "Claude Code" "Waiting for your input" "Idle"
+    called terminal-notifier || fail "a dialog to answer was silenced as idle"
+    AGENTS_NOTIFY_OFF=permission STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/p run "Claude Code" "Waiting for your input" "Idle"
+    if shown; then fail "a dialog to answer is not a permission prompt"; fi
+fi
+# Quiet hours: from the start up to the end, past midnight.
+for t in 2200 2359 0000 0659; do
+    AGENTS_NOTIFY_QUIET=22:00-07:00 STUB_HHMM="$t" run "Claude Code" "Needs your approval" "Permission"
+    if shown; then fail "shown at $t inside 22:00-07:00"; fi
+    quiet "quiet hours at $t"
+done
+for t in 0700 1200 2159; do
+    AGENTS_NOTIFY_QUIET=22:00-07:00 STUB_HHMM="$t" run "Claude Code" "Needs your approval" "Permission"
+    called terminal-notifier || fail "not shown at $t outside 22:00-07:00"
+done
+AGENTS_NOTIFY_QUIET=09:00-17:00 STUB_HHMM=1200 run "T" "M"
+if shown; then fail "shown at noon inside 09:00-17:00"; fi
+AGENTS_NOTIFY_QUIET=09:00-17:00 STUB_HHMM=0859 run "T" "M"
+called terminal-notifier || fail "not shown before 09:00-17:00"
+for bad in 22:00 25:00-07:00 "22:00-07:00; touch $tmp/pwned" 08:00-08:00 junk; do
+    AGENTS_NOTIFY_QUIET="$bad" STUB_HHMM=0800 run "T" "M"
+    called terminal-notifier || fail "a malformed window ('$bad') silenced a notification"
+done
+[[ ! -e "$tmp/pwned" ]] || fail "a quiet window was evaluated"
+# From agents.conf, where agents reads them; the environment wins.
+printf '# volume\nAGENTS_NOTIFY_QUIET=junk\n  AGENTS_NOTIFY_QUIET="22:00-07:00"  # nights\nAGENTS_NOTIFY_OFF=idle\n' > "$tmp/conf"
+AGENTS_CONF="$tmp/conf" STUB_HHMM=2300 run "Claude Code" "Needs your approval" "Permission"
+if shown; then fail "agents.conf's quiet hours not followed"; fi
+AGENTS_CONF="$tmp/conf" STUB_HHMM=1200 run "Claude Code" "Waiting for your input" "Idle"
+if shown; then fail "agents.conf's AGENTS_NOTIFY_OFF not followed"; fi
+AGENTS_CONF="$tmp/conf" AGENTS_NOTIFY_QUIET="" AGENTS_NOTIFY_OFF="" STUB_HHMM=2300 run "Claude Code" "Waiting for your input" "Idle"
+called terminal-notifier || fail "the environment's empty settings do not win over agents.conf"
+[[ "$(nlines)" == $((n0 + 1 + 5 + 1 + ${JQ:+1} + 3 + 1 + 5 + 1)) ]] || fail "what was shown is logged, what was silenced is not: $(nlines) lines from $n0"
+rm -f "$tmp/bin/date" "$tmp/conf"
+rm -rf "$state"
+pass "AGENTS_NOTIFY_OFF silences a kind and AGENTS_NOTIFY_QUIET the hours, on every channel and in the log, from the environment or agents.conf"
+
 # --- A terminal-notifier that fails -------------------------------------------------------
 # osascript's banner (Script Editor's: a click goes nowhere) is the fallback
 # only when nothing else showed the notification: never on top of a Herdr
@@ -565,6 +668,18 @@ for d in /Users/NAME/code/app /Users/NAME/code/app/ /x/repo/.claude/worktrees/fe
     [[ "$(HOME="$tmp/home" project_of "$d")" == "$want" ]] || fail "project of '$d': $(HOME="$tmp/home" project_of "$d"), agents says $want"
 done
 pass "notify.sh names a project as agents does (a worktree as REPO/NAME, \$HOME as ~)"
+# Quiet hours: the window is read the same way by agents (its own banners).
+helper "$NOTIFY" quiet_now
+helper "$REPO_DIR/lib/agents/notify.sh" _agents_quiet_now
+for w in 22:00-07:00 09:00-17:00 00:00-00:01 23:59-00:00 08:00-08:00 7:00-9:00 22:00 "" junk; do
+    for t in 0000 0001 0659 0700 0859 0900 1200 1659 1700 2159 2200 2359 2400 900 ""; do
+        a=0; quiet_now "$w" "$t" || a=1
+        b=0; _agents_quiet_now "$w" "$t" || b=1
+        [[ $a == "$b" ]] || fail "notify.sh and lib/agents read '$w' at '$t' differently"
+    done
+done
+if ! quiet_now 22:00-07:00 0300 || quiet_now 22:00-07:00 0700 || ! quiet_now 23:59-00:00 2359 || quiet_now 08:00-08:00 0800; then fail "quiet_now"; fi
+pass "notify.sh and lib/agents read a quiet window the same way (past midnight, the end not included)"
 
 # --- A session that waits for its own background command (--turn-end) --------------------
 # Claude Code's idle notification comes a minute after every turn end, also
@@ -799,12 +914,12 @@ if [[ -n "$JQ" ]]; then
     note_json idle_prompt; ship "$(jq -r '.hooks.Notification[1].hooks[0].command' "$S")" "$tmp/hook.json"; quiet "the shipped idle hook, held"
     ! shown || fail "the shipped idle hook showed a notification while the session waits for its command"
     note_json permission_prompt; ship "$(jq -r '.hooks.Notification[0].hooks[0].command' "$S")" "$tmp/hook.json"
-    [[ "$(arg -subtitle)" == Permission ]] || fail "the shipped permission hook: $(log terminal-notifier)"
+    [[ "$(arg -subtitle)" == "Permission in p" ]] || fail "the shipped permission hook (it names the project): $(log terminal-notifier)"
     jq -nc --arg s "$SID" '{session_id: $s, hook_event_name: "StopFailure", error: "server_error"}' > "$tmp/stop.json"
     ship "$(jq -r '.hooks.StopFailure[0].hooks[0].command' "$S")" "$tmp/stop.json"; quiet "the shipped StopFailure hook"
     [[ ! -e "$tmp/home/.config/tuidev/run/bgwait/$SID" ]] || fail "the shipped StopFailure hook kept the note"
     note_json idle_prompt; ship "$(jq -r '.hooks.Notification[1].hooks[0].command' "$S")" "$tmp/hook.json"
-    [[ "$(arg -subtitle)" == Idle && "$(arg -message)" == "Claude is waiting for your input" ]] || fail "the shipped idle hook after a failed turn: $(log terminal-notifier)"
+    [[ "$(arg -subtitle)" == "Idle in p" && "$(arg -message)" == "Claude is waiting for your input" ]] || fail "the shipped idle hook after a failed turn: $(log terminal-notifier)"
     rm -rf "$tmp/home/.local/bin" "$tmp/home/.config"
     pass "shipped settings (macOS and Linux): Stop and StopFailure run notify.sh --turn-end; the idle hook holds back after a turn end with a command running, and shows after a failed turn"
 else

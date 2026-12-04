@@ -20,6 +20,7 @@
 #   tuidev perf | mem | disk | tune
 #                              the audits (tune: all three); each takes --fix,
 #                              --fix --yes, --dry-run and --agent
+#   tuidev remote-status       SSH server, Tailscale and tmux sessions; needs no sudo
 #   tuidev version | home      the installed version; where its files are
 #
 # It finds tuidev's files through the path the installer recorded
@@ -325,7 +326,7 @@ _tuidev_notify_once() {
     done
     [[ "$seen" != "$LATEST" ]] || return 0
     [[ ! -x "$HOME/.local/bin/notify.sh" ]] \
-        || "$HOME/.local/bin/notify.sh" "tuidev" "$LATEST is out (you have $INSTALLED). Update: tuidev update" "Update" </dev/null >/dev/null 2>&1 || true
+        || TUIDEV_NOTIFY_PROJECT="" "$HOME/.local/bin/notify.sh" "tuidev" "$LATEST is out (you have $INSTALLED). Update: tuidev update" "Update" </dev/null >/dev/null 2>&1 || true
     [[ ! -x "$HOME/.local/bin/agents" ]] || "$HOME/.local/bin/agents" bar poke >/dev/null 2>&1 || true
 }
 
@@ -528,6 +529,80 @@ cmd_docs() {
     done
     _tuidev_die "docs: unknown topic '$topic' (run 'tuidev docs' to list topics)" 2
 }
+
+# cmd_remote_status — the remote-access dashboard: SSH server, Tailscale, tmux.
+# Never root, never a prompt: what only root can read is printed as
+# "needs sudo: COMMAND" and not run. (macOS: launchd's disabled list and the
+# port answer what `sudo systemsetup -getremotelogin` would.)
+_tuidev_port_open() {   # HOST PORT — does it answer? nc where there is one, else bash's /dev/tcp
+    if _tuidev_has nc; then nc -z -w 2 "$1" "$2" >/dev/null 2>&1; return; fi
+    ( exec 3<>"/dev/tcp/$1/$2" ) >/dev/null 2>&1
+}
+
+cmd_remote_status() {
+    local a ssh_state="" ts_ip ts_state sessions
+    for a in "$@"; do
+        case "$a" in
+            -h|--help)
+                echo "usage: tuidev remote-status   SSH server, Tailscale and tmux sessions (never needs sudo)"
+                return 0 ;;
+            *) _tuidev_err "remote-status: unknown argument '$a' (tuidev remote-status --help)"; return 2 ;;
+        esac
+    done
+    echo "Remote Access Status"
+    echo "===================="
+    echo ""
+    echo "SSH Server:"
+    if [[ "$(uname)" == Darwin ]]; then
+        local disabled="" up=false
+        _tuidev_has launchctl && disabled="$(launchctl print-disabled system 2>/dev/null | grep 'com\.openssh\.sshd')"
+        _tuidev_port_open 127.0.0.1 22 && up=true
+        case "$disabled" in
+            *'=> enabled'*|*'=> false'*)  ssh_state="Remote Login: On" ;;
+            *'=> disabled'*|*'=> true'*)  ssh_state="Remote Login: Off" ;;
+        esac
+        if [[ -n "$ssh_state" ]]; then
+            echo "  $ssh_state (launchd; port 22 $([[ "$up" == true ]] && echo answers || echo "does not answer"))"
+        elif [[ "$up" == true ]]; then
+            echo "  Remote Login: On (port 22 answers on this machine)"
+        else
+            echo "  Remote Login: unknown (launchd lists no sshd and port 22 does not answer)"
+            echo "  needs sudo: sudo systemsetup -getremotelogin"
+        fi
+    elif _tuidev_has systemctl; then
+        if systemctl is-active ssh >/dev/null 2>&1 || systemctl is-active sshd >/dev/null 2>&1; then
+            echo "  SSH: running"
+        else
+            echo "  SSH: not running"
+        fi
+    else
+        echo "  SSH: unknown (no systemctl)"
+    fi
+    echo ""
+    echo "Tailscale:"
+    if _tuidev_has tailscale; then
+        ts_ip="$(tailscale ip -4 2>/dev/null | head -1)"
+        if _tuidev_has jq; then
+            ts_state="$(tailscale status --json 2>/dev/null | jq -r '.Self.Online | if . == null then "unknown" else tostring end' 2>/dev/null)" || ts_state=""
+        else
+            ts_state="$(tailscale status --json 2>/dev/null | grep -m1 '"Online"' | sed 's/.*: *\([a-z]*\).*/\1/')"
+        fi
+        echo "  IP: ${ts_ip:-not connected}"
+        echo "  Online: ${ts_state:-unknown}"
+    else
+        echo "  Not installed"
+    fi
+    echo ""
+    echo "tmux Sessions:"
+    if _tuidev_has tmux; then
+        sessions="$(tmux list-sessions 2>/dev/null)"
+        if [[ -n "$sessions" ]]; then printf '%s\n' "$sessions" | sed 's/^/  /'; else echo "  no active sessions"; fi
+    else
+        echo "  tmux not installed"
+    fi
+    echo ""
+}
+
 _tuidev_row() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
 
 # Is herdr-core here, and does this `agents` know `hc`? File tests only: the
@@ -565,9 +640,13 @@ _tuidev_palette_rows() {
         _tuidev_row "Report: unused context" "MCP servers, skills and plugins loaded but never used" 1 "agents report --view context"
         _tuidev_row "Usage limits" "every CLI's windows on a gauge" 1 "agents limits"
         _tuidev_row "Memory" "who holds it, and what the guard did" 1 "agents mem"
+        _tuidev_row "Memory: muted programs" "no size warning for these; mute one with: agents mem mute NAME" 1 "agents mem mutes"
         _tuidev_row "MCP servers" "what is configured, and how many copies run" 1 "agents mcp"
         _tuidev_row "Keep awake while agents run" "time-boxed" 1 "agents awake"
+        _tuidev_row "Settings in effect" "every agents.conf key and its value" 1 "agents config"
+        _tuidev_row "Settings: edit" "opens agents.conf (written with every default first)" 0 "agents config --edit"
         if [[ "$(uname -s)" == Darwin ]]; then
+            _tuidev_row "Menu bar guide" "what every line of the menu bar means" 0 "agents bar guide"
             _tuidev_row "Fans: cool" "raise the fans from 55 °C (--pack cooling)" 1 "agents cool cool"
             _tuidev_row "Fans: balanced" "from 60 °C" 1 "agents cool auto"
             _tuidev_row "Fans: quiet" "from 70 °C" 1 "agents cool quiet"
@@ -600,6 +679,7 @@ _tuidev_palette_rows() {
         name="${name%/}"; name="${name##*/}"
         [[ ! "$name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || _tuidev_row "Theme: $name" "Ghostty, tmux and Starship" 1 "tuidev theme $name"
     done
+    _tuidev_row "Remote status" "SSH server, Tailscale and tmux sessions; needs no sudo" 1 "tuidev remote-status"
     _tuidev_row "Preview an update" "packages, migrations, config drift; changes nothing" 1 "tuidev update --check"
     _tuidev_row "What's new" "this release's changelog" 1 "tuidev whatsnew | tuidev md"
     _tuidev_row "Docs" "read profiles, sandboxing, remote and the other docs" 1 "tuidev docs"
@@ -667,6 +747,7 @@ main() {
                        *) exec "$repo/scripts/theme.sh" apply "$@" ;;
                    esac ;;
         uninstall) _tuidev_repo || return 1; TUIDEV_VIA_CLI=1 exec "$REPLY/uninstall.sh" "$@" ;;
+        remote-status) cmd_remote_status "$@" ;;
         version|--version|-V) cmd_version ;;
         home)      _tuidev_repo || return 1; printf '%s\n' "$REPLY" ;;
         help|-h|--help) usage ;;

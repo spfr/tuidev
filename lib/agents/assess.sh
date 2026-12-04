@@ -102,8 +102,9 @@ agents_why() {
     for a in "$@"; do
         case "$a" in
             --copy) copy=1 ;;
-            -*)     echo "agents: unknown option $a" >&2; return 2 ;;
-            *)      token="$a" given=1 ;;
+            -*)     echo "agents why: unknown option $a (agents why --help)" >&2; return 2 ;;
+            *)      [[ -z "$given" ]] || { _agents_no_args "agents why" "$a"; return; }
+                    token="$a" given=1 ;;
         esac
     done
     if [[ -z "$given" && -z "$copy" ]]; then

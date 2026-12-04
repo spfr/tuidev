@@ -218,6 +218,10 @@ idle_tsv; mbar; [[ -e "$M/cache/last.idle" ]] || fail "back to idle, no mark"
 # the session) is a red memory hog on the full path, as ever, and so is a row
 # from an older agents (-); a CPU hog out there (cpu) is one for its CPU.
 RED="sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY0NTNBIl19"
+# What a click opens in a terminal: agents hogs for the Hogs row, agents why
+# PID@START for a hog's own (no row only redraws the menu).
+VIEW="bash=\"$M/agents\" param1=open-term terminal=false param2=--hold"
+HT="Wed_Oct_14_08:00:00_2026"
 memg=$'memg\ton\t42\t8388608\t25165824\t0\t-\t-\t-\t0'
 hogrow() { printf 'hog\t%s\t%s\t7200\t%s\t2.0\t12582912\t0\tWed_Oct_14_08:00:00_2026\t-\t%s\t%s\t-\t%s\t-\n' "$1" "$2" "$3" "$(id -un)" "$4" "$5"; }
 idle_tsv; calm="$(mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; head -1 "$M/out")"
@@ -229,10 +233,12 @@ mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme
 [[ ! -e "$R/bar.next" ]] || fail "apps holding memory asked for an early refresh: $(cat "$R/bar.next")"
 out="$(cat "$M/out")"
 [[ "$(printf '%s\n' "$out" | head -1)" == "$calm" && "$calm" == ":terminal:" ]] || fail "apps holding memory changed the title: $(printf '%s\n' "$out" | head -1) (calm: $calm)"
-[[ "$out" == *$'\n'"Hogs (2) · IntelliJ IDEA, WindowServer | sfimage=memorychip refresh=true symbolize=false"$'\n'"--IntelliJ IDEA · 12.0G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* ]] \
+[[ "$out" == *$'\n'"Hogs (2) · IntelliJ IDEA, WindowServer | sfimage=memorychip $VIEW param3=hogs symbolize=false"$'\n'"--IntelliJ IDEA · 12.0G memory | $VIEW param3=why param4=510@$HT symbolize=false sfimage=memorychip"$'\n'* ]] \
     || fail "an app's memory rows: $(printf '%s\n' "$out" | grep -A2 '^Hogs')"
-[[ "$out" == *$'\n'"--WindowServer · 12.0G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* && "$out" == *"----Terminate (SIGTERM) | "* ]] || fail "the second app's row, or Terminate for your own: $out"
-[[ "$out" != *"$RED"* && "$out" != *"settles on its own"* && "$out" != *"Needs you"* && "$out" != *"Warned:"* ]] || fail "an app holding memory was tinted, counted or promised to settle: $out"
+# Terminate asks in a terminal (agents term without -y): a hog is never "safe to stop".
+[[ "$out" == *$'\n'"--WindowServer · 12.0G memory | $VIEW param3=why param4=511@$HT symbolize=false sfimage=memorychip"$'\n'* \
+   && "$out" == *$'\n'"----Terminate (SIGTERM)… | $VIEW param3=term param4=510@$HT sfimage=xmark.octagon"$'\n'* ]] || fail "the second app's row, or Terminate for your own: $out"
+[[ "$out" != *"$RED"* && "$out" != *"settles on its own"* && "$out" != *"Needs you"* && "$out" != *"Warned:"* && "$out" != *"Mute warnings"* ]] || fail "an app holding memory was tinted, counted, promised to settle or offered a mute: $out"
 mbar; [[ "$(calls)" == 1 ]] || fail "a timed run after apps holding memory asked agents again ($(calls) tsv calls)"
 [[ "$(cat "$M/out")" == "$out" ]] || fail "the idle fast path dropped the apps' rows"
 for scope in 600 -; do
@@ -240,7 +246,7 @@ for scope in 600 -; do
     mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme
     [[ ! -e "$M/cache/last.idle" ]] || fail "a memory hog ($scope) left the idle mark"
     out="$(cat "$M/out")"
-    [[ "$out" == *$'\n'"Hogs (1) · node | sfimage=memorychip $RED refresh=true symbolize=false"$'\n'"--node · 12.0G memory | refresh=true symbolize=false sfimage=memorychip $RED"$'\n'* ]] \
+    [[ "$out" == *$'\n'"Hogs (1) · node | sfimage=memorychip $RED $VIEW param3=hogs symbolize=false"$'\n'"--node · 12.0G memory | $VIEW param3=why param4=520@$HT symbolize=false sfimage=memorychip $RED"$'\n'* ]] \
         || fail "a memory hog ($scope) is red: $(printf '%s\n' "$out" | grep -A2 '^Hogs')"
 done
 # Both: the red one sets the row, the app's stays plain; a CPU hog out there
@@ -249,12 +255,12 @@ idle_tsv; { printf '%s\n' "$memg"; hogrow 520 node 3.0 600 "node big.test.js"; h
             hogrow 510 "IntelliJ IDEA" 3.0 mem "/Applications/IntelliJ IDEA.app/Contents/MacOS/idea"; } >> "$M/tsv"
 mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; out="$(cat "$M/out")"
 [[ ! -e "$M/cache/last.idle" ]] || fail "a memory hog beside an app left the idle mark"
-[[ "$out" == *$'\n'"Hogs (3) · node, Slack, IntelliJ IDEA | sfimage=memorychip $RED refresh=true symbolize=false"$'\n'* \
-   && "$out" == *$'\n'"--Slack · 300% now · 2% avg | refresh=true symbolize=false sfimage=flame"$'\n'* \
-   && "$out" == *$'\n'"--IntelliJ IDEA · 12.0G memory | refresh=true symbolize=false sfimage=memorychip"$'\n'* ]] || fail "three hogs, each its own look: $(printf '%s\n' "$out" | grep -A12 '^Hogs')"
+[[ "$out" == *$'\n'"Hogs (3) · node, Slack, IntelliJ IDEA | sfimage=memorychip $RED $VIEW param3=hogs symbolize=false"$'\n'* \
+   && "$out" == *$'\n'"--Slack · 300% now · 2% avg | $VIEW param3=why param4=530@$HT symbolize=false sfimage=flame"$'\n'* \
+   && "$out" == *$'\n'"--IntelliJ IDEA · 12.0G memory | $VIEW param3=why param4=510@$HT symbolize=false sfimage=memorychip"$'\n'* ]] || fail "three hogs, each its own look: $(printf '%s\n' "$out" | grep -A12 '^Hogs')"
 idle_tsv; { printf '%s\n' "$memg"; hogrow 530 Slack 300.0 cpu /Applications/Slack.app/Contents/MacOS/Slack; } >> "$M/tsv"
 mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; out="$(cat "$M/out")"
-[[ ! -e "$M/cache/last.idle" && "$out" == *$'\n'"Hogs (1) · Slack | sfimage=flame refresh=true symbolize=false"$'\n'* && "$out" != *"$RED"* ]] || fail "a CPU hog holding 12 GB outside every agent tree: $(printf '%s\n' "$out" | grep -A2 '^Hogs')"
+[[ ! -e "$M/cache/last.idle" && "$out" == *$'\n'"Hogs (1) · Slack | sfimage=flame $VIEW param3=hogs symbolize=false"$'\n'* && "$out" != *"$RED"* ]] || fail "a CPU hog holding 12 GB outside every agent tree: $(printf '%s\n' "$out" | grep -A2 '^Hogs')"
 idle_tsv; mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; [[ -e "$M/cache/last.idle" ]] || fail "back to idle after the hogs, no mark"
 pass "memory held outside every agent tree: listed on plain rows, the title, the tint and the idle fast path untouched; in an agent tree a red memory hog on the full path; a CPU hog there by its CPU"
 : > "$R/hog.state.tmp"; printf 'hot\t1\n' > "$R/hog.state"; rm -f "$M/calls"

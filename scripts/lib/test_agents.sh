@@ -1194,14 +1194,18 @@ title="$(printf '%s\n' "$menu" | head -1)"
 [[ "$title" == ":terminal: :cup.and.saucer.fill: | sfcolor=#FF453A sfcolor1=#1D1D1F,#F2F2F5" ]] || fail "default title, heavy thermal: $title"
 # One running session needs no header; No signal is one row that counts its
 # sessions (the daemon is not one).
-[[ "$menu" != *$'\n'"Running ("* && "$menu" == *$'\n'"No signal (1) | sfimage=questionmark.circle $GRAY_DOT refresh=true symbolize=false"$'\n'"--"* ]] \
+VIEW="bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false param2=--hold"   # a view in a terminal that stays
+WATCH="bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false param2=watch"
+[[ "$menu" != *$'\n'"Running ("* && "$menu" == *$'\n'"No signal (1) | sfimage=questionmark.circle $GRAY_DOT $WATCH symbolize=false"$'\n'"--"* ]] \
     || fail "headers do not count sessions only: $menu"
 [[ "$menu" == *$'\n'"app · working · 1.0 cores · 1.0G | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="*" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false"* ]] \
     || fail "agent row: project · what it does · cores · memory, with a green dot"
-[[ "$menu" == *$'\n'"--codex daemon · 0% · 70M | sfimage=gearshape refresh=true symbolize=false"* ]] || fail "daemon not in the system row's submenu"
+[[ "$menu" == *$'\n'"--codex daemon · 0% · 70M | sfimage=gearshape bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false param2=show param3=--watch param4="*" symbolize=false"* ]] || fail "daemon not in the system row's submenu"
 [[ "$menu" != *" color="* ]] || fail "menu text colored with a fixed color"
-[[ "$menu" == *"--Kill session… | bash="*" param1=kill param2=--confirm-gui param3=--notify param4=90419@Wed_Oct_14_07:31:08_2026"* ]] \
-    || fail "killing a live session does not ask in a dialog"
+# Killing a live session opens agents kill in a terminal, with no -y: the plan
+# and the y/N question are there, never a silent run or only a dialog.
+[[ "$menu" == *"--Kill session… | $VIEW param3=kill param4=90419@Wed_Oct_14_07:31:08_2026 sfimage=xmark.octagon"* ]] \
+    || fail "killing a live session does not ask in a terminal: $(printf '%s\n' "$menu" | grep 'Kill session')"
 [[ "$menu" == *"--Copy path | bash="*" terminal=false param1=copy-path param2=90419@Wed_Oct_14_07:31:08_2026 "* \
    && "$menu" == *"--Open in Finder | bash="*" terminal=false param1=reveal param2=90419@Wed_Oct_14_07:31:08_2026 "* ]] \
     || fail "Copy path / Open in Finder do not resolve the path from PID@START"
@@ -1260,6 +1264,10 @@ check_actions() {   # MENU
                         [[ $# -lt 2 ]] || agents_parse_duration "$2" >/dev/null || fail "awake $1: bad duration '$2'" ;;
                     open-term)
                         [[ "${1:-}" != --hold ]] || shift
+                        # A stop that asks in the terminal: never -y, never --notify.
+                        [[ "$*" == "reap --all" || "$*" =~ ^(kill|term)(\ [0-9]+@[A-Za-z0-9_:]+)+$ ]] && continue
+                        [[ "$*" == stale || "$*" == hogs || "$*" == why || "$*" == mcp || "$*" == map || "$*" == "forward ls" || "$*" == "cool status" || "$*" == "mem mutes" \
+                            || "$*" =~ ^why\ [0-9]+@[A-Za-z0-9_:]+$ || "$*" =~ ^ps\ [0-9]+$ ]] && continue
                         [[ "$*" == watch || "$*" == mem || "$*" == ls || "$*" == hc || "$*" == "hc mirror" || "$*" == "hc up" || "$*" == limits || "$*" == "report --since today" || "$*" == "awake status" || "$*" =~ ^(show\ --watch|peek)\ [0-9]+@[A-Za-z0-9_:]+( 60)?$ \
                             || "$*" == "bar check" || "$*" == "bar fix" || "$*" == "doctor --fix" || "$*" =~ ^bar\ guide\ (menu|cheatsheet)(\ --welcome)?$ ]] \
                             || fail "open-term: unexpected command '$*'" ;;
@@ -1272,7 +1280,11 @@ check_actions() {   # MENU
                     config) [[ "$*" == --edit || "$*" =~ ^set\ AGENTS_MEM_GUARD\ (kill|warn|off)$ || "$*" =~ ^set\ AGENTS_(DESKTOP|AUTO_REAP|BAR_LOGIN)\ [01]$ ]] \
                                 || fail "config: unexpected '$*'" ;;
                     bar)    [[ "$*" =~ ^guide\ (menu|cheatsheet)(\ --welcome)?$ ]] || fail "bar: unexpected '$*'" ;;
-                    mem)    [[ "$*" == restart ]] || fail "mem: unexpected '$*'" ;;
+                    why)    [[ "$*" =~ ^--copy\ [0-9]+@[A-Za-z0-9_:]+$ ]] || fail "why: expects --copy PID@START, got '$*'" ;;
+                    # The guard restarted; a mute by the row's PID@START, a mute
+                    # or an unmute by a plain name or its hex digits.
+                    mem)    [[ "$*" == restart || "$*" =~ ^mute\ --notify\ [0-9]+@[A-Za-z0-9_:]+$ \
+                                || "$*" =~ ^(mute|unmute)\ --notify\ (\"[A-Za-z0-9][A-Za-z0-9._+-]*\"|--hex\ [0-9a-f]+)$ ]] || fail "mem: unexpected '$*'" ;;
                     *) fail "menu runs agents $sub, which the test does not know" ;;
                 esac ;;
             "$REPO_DIR/configs/swiftbar/agents.10s.sh")
@@ -1306,27 +1318,57 @@ pass "every menu action maps to an agents subcommand or plugin callback with val
 [[ "$menu" == *"Open agents watch | bash="*" param1=open-term terminal=false param2=watch"* ]] || fail "Open agents watch does not use open-term"
 [[ "$menu" == *"--Who holds the Mac awake? | bash="*" param1=open-term terminal=false param2=--hold param3=awake param4=status"* ]] \
     || fail "Who holds the Mac awake? does not hold its window open"
-[[ "$menu" == *"--Kill tree | bash="*" param1=kill param2=-y param3=--notify param4=60829@Wed_Oct_14_08:23:56_2026"* ]] \
-    || fail "a stale kill is not one click with a notification"
-# Stale: one row naming them, the processes in its submenu, a separator, then
-# Reap all stale.
-[[ "$menu" == *$'\n'"Stale (4) · chrome-devtools-mcp, example-agent-mcp, … | sfimage=xmark.bin refresh=true symbolize=false"$'\n'"--npm exec chrome-devtools-mcp@latest · "* ]] \
+# This snapshot has no verdict rows (an older agents): nothing is known to be
+# safe to stop, so no click stops a process by itself. Kill tree… and Reap all
+# stale… open agents kill and agents reap --all in a terminal, which ask.
+[[ "$menu" == *"--Kill tree… | $VIEW param3=kill param4=60829@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon"* ]] \
+    || fail "a stale kill without a verdict does not ask in a terminal: $(printf '%s\n' "$menu" | grep 'Kill tree')"
+[[ "$menu" != *" param1=kill "* && "$menu" != *" param1=term "* && "$menu" != *" param1=reap "* && "$menu" != *"=-y"* && "$menu" != *"confirm-gui"* ]] \
+    || fail "without verdicts a click stops a process unasked: $(printf '%s\n' "$menu" | grep -e ' param1=kill ' -e ' param1=term ' -e ' param1=reap ' -e '=-y' -e confirm-gui)"
+# Stale: one row naming them (it opens agents stale), the processes in its
+# submenu, a separator, then the reap rows.
+[[ "$menu" == *$'\n'"Stale (4) · chrome-devtools-mcp, example-agent-mcp, … | sfimage=xmark.bin $VIEW param3=stale symbolize=false"$'\n'"--npm exec chrome-devtools-mcp@latest · "* ]] \
     || fail "the Stale row: $(printf '%s\n' "$menu" | grep -A1 '^Stale')"
 [[ "$(printf '%s\n' "$menu" | grep -B1 '^--Reap all stale' | head -1)" == "-----" ]] || fail "no separator before Reap all stale"
-reap_line="$(printf '%s\n' "$menu" | grep '^--Reap all stale')"
-[[ "$reap_line" == *"param1=kill param2=-y param3=--notify param4=60829@Wed_Oct_14_08:23:56_2026 param5=60831@Wed_Oct_14_08:23:56_2026 param6=27681@"*" param7=4100@"* ]] \
-    || fail "Reap all stale does not pass the listed PID@START tokens: $reap_line"
-[[ "$menu" != *"param1=reap"* ]] || fail "Reap all stale re-collects at click time"
-[[ "$(printf '%s\n' "$menu" | grep -A2 '^--yes · ' | grep -c '^----Terminate (SIGTERM) | .*param3=--notify')" == 1 ]] || fail "a hog lost Terminate"
+[[ "$(printf '%s\n' "$menu" | grep '^--Reap ')" == "--Reap all stale (4)… | $VIEW param3=reap param4=--all sfimage=trash" ]] \
+    || fail "without verdicts: one reap row, which asks in a terminal: $(printf '%s\n' "$menu" | grep '^--Reap ')"
+# With the verdicts (as agents tsv sends them): one click reaps exactly what
+# `agents reap` takes without --all (agents_reap_items: the stale trees that
+# are "safe to stop"), by the PID@START tokens listed, not whatever is stale
+# at click time; a tree flagged "check first" gets Kill tree…, in a terminal.
+vmenu="$(plugin "$(_agents_with_needs "$mine_recs")" "$sys_line")"
+safe_set="$(printf '%s\n' "$mine_recs" | agents_assess | agents_reap_items false false | awk -F '\t' '$1 == "take" { printf " %s", $2 }')"
+skipped="$(printf '%s\n' "$mine_recs" | agents_assess | agents_reap_items false false | awk -F '\t' '$1 == "skip" { printf " %s", $2 }')"
+[[ -n "$safe_set" && -n "$skipped" ]] || fail "the snapshot needs stale trees of both verdicts: safe '$safe_set', check first '$skipped'"
+n_safe="$(printf '%s\n' "$safe_set" | wc -w | tr -d ' ')"
+reap_line="$(printf '%s\n' "$vmenu" | grep '^--Reap safe to stop')"
+reap_toks="$(printf '%s\n' "$reap_line" | tr ' ' '\n' | sed -n 's/^param[0-9]*=\([0-9][0-9]*@.*\)$/ \1/p' | tr -d '\n')"
+[[ "$reap_line" == "--Reap safe to stop ($n_safe) | bash=\"$HOME/.local/bin/agents\" terminal=false refresh=true param1=kill param2=-y param3=--notify param4="*" sfimage=trash" && "$reap_toks" == "$safe_set" ]] \
+    || fail "the one-click reap is not exactly agents reap's safe set ($safe_set): $reap_line"
+[[ "$(printf '%s\n' "$vmenu" | grep -A1 '^--Reap safe to stop' | tail -1)" == "--Reap all stale (4)… | $VIEW param3=reap param4=--all sfimage=trash" ]] \
+    || fail "Reap all stale… does not ask in a terminal: $(printf '%s\n' "$vmenu" | grep '^--Reap ')"
+for t in $safe_set; do
+    [[ "$vmenu" == *$'\n'"----Kill tree | bash=\"$HOME/.local/bin/agents\" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=$t sfimage=xmark.octagon"$'\n'* ]] \
+        || fail "a safe-to-stop stale tree is not one click with a notification ($t): $(printf '%s\n' "$vmenu" | grep 'Kill tree')"
+done
+for t in $skipped; do
+    bad="$(printf '%s\n' "$vmenu" | grep -e ' param1=kill ' -e ' param1=term ' | grep -e "=$t@" || true)"
+    [[ "$vmenu" == *$'\n'"----Kill tree… | $VIEW param3=kill param4=$t@"*" sfimage=xmark.octagon"$'\n'* && "$reap_toks" != *" $t@"* \
+       && -z "$bad" ]] \
+        || fail "a check-first stale tree ($t) can be stopped without the terminal's question: $(printf '%s\n' "$vmenu" | grep -e "=$t@")"
+done
+check_actions "$vmenu"
+# A hog is never "safe to stop": Terminate… opens agents term in a terminal.
+[[ "$(printf '%s\n' "$menu" | grep -A2 '^--yes · ' | grep -c "^----Terminate (SIGTERM)… | $VIEW param3=term param4=[0-9]*@[A-Za-z0-9_:]* sfimage=xmark.octagon\$")" == 1 ]] || fail "a hog lost Terminate, or it does not ask: $(printf '%s\n' "$menu" | grep -A2 '^--yes · ')"
 # Hogs: the same shape, a flame unless a memory hog is among them.
-[[ "$menu" == *$'\n'"Hogs (2) · Messages, yes | sfimage=flame refresh=true symbolize=false"$'\n'"--Messages · "* ]] || fail "the Hogs row: $(printf '%s\n' "$menu" | grep -A1 '^Hogs')"
+[[ "$menu" == *$'\n'"Hogs (2) · Messages, yes | sfimage=flame $VIEW param3=hogs symbolize=false"$'\n'"--Messages · "* ]] || fail "the Hogs row: $(printf '%s\n' "$menu" | grep -A1 '^Hogs')"
 # System: one row, the load, busiest processes and battery in its submenu.
 [[ "$menu" == *$'\n'"CPU 23% · Mem 34% · Thermal heavy | sfimage=thermometer.medium sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY0NTNBIl19 bash="*" param1=open-term terminal=false param2=watch"$'\n'"--Load 7.8/14 | size=11"$'\n'"--Busiest processes | size=11"$'\n'"--web.test · 102% · 180M | bash="*" terminal=false param1=activity-monitor symbolize=false"* ]] \
     || fail "system row with the load and busiest processes in its submenu: $(printf '%s\n' "$menu" | grep -A3 '^CPU ')"
 [[ "$menu" == *$'\n'"--Battery 85% · Energy automatic | sfimage=battery.75percent bash="*" terminal=false param1=battery-settings"* ]] || fail "system battery line"
 [[ "$(printf '%s\n' "$menu" | grep -A3 '^--web.test · ' | grep -c Terminate)" == 0 ]] || fail "a top process offers Terminate"
 # Awake: state in the header, a check on the active choice.
-[[ "$menu" == *$'\n'"Awake: while agents run | sfimage=cup.and.saucer refresh=true"* ]] || fail "awake header"
+[[ "$menu" == *$'\n'"Awake: while agents run | sfimage=cup.and.saucer $VIEW param3=awake param4=status"$'\n'* ]] || fail "awake header"
 [[ "$menu" == *"--While agents run | "*"param2=agents checked=true"* && "$menu" != *"param2=off checked=true"* ]] || fail "awake check mark"
 # Default order: sessions, stale, hogs, awake, system.
 [[ $(line_no '^app · working') -lt $(line_no '^Stale (') && $(line_no '^Stale (') -lt $(line_no '^Hogs (') \
@@ -1380,8 +1422,11 @@ idle_calm="$(printf '%s\n' "$calm" | awk -F '\t' -v OFS='\t' '$12 == "working" {
 menu="$(plugin "$idle_calm" $'awake\toff\t-\t0\nthermal\t0\tnominal\nhhealth\tserver\tstale\t0.9.4\t0.9.5\nhhealth\toutdated\tclaude letta bad$(x)')"
 [[ "$(printf '%s\n' "$menu" | head -1)" == ":terminal:" ]] || fail "Herdr's health tinted the icon: $(printf '%s\n' "$menu" | head -1)"
 [[ "$menu" != *"Needs you"* ]] || fail "Herdr's health in Needs you"
-[[ "$menu" == *$'\n'"---"$'\n'"Maintenance (2) | size=12 sfimage=wrench.and.screwdriver $GRAY_DOT refresh=true"$'\n'"--Herdr server 0.9.4 → 0.9.5 on next restart | sfimage=arrow.triangle.2.circlepath $GRAY_DOT refresh=true symbolize=false"$'\n'"----The version difference is fine; restarting the server restarts every Herdr session | size=11"$'\n'"----Its agents are idle: restart now (it also stops shells and servers in its panes) | "*$'\n'"------In a terminal outside Herdr: | size=11"$'\n'"------herdr server stop | "*$'\n'"------then: herdr | "*$'\n'"--Herdr integrations outdated: claude letta | "*$'\n'"----Reinstall each, in a terminal: | size=11"$'\n'"----herdr integration install claude | "*$'\n'"----herdr integration install letta | "*$'\n'"Open agents watch | "* ]] \
+[[ "$menu" == *$'\n'"---"$'\n'"Maintenance (2) | size=12 sfimage=wrench.and.screwdriver $GRAY_DOT"$'\n'"--Herdr server 0.9.4 → 0.9.5 on next restart | sfimage=arrow.triangle.2.circlepath $GRAY_DOT symbolize=false"$'\n'"----The version difference is fine; restarting the server restarts every Herdr session | size=11"$'\n'"----Its agents are idle: restart now (it also stops shells and servers in its panes) | "*$'\n'"------In a terminal outside Herdr: | size=11"$'\n'"------herdr server stop | "*$'\n'"------then: herdr | "*$'\n'"--Herdr integrations outdated: claude letta | "*$'\n'"----Reinstall each, in a terminal: | size=11"$'\n'"----herdr integration install claude | "*$'\n'"----herdr integration install letta | "*$'\n'"Open agents watch | "* ]] \
     || fail "Maintenance: $(printf '%s\n' "$menu" | awk '/^Maintenance/ { on = 1 } on && /^Open agents/ { exit } on')"
+# Maintenance is text to read: its rows open their submenus and click nothing.
+bad="$(printf '%s\n' "$menu" | awk '/^Maintenance/ { on = 1 } on && /^Open agents/ { exit } on' | grep -e 'bash=' -e 'refresh=' -e 'href=' || true)"
+[[ -z "$bad" ]] || fail "a Maintenance row has a click: $bad"
 [[ "$menu" != *"restart when idle"* && "$menu" != *'$(x)'* ]] || fail "a nag, or an odd integration name reached the menu"
 [[ "$menu" != *"eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19"* ]] || fail "Herdr's health shown in orange"
 check_actions "$menu"
@@ -1415,8 +1460,9 @@ menu="$(hc_menu $'hc\tdown\t-\t0')"
     || fail "phone, down: $(printf '%s\n' "$menu" | grep Phone)"
 check_actions "$menu"
 menu="$(hc_menu $'hc\theadless\tno\t0')"
-[[ "$menu" == *$'\n'"Phone: herdr-core runs outside your desktop login | size=12 sfimage=exclamationmark.triangle "*" refresh=true symbolize=false"$'\n'"--Its agents cannot reach the Keychain"* \
-   && "$menu" == *$'\n'"--agents hc up --restart | refresh=true "* ]] || fail "phone, headless: $(printf '%s\n' "$menu" | grep -A5 Phone)"
+# The warning opens agents hc (the status); the command to type is plain text.
+[[ "$menu" == *$'\n'"Phone: herdr-core runs outside your desktop login | size=12 sfimage=exclamationmark.triangle "*" $VIEW param3=hc symbolize=false"$'\n'"--Its agents cannot reach the Keychain"* \
+   && "$menu" == *$'\n'"--agents hc up --restart | sfimage=terminal symbolize=false"$'\n'* ]] || fail "phone, headless: $(printf '%s\n' "$menu" | grep -A5 Phone)"
 [[ "$(printf '%s\n' "$menu" | grep -c 'restart')" == 1 && "$(printf '%s\n' "$menu" | grep 'up --restart')" != *"bash="* ]] || fail "the restart is run from the menu"
 [[ "$(printf '%s\n' "$menu" | head -1)" == ":terminal:" && "$menu" != *"Needs you"* ]] || fail "the phone warning changed the title or Needs you"
 check_actions "$menu"
@@ -1440,7 +1486,7 @@ pass "SwiftBar: an MCP server whose copies are all idle mcp-lazy proxies reads a
 menu="$(plugin "$calm" "$sys_line"$'\nawake\toff\t-\t0\nthermal\t0\tnominal')"
 [[ "$(printf '%s\n' "$menu" | head -1)" == ":terminal:" ]] || fail "calm title: $(printf '%s\n' "$menu" | head -1)"
 [[ "$menu" != *"Needs you"* && "$menu" != *"Stale ("* && "$menu" != *"Hogs ("* ]] || fail "empty sections shown"
-[[ "$menu" == *$'\n'"Awake: off | sfimage=cup.and.saucer refresh=true"* && "$menu" == *"param2=off checked=true"* ]] || fail "awake off state"
+[[ "$menu" == *$'\n'"Awake: off | sfimage=cup.and.saucer $VIEW param3=awake param4=status"$'\n'* && "$menu" == *"param2=off checked=true"* ]] || fail "awake off state"
 [[ "$menu" == *$'\n'"--Battery 85% · Energy unknown | sfimage=battery.75percent bash="*" terminal=false param1=battery-settings"$'\n'* ]] || fail "calm battery line"
 until_epoch=$(( $(date +%s) + 2900 ))
 menu="$(plugin "$calm" "awake"$'\t'"timed"$'\t'"8800"$'\t'"$until_epoch")"
@@ -1547,7 +1593,7 @@ menu="$(plugin "$(st_row 900 /work/sandbox-vms "/var/folders/vr/x1/T/go-build315
 [[ "$menu" == *$'\n--node example-agent-mcp.cjs · '* ]] || fail "stale label: a home path cut to its base name: $menu"
 [[ "$(printf '%s\n' "$menu" | sed 's/ | .*//' | grep -cE '^(--)?[^-].*/var/folders')" == 0 ]] || fail "a temp path on a stale row: $menu"
 # The Stale row says what they are, in a word each.
-[[ "$menu" == *$'\n'"Stale (3) · web.test, api.test, example-agent-mcp | sfimage=xmark.bin refresh=true symbolize=false"$'\n'* ]] \
+[[ "$menu" == *$'\n'"Stale (3) · web.test, api.test, example-agent-mcp | sfimage=xmark.bin $VIEW param3=stale symbolize=false"$'\n'* ]] \
     || fail "the Stale row's names: $(printf '%s\n' "$menu" | grep '^Stale')"
 [[ "$menu" == *"--/var/folders/vr/x1/T/go-build315/b001/web.test -test.count=1 | "* ]] || fail "the full command is in the submenu: $menu"
 [[ "$(_agents_awk_eval lib_fmt 'BEGIN { print plabel("/var/folders/vr/T/go-build1/b001/web.test -test.count=1 --cfg=/a/b /x/") }')" == "web.test -test.count=1 --cfg=/a/b x" ]] \
@@ -1561,14 +1607,14 @@ lid_off=$'awake\toff\t-\t0\nlid\toff\t-\t0\t28800'
 menu="$(plugin "$calm" "$lid_off"$'\nconf\tAGENTS_LID\t0')"
 [[ "$menu" != *"Lid closed"* && "$menu" != *"param2=lid"* ]] || fail "lid group shown with AGENTS_LID=0"
 menu="$(plugin "$calm" "$lid_off")"
-[[ "$menu" == *$'\n'"--Lid closed too… | sfimage=laptopcomputer refresh=true"$'\n'"----For 1 hour | bash="*" param1=awake param2=lid param3=1h param4=--notify"$'\n'"----For 3 hours | "*"param3=3h param4=--notify"$'\n'"----For 8 hours | "*"param3=8h param4=--notify"$'\n'"----Asks for your password; restores on timeout or low battery | size=11"$'\n'"--Off | "* ]] \
+[[ "$menu" == *$'\n'"--Lid closed too… | sfimage=laptopcomputer"$'\n'"----For 1 hour | bash="*" param1=awake param2=lid param3=1h param4=--notify"$'\n'"----For 3 hours | "*"param3=3h param4=--notify"$'\n'"----For 8 hours | "*"param3=8h param4=--notify"$'\n'"----Asks for your password; restores on timeout or low battery | size=11"$'\n'"--Off | "* ]] \
     || fail "lid group: $(printf '%s\n' "$menu" | grep -A5 'Lid closed')"
 check_actions "$menu"
 menu="$(plugin "$calm" $'awake\toff\t-\t0\nlid\toff\t-\t0\t10800')"
 [[ "$menu" == *"param3=3h"* && "$menu" != *"----For 8 hours"* ]] || fail "lid choices above AGENTS_LID_MAX offered"
 lid_end=$(( $(date +%s) + 9700 ))
 menu="$(plugin "$calm" "awake"$'\t'"lid"$'\t'"8800"$'\t'"$lid_end"$'\n'"lid"$'\t'"on"$'\t'"4242"$'\t'"$lid_end"$'\t'"28800")"
-[[ "$menu" == *$'\n'"Awake: lid closed · 2h41m left | sfimage=laptopcomputer refresh=true"* || "$menu" == *$'\n'"Awake: lid closed · 2h42m left | sfimage=laptopcomputer refresh=true"* ]] \
+[[ "$menu" == *$'\n'"Awake: lid closed · 2h41m left | sfimage=laptopcomputer $VIEW param3=awake param4=status"$'\n'* || "$menu" == *$'\n'"Awake: lid closed · 2h42m left | sfimage=laptopcomputer $VIEW param3=awake param4=status"$'\n'* ]] \
     || fail "lid awake line: $(printf '%s\n' "$menu" | grep '^Awake')"
 [[ "$(printf '%s\n' "$menu" | head -1)" == ":terminal: :cup.and.saucer.fill:" ]] || fail "lid on is not a calm title"
 # End lid mode now… leads the Awake submenu, a separator under it.
@@ -1581,7 +1627,7 @@ menu="$(plugin "$calm" $'awake\toff\t-\t0\nlid\tstale\t-\t0\t28800')"
     || fail "Restore lid sleep does not lead Needs you: $(printf '%s\n' "$menu" | sed -n 3,4p)"
 # Awake says it in red, and Restore lid sleep… leads its submenu; nothing else
 # about it is flat but the Needs you row.
-[[ "$menu" == *$'\n'"Awake: off · lid sleep disabled, nothing restores it | sfimage=exclamationmark.triangle.fill $RED_DOT refresh=true"$'\n'"--Restore lid sleep… | bash="*" param1=awake param2=restore param3=--notify sfimage=lock.open"$'\n'"-----"$'\n'* ]] \
+[[ "$menu" == *$'\n'"Awake: off · lid sleep disabled, nothing restores it | sfimage=exclamationmark.triangle.fill $RED_DOT $VIEW param3=awake param4=status"$'\n'"--Restore lid sleep… | bash="*" param1=awake param2=restore param3=--notify sfimage=lock.open"$'\n'"-----"$'\n'* ]] \
     || fail "Restore lid sleep missing from Awake: $(printf '%s\n' "$menu" | grep -A2 '^Awake')"
 [[ "$(printf '%s\n' "$menu" | grep -c -e '^Restore lid sleep' -e '^Lid sleep disabled')" == 1 ]] || fail "the lid warning flat twice"
 check_actions "$menu"
@@ -1827,13 +1873,13 @@ st_menu_recs="$(printf '%s\n' "$st_enr" | awk -F '\t' '($1 == "agent" || $1 == "
 menu="$(plugin "$st_menu_recs" "")"
 [[ "$(printf '%s\n' "$menu" | head -1)" == ":terminal:" ]] || fail "a stuck loop tinted the title (or counts as blocked): $(printf '%s\n' "$menu" | head -1)"
 [[ "$menu" == *$'\n'"Running (2) | size=12"$'\n'* ]] || fail "a session's stuck loops not in Running"
-[[ "$menu" == *$'\n'"myapp · wait-loop stuck 3h27m | sfimage=hourglass sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19 refresh=true symbolize=false"$'\n'"--until tail -1 \$F ¦ grep -qE \"^(ok¦FAIL)\"; do sleep 5; don... | symbolize=false"$'\n'"--Stop command… | bash="*" param1=kill param2=--confirm-gui param3=--notify param4=5010@Wed_Oct_14_05:33:00_2026 sfimage=xmark.octagon"* ]] \
+[[ "$menu" == *$'\n'"myapp · wait-loop stuck 3h27m | sfimage=hourglass sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19 $VIEW param3=why param4=5010@Wed_Oct_14_05:33:00_2026 symbolize=false"$'\n'"--until tail -1 \$F ¦ grep -qE \"^(ok¦FAIL)\"; do sleep 5; don... | symbolize=false"$'\n'"--Stop command… | $VIEW param3=kill param4=5010@Wed_Oct_14_05:33:00_2026 sfimage=xmark.octagon"* ]] \
     || fail "stuck row: $(printf '%s\n' "$menu" | grep -A1 'stuck')"
 # The session itself has no signal: its row, with its Running list, is in
 # that row's submenu, a level down.
-[[ "$menu" == *$'\n'"No signal (1) | "*$'\n'"----until tail -1 \$F ¦ grep -qE \"^(ok¦FAIL)\"; do sleep 5; don... · 3h27m · 0% · main · stuck | refresh=true sfimage=hourglass sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19 symbolize=false"* ]] \
+[[ "$menu" == *$'\n'"No signal (1) | "*$'\n'"----until tail -1 \$F ¦ grep -qE \"^(ok¦FAIL)\"; do sleep 5; don... · 3h27m · 0% · main · stuck | bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false param2=show param3=--watch param4=5010@Wed_Oct_14_05:33:00_2026 sfimage=hourglass sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19 symbolize=false"* ]] \
     || fail "Running line of a stuck loop: $(printf '%s\n' "$menu" | grep 'tail -1')"
-[[ "$menu" == *" · main · waiting | refresh=true sfimage=hourglass sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjOEU4RTkzIl19 "* ]] || fail "a young loop is not a gray waiting"
+[[ "$menu" == *" · main · waiting | bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false param2=show param3=--watch param4="*" sfimage=hourglass sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjOEU4RTkzIl19 "* ]] || fail "a young loop is not a gray waiting"
 [[ "$menu" != *"myapp · while"* ]] || fail "a loop that is not stuck has a row"
 check_actions "$menu"
 pass "menu: a stuck loop takes over its session's row, an orange hourglass with Stop command…; young loops stay gray"
@@ -1883,11 +1929,14 @@ menu="$(plugin "$act_menu_recs" "")"
 # These sessions have no signal: each, with its Running list, is in the No
 # signal row's submenu, a level down.
 [[ "$menu" == *$'\n'"----Running (6) | size=11"$'\n'* ]] || fail "Running list"
-[[ "$menu" == *$'\n'"----until [ -s /tmp/x ]; do sleep 5; done · 52m · 0% · main · waiting | refresh=true sfimage=hourglass "* ]] \
+[[ "$menu" == *$'\n'"----until [ -s /tmp/x ]; do sleep 5; done · 52m · 0% · main · waiting | bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false param2=show param3=--watch param4="*" sfimage=hourglass "* ]] \
     || fail "a polling loop is not marked as waiting"
-[[ "$menu" == *$'\n'"----go test -race ./internal/web · 2m · 100% · feat-a · 3× dup · hot | refresh=true symbolize=false"$'\n'"------Stop command… | bash="*" param1=kill param2=--confirm-gui param3=--notify param4=1010@Wed_Oct_14_08:58:00_2026 sfimage=xmark.octagon"* ]] \
-    || fail "tool line with Stop command…"
-[[ "$menu" == *"Stop duplicates: 2× go test -race ./internal/web (keep newest)… | "*"param4=1020@Wed_Oct_14_08:56:00_2026 sfimage"* ]] \
+# The line opens the command's details; Stop command… and Stop duplicates
+# (no verdict says they are safe to stop) open agents kill in a terminal,
+# which shows the plan and asks.
+[[ "$menu" == *$'\n'"----go test -race ./internal/web · 2m · 100% · feat-a · 3× dup · hot | bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false param2=show param3=--watch param4=1010@Wed_Oct_14_08:58:00_2026 symbolize=false"$'\n'"------Stop command… | $VIEW param3=kill param4=1010@Wed_Oct_14_08:58:00_2026 sfimage=xmark.octagon"* ]] \
+    || fail "tool line with Stop command…: $(printf '%s\n' "$menu" | grep -A1 'feat-a · 3× dup')"
+[[ "$menu" == *"Stop duplicates: 2× go test -race ./internal/web (keep newest)… | $VIEW param3=kill param4=1020@Wed_Oct_14_08:56:00_2026 sfimage"* && "$menu" != *"confirm-gui"* && "$menu" != *"=-y"* ]] \
     || fail "Stop duplicates keeps the newest (1010) and stops the older (1020): $(printf '%s\n' "$menu" | grep -E 'Stop duplicates|internal/web')"
 [[ "$menu" == *$'\n'"repo · 2× go test -race ./internal/web running | "* && "$menu" == *$'\n'"repo · make serve · running 45m | "* ]] \
     || fail "Running: duplicates and long-running commands"
@@ -2013,6 +2062,27 @@ grep -q 'Killed node (pid 1)' "$tmp/osa.log" || fail "notification text"
 : > "$tmp/osa.log"
 ( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=false _agents_notify "quiet" )
 [[ ! -s "$tmp/osa.log" ]] || fail "notification sent without --notify"
+# Volume (AGENTS_NOTIFY_OFF, AGENTS_NOTIFY_QUIET): a cleanup's or a memory
+# warning's banner can be silenced; a critical one and the answer to a click
+# (a caller that names no kind) never. The window holds the clock in any
+# timezone (its minute is never :59).
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_OFF="idle cleanup" _AGENTS_NOTIFY_KIND=cleanup _agents_notify "Auto-reap stopped 1: node" )
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_QUIET=00:00-23:59 AGENTS_NOW=8500 _AGENTS_NOTIFY_KIND=cleanup _agents_notify "Stopped 1 background command" )
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_QUIET=00:00-23:59 AGENTS_NOW=8500 _AGENTS_NOTIFY_KIND=memory _agents_notify "node holds 9.0G" )
+[[ ! -s "$tmp/osa.log" ]] || fail "a silenced kind, or one in quiet hours, was notified: $(cat "$tmp/osa.log")"
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_OFF=memory _AGENTS_NOTIFY_KIND=cleanup _agents_notify "cleanup-shown" )
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_QUIET=00:00-23:59 AGENTS_NOTIFY_OFF="cleanup memory" AGENTS_NOW=8500 _AGENTS_NOTIFY_KIND=critical _agents_notify "critical-shown" )
+( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=true AGENTS_NOTIFY_QUIET=00:00-23:59 AGENTS_NOTIFY_OFF="cleanup memory" AGENTS_NOW=8500 _agents_notify "click-shown" )
+for shown in cleanup-shown critical-shown click-shown; do
+    grep -q "$shown" "$tmp/osa.log" || fail "a kind that is not off, a critical one or the answer to a click was silenced ($shown): $(cat "$tmp/osa.log")"
+done
+[[ "$(grep -c 'display notification' "$tmp/osa.log")" == 3 ]] || fail "more than the three banners expected: $(cat "$tmp/osa.log")"
+# What cleans up on its own names its kind; the memory guard's stops are critical.
+grep -q '_AGENTS_NOTIFY_KIND=cleanup _agents_notify "Auto-reap stopped' "$REPO_DIR/lib/agents/reap.sh" || fail "auto-reap's banner has no kind"
+grep -q '_AGENTS_NOTIFY_KIND=cleanup _agents_notify "Stopped \$n background command' "$REPO_DIR/lib/agents/hooks.sh" || fail "the cleanup hooks' banner has no kind"
+# shellcheck disable=SC2016  # the source's own text
+grep -q '_AGENTS_NOTIFY_KIND="${_AGENTS_MEM_KIND:-critical}" _agents_notify' "$REPO_DIR/lib/agents/memory.sh" || fail "the memory guard's banners are not critical by default"
+: > "$tmp/osa.log"
 # terminal-notifier (a stub that logs one argument per line): a notification
 # about a session jumps there when clicked; nothing else reaches the shell.
 mkdir -p "$tmp/tn" "$tmp/odd'dir \$(touch $tmp/pwned)"
@@ -2075,10 +2145,14 @@ if ps -o lstart= -p $$ >/dev/null 2>&1; then
     [[ -n "$(_agents_start "$root")" ]] || fail "Cancel still killed the session"
     [[ "$out" == *cancelled* ]] || fail "Cancel not reported: $out"
     : > "$tmp/osa.log"
+    # The banner names the project the process ran in, as the question did.
+    kproj="$(_agents_cwds "$root" | cut -f2)"
+    if [[ "$kproj" == /* ]]; then kproj=" in $(agents_project "$kproj")"; else kproj=""; fi
+    [[ "$kproj" != " in -" ]] || kproj=""
     out="$(PATH="$tmp/osa:$PATH" OSA_ANSWER=Kill AGENTS_SELF=$$ AGENTS_UID="$(id -u)" AGENTS_CONFIRM_GUI=true AGENTS_NOTIFY=true \
         AGENTS_YES=false AGENTS_DRY_RUN=false AGENTS_GRACE=3 agents_kill_tokens true "$root" 2>&1)" || fail "kill after Kill failed: $out"
     [[ -z "$(_agents_start "$root")" ]] || fail "Kill did not kill"
-    grep -q "Killed bash (pid $root) and 1 child processes" "$tmp/osa.log" || fail "result notification: $(cat "$tmp/osa.log")"
+    grep -qF "Killed bash$kproj (pid $root) and 1 child processes" "$tmp/osa.log" || fail "result notification (expected 'Killed bash$kproj (pid $root) …'): $(cat "$tmp/osa.log")"
     pass "live: Cancel in the dialog kills nothing; Kill kills and notifies"
 else
     echo "SKIP: ps unavailable here (sandbox?): live dialog test not run"

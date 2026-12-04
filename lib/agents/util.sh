@@ -9,7 +9,7 @@
 # Uses: _AGENTS_AWK_DIR (set by bin/agents); snapshot.sh (_agents_start) for
 #   a lock's or a state file's holder.
 # Public: _AGENTS_TOKEN_RE, _agents_token, _agents_awk, _agents_awk_eval,
-#   agents_parse_duration, _agents_window, _agents_now, _agents_clock,
+#   _agents_no_args, agents_parse_duration, _agents_window, _agents_now, _agents_clock,
 #   _agents_strftime, _agents_field, _agents_quote, _agents_timeout, _agents_bg,
 #   _agents_bg_wait, _agents_detach, _agents_lock, _agents_unlock,
 #   _agents_holder_check, _agents_mypid, _AGENTS_MINUTE_DUE, _agents_stamp_age, _agents_replace,
@@ -41,6 +41,23 @@ _agents_awk() {
 # one-line PROGRAM given as text (agents_secs; the tests' probes).
 _agents_awk_eval() {
     _agents_awk "$1" "${@:3}" -f /dev/fd/3 3<<<"$2"
+}
+
+# _agents_no_args WHAT [ARG...] — for a command that takes no argument, WHAT
+# as typed ("agents stale", "agents mem mutes"): false (2), with one line
+# naming the first ARG and the command's own help, when it was given one.
+_agents_no_args() {
+    local what="$1" help
+    shift
+    [[ $# -gt 0 ]] || return 0
+    help="${what#agents }"
+    help="agents ${help%% *} --help"
+    [[ "$what" != agents ]] || help="agents --help"
+    case "$1" in
+        -?*) echo "$what: unknown option $1 ($help)" >&2 ;;
+        *)   echo "$what: unexpected argument '$1' ($help)" >&2 ;;
+    esac
+    return 2
 }
 
 # agents_parse_duration 30m|2h|1h30m|90s|1d — seconds; non-zero on bad input.

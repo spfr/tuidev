@@ -306,6 +306,9 @@ agents_bar() {
     local sub="${1:-status}"
     [[ $# -gt 0 ]] && shift
     case "$sub" in
+        status|check|fix) _agents_no_args "agents bar $sub" "$@" || return ;;
+    esac
+    case "$sub" in
         poke)   agents_bar_poke "$@" ;;
         status) agents_bar_status ;;
         start)  agents_bar_start "$@" ;;

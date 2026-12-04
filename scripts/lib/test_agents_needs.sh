@@ -502,43 +502,85 @@ plugin() {   # RECORDS EXTRA — the menu for that snapshot
 T5010="5010@Wed_Oct_14_03:50:00_2026"
 ORANGE_DOT="sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19"
 GRAY_DOT="sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjOEU4RTkzIl19"
+# What a click opens in a terminal: a view that stays (agents why, agents
+# stale; also agents kill and agents reap --all, which ask there), agents watch.
+VIEW="bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false param2=--hold"
+WATCH="bash=\"$HOME/.local/bin/agents\" param1=open-term terminal=false param2=watch"
 menu="$(plugin "$enr" $'conf\tAGENTS_AUTO_REAP\t0')"
 [[ "$menu" != *"Needs you"* ]] || fail "flagged commands in Needs you: $(printf '%s\n' "$menu" | grep 'Needs you')"
 # Seven flagged commands: Running folds, the flagged ones lead its submenu (a
 # level down: "--" rows, "----" their own submenus), in the warn tint.
-[[ "$menu" == *$'\n'"Running (1) · 7 flagged | sfimage=circle.fill $ORANGE_DOT refresh=true symbolize=false"$'\n'"--"* ]] \
+[[ "$menu" == *$'\n'"Running (1) · 7 flagged | sfimage=circle.fill $ORANGE_DOT $WATCH symbolize=false"$'\n'"--"* ]] \
     || fail "Running folds with its flagged commands: $(printf '%s\n' "$menu" | grep '^Running')"
-[[ "$menu" == *$'\n'"--myapp · wait-loop stuck 5h10m · safe to stop | sfimage=hourglass $ORANGE_DOT refresh=true symbolize=false"$'\n'* ]] \
+[[ "$menu" == *$'\n'"--myapp · wait-loop stuck 5h10m · safe to stop | sfimage=hourglass $ORANGE_DOT $VIEW param3=why param4=$T5010 symbolize=false"$'\n'* ]] \
     || fail "stuck item line: $(printf '%s\n' "$menu" | grep 'stuck 5h10m')"
 sub="$(printf '%s\n' "$menu" | awk '/stuck 5h10m · safe to stop/ { on = 1; next } on && /^----/ { print substr($0, 3); next } on { exit }')"
 [[ "$sub" == "--until tail -1 \$F ¦ grep -qE \"^(ok¦FAIL)\"; do sleep 5; done | symbolize=false"$'\n'* ]] || fail "the command first in the submenu: $sub"
 sub="${sub#*$'\n'}"
-[[ "$sub" == "--Jump to session | bash=\""*"\" terminal=false param1=jump param2=--notify param3=$T5010 sfimage=arrow.up.forward.app"$'\n'"--safe to stop — what it waits for already finished ([exited with code 0], 5h0m ago) | refresh=true sfimage=checkmark.circle symbolize=false"$'\n'* ]] \
+[[ "$sub" == "--Jump to session | bash=\""*"\" terminal=false param1=jump param2=--notify param3=$T5010 sfimage=arrow.up.forward.app"$'\n'"--safe to stop — what it waits for already finished ([exited with code 0], 5h0m ago) | $VIEW param3=why param4=$T5010 sfimage=checkmark.circle symbolize=false"$'\n'* ]] \
     || fail "Jump to session, then the verdict, first in the submenu: $sub"
 [[ "$sub" == *$'\n'"--owner: claude 5000 in myapp (working) | symbolize=false"$'\n'* && "$sub" == *$'\n'"--last line: [exited with code 0] (a completion marker) | symbolize=false"$'\n'* ]] \
     || fail "evidence in the submenu: $sub"
 [[ "$sub" == *$'\n'"--auto-reap (AGENTS_AUTO_REAP=1) would stop this on its own | symbolize=false"$'\n'"-----"$'\n'* ]] || fail "auto note, then a separator: $sub"
 [[ "$sub" == *$'\n'"--Stop command… | bash=\""*"\" terminal=false refresh=true param1=kill param2=--confirm-gui param3=--notify param4=$T5010 sfimage=xmark.octagon"$'\n'* ]] \
-    || fail "Stop command… still asks first: $sub"
+    || fail "Stop command… of a safe-to-stop command still asks in a dialog: $sub"
 [[ "$sub" == *$'\n'"--Copy details | bash=\""*"\" terminal=false param1=why param2=--copy param3=$T5010 sfimage=doc.on.doc"$'\n'* ]] || fail "Copy details: $sub"
 [[ "$sub" == *$'\n'"--Show session | bash=\""*"\" param1=open-term terminal=false param2=--hold param3=ps param4=5000 sfimage=terminal"$'\n'"--Details | "*"param2=show param3=--watch param4=$T5010 sfimage=info.circle" ]] || fail "Show session, Details: $sub"
 [[ "$sub" != *"look at it"* && "$sub" != *"stop it:"* ]] || fail "next steps (why only) leaked into the menu: $sub"
-[[ "$menu" == *$'\n'"--myapp · node dist/server.js · running 5h0m · check first | sfimage=clock $ORANGE_DOT refresh=true symbolize=false"$'\n'"----node dist/server.js | symbolize=false"$'\n'"----Jump to session | "*$'\n'"----check first — dev server on :3000, its session is still active | refresh=true sfimage=questionmark.circle"* ]] \
+[[ "$menu" == *$'\n'"--myapp · node dist/server.js · running 5h0m · check first | sfimage=clock $ORANGE_DOT $VIEW param3=why param4="*" symbolize=false"$'\n'"----node dist/server.js | symbolize=false"$'\n'"----Jump to session | "*$'\n'"----check first — dev server on :3000, its session is still active | $VIEW param3=why param4="*" sfimage=questionmark.circle"* ]] \
     || fail "long server: $(printf '%s\n' "$menu" | grep -A1 'server.js · running')"
-[[ "$menu" == *$'\n'"--myapp · make test · running 25m · informational | sfimage=clock $GRAY_DOT refresh=true symbolize=false"$'\n'* ]] || fail "informational long is gray: $(printf '%s\n' "$menu" | grep 'make test · running')"
+# Stopping follows the verdict. "check first", "leave it" and informational
+# commands, a session and the duplicates open agents kill in a terminal, with
+# no -y: it shows the plan and asks there. Only the "safe to stop" loop above
+# keeps the dialog, and only the "safe to stop" stale tree below one click.
+# unasked TSV MENU — each row that signals a process straight from the click
+# (agents kill|term|reap as param1, not through open-term) although its
+# verdict in TSV is not "stop", or with -y although it is not stale.
+unasked() {
+    printf '%s\n' "$2" | awk -F '\t' -v tsv="$1" '
+        BEGIN { while ((getline line < tsv) > 0) { split(line, f, "\t"); if (f[1] == "need") { act[f[2]] = f[5]; fl[f[2]] = f[4] } } }
+        / param1=(kill|term|reap) / {
+            yes = ($0 ~ / param[0-9]+=(-y|--yes)( |$)/)
+            n = split($0, w, " "); bad = ($0 ~ / param1=reap /)
+            for (i = 1; i <= n; i++) if (w[i] ~ /^param[0-9]+=[0-9]+@/) {
+                p = w[i]; sub(/^param[0-9]+=/, "", p); sub(/@.*/, "", p)
+                if (act[p] != "stop" || (yes && fl[p] != "stale")) bad = 1
+            }
+            if (bad) print
+        }'
+}
+[[ -z "$(unasked "$tmp/tsv" "$menu")" ]] || fail "a click stops, unasked, what is not safe to stop: $(unasked "$tmp/tsv" "$menu")"
+stops="$(printf '%s\n' "$menu" | grep -e 'Stop command… | ' -e 'Stop duplicates' -e 'Kill session… | ' -e 'Kill tree')"
+[[ "$stops" == *"Stop command… | "*"param2=--confirm-gui param3=--notify param4=$T5010 "* ]] || fail "the safe-to-stop loop's dialog: $stops"
+bad="$(printf '%s\n' "$stops" | grep 'param2=-y' | grep -v 'Kill tree | .* param1=kill param2=-y param3=--notify param4=6000@' || true)"
+[[ -z "$bad" && "$stops" == *$'\n'"----Kill tree | "*" param1=kill param2=-y param3=--notify param4=6000@"* ]] \
+    || fail "one click for anything but the safe-to-stop stale tree: $(printf '%s\n' "$stops" | grep -e 'param2=-y')"
+bad="$(printf '%s\n' "$stops" | grep -v -e 'param2=--confirm-gui' -e 'param2=-y' | grep -v -F "| $VIEW param3=kill param4=" || true)"
+[[ -z "$bad" ]] || fail "a stop that neither follows a safe verdict nor asks in a terminal: $bad"
+# The long-running server is "check first": its Stop command… is the terminal's.
+srv="$(awk -F '\t' '$1 == "need" && $4 == "long" && $5 == "check" { print $2 "@" $3; exit }' "$tmp/tsv")"
+[[ -n "$srv" && "$menu" == *"--Stop command… | $VIEW param3=kill param4=$srv sfimage=xmark.octagon"$'\n'* ]] || fail "a check-first command's Stop command… asks in a terminal ($srv): $(printf '%s\n' "$stops" | grep 'Stop command')"
+[[ "$menu" == *$'\n'"----Kill session… | $VIEW param3=kill param4=5000@"* ]] || fail "Kill session… asks in a terminal: $(printf '%s\n' "$menu" | grep 'Kill session')"
+[[ "$menu" == *$'\n'"--myapp · make test · running 25m · informational | sfimage=clock $GRAY_DOT $VIEW param3=why param4="*" symbolize=false"$'\n'* ]] || fail "informational long is gray: $(printf '%s\n' "$menu" | grep 'make test · running')"
 [[ "$menu" == *$'\n'"--myapp · wait-loop stuck 3h0m · check first | "* ]] || fail "age-only stuck: $(printf '%s\n' "$menu" | grep 'kill -0')"
 [[ "$menu" == *$'\n'"--npm exec chrome-devtools-mcp@latest · 50m · 210M · safe to stop | "*$'\n'"----orphan · pid 6000 | symbolize=false"$'\n'"----safe to stop — its session ended | "* ]] \
     || fail "stale helper with its verdict: $(printf '%s\n' "$menu" | grep -A2 '^--npm exec')"
 [[ "$menu" == *$'\n'"----Kill tree | bash="*" param1=kill param2=-y param3=--notify param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon"$'\n'"----Copy details | "*"param3=6000@Wed_Oct_14_08:10:00_2026 "* ]] \
-    || fail "stale: Kill tree, then Copy details"
+    || fail "stale, safe to stop: Kill tree at once, then Copy details"
+# The stale server is "check first": Kill tree… asks in a terminal, and the
+# one-click reap takes only the safe one (what agents reap takes without
+# --all); every stale tree goes through agents reap --all, which asks.
+[[ "$menu" == *$'\n'"----Kill tree… | $VIEW param3=kill param4=6100@"*" sfimage=xmark.octagon"$'\n'* ]] || fail "stale, check first: Kill tree… in a terminal: $(printf '%s\n' "$menu" | grep 'Kill tree')"
+[[ "$menu" == *$'\n'"--Reap safe to stop (1) | bash=\"$HOME/.local/bin/agents\" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=trash"$'\n'"--Reap all stale (2)… | $VIEW param3=reap param4=--all sfimage=trash"$'\n'* ]] \
+    || fail "the reap rows: $(printf '%s\n' "$menu" | grep 'Reap ')"
 [[ "$menu" == *$'\n'"--node vite · app · 3h0m · 78M · check first | "*$'\n'"----node /Users/NAME/work/app/node_modules/.bin/vite | symbolize=false size=11"$'\n'* ]] \
     || fail "stale server, its command as it ran in the submenu: $(printf '%s\n' "$menu" | grep 'vite')"
 # One Stale row names them; a helper whose label is its whole command line
 # does not repeat it.
-[[ "$menu" == *$'\n'"Stale (2) · chrome-devtools-mcp, vite | sfimage=xmark.bin refresh=true symbolize=false"$'\n'* ]] || fail "Stale row: $(printf '%s\n' "$menu" | grep '^Stale')"
+[[ "$menu" == *$'\n'"Stale (2) · chrome-devtools-mcp, vite | sfimage=xmark.bin $VIEW param3=stale symbolize=false"$'\n'* ]] || fail "Stale row: $(printf '%s\n' "$menu" | grep '^Stale')"
 [[ "$menu" != *$'\n'"----npm exec chrome-devtools-mcp@latest | "* ]] || fail "a stale command line shown twice"
 [[ "$(printf '%s\n' "$menu" | grep -c 'Show session')" == 7 ]] || fail "Show session on each live-session item (and never on a stale one): $(printf '%s\n' "$menu" | grep -c 'Show session')"
-pass "menu: each flagged command shows its verdict; its submenu the evidence, then Stop, Copy details, Show session"
+pass "menu: each flagged command shows its verdict; its submenu the evidence, then Stop, Copy details, Show session; one click stops only what is safe to stop, the rest asks in a terminal"
 
 # Every action is a known command with plain arguments; no process text ever
 # reaches a param (a hostile last line included).
@@ -585,10 +627,14 @@ pass "menu: auto-reap runs in the background only with AGENTS_AUTO_REAP=1 and so
 # An older agents without verdict rows: the plain menu, unchanged.
 { printf '%s\n' "$enr"; } > "$tmp/tsv"
 old="$(bash "$REPO_DIR/configs/swiftbar/agents.10s.sh")"
-[[ "$old" == *$'\n'"--myapp · wait-loop stuck 5h10m | sfimage=hourglass $ORANGE_DOT refresh=true symbolize=false"$'\n'"----until tail -1 \$F ¦ grep -qE \"^(ok¦FAIL)\"; do sleep 5; done | symbolize=false"$'\n'"----Stop command… | "* ]] \
+[[ "$old" == *$'\n'"--myapp · wait-loop stuck 5h10m | sfimage=hourglass $ORANGE_DOT $VIEW param3=why param4=$T5010 symbolize=false"$'\n'"----until tail -1 \$F ¦ grep -qE \"^(ok¦FAIL)\"; do sleep 5; done | symbolize=false"$'\n'"----Stop command… | $VIEW param3=kill param4=$T5010 "* ]] \
     || fail "menu without verdicts: $(printf '%s\n' "$old" | grep -A2 'stuck 5h10m')"
 [[ "$old" != *"Copy details"* ]] || fail "Copy details without a verdict"
-pass "menu without verdict rows (an older agents) keeps plain flagged rows"
+# With no verdict nothing is known to be safe: no stop is one click or a
+# dialog, and there is no one-click reap.
+[[ "$old" != *"param2=-y"* && "$old" != *"confirm-gui"* && "$old" != *"Reap safe to stop"* && "$old" == *$'\n'"--Reap all stale (2)… | $VIEW param3=reap param4=--all sfimage=trash"$'\n'* ]] \
+    || fail "menu without verdicts stops something without asking in a terminal: $(printf '%s\n' "$old" | grep -e 'param2=-y' -e confirm-gui -e 'Reap ')"
+pass "menu without verdict rows (an older agents) keeps plain flagged rows, and every stop asks in a terminal"
 
 # The menu's budget: verdicts cost one awk pass, nothing per item.
 t0="$(date +%s)"

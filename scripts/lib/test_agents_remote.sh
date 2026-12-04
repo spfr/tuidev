@@ -1188,8 +1188,10 @@ chmod +x "$tmp/mbin/agents" "$tmp/mbin/open"
 mbar() { PATH="$tmp/mbin:$PATH" AGENTS_BIN="$tmp/mbin/agents" SWIFTBAR_PLUGIN_CACHE_PATH="$tmp/sbcache" SWIFTBAR_PLUGIN_PATH="$menu_sh" "$@" bash "$menu_sh"; }
 menu="$(mbar env)"
 # One row that says it, orange for what was left behind; the rest one level down.
-[[ "$menu" == *$'\n'"Machines (1) · 2 dev servers · 2 left behind | sfimage=desktopcomputer sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19 refresh=true symbolize=false"$'\n'"--"* ]] \
+[[ "$menu" == *$'\n'"Machines (1) · 2 dev servers · 2 left behind | sfimage=desktopcomputer sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19 bash=\"$tmp/mbin/agents\" param1=open-term terminal=false param2=map symbolize=false"$'\n'"--"* ]] \
     || fail "menu: the machines row: $(printf '%s\n' "$menu" | grep -i machines)"
+# The forwards' heading opens the list of them (agents forward ls).
+[[ "$menu" == *$'\n'"--Forwards open here (2) | sfimage=arrow.left.arrow.right bash=\"$tmp/mbin/agents\" param1=open-term terminal=false param2=--hold param3=forward param4=ls"$'\n'* ]] || fail "menu: the forwards' heading: $(printf '%s\n' "$menu" | grep 'Forwards open')"
 [[ "$menu" == *"shop :5173 · node | sfimage=globe href=http://localhost:5173"* ]] || fail "menu: a local server is not a link: $menu"
 [[ "$(printf '%s\n' "$menu" | grep 'app :8000')" == "--app :8000 · python3 · on devbox · left behind |"*"param1=forward param2=open param3=devbox param4=8000"* ]] || fail "menu: a remote server does not forward: $(printf '%s\n' "$menu" | grep 8000)"
 [[ "$menu" == *$'\n'"--Forwards open here (2) | "*$'\n'"----localhost:47000 → devbox:3000 | href=http://localhost:47000"* && "$menu" == *"param2=map param3=devbox"* ]] || fail "menu: forwards and the machine's row: $menu"

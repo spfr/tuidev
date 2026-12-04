@@ -30,6 +30,7 @@ _AGENTS_STATUSLINE_MAX=1048576
 # variable only for a command of yours: a status line runs on every message.
 agents_statusline() {
     local in="" parsed rows now="" own=""
+    _agents_no_args "agents statusline" "$@" || return
     if [[ -t 0 ]]; then
         echo "agents statusline: reads Claude Code's status line JSON on stdin (statusLine in ~/.claude/settings.json)" >&2
         return 2

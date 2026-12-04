@@ -295,6 +295,7 @@ power	automatic
 hist	ok	5400	test	3000
 lid	off	-	0	28800
 memg	none	-	8388608	25165824	0	-	-	-	0
+mutes	0
 health	version	-	-
 conf	AGENTS_BAR_TITLE	triage awake
 conf	AGENTS_BAR_SECTIONS	needs review running parked limits today stale hogs machines awake system

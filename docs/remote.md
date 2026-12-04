@@ -17,7 +17,7 @@ The same install is the third choice ("Always-on / headless box") when you run t
 
 `--profile remote` is core, remote, the sandbox and `--pack tmux`: Tailscale, mosh, SSH and a durable tmux session in one install. `--remote` on its own installs Tailscale (a cask on macOS; on Linux it links to the official installer), mosh, the SSH client config as a managed block, and sshd hardening snippets: key-only auth, no root login, modern ciphers. The snippets are copied into `/etc/ssh/sshd_config.d/` only when that directory is writable; otherwise the installer prints the `sudo cp` commands. On macOS, turn on Remote Login in System Settings → General → Sharing, or run `sudo systemsetup -setremotelogin on`.
 
-`remote-status` shows SSH, Tailscale and tmux at a glance. `ts-ip` prints the machine's Tailscale address.
+`tuidev remote-status` (also a palette row) shows SSH, Tailscale and tmux at a glance, and never asks for sudo: on macOS it reads whether launchd lists `com.openssh.sshd` as enabled or disabled and whether port 22 answers on this machine; on Linux it asks `systemctl is-active ssh` and `sshd`. Where only root could tell (launchd lists no sshd and the port is closed), it prints `needs sudo: sudo systemsetup -getremotelogin` for you to run, and does not run it. `ts-ip` prints the machine's Tailscale address.
 
 ## Connect and re-attach
 

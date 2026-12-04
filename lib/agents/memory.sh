@@ -14,8 +14,8 @@
 #   (_agents_parse_memfree), kill.sh (_agents_kill_unattended), events.sh
 #   (_agents_data_dir), notify.sh, where.sh (agents_root_of); awk/memory.awk, awk/mem_view.awk.
 # Public: agents_mem, agents_mem_tick, agents_mem_machine, _agents_mem_fp,
-#   _agents_mem_tsv_row, _agents_mem_guard_state, _agents_swap_high,
-#   _agents_swap_row, _agents_mem_muted.
+#   _agents_mem_tsv_row, _agents_mem_mute_rows, _agents_mem_guard_state,
+#   _agents_swap_high, _agents_swap_row, _agents_mem_muted.
 #
 # memory.tsv, in $AGENTS_DATA_DIR (private, names only, pruned with the
 # history), one line per incident:
@@ -265,13 +265,18 @@ _agents_mem_record() {
 # _agents_mem_say MESSAGE PID SNAPSHOT [NOTE] — MESSAGE on stdout and as a
 # notification (unless AGENTS_MEM_QUIET=1), a click going to the session PID
 # runs under (when it runs under one). NOTE follows it in the notification
-# only: what to type about it (_agents_mem_mute_hint).
+# only: what to type about it (_agents_mem_mute_hint). Its kind is
+# "critical" (a stop, a stop that failed, critical pressure: no quiet hours
+# or off switch hides those) unless the caller says _AGENTS_MEM_KIND=memory,
+# as the size and growth warnings do while memory pressure is not critical
+# (notify.sh: _agents_notify_muted).
 _agents_mem_say() {
     local target=""
     printf '%s\n' "$1"
     [[ "${AGENTS_MEM_QUIET:-0}" != 1 ]] || return 0
+    ! _agents_notify_muted "${_AGENTS_MEM_KIND:-critical}" || return 0
     target="$(agents_root_of "$2" "$3" 2>/dev/null)" || target=""
-    AGENTS_NOTIFY=true _agents_notify "$1${4:-}" "$target" memory
+    AGENTS_NOTIFY=true _AGENTS_NOTIFY_KIND="${_AGENTS_MEM_KIND:-critical}" _agents_notify "$1${4:-}" "$target" memory
 }
 
 # _agents_mem_state_get TOKEN — set the caller's step, last, ts, grew, srss and
@@ -545,6 +550,10 @@ agents_mem_tick() {
     stopkib="$(_agents_mem_kill_kib "$total")"; warn="$(_agents_mem_warn_kib "$stopkib")"
     screen=$((warn / 2)); floor=0
     [[ "$level" == warn || "$level" == critical ]] && floor=524288
+    # A size or growth warning can be silenced (notify.sh: quiet hours, the
+    # "memory" kind), but not while memory pressure is critical.
+    local mkind=memory
+    [[ "$level" != critical ]] || mkind=critical
     snap="$(agents_snapshot)"
     cands="$(printf '%s\n' "$snap" | AGENTS_NAMES="$AGENTS_NAMES" \
         _agents_awk "lib_proc memory" -v self="$AGENTS_SELF" -v screen="$screen" -v floor="$floor" -v max=8)"
@@ -662,7 +671,7 @@ agents_mem_tick() {
             else
                 _agents_mem_record warn "$pid" "$name" "$label" "$proj" "$session" "$fp" "$rss" "$free" "$su"
                 _agents_mem_mute_hint "$what"; hint="$REPLY"
-                _agents_mem_say "$msg" "$pid" "$snap" "$hint"
+                _AGENTS_MEM_KIND="$mkind" _agents_mem_say "$msg" "$pid" "$snap" "$hint"
             fi
             [[ $v -le $step ]] || step="$v"
         elif [[ $v -lt $step && $read == 1 ]]; then
@@ -682,7 +691,7 @@ agents_mem_tick() {
                 elif [[ "$dry" == true ]]; then echo "would warn: $msg"
                 else
                     _agents_mem_record grow "$pid" "$name" "$label" "$proj" "$session" "$fp" "$rss" "$free" "$su"
-                    _agents_mem_say "$msg" "$pid" "$snap"; grew=1
+                    _AGENTS_MEM_KIND="$mkind" _agents_mem_say "$msg" "$pid" "$snap"; grew=1
                 fi
             fi
         fi
@@ -886,6 +895,28 @@ _agents_mem_tsv_row() {
         "$stop" "$e" "${ev:--}" "$(_agents_mem_what "${name:--}" "${label:--}")" "${proj:--}" "${fp:-0}"
 }
 
+# _agents_mem_mute_rows — the menu's mute rows, after the memg row:
+#   mutes COUNT
+#   mute NAME LEVEL_KIB CEIL_KIB MUTED_EPOCH   (COUNT of them)
+# The mutes row comes even with COUNT 0: it tells the menu that this agents
+# takes its mute and unmute clicks (`agents mem mute|unmute --notify`, a
+# PID@START, `--hex`). One mute row per mute that holds: the program's
+# identity, the size it was muted at, the size past which the guard speaks
+# again (_agents_mem_mute_ceil) and when it was made. From memguard.mutes
+# alone (_agents_mem_mutes_read): no process is started, and with no file
+# nothing is read. AGENTS_MEM_IGNORE is a setting, not a mute: not listed.
+_agents_mem_mute_rows() {
+    local now id lv at n=0 out=""
+    _agents_now now
+    _agents_mem_mutes_read "$now"
+    while IFS=$'\t' read -r id lv at _; do
+        [[ -n "$id" ]] || continue
+        _agents_mem_mute_ceil "$lv"
+        out+="mute"$'\t'"$id"$'\t'"$lv"$'\t'"$REPLY"$'\t'"$at"$'\n'; n=$((n + 1))
+    done <<<"$_AGENTS_MEM_MUTES"
+    printf 'mutes\t%s\n%s' "$n" "$out"
+}
+
 # _agents_mem_show — `agents mem`: the machine's memory and swap as bars, the
 # guard, the processes holding the most (by footprint on macOS) on a bar to the
 # guard's stop size, with the session and project each runs in (a muted
@@ -1026,18 +1057,60 @@ _agents_mem_mute_ends() {
     fi
 }
 
-# _agents_mem_mute NAME|PID [--for DURATION|--forever] — `agents mem mute`:
-# hold back the size warnings about that program, at the size it holds now
-# (_agents_mem_mute_find). A second mute of the same program replaces the
-# first, at the new size.
+# What the menu's clicks send (configs/swiftbar/agents.10s.sh). SwiftBar
+# makes a shell command line of an action's parameters, so a program's name,
+# which a process chose, never goes there as it is unless it is plain:
+#   PID@START   the process a menu row listed; one that is gone, or whose
+#               pid now names another process, is refused (_agents_pid_token)
+#   --hex HEX   a name as the hex digits of its bytes (_agents_mem_unhex)
+#   --notify    the result as a notification: a click has no terminal
+#               (_agents_mem_told)
+
+# _agents_mem_unhex HEX — REPLY: the text HEX spells, two hex digits a byte.
+# False (REPLY empty) for anything else: an odd length, over 256 bytes, a
+# digit that is none, or a control character (a NUL, a tab or a newline is
+# never part of a name).
+_agents_mem_unhex() {
+    local h="${1:-}" i c out=""
+    REPLY=""
+    [[ -n "$h" && ${#h} -le 512 && $((${#h} % 2)) -eq 0 && "$h" =~ ^[0-9a-fA-F]+$ ]] || return 1
+    for ((i = 0; i < ${#h}; i += 2)); do
+        [[ $((16#${h:i:2})) -ge 32 && $((16#${h:i:2})) -ne 127 ]] || return 1
+        printf -v c '%b' "\\x${h:i:2}"
+        out+="$c"
+    done
+    REPLY="$out"
+}
+
+# _agents_mem_told FUNC [ARG...] — FUNC ARG…, and with --notify among ARG
+# (taken out of them) the first line of what it said as a notification too.
+_agents_mem_told() {
+    local f="$1" a note="" out rc=0 args=()
+    shift
+    for a in "$@"; do if [[ "$a" == --notify ]]; then note=1; else args+=("$a"); fi; done
+    if [[ -z "$note" ]]; then "$f" ${args[@]+"${args[@]}"}; return; fi
+    out="$("$f" ${args[@]+"${args[@]}"} 2>&1)" || rc=$?
+    if [[ -z "$out" ]]; then :; elif [[ $rc -eq 0 ]]; then printf '%s\n' "$out"; else printf '%s\n' "$out" >&2; fi
+    out="${out%%$'\n'*}"; out="${out#agents: }"
+    [[ -z "$out" ]] || AGENTS_NOTIFY=true _agents_notify "$(tr '[:lower:]' '[:upper:]' <<<"${out:0:1}")${out:1}"
+    return $rc
+}
+
+# _agents_mem_mute NAME|PID[@START]|--hex HEX [--for DURATION|--forever] —
+# `agents mem mute`: hold back the size warnings about that program, at the
+# size it holds now (_agents_mem_mute_find). A second mute of the same
+# program replaces the first, at the new size. A name given as --hex is
+# always a name, never a PID.
 _agents_mem_mute() {
     local u="usage: agents mem mute NAME|PID [--for 7d|--forever]"
-    local target="" idle="$_AGENTS_MEM_MUTE_IDLE" til=0 span="" now id level out="" line n=0 word ends
+    local target="" idle="$_AGENTS_MEM_MUTE_IDLE" til=0 span="" now id level out="" line n=0 word ends hex=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --forever) idle=0 span="" ;;
             --for)     span="$(agents_parse_duration "${2:-}")" || { echo "$u" >&2; return 2; }
                        idle=0; shift ;;
+            --hex)     [[ -z "$target" ]] && _agents_mem_unhex "${2:-}" && [[ ! "$REPLY" =~ ^[0-9]+$ ]] || { echo "$u" >&2; return 2; }
+                       target="$REPLY" hex=1; shift ;;
             -*)        echo "$u" >&2; return 2 ;;
             *)         [[ -z "$target" ]] || { echo "$u" >&2; return 2; }
                        target="$1" ;;
@@ -1045,6 +1118,10 @@ _agents_mem_mute() {
         shift
     done
     [[ -n "$target" ]] || { echo "$u" >&2; return 2; }
+    # A PID@START (a menu row's process): its pid, when it is still that one.
+    if [[ -z "$hex" ]] && _agents_token "$target"; then
+        _agents_pid_token target "$target" "$u" || return 1
+    fi
     _agents_now now
     if ! _agents_mem_mute_find "$target"; then
         if [[ "$target" =~ ^[0-9]+$ ]]; then echo "agents: no process with pid $target" >&2
@@ -1078,12 +1155,20 @@ _agents_mem_mute() {
     echo "still on: its stop size, the growth warning, and every warning while memory pressure is critical (agents mem unmute $word)"
 }
 
-# _agents_mem_unmute NAME|--all — `agents mem unmute`: drop the mute of that
-# identity; with none of exactly that name, of every script of that program
-# (node: node (a.js) and node (b.js)); --all, every mute.
+# _agents_mem_unmute NAME|--hex HEX|--all — `agents mem unmute`: drop the
+# mute of that identity; with none of exactly that name, of every script of
+# that program (node: node (a.js) and node (b.js)); --all, every mute. A name
+# given as --hex (the menu's click) is that one identity and nothing else:
+# never --all, never a program's other scripts.
 _agents_mem_unmute() {
-    local now line id out="" gone="" exact=0
-    [[ $# -eq 1 && -n "$1" ]] && [[ "$1" == --all || "$1" != -* ]] || { echo "usage: agents mem unmute NAME|--all" >&2; return 2; }
+    local now line id out="" gone="" exact=0 all=""
+    if [[ $# -eq 2 && "$1" == --hex ]] && _agents_mem_unhex "$2"; then
+        set -- "$REPLY"; exact=1
+    elif [[ $# -eq 1 && "$1" == --all ]]; then
+        all=1
+    elif [[ $# -ne 1 || -z "$1" || "$1" == -* ]]; then
+        echo "usage: agents mem unmute NAME|--all" >&2; return 2
+    fi
     _agents_now now
     _agents_mem_mutes_lock || { _agents_mem_mutes_nolock; return 1; }
     _agents_mem_mutes_read "$now"
@@ -1091,7 +1176,7 @@ _agents_mem_unmute() {
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
         id="${line%%$'\t'*}"
-        if [[ "$1" == --all || "$id" == "$1" ]] || [[ $exact == 0 && "$id" == "$1 ("*")" ]]; then
+        if [[ -n "$all" || "$id" == "$1" ]] || [[ $exact == 0 && "$id" == "$1 ("*")" ]]; then
             gone+="$id"$'\n'
         else
             out+="$line"$'\n'
@@ -1104,7 +1189,7 @@ _agents_mem_unmute() {
     fi
     _agents_mem_mutes_unlock
     if [[ -z "$gone" ]]; then
-        if [[ "$1" == --all ]]; then echo "nothing is muted"; return 0; fi
+        if [[ -n "$all" ]]; then echo "nothing is muted"; return 0; fi
         echo "agents: no mute for '$1' (agents mem mutes)" >&2
         return 1
     fi
@@ -1129,14 +1214,26 @@ _agents_mem_mutes_list() {
     [[ $n -gt 0 || -n "${AGENTS_MEM_IGNORE:-}" ]] || echo "nothing is muted (agents mem mute NAME|PID)"
 }
 
-# agents_mem [show|check [-n]|guard|log [N]|restart|mute …|unmute …|mutes] —
-# `agents mem`.
+# agents_mem [show|status|check [-n]|guard|log [N]|restart|mute …|unmute …|mutes] —
+# `agents mem` (status is show's other name). The view fails, after what it
+# could read, where the process table cannot be read: its list would be empty.
 agents_mem() {
     local a
     case "${1:-show}" in
-        show)   _agents_mem_show ;;
-        mute)   shift; _agents_mem_mute "$@" ;;
-        unmute) shift; _agents_mem_unmute "$@" ;;
+        show|status|mutes|guard|restart)
+                a="${1:-show}"; [[ $# -eq 0 ]] || shift
+                _agents_no_args "agents mem $a" "$@" || return
+                set -- "$a" ;;
+        log)    [[ $# -le 2 ]] || { echo "usage: agents mem log [N]" >&2; return 2; } ;;
+    esac
+    case "${1:-show}" in
+        show|status)
+                _agents_mem_show || return
+                _agents_mem_ps_ok && return 0
+                echo "agents: cannot read the process table (is ps blocked by a sandbox?): no process is listed" >&2
+                return 1 ;;
+        mute)   shift; _agents_mem_told _agents_mem_mute "$@" ;;
+        unmute) shift; _agents_mem_told _agents_mem_unmute "$@" ;;
         mutes)  _agents_mem_mutes_list ;;
         check)  shift
                 for a in "$@"; do
@@ -1162,6 +1259,6 @@ agents_mem() {
                 fi
                 launchctl bootstrap "gui/$UID" "$HOME/Library/LaunchAgents/$AGENTS_MEM_LABEL.plist" 2>/dev/null || true
                 launchctl kickstart -k "gui/$UID/$AGENTS_MEM_LABEL" ;;
-        *)      echo "usage: agents mem [show|check [-n]|guard|log [N]|restart|mute NAME|PID [--for 7d|--forever]|unmute NAME|--all|mutes]" >&2; return 2 ;;
+        *)      echo "usage: agents mem [status|check [-n]|guard|log [N]|restart|mute NAME|PID [--for 7d|--forever]|unmute NAME|--all|mutes]" >&2; return 2 ;;
     esac
 }
