@@ -367,3 +367,19 @@ _agents_quote() { local sq="'" r="'\\''"; printf "'%s'" "${1//$sq/$r}"; }
 
 _agents_field() { local a; read -r -a a <<<"$2"; echo "${a[$1 - 1]}"; }   # N WORDS
 _agents_clock() { date -r "$1" +%H:%M 2>/dev/null || date -d "@$1" +%H:%M 2>/dev/null; }
+
+# _agents_no_desktop_login — true on macOS when this account has no desktop
+# session (an SSH-only login): launchd has no gui domain, so a LaunchAgent
+# can't be started now and waits for the next login. Asked once a run
+# (_AGENTS_NOGUI); the same test as health_check.sh's no_desktop_login.
+_agents_no_desktop_login() {
+    if [[ -z "${_AGENTS_NOGUI:-}" ]]; then
+        _AGENTS_NOGUI=false
+        if [[ "${OSTYPE:-}" == darwin* ]] && command -v launchctl >/dev/null 2>&1 \
+            && [[ "$(launchctl print "gui/$UID" 2>&1 >/dev/null)" == *"Could not find domain"* ]]; then
+            _AGENTS_NOGUI=true
+        fi
+    fi
+    [[ "$_AGENTS_NOGUI" == true ]]
+}
+_AGENTS_NO_GUI_WHY="no desktop login for this account (SSH?): launchd starts it at your next login"

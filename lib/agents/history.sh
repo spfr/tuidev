@@ -339,6 +339,8 @@ _agents_sampler_line() {
         fix="AGENTS_SAMPLER=0 in agents.conf; agents watch samples while it runs"
     elif [[ "${OSTYPE:-}" != darwin* && -f "$units/tuidev-sample.timer" ]]; then
         fix="systemctl --user enable --now tuidev-sample.timer starts one"
+    elif _agents_no_desktop_login; then
+        fix="$_AGENTS_NO_GUI_WHY"
     else
         fix="tuidev install --pack monitoring starts one"
     fi

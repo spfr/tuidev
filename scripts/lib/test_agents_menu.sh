@@ -401,7 +401,8 @@ for bad in "X | $A terminal=false refresh=true param1=kill param2=-y param3=--no
            "X | $A param1=open-term terminal=false param2=kill param3=--confirm-gui param4=7@S7"; do
     [[ -n "$(printf '%s\n' "$bad" | stops_unasked "$tmp/v.tsv")" ]] || fail "the checker passes: $bad"
 done
-for good in "X | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=8@S8" \
+for good in "X | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=8@S8" \
+            "X | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=8@S8" \
             "X | $A terminal=false refresh=true param1=kill param2=--confirm-gui param3=--notify param4=9@S9" \
             "X | $VIEW param3=kill param4=7@S7" "X | $VIEW param3=term param4=6@S6" "X | $VIEW param3=reap param4=--all" \
             "X | $A terminal=false refresh=true param1=forward param2=close param3=--all" \
@@ -433,7 +434,7 @@ for t in 4100@Wed_Oct_14_06:00:00_2026 6100@Wed_Oct_14_06:00:00_2026; do
     [[ -z "$bad" ]] || fail "a click signals $t, which is to check first: $bad"
     [[ "$(printf '%s\n' "$m" | grep -F "=$t" | grep -c 'Kill tree… | ')" == "$(printf '%s\n' "$m" | grep -F "=$t" | grep -c 'Kill tree')" ]] || fail "Kill tree for $t without the terminal"
 done
-has "--Kill tree | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon"$'\n' "a safe-to-stop stale tree is one click"
+has "--Kill tree | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon"$'\n' "a safe-to-stop stale tree is one click"
 # A hog and a session are never "safe to stop"; a command follows its verdict.
 has "----Terminate (SIGTERM)… | $VIEW param3=term param4=9100@Wed_Oct_14_09:13:30_2026 sfimage=xmark.octagon"$'\n' "a hog"
 hasnt "Terminate (SIGTERM) |" "a hog's Terminate without the terminal"

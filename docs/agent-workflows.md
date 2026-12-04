@@ -684,6 +684,8 @@ The sampler and the memory guard work in the background, so when one stops nothi
 | `menu plugin` (macOS) | the plugin the pack placed is there, from the tuidev installed now | fails when the file is gone; warns when it is from an older version, or SwiftBar runs another copy (`tuidev update --configs`); no row before the pack has placed one |
 | `menu at login` (macOS) | the pack's job starts SwiftBar at login | warns when SwiftBar is installed and the job is not (`tuidev update --configs`); skipped under `AGENTS_BAR_LOGIN=0`; no row without SwiftBar |
 
+On a Mac account with no desktop login (an SSH-only one, where `launchctl print gui/$UID` finds no domain) the `sampler` and a stopped `memory guard` are skipped, not failed: `no desktop login for this account (SSH?): launchd starts it at your next login`. The sampler line under `agents` and `agents report` says the same.
+
 `agents doctor --fix` restarts what failed through the commands that already do it (the sampler's job, then one sample; the guard with `agents mem restart`), then probes again; `--fix -n` prints what it would run. Exit codes: `0` nothing failed, `1` something still fails, `2` a bad argument. [`tuidev check`](updating.md#checking-the-install-tuidev-check) shows the same rows (`agents doctor --tsv`), so the two never disagree.
 
 ## History and `agents report`

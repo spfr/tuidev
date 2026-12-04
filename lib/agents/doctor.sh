@@ -120,6 +120,10 @@ _agents_doctor_sampler() {
         _agents_doctor_row skip sampler "nothing here can run one on a schedule: $REPLY (agents watch samples while it runs)"
         return 0
     fi
+    if _agents_no_desktop_login; then
+        _agents_doctor_row skip sampler "$_AGENTS_NO_GUI_WHY"
+        return 0
+    fi
     _agents_doctor_sampler_fix
     _agents_doctor_row fail sampler "$line" "${REPLY:-tuidev install --pack monitoring}"
 }
@@ -140,7 +144,8 @@ _agents_doctor_guard() {
     case "$st" in
         on)       _agents_doctor_row ok "memory guard" "on (pid $pid)" ;;
         stalled)  _agents_doctor_row fail "memory guard" "stalled: pid $pid has not looked for ${age}s" "agents mem restart" ;;
-        stopped)  _agents_doctor_row fail "memory guard" "installed, but no guard runs" "agents mem restart" ;;
+        stopped)  if _agents_no_desktop_login; then _agents_doctor_row skip "memory guard" "$_AGENTS_NO_GUI_WHY"
+                  else _agents_doctor_row fail "memory guard" "installed, but no guard runs" "agents mem restart"; fi ;;
         off)      _agents_doctor_row skip "memory guard" "off (AGENTS_MEM_GUARD=off)" ;;
         unknown)  _agents_doctor_row skip "memory guard" "the process table can't be read from inside a sandbox" ;;
         *)        _agents_doctor_row warn "memory guard" "nothing runs one here ($(_agents_mem_unit) is not installed)" "tuidev install --pack monitoring" ;;
