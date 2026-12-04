@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.29.2] - 2026-12-04
+## [3.29.3] - 2026-12-04
+
+3.29.2 was tagged but never published (a test failed on Linux); this is that release.
 
 ### Fixed
 
