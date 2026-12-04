@@ -83,6 +83,7 @@ _agents_jump_command() {
 # a click can't take anywhere: only when terminal-notifier is missing or
 # failed. One the timeout cut off (124) may well have posted, or be waiting
 # on macOS's first permission prompt, and a second banner would repeat it.
+# Under the test harness (AGENTS_TESTING) the real osascript is never run.
 _agents_notify() {
     [[ "${AGENTS_NOTIFY:-false}" == true ]] || return 0
     local tn tok _app bundle _click cmd args rc
@@ -99,6 +100,8 @@ _agents_notify() {
         rc=0; _agents_timeout 5 "$tn" "${args[@]}" >/dev/null 2>&1 || rc=$?
         [[ $rc -ne 0 && $rc -ne 124 ]] || return 0
     fi
-    command -v osascript >/dev/null 2>&1 || return 0
+    local osa; osa="$(command -v osascript 2>/dev/null)" || return 0
+    # Under the test harness only a stub posts: never this machine's own.
+    [[ -z "${AGENTS_TESTING:-}" || "$osa" != /usr/bin/osascript ]] || return 0
     osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "agents"' -e 'end run' "$1" >/dev/null 2>&1 || true
 }
