@@ -560,65 +560,6 @@ grep -q '^620@' "$AGENTS_RUN_DIR/memguard.state" || fail "the look saved its sta
 FPS=""; psfix="$psfix_small"
 pass "a probe cut off: no stop, no warning, the last footprint stands; the look ends and the heartbeat advances"
 
-# 4f2. A warning is said once per process, not once per sighting. One whose
-#      RSS falls out of the candidates (a VM, a JVM: the footprint is mostly
-#      compressed) and comes back is not warned about again while it lives;
-#      a new process under the same pid is. One that sits at the warning
-#      size is not warned about at each crossing, only after it fell an
-#      eighth under it.
-reset
-big="$(printf '%s\n' "$psfix_small" | awk -v g="$G" '$1 == 620 { $6 = g * 5 } { print }')"
-low="$(printf '%s\n' "$psfix_small" | awk '$1 == 620 { $6 = 900000 } { print }')"
-psfix="$big"; FPS=$'620\t'$((9 * G))
-out="$(tick 11000)"
-[[ "$out" == *"node (invoiceTotalSum.test.js) in store holds 9.0G"* ]] || fail "past the warning by footprint: $out"
-psfix="$low"; FPS=""
-out="$(tick 11005)$(tick 11010)"
-[[ -z "$out" ]] || fail "out of the candidates: nothing to say: $out"
-grep -q '^620@' "$AGENTS_RUN_DIR/memguard.state" || fail "its state was dropped while it runs: $(cat "$AGENTS_RUN_DIR/memguard.state")"
-psfix="$big"; FPS=$'620\t'$((9 * G))
-out="$(tick 11015)$(tick 11020)"
-[[ -z "$out" ]] || fail "back among the candidates at the same step: warned again: $out"
-[[ "$(grep -c $'\twarn\t620\t' "$AGENTS_DATA_DIR/memory.tsv")" == 1 ]] || fail "one warn incident: $(cat "$AGENTS_DATA_DIR/memory.tsv")"
-# At the line: 7.9 GB, then 8.1 GB again, is the same step; 6 GB is not.
-FPS=$'620\t'$((79 * G / 10)); out="$(tick 11025)"
-FPS=$'620\t'$((81 * G / 10)); out+="$(tick 11030)"
-[[ -z "$out" ]] || fail "crossing the warning size again from just under it: $out"
-FPS=$'620\t'$((6 * G)); out="$(tick 11035)"
-FPS=$'620\t'$((9 * G)); out+="$(tick 11040)"
-[[ "$out" == *"holds 9.0G"* ]] || fail "back past the warning after falling well under it: $out"
-# Out of the candidates again, then critical pressure brings it back (the
-# floor) with the probe cut off: it is judged by its RSS, never by the 9 GB
-# it held before it left, so it is not stopped.
-psfix="$low"; FPS=""
-tick 11045 >/dev/null
-[[ "$(grep '^620@' "$AGENTS_RUN_DIR/memguard.state")" == "620@Wed_Oct_14_09:00:05_2026 1 0 0 1 0" ]] || fail "kept: its step and grew (6 to 9 GB in 5 s) only: $(cat "$AGENTS_RUN_DIR/memguard.state")"
-MACH=$'50331648\t3\tcritical\t2097152\t2097152'
-rm -f "$tmp/killed" "$tmp/sampled"
-out="$(FP_RC=124 tick 11050)"
-[[ ! -s "$tmp/killed" ]] || fail "stopped for a footprint it held before it left: $out"
-[[ "$out" != *"Stopped"* && "$out" != *"holds 9.0G"* ]] || fail "judged by an old footprint: $out"
-MACH=$'50331648\t40\tnormal\t1048576\t2097152'
-# Back in view: sampled at once, not after _AGENTS_MEM_RECHECK.
-psfix="$big"; FPS=$'620\t'$((9 * G)); rm -f "$tmp/sampled"
-out="$(tick 11055)"
-[[ "$(samples 620)" == 1 && -z "$out" ]] || fail "back in view: sampled at once, and nothing new to say: $(samples 620) $out"
-# Its pid given to another process while its line is kept: that one is new.
-psfix="$low"; FPS=""
-tick 11060 >/dev/null
-grep -q '^620@Wed_Oct_14_09:00:05_2026 ' "$AGENTS_RUN_DIR/memguard.state" || fail "kept before the pid is reused: $(cat "$AGENTS_RUN_DIR/memguard.state")"
-psfix="$(printf '%s\n' "$big" | sed 's/09:00:05 2026 /09:30:00 2026 /')"; FPS=$'620\t'$((9 * G))
-[[ "$psfix" == *"09:30:00 2026 /usr/local/bin/node"* ]] || fail "fixture: a new start for pid 620"
-out="$(tick 11065)"
-[[ "$out" == *"holds 9.0G"* ]] || fail "a new process under the same pid is warned about: $out"
-! grep -q '^620@Wed_Oct_14_09:00:05_2026 ' "$AGENTS_RUN_DIR/memguard.state" || fail "the old process's line outlived it: $(cat "$AGENTS_RUN_DIR/memguard.state")"
-# Gone: nothing kept.
-psfix="$(printf '%s\n' "$psfix_small" | awk '$1 != 620')"; FPS=""
-tick 11070 >/dev/null
-! grep -q '^620@' "$AGENTS_RUN_DIR/memguard.state" || fail "a process that ended kept its state: $(cat "$AGENTS_RUN_DIR/memguard.state")"
-psfix="$psfix_small"; FPS=""
-pass "one warning per process and step: not again when it returns to the candidates or hovers at the line; again after a real fall, or for a new process; never judged by a footprint from before it left"
-
 # 4g. The guard's state from its lock and heartbeat: on, stalled past three
 #     polls, unknown when ps can't read the process table (a sandbox).
 reset

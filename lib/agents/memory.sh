@@ -287,35 +287,6 @@ _agents_mem_state_get() {
     done <<<"${_AGENTS_MEM_STATE:-}"
 }
 
-# _agents_mem_state_keep NEWS SNAPSHOT — what the guard already said about the
-# processes this look did not see (not in NEWS) that still run, by PID@START
-# in SNAPSHOT, as state lines: the guard looks only at the largest few by RSS,
-# and a process whose RSS falls under the screening size, or that was among
-# them only while memory pressure was up, would otherwise come back as new and
-# be warned about again, each time (a VM or a JVM whose footprint is mostly
-# compressed). Only its step and grew are kept: its last footprint, that
-# sample's time and RSS are zeroed, so when it comes back it is sampled at
-# once and never judged by a size it held before it left. At most 32, and
-# one more awk only when there is one. Any pid may be kept (self=0): the
-# session that runs `agents mem check` too.
-_agents_mem_state_keep() {
-    local t s g pids="" left="" alive n=0
-    while read -r t s l w g r; do
-        [[ "$t" =~ ^([0-9]+)@ && $'\n'"$1" != *$'\n'"$t "* ]] || continue
-        [[ $((n += 1)) -le 32 ]] || break
-        [[ "$s" =~ ^[0-9]+$ ]] || s=0
-        [[ "$g" =~ ^[0-9]+$ ]] || g=0
-        pids+="${t%%@*} " left+="$t $s $l $w $g $r"$'\n'
-    done <<<"${_AGENTS_MEM_STATE:-}"
-    [[ -n "$pids" ]] || return 0
-    alive="$(printf '%s\n' "$2" | AGENTS_NAMES="$AGENTS_NAMES" \
-        _agents_awk "lib_proc memory" -v self=0 -v screen=0 -v max=64 -v pids=" $pids" | cut -f1,2 | tr '\t' '@')"
-    while read -r t s; do
-        [[ -z "$t" || $'\n'"$alive"$'\n' != *$'\n'"$t"$'\n'* ]] || printf '%s %s\n' "$t" "$s"
-    done <<<"$left"
-    return 0
-}
-
 # _agents_mem_step FP WARN — 0 under WARN, 1 past it, 2 past twice it, 3 past
 # four times… (a warning for each step up).
 _agents_mem_step() {
@@ -350,7 +321,7 @@ agents_mem_tick() {
     local total free level su stot warn stopkib screen floor snap cands fps="" now
     local pid start rss uid name label root rkind fp f v tok step last ts grew srss rate news="" prev="" first=""
     local what proj session msg stopped="" dry="${AGENTS_DRY_RUN:-false}" meas=0 busy=0 want=" " pf pts seen
-    local fall=0 hot=0 late=0 tool tstart tname esc gone=" " why kept
+    local fall=0 hot=0 late=0 tool tstart tname esc gone=" " why
     [[ "$AGENTS_MEM_GUARD" != off ]] || { echo "the memory guard is off (AGENTS_MEM_GUARD=off)"; return 0; }
     _agents_now now
     IFS=$'\t' read -r total free level su stot <<<"$(agents_mem_machine)"
@@ -458,10 +429,7 @@ agents_mem_tick() {
             fi
             step="$v"
         elif [[ $v -lt $step ]]; then
-            # Down a step only an eighth under that step's size: one that
-            # sits at the line is not warned about at every crossing.
-            v="$(_agents_mem_step $((fp + fp / 7)) "$warn")"
-            [[ $v -ge $step ]] || step="$v"
+            step="$v"
         fi
         # Growth since the last look, in KiB/s: one warning per process.
         if [[ "$grew" == 0 && $ts -gt 0 && $now -gt $ts && $fp -ge 1048576 ]]; then
@@ -487,8 +455,6 @@ agents_mem_tick() {
     fi
     _agents_mem_next "$level" "$fall" "$hot" "$stopkib" "$screen" "$cands" "$snap"
     [[ "$dry" == true ]] && return 0
-    kept="$(_agents_mem_state_keep "$news" "$snap")"
-    [[ -z "$kept" ]] || news+="$kept"$'\n'
     _AGENTS_MEM_STATE="$news" _AGENTS_MEM_LEVEL="$level" _AGENTS_MEM_FREE="$free $now"
     _agents_mem_state_save
 }
@@ -556,8 +522,7 @@ _agents_mem_respawned() {
 # "level LEVEL", "free FREE_PCT EPOCH" (the last look's), one "stop<TAB>EPOCH
 # <TAB>TOOL_TOKEN<TAB>WHAT<TAB>PID" line per stop of the last
 # _AGENTS_MEM_RESPAWN seconds, then one "TOKEN step last_kib ts grew srss_kib"
-# line per candidate of the last look, and per process it said something
-# about that still runs (_agents_mem_state_keep: step and grew only).
+# line per candidate.
 _agents_mem_state_load() {
     local line
     _AGENTS_MEM_STATE="" _AGENTS_MEM_LEVEL=- _AGENTS_MEM_FREE="" _AGENTS_MEM_STOPS=""
