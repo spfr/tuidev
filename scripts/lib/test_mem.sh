@@ -30,7 +30,7 @@ cat > "$tmp/bin/agents" <<EOF
 echo "\$*" >> "$tmp/state/calls"
 if [[ -t 0 ]]; then echo "stdin is a terminal: \$*" >> "$tmp/state/calls"; fi
 case "\$*" in
-    "doctor --tsv") cat "$tmp/state/doctor" ;;
+    "doctor --tsv") cat "$tmp/state/doctor"; ! grep -q '^fail' "$tmp/state/doctor" ;;   # exit 1 on a failed row, as agents does
     "reap -n")      cat "$tmp/state/reap"; [[ ! -e "$tmp/state/reap.fail" ]] ;;
     "mem show")     printf 'MEMORY  32%% used of 48.0G\nGUARD   on\n\nINCIDENTS\n  an old incident\n' ;;
     "mem restart")  printf 'ok\tmemory guard\ton (pid 77)\t\n' > "$tmp/state/doctor" ;;
@@ -59,6 +59,19 @@ out="$(mem < /dev/null 2>&1)"
 [[ "$out" == *'fix (NEVER automated: they may be doing work only you can judge): agents why PID'* ]] || fail "the check-first leftovers are not NEVER: $out"
 [[ "$(calls | sort -u | tr '\n' ',')" == "doctor --tsv,mem show,reap -n," ]] || fail "the report ran something else: $(calls)"
 pass "report: the guard, the leftovers and each fix's tier; only agents' read-only commands run"
+
+# 1b. doctor exits 1 when another of its rows failed (the sampler): the
+#     guard's row is still read. A row that is neither ok nor failed (no
+#     guard installed) is information, with the command that brings one.
+printf 'fail\tsampler\tno sampler has run yet\tx\nok\tmemory guard\ton (pid 77)\t\n' > "$tmp/state/doctor"; reap_none
+out="$(mem < /dev/null 2>&1)"
+[[ "$out" == *"✓ Memory guard: on (pid 77)"* && "$out" != *"has no row"* ]] || fail "a failed sampler row hid the guard's: $out"
+printf 'warn\tmemory guard\tnothing runs one here (dev.tuidev.memguard is not installed)\ttuidev install --pack monitoring\n' > "$tmp/state/doctor"
+out="$(mem < /dev/null 2>&1)"
+[[ "$out" == *"ℹ Memory guard: nothing runs one here (dev.tuidev.memguard is not installed)"*"fix: tuidev install --pack monitoring"* && "$out" != *"⚠"* ]] \
+    || fail "no guard installed: $out"
+guard_stopped; reap_two; : > "$tmp/state/calls"
+pass "the guard's row is read when doctor exits 1; no guard installed is information with the command"
 
 # 2. --fix without a terminal: the plan and the command to run; nothing runs.
 : > "$tmp/state/calls"
