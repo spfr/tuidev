@@ -187,7 +187,7 @@ Running (6) · 10 flagged | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjo
 ----Copy details | bash="@TMP@/menu-agents" terminal=false param1=why param2=--copy param3=5090@Wed_Oct_14_06:00:00_2026 sfimage=doc.on.doc
 ----Show session | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=ps param4=5000 sfimage=terminal
 ----Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=5090@Wed_Oct_14_06:00:00_2026 sfimage=info.circle
---✳ app · working · 1.0 cores · 1.0G | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="@TMP@/menu-agents" terminal=false param1=reveal param2=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
+--✳ app · working · 1.0 cores · 1.0G | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
 ----Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 sfimage=arrow.up.forward.app
 ----~/work/app | symbolize=false
 ----claude · pid 90419 · up 1h42m · 4 children · ports 41234,41235 | symbolize=false
@@ -200,7 +200,7 @@ Running (6) · 10 flagged | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjo
 ----Copy path | bash="@TMP@/menu-agents" terminal=false param1=copy-path param2=90419@Wed_Oct_14_07:31:08_2026 sfimage=doc.on.doc
 ----Open in Finder | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=90419@Wed_Oct_14_07:31:08_2026 sfimage=folder
 ----Copy PID | bash="@REPO@/configs/swiftbar/agents.10s.sh" terminal=false param1=copy param2=90419 sfimage=number
---✳ shop/fix-cart · working · 0.1 cores · 632M | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="@TMP@/menu-agents" terminal=false param1=reveal param2=84091@Wed_Oct_14_08:40:22_2026 symbolize=false
+--✳ shop/fix-cart · working · 0.1 cores · 632M | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=84091@Wed_Oct_14_08:40:22_2026 symbolize=false
 ----Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=84091@Wed_Oct_14_08:40:22_2026 sfimage=arrow.up.forward.app
 ----~/work/shop/.claude/worktrees/fix-cart | symbolize=false
 ----claude · pid 84091 · up 33m · 1 children | symbolize=false
@@ -214,7 +214,7 @@ Running (6) · 10 flagged | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjo
 ----Copy path | bash="@TMP@/menu-agents" terminal=false param1=copy-path param2=84091@Wed_Oct_14_08:40:22_2026 sfimage=doc.on.doc
 ----Open in Finder | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=84091@Wed_Oct_14_08:40:22_2026 sfimage=folder
 ----Copy PID | bash="@REPO@/configs/swiftbar/agents.10s.sh" terminal=false param1=copy param2=84091 sfimage=number
---⬡ repo · tests 1m00s · 0.0 cores · 298M | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="@TMP@/menu-agents" terminal=false param1=reveal param2=2000@Wed_Oct_14_08:30:00_2026 symbolize=false
+--⬡ repo · tests 1m00s · 0.0 cores · 298M | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=2000@Wed_Oct_14_08:30:00_2026 symbolize=false
 ----Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=2000@Wed_Oct_14_08:30:00_2026 sfimage=arrow.up.forward.app
 ----/Users/NAME/repo | symbolize=false
 ----codex · pid 2000 · up 30m · 2 children | symbolize=false
@@ -231,7 +231,7 @@ Running (6) · 10 flagged | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjo
 ----Copy path | bash="@TMP@/menu-agents" terminal=false param1=copy-path param2=2000@Wed_Oct_14_08:30:00_2026 sfimage=doc.on.doc
 ----Open in Finder | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=2000@Wed_Oct_14_08:30:00_2026 sfimage=folder
 ----Copy PID | bash="@REPO@/configs/swiftbar/agents.10s.sh" terminal=false param1=copy param2=2000 sfimage=number
---⬡ repo · tests 2m00s · 1.5 cores · 1.0G | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="@TMP@/menu-agents" terminal=false param1=reveal param2=100@Wed_Oct_14_08:00:00_2026 symbolize=false
+--⬡ repo · tests 2m00s · 1.5 cores · 1.0G | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 symbolize=false
 ----Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ----/Users/NAME/repo | symbolize=false
 ----codex · pid 100 · up 1h0m · 9 children | symbolize=false
@@ -257,32 +257,32 @@ Running (6) · 10 flagged | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjo
 Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=report param4=--since param5=today symbolize=false
 --Where the CPU goes | size=11
 --tests · 295% · 768M | sfimage=checkmark.seal refresh=true symbolize=false
-----app · claude · 102% · 180M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
+----app · claude · 102% · 180M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 sfimage=arrow.up.forward.app
 ------tests · 1 process · claude 90419 · in tmux pane main:2.1 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=90419@Wed_Oct_14_07:31:08_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=90419@Wed_Oct_14_07:31:08_2026 sfimage=info.circle
-----repo · claude · 100% · 270M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · claude · 100% · 270M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------tests · 5 processes · claude 1000 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=1000@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=1000@Wed_Oct_14_08:00:00_2026 sfimage=info.circle
-----repo · codex · 81% · 262M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=100@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · codex · 81% · 262M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------tests · 6 processes · codex 100 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=100@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=100@Wed_Oct_14_08:00:00_2026 sfimage=info.circle
-----myapp · claude · 12% · 48M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=5000@Wed_Oct_14_03:00:00_2026 symbolize=false
+----myapp · claude · 12% · 48M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=5000@Wed_Oct_14_03:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=5000@Wed_Oct_14_03:00:00_2026 sfimage=arrow.up.forward.app
 ------tests · 1 process · claude 5000 | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=5000@Wed_Oct_14_03:00:00_2026 sfimage=info.circle
-----repo · codex · 0% · 5M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=2000@Wed_Oct_14_08:30:00_2026 symbolize=false
+----repo · codex · 0% · 5M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=2000@Wed_Oct_14_08:30:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=2000@Wed_Oct_14_08:30:00_2026 sfimage=arrow.up.forward.app
 ------tests · 2 processes · codex 2000 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=2000@Wed_Oct_14_08:30:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=2000@Wed_Oct_14_08:30:00_2026 sfimage=info.circle
 --browsers · 43% · 292M | sfimage=globe refresh=true symbolize=false
-----repo · codex · 40% · 146M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=100@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · codex · 40% · 146M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------browsers · 1 process · codex 100 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=100@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
@@ -292,30 +292,30 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=200@Wed_Oct_14_08:10:00_2026 sfimage=info.circle
 ------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=200@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
 --agents · 21% · 3.3G | sfimage=sparkles refresh=true symbolize=false
-----repo · claude · 7% · 878M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · claude · 7% · 878M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------agents · 2 processes · claude 1000 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=1000@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=1000@Wed_Oct_14_08:00:00_2026 sfimage=info.circle
-----shop/fix-cart · claude · 7% · 629M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=84091@Wed_Oct_14_08:40:22_2026 symbolize=false
+----shop/fix-cart · claude · 7% · 629M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=84091@Wed_Oct_14_08:40:22_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=84091@Wed_Oct_14_08:40:22_2026 sfimage=arrow.up.forward.app
 ------agents · 1 process · claude 84091 · in Ghostty | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=84091@Wed_Oct_14_08:40:22_2026 sfimage=info.circle
-----repo · codex · 5% · 585M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=100@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · codex · 5% · 585M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------agents · 1 process · codex 100 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=100@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=100@Wed_Oct_14_08:00:00_2026 sfimage=info.circle
-----repo · codex · 1% · 292M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=2000@Wed_Oct_14_08:30:00_2026 symbolize=false
+----repo · codex · 1% · 292M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=2000@Wed_Oct_14_08:30:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=2000@Wed_Oct_14_08:30:00_2026 sfimage=arrow.up.forward.app
 ------agents · 1 process · codex 2000 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=2000@Wed_Oct_14_08:30:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=2000@Wed_Oct_14_08:30:00_2026 sfimage=info.circle
-----myapp · claude · 1% · 292M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=5000@Wed_Oct_14_03:00:00_2026 symbolize=false
+----myapp · claude · 1% · 292M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=5000@Wed_Oct_14_03:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=5000@Wed_Oct_14_03:00:00_2026 sfimage=arrow.up.forward.app
 ------agents · 1 process · claude 5000 | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=5000@Wed_Oct_14_03:00:00_2026 sfimage=info.circle
-----app · claude · <1% · 672M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
+----app · claude · <1% · 672M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 sfimage=arrow.up.forward.app
 ------agents · 1 process · claude 90419 · in tmux pane main:2.1 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=90419@Wed_Oct_14_07:31:08_2026 param5=60 sfimage=eye
@@ -324,18 +324,18 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 ------agents · 2 processes · the codex daemon | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=61904@Tue_Oct_13_14:53:18_2026 sfimage=info.circle
 --builds · 20% · 92M | sfimage=hammer refresh=true symbolize=false
-----repo · codex · 20% · 90M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=100@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · codex · 20% · 90M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=100@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------builds · 2 processes · codex 100 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=100@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=100@Wed_Oct_14_08:00:00_2026 sfimage=info.circle
-----repo · claude · 0% · 1M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · claude · 0% · 1M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------builds · 1 process · claude 1000 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=1000@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=1000@Wed_Oct_14_08:00:00_2026 sfimage=info.circle
 --dev servers · 2% · 321M | sfimage=server.rack refresh=true symbolize=false
-----myapp · claude · 1% · 156M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=5000@Wed_Oct_14_03:00:00_2026 symbolize=false
+----myapp · claude · 1% · 156M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=5000@Wed_Oct_14_03:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=5000@Wed_Oct_14_03:00:00_2026 sfimage=arrow.up.forward.app
 ------dev servers · 2 processes · claude 5000 | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=5000@Wed_Oct_14_03:00:00_2026 sfimage=info.circle
@@ -347,7 +347,7 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 ------dev servers · 1 process · stale: its session ended | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=6100@Wed_Oct_14_06:00:00_2026 sfimage=info.circle
 ------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=6100@Wed_Oct_14_06:00:00_2026 sfimage=xmark.octagon
-----repo · claude · 0% · 8M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · claude · 0% · 8M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------dev servers · 1 process · claude 1000 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=1000@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
@@ -358,7 +358,7 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 ------user scope (~/.claude.json) — starts in every session | symbolize=false
 ------via npx (adds an npm wrapper process) | symbolize=false
 ---------
-------repo · claude · 0% · 253M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
+------repo · claude · 0% · 253M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 --------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 --------MCP server chrome-devtools · 3 processes · claude 1000 · in tmux pane work:1.0 | symbolize=false
 --------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=1001@Wed_Oct_14_08:00:01_2026 param5=60 sfimage=eye
@@ -371,7 +371,7 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 --------MCP server chrome-devtools · 2 processes · stale: its session ended | symbolize=false
 --------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=info.circle
 --------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
-------app · claude · 0% · 200M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
+------app · claude · 0% · 200M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
 --------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 sfimage=arrow.up.forward.app
 --------MCP server chrome-devtools · 2 processes · claude 90419 · in tmux pane main:2.1 | symbolize=false
 --------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=90466@Wed_Oct_14_07:31:11_2026 param5=60 sfimage=eye
@@ -389,28 +389,28 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 --------MCP server example-agent · 1 process · stale: its session ended | symbolize=false
 --------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=60831@Wed_Oct_14_08:23:56_2026 sfimage=info.circle
 --------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=60831@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon
-------repo · claude · 0% · 48M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
+------repo · claude · 0% · 48M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 --------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 --------MCP server example-agent · 1 process · claude 1000 · in tmux pane work:1.0 | symbolize=false
 --------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=1004@Wed_Oct_14_08:00:01_2026 param5=60 sfimage=eye
 --------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=1004@Wed_Oct_14_08:00:01_2026 sfimage=info.circle
 --polling loops · 0% · 16M | sfimage=hourglass refresh=true symbolize=false
-----myapp · claude · 0% · 14M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=5000@Wed_Oct_14_03:00:00_2026 symbolize=false
+----myapp · claude · 0% · 14M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=5000@Wed_Oct_14_03:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=5000@Wed_Oct_14_03:00:00_2026 sfimage=arrow.up.forward.app
 ------polling loops · 8 processes · claude 5000 | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=5000@Wed_Oct_14_03:00:00_2026 sfimage=info.circle
-----repo · claude · 0% · 1M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · claude · 0% · 1M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------polling loops · 1 process · claude 1000 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=1000@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=1000@Wed_Oct_14_08:00:00_2026 sfimage=info.circle
 --other · 0% · 12M | sfimage=ellipsis.circle refresh=true symbolize=false
-----repo · claude · 0% · 5M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
+----repo · claude · 0% · 5M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 ------other · 3 processes · claude 1000 · in tmux pane work:1.0 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=1000@Wed_Oct_14_08:00:00_2026 param5=60 sfimage=eye
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=1000@Wed_Oct_14_08:00:00_2026 sfimage=info.circle
-----shop/fix-cart · claude · 0% · 2M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=84091@Wed_Oct_14_08:40:22_2026 symbolize=false
+----shop/fix-cart · claude · 0% · 2M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=84091@Wed_Oct_14_08:40:22_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=84091@Wed_Oct_14_08:40:22_2026 sfimage=arrow.up.forward.app
 ------other · 1 process · claude 84091 · in Ghostty | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=84091@Wed_Oct_14_08:40:22_2026 sfimage=info.circle
@@ -418,7 +418,7 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 ------other · 1 process · stale: its session ended | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=27681@Wed_Oct_14_09:13:19_2026 sfimage=info.circle
 ------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=27681@Wed_Oct_14_09:13:19_2026 sfimage=xmark.octagon
-----app · claude · 0% · 1M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
+----app · claude · 0% · 1M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 sfimage=arrow.up.forward.app
 ------other · 1 process · claude 90419 · in tmux pane main:2.1 | symbolize=false
 ------Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=90419@Wed_Oct_14_07:31:08_2026 param5=60 sfimage=eye

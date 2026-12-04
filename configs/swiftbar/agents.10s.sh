@@ -1030,10 +1030,10 @@ for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
             *)       state=unknown label="no signal" ;;
         esac
     fi
-    # Clicking the row itself shows the project in Finder (resolved from
-    # PID@START); everything else is in its submenu.
+    # Clicking the row itself goes to the session (agents jump, by PID@START);
+    # its folder and everything else are in its submenu.
     click="$ROW"
-    tok "$pid" "$start" && [[ "$cwd" != - ]] && click="$NOREF param1=reveal param2=$REPLY"
+    tok "$pid" "$start" && click="$NOREF param1=jump param2=--notify param3=$REPLY"
     session_submenu "$pid" "$start" "$kind" "$age_s" "$kids" "$ports" "$cwd" "$herdr"; sub="$SUB"
     warn_rows "$pid" "$mark$who"
     i=1
@@ -1504,8 +1504,15 @@ job_rows_menu() {
                     *)      [[ -n "$named" ]] || { cl "$kind"; line+=" · $REPLY"; } ;;
                 esac
                 memv "${rss:-0}"; line+=" · ${cpu}% · $REPLY"
+                # A session's share goes to the session; what no session
+                # owns (stale) or a daemon shows its folder.
                 click="$ROW"
-                tok "$root" "$start" && [[ "$cwd" != - ]] && click="$NOREF param1=reveal param2=$REPLY"
+                if tok "$root" "$start"; then
+                    case "$kind" in
+                        -|daemon) [[ "$cwd" == - ]] || click="$NOREF param1=reveal param2=$REPLY" ;;
+                        *)        click="$NOREF param1=jump param2=--notify param3=$REPLY" ;;
+                    esac
+                fi
                 put "$d$line | $click symbolize=false"
                 job_submenu "$job" "$n" "$kind" "$root" "$start" "$name" "${unit:--}" "${about:--}" "${via:--}"
                 [[ "$tag" == S ]] || { indent "$SUB"; SUB="$REPLY"; }

@@ -566,7 +566,7 @@ section="$(printf '%s\n' "$menu" | awk '/^Today:/ { on = 1 } on && /^---$/ { exi
 [[ "$(printf '%s\n' "$section" | sed -n 2p)" == "--Where the CPU goes | size=11" ]] || fail "the job breakdown is not first in Today's submenu:"$'\n'"$section"
 first="$(printf '%s\n' "$section" | sed -n 3p)"
 [[ "$first" == "--tests · 99% · 178M | sfimage=checkmark.seal refresh=true symbolize=false" ]] || fail "busiest job line: $first"
-[[ "$section" == *$'\n'"----app · claude · 99% · 178M | bash=\"$tmp/agents-stub\" terminal=false param1=reveal param2=300@Wed_Oct_14_08:00:00_2026 symbolize=false"* ]] \
+[[ "$section" == *$'\n'"----app · claude · 99% · 178M | bash=\"$tmp/agents-stub\" terminal=false param1=jump param2=--notify param3=300@Wed_Oct_14_08:00:00_2026 symbolize=false"* ]] \
     || fail "session under a job:"$'\n'"$section"
 [[ "$section" == *$'\n'"--builds · 50% · 380M | sfimage=hammer "* ]] || fail "builds line:"$'\n'"$section"
 [[ "$section" == *$'\n'"----some · app · stale · 0% · 48M | bash="*"param1=reveal param2=500@Wed_Oct_14_08:10:00_2026 symbolize=false"* ]] || fail "stale tree under MCP servers:"$'\n'"$section"

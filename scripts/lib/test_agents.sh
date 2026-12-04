@@ -1167,7 +1167,7 @@ title="$(printf '%s\n' "$menu" | head -1)"
 # sessions (the daemon is not one).
 [[ "$menu" != *$'\n'"Running ("* && "$menu" == *$'\n'"No signal (1) | sfimage=questionmark.circle $GRAY_DOT refresh=true symbolize=false"$'\n'"--"* ]] \
     || fail "headers do not count sessions only: $menu"
-[[ "$menu" == *$'\n'"app · working · 1.0 cores · 1.0G | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="*" terminal=false param1=reveal param2=90419@Wed_Oct_14_07:31:08_2026 symbolize=false"* ]] \
+[[ "$menu" == *$'\n'"app · working · 1.0 cores · 1.0G | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMzBEMTU4Il19 bash="*" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false"* ]] \
     || fail "agent row: project · what it does · cores · memory, with a green dot"
 [[ "$menu" == *$'\n'"--codex daemon · 0% · 70M | sfimage=gearshape refresh=true symbolize=false"* ]] || fail "daemon not in the system row's submenu"
 [[ "$menu" != *" color="* ]] || fail "menu text colored with a fixed color"
@@ -1314,7 +1314,7 @@ menu="$(plugin "$blocked_recs" $'awake\toff\t-\t0\nthermal\t0\tnominal')"
 title="$(printf '%s\n' "$menu" | head -1)"
 [[ "$title" == ":exclamationmark.circle.fill: 1 | sfcolor=#FF453A" ]] || fail "blocked title: $title"
 [[ "$(printf '%s\n' "$menu" | sed -n 3p)" == "Needs you (1) | size=12" ]] || fail "Needs you is not the first section"
-[[ "$(printf '%s\n' "$menu" | sed -n 4p)" == "shop/fix-cart · blocked | sfimage=exclamationmark.circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY0NTNBIl19 bash=\"$HOME/.local/bin/agents\" terminal=false param1=reveal param2=84091@Wed_Oct_14_08:40:22_2026 symbolize=false" ]] \
+[[ "$(printf '%s\n' "$menu" | sed -n 4p)" == "shop/fix-cart · blocked | sfimage=exclamationmark.circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY0NTNBIl19 bash=\"$HOME/.local/bin/agents\" terminal=false param1=jump param2=--notify param3=84091@Wed_Oct_14_08:40:22_2026 symbolize=false" ]] \
     || fail "blocked session line: $(printf '%s\n' "$menu" | sed -n 4p)"
 [[ $(line_no '^shop/fix-cart · blocked') -lt $(line_no '^app · working') ]] || fail "the blocked session comes after a running one"
 check_actions "$(plugin "$blocked_recs" "$sys_line"$'\nawake\ttimed\t8800\t9999999999')"
@@ -1329,7 +1329,7 @@ done_recs="$(printf '%s\n' "$records" | agents_enrich "$(printf '84091\t%s/code/
 menu="$(plugin "$done_recs" $'awake\toff\t-\t0\nthermal\t0\tnominal')"
 [[ "$(printf '%s\n' "$menu" | head -1)" == ":exclamationmark.circle.fill: 1 :checkmark.circle: 1 | sfcolor=#FF453A sfcolor1=#0A84FF" ]] || fail "title with done: $(printf '%s\n' "$menu" | head -1)"
 [[ "$menu" == *$'\n'"Needs you (1) | size=12"$'\n'"shop · blocked | "* ]] || fail "Needs you counts only the blocked session"
-[[ "$menu" == *$'\n'"To review (1) | size=12"$'\n'"Fix login redirect · done | sfimage=checkmark.circle sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMEE4NEZGIl19 bash="*" param1=reveal param2=90419@Wed_Oct_14_07:31:08_2026 symbolize=false"$'\n'"--Jump to session | "* ]] \
+[[ "$menu" == *$'\n'"To review (1) | size=12"$'\n'"Fix login redirect · done | sfimage=checkmark.circle sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMEE4NEZGIl19 bash="*" param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false"$'\n'"--Jump to session | "* ]] \
     || fail "done item: $(printf '%s\n' "$menu" | grep -A1 'To review')"
 [[ $(line_no '^Needs you') -lt $(line_no '^To review') ]] || fail "To review before Needs you"
 [[ "$(printf '%s\n' "$menu" | grep -c '^---$')" -ge 1 && "$(printf '%s\n' "$menu" | awk '/^Needs you/ { on = 1 } /^To review/ { exit } on' | grep -c '^---$')" == 0 ]] || fail "a separator between the session sections"
