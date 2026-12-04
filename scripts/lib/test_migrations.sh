@@ -658,6 +658,75 @@ else
     echo "SKIP: followTags migration tests (git not installed)"
 fi
 
+# 14o. rebase.updateRefs leaves the global git config only where the manifest
+# says tuidev set it and the file still says `true`; the record goes either way.
+if command -v git >/dev/null 2>&1; then
+    ur_mig="$SCRIPT_DIR/../migrations/202612041300_unset_rebase_updaterefs.sh"
+    ur_home="$tmp/ur-home"
+    ur_manifest="$ur_home/.config/tuidev/manifest"
+    ur_env() { env -u GIT_CONFIG_GLOBAL -u XDG_CONFIG_HOME HOME="$ur_home" GIT_CONFIG_NOSYSTEM=1 "$@"; }
+    ur_run() { ur_env TUIDEV_STATE_DIR='' TUIDEV_MANIFEST_FILE='' bash "$ur_mig" 2>&1; }
+    ur_git() { ur_env git config --global "$@"; }
+    ur_get() { ur_git --get rebase.updateRefs 2>/dev/null || true; }
+    # ur_fixture VALUE RECORDED — a global config with rebase.updateRefs VALUE
+    # ("" leaves it unset) beside another key tuidev set, and a manifest that
+    # records both (RECORDED=yes) or only the other one.
+    ur_fixture() {
+        rm -rf "$ur_home"; mkdir -p "$ur_home/.config/tuidev"
+        ur_git fetch.prune true
+        [[ -z "$1" ]] || ur_git rebase.updateRefs "$1"
+        printf '# manifest\ngitconfig fetch.prune true\n' > "$ur_manifest"
+        [[ "$2" != yes ]] || printf 'gitconfig rebase.updateRefs true\n' >> "$ur_manifest"
+        printf 'file %s/.local/bin/notify.sh\n' "$ur_home" >> "$ur_manifest"
+    }
+    ur_recorded() { grep -qx 'gitconfig rebase.updateRefs true' "$ur_manifest"; }
+
+    # Recorded and still true: unset, said, the record dropped, nothing else.
+    ur_fixture true yes
+    out="$(DRY_RUN=true ur_run)" || fail "updateRefs migration failed (dry run)"
+    [[ "$(ur_get)" == true && "$out" == *"DRY RUN"*"would unset git rebase.updateRefs"* ]] || fail "updateRefs migration: a dry run unset the key or said nothing: $out"
+    ur_recorded || fail "updateRefs migration: a dry run dropped the record"
+    out="$(ur_run)" || fail "updateRefs migration failed: $out"
+    [[ "$(ur_get)" == "" ]] || fail "updateRefs migration left tuidev's rebase.updateRefs set"
+    [[ "$out" == *"unset git rebase.updateRefs"* && "$out" == *"git config --global rebase.updateRefs true"* ]] \
+        || fail "updateRefs migration did not say what it did and how to get it back: $out"
+    ur_recorded && fail "updateRefs migration kept the record of a key it unset"
+    [[ "$(ur_git --get fetch.prune)" == true ]] || fail "updateRefs migration touched another key"
+    [[ "$(grep -c '' "$ur_manifest")" == 3 && "$(grep -cx 'gitconfig fetch.prune true' "$ur_manifest")" == 1 ]] \
+        || fail "updateRefs migration changed other manifest records: $(cat "$ur_manifest")"
+    before="$(cat "$ur_home/.gitconfig" "$ur_manifest")"
+    out="$(ur_run)" || fail "updateRefs migration not re-runnable"
+    [[ -z "$out" && "$(cat "$ur_home/.gitconfig" "$ur_manifest")" == "$before" ]] || fail "updateRefs migration: a rerun changed something: $out"
+    pass "updateRefs migration unsets the key tuidev set, says how to get it back, drops the record, idempotently"
+
+    # A value the user changed stays (the record goes: the key is theirs).
+    ur_fixture false yes
+    out="$(ur_run)" || fail "updateRefs migration failed (changed value)"
+    [[ "$(ur_get)" == false && "$out" == *"left as it is"* ]] || fail "updateRefs migration touched a value the user changed: $out"
+    ur_recorded && fail "updateRefs migration kept the record of a key the user took over"
+    # A true the user set themselves (no record) stays, silently: with the
+    # record gone, so does one set after the migration ran.
+    ur_fixture true no
+    before="$(cat "$ur_home/.gitconfig" "$ur_manifest")"
+    out="$(ur_run)" || fail "updateRefs migration failed (no record)"
+    [[ -z "$out" && "$(cat "$ur_home/.gitconfig" "$ur_manifest")" == "$before" ]] || fail "updateRefs migration unset a key tuidev never set: $out"
+    # The same without a manifest at all.
+    rm -f "$ur_manifest"
+    out="$(ur_run)" || fail "updateRefs migration failed (no manifest)"
+    [[ -z "$out" && "$(ur_get)" == true && ! -e "$ur_manifest" ]] || fail "updateRefs migration acted without a manifest: $out"
+    # Recorded, and the true comes from an [include]d file: --unset could not
+    # reach it, and the global file itself has no line of tuidev's.
+    ur_fixture "" yes
+    ur_env git config --file "$ur_home/.gitconfig.inc" rebase.updateRefs true
+    ur_git include.path "$ur_home/.gitconfig.inc"
+    out="$(ur_run)" || fail "updateRefs migration failed (included value)"
+    [[ "$(ur_env git config --global --includes --get rebase.updateRefs)" == true && "$out" == *"left as it is"* ]] \
+        || fail "updateRefs migration touched an [include]d value: $out"
+    pass "updateRefs migration leaves a changed value, an unrecorded one, an [include]d one and a machine without a manifest alone"
+else
+    echo "SKIP: updateRefs migration tests (git not installed)"
+fi
+
 # ---------------------------------------------------------------------------
 # manifest.sh
 # ---------------------------------------------------------------------------

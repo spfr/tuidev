@@ -48,12 +48,12 @@ tuidev_git_defaults >/dev/null
 pass "user values (direct and [include]d) win"
 
 # 3. Unset keys get the default and are recorded for uninstall.
-[[ "$(get rebase.updateRefs)" == true ]] || fail "rebase.updateRefs not set"
 [[ "$(get push.autoSetupRemote)" == true ]] || fail "push.autoSetupRemote not set"
 [[ "$(get core.untrackedCache)" == true ]] || fail "core.untrackedCache not set"
 [[ "$(get core.fsmonitor)" == "" ]] || fail "core.fsmonitor set: a daemon per worktree"
 [[ "$(get push.followTags)" == "" ]] || fail "push.followTags set: a plain git push would push tags, and a pushed tag can be a release"
-tuidev_manifest_values gitconfig | grep -q '^rebase.updateRefs true$' || fail "set key not recorded"
+[[ "$(get rebase.updateRefs)" == "" ]] || fail "rebase.updateRefs set: every rebase would move other branches too"
+tuidev_manifest_values gitconfig | grep -q '^rebase.autoStash true$' || fail "set key not recorded"
 tuidev_manifest_values gitconfig | grep -q '^diff.algorithm ' && fail "recorded a key it did not set"
 pass "unset keys are defaulted and recorded"
 

@@ -44,7 +44,7 @@ wantnot() { ! has "$@" || fail "an unexpected finding [$*] in:"$'\n'"$out"; }
 _tuidev_shell_names "$SRC" || fail "could not read the names $SRC defines"
 for n in ll gs gl gc; do [[ " $_TSC_ALIASES " == *" $n "* ]] || fail "alias $n not read from the block: $_TSC_ALIASES"; done
 for n in cat ls mkcd tui-update; do [[ " $_TSC_FUNCS " == *" $n "* ]] || fail "function $n not read from the block: $_TSC_FUNCS"; done
-[[ " $_TSC_OPTS " == *" SHARE_HISTORY "* && " $_TSC_OPTS " != *" local_options "* ]] || fail "options read from the block: $_TSC_OPTS"
+[[ " $_TSC_OPTS " == *" INC_APPEND_HISTORY_TIME "* && " $_TSC_OPTS " != *" local_options "* ]] || fail "options read from the block: $_TSC_OPTS"
 [[ " $_TSC_FUNCS " != *" _cache_init "* ]] || fail "a private function is in the list: $_TSC_FUNCS"
 # cd is only taken away: its alias, and the function that hands over to z.
 [[ " $_TSC_UNALIAS " == *" cd "* && " $_TSC_FUNCS " != *" cd "* && " $_TSC_ALIASES " != *" cd "* ]] || fail "cd is not only unaliased by the block: unalias [$_TSC_UNALIAS] functions [$_TSC_FUNCS]"
@@ -85,7 +85,7 @@ gs() { git status -sb; }
 bindkey -v
 bindkey '^R' history-incremental-search-backward
 bindkey -M vicmd '^[[A' up-history
-unsetopt share_history
+unsetopt inc_append_history_time
 setopt NO_AUTO_CD notify
 HISTFILE=~/.cache/zsh/history
 eval "$(pyenv init -)"
@@ -102,7 +102,7 @@ want name before ll alias:alias; want name before gl alias:alias; want name befo
 want name before mkcd alias:function; want name before bench function:function
 wantnot name before glow   # an alias the block does not remove stays in front of its function: no clash
 want key before "bindkey -v"; want key before Ctrl-R; wantnot key before Up
-want option before SHARE_HISTORY; want option before AUTO_CD; want option before HISTFILE
+want option before INC_APPEND_HISTORY_TIME; want option before AUTO_CD; want option before HISTFILE
 want toolchain before pyenv; want toolchain before nvm
 want stop before "exec"
 [[ "$(printf '%s\n' "$out" | awk -F'\t' '$6 == "gl" { print $3 ":" $4 }')" == "$HOME/.zshrc:12" ]] || fail "file and line of a finding: $out"
@@ -156,12 +156,12 @@ pass "cd: alias cd=z, zoxide init --cmd cd and a cd function above the block are
 # After the block, and ~/.zshrc.local: yours win there, so only what is done
 # twice, or what stops the file, is a finding.
 { printf '%s\n' "alias gd='git diff --stat'" "$B" 'tuidev lines' "alias inside='not the user'" "$E"
-  printf '%s\n' 'eval "$(atuin init zsh)"' "alias ll='ls -l'" 'bindkey -v' 'unsetopt share_history' 'compinit' 'gc() { git commit -m "$*"; }'; } > "$HOME/.zshrc"
+  printf '%s\n' 'eval "$(atuin init zsh)"' "alias ll='ls -l'" 'bindkey -v' 'unsetopt inc_append_history_time' 'compinit' 'gc() { git commit -m "$*"; }'; } > "$HOME/.zshrc"
 printf '%s\n' 'function gp { git push --force-with-lease; }' 'unalias gb' 'gb() { git branch -vv; }' "alias gs='git status -sb'" 'eval "$(starship init zsh)"' > "$HOME/.zshrc.local"
 out="$(probe)"
 want name before gd alias:alias
 want init after atuin; want compinit after compinit
-wantnot name after ll; wantnot key after "bindkey -v"; wantnot option after SHARE_HISTORY
+wantnot name after ll; wantnot key after "bindkey -v"; wantnot option after INC_APPEND_HISTORY_TIME
 want name after gc function-paren:alias
 want name "local" gp function-kw:alias; wantnot name "local" gb; wantnot name "local" gs
 want init "local" starship
