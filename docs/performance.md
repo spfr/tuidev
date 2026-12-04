@@ -242,7 +242,8 @@ Every cleanup has one [tier](#fixes). SAFE is only a tool's own cache command: w
 | Playwright browsers | `playwright uninstall --all`, only when `playwright` is on `PATH` | CONFIRM | `npx playwright install` |
 | Dangling container images | `docker image prune -f` or `podman image prune -f` (never `-a`, never a volume); refused for a non-local context or connection, or with `DOCKER_HOST` or `CONTAINER_HOST` set | CONFIRM | None |
 | Simulator devices whose runtime is gone | `xcrun simctl delete unavailable` | CONFIRM | None |
-| Caches with no cleanup command: the npx cache, pnpm's metadata cache, node-gyp headers, Cargo's registry (`cache/` and `src/`) and git checkouts, Gradle's caches, distributions and JDKs, CocoaPods' spec repos, Xcode's DerivedData and iOS DeviceSupport | `rm -rf PATH` | CONFIRM | None: its tool downloads or rebuilds it |
+| Caches with no cleanup command: the npx cache, pnpm's metadata cache, node-gyp headers, Cargo's registry (`cache/` and `src/`) and git checkouts, Gradle's caches, distributions and JDKs, CocoaPods' public spec repos (`master` and `trunk`, each on its own), Xcode's DerivedData and iOS DeviceSupport | `rm -rf PATH` | CONFIRM | None: its tool downloads or rebuilds it |
+| Any other CocoaPods spec repo, one added with `pod repo add` (often a private one, whose URL only you know) | `pod repo remove NAME`, printed | NEVER | `pod repo add NAME URL` |
 | Ignored build folders in a repo idle 30 days or more: `node_modules`, `target`, `.next`, `.turbo`, `dist` (never `.venv`) | `rm -rf PATH` | CONFIRM | None: the next install or build makes it again |
 | fnm's links of ended shells, when there are more than 1,000 | `rm -f` on each link whose pid is not running | CONFIRM | None needed |
 | A clean worktree, merged or idle | `git -c status.showUntrackedFiles=all -C REPO worktree remove PATH` (never `--force`) | CONFIRM | `git worktree add`: the branch and its commits stay in the repo |

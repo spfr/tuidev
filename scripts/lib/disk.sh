@@ -324,7 +324,7 @@ _disk_cache() {
 # ----------------------------------------------------------------------------
 
 _disk_scan_caches() {
-    local c p n
+    local c p n d
     c="$(_disk_cache_home)"
     _disk_cache go-build "Go build cache" go go "GOCACHE, go's env file or its default (go is not run)" "$(perf_go_env GOCACHE)" \
         "Compiled Go packages, kept so the next build can skip compiling them." \
@@ -471,12 +471,34 @@ _disk_scan_caches() {
     _disk_cache cocoapods "CocoaPods cache" pod CocoaPods "" "$c/CocoaPods" \
         "Pods CocoaPods downloaded, kept for the next pod install." \
         "the next pod install downloads them again" "pod cache clean --all" "pod cache clean --all"
+    # Spec repos, one item each. Only the public ones are a cleanup: master
+    # (the old git clone of CocoaPods/Specs, several GB) and trunk (the CDN's
+    # cache). Any other one was added with `pod repo add`, often a private
+    # repo whose URL only you know: described with its own command, never
+    # offered, never removed with the folder around it.
     p="$HOME/.cocoapods/repos"
-    _disk_cache cocoapods-repos "CocoaPods spec repos" "" CocoaPods "" "$p" \
-        "Spec repos CocoaPods cloned. The old master repo is several GB; trunk now comes from a CDN." \
-        "pod install fetches specs again: seconds from the CDN, a long clone if a Podfile still names the master repo" \
-        "rm -rf $(_disk_q "$p")"
-    _disk_set_heavy cocoapods-repos dir "$p"
+    if [[ -d "$p" ]]; then
+        for d in "$p"/*; do
+            [[ -d "$d" && ! -L "$d" ]] || continue
+            n="${d##*/}"
+            case "$n" in
+                master|trunk)
+                    _disk_cache "cocoapods-repo:$n" "CocoaPods spec repo $n" "" CocoaPods "" "$d" \
+                        "CocoaPods' public spec repo $n: master is the old clone of CocoaPods/Specs, trunk the CDN's cache." \
+                        "pod install fetches the public specs again: seconds from the CDN, a long clone if a Podfile still names the master repo" \
+                        "rm -rf $(_disk_q "$d")"
+                    _disk_set_heavy "cocoapods-repo:$n" dir "$d" ;;
+                *)
+                    _disk_add "cocoapods-repo:$n" "CocoaPods spec repo $n" "$d" managed \
+                        "A spec repo added with 'pod repo add', often a private one." \
+                        "CocoaPods owns it, and only you know where it comes from" \
+                        "pod install fails for a Podfile that names it until you add it again with 'pod repo add NAME URL'" \
+                        "pod repo remove $(printf '%q' "$n")" ;;
+            esac
+        done
+    else
+        _disk_absent "CocoaPods spec repos" "$p"
+    fi
     p="$HOME/Library/Developer/Xcode/DerivedData"
     _disk_cache xcode-derived "Xcode DerivedData" "" Xcode "" "$p" \
         "Xcode's build products and indexes, per project; Xcode has no command that clears them." \
@@ -1514,7 +1536,7 @@ _disk_proc() {
             else if (k == "uv") hit = (b == "uv" || b == "uvx")
             else if (k == "pip") hit = (b ~ /^pip[0-9.]*$/ || a ~ / -m pip( |$)/)
             else if (k == "brew") hit = (b == "brew" || a ~ /Homebrew\/(brew\.rb|brew\.sh)/)
-            else if (k == "cocoapods" || k == "cocoapods-repos") hit = (b == "pod")
+            else if (k == "cocoapods" || k ~ /^cocoapods-repo:/) hit = (b == "pod")
             else if (k == "deno") hit = (b == "deno")
             else if (k == "yarn-berry" || k == "yarn-classic") hit = (b == "yarn" || b == "yarnpkg")
             else if (k == "cypress") hit = (b == "Cypress" || a ~ /cypress/)
@@ -1548,7 +1570,7 @@ _disk_busy() {
     [[ "$DISK_PS_OK" == true ]] || { echo "the process table could not be read (ps), so nothing can be checked"; return 0; }
     case "$id" in
         go-build|go-mod) r="$(_disk_proc go)" ;;
-        npm|npx|pnpm|pnpm-cache|bun|uv|pip|cocoapods|cocoapods-repos|deno|yarn-berry|yarn-classic|cypress|playwright|brew|cargo|cargo-git|gradle|gradle-dists|gradle-jdks|xcode-derived|xcode-devicesupport|coresimulator|podman|docker)
+        npm|npx|pnpm|pnpm-cache|bun|uv|pip|cocoapods|cocoapods-repo:*|deno|yarn-berry|yarn-classic|cypress|playwright|brew|cargo|cargo-git|gradle|gradle-dists|gradle-jdks|xcode-derived|xcode-devicesupport|coresimulator|podman|docker)
             r="$(_disk_proc "$id")" ;;
         build:*|worktree:*)
             r="$(_disk_proc path "$path")" ;;
@@ -1569,7 +1591,7 @@ _disk_busy() {
         return 0
     fi
     case "$id" in
-        go-build|go-mod|npm|npx|pnpm|pnpm-cache|bun|uv|pip|cocoapods|cocoapods-repos|deno|yarn-berry|yarn-classic|cypress|playwright|brew|cargo|cargo-git|gradle|gradle-dists|gradle-jdks|xcode-derived|xcode-devicesupport|node-gyp|build:*)
+        go-build|go-mod|npm|npx|pnpm|pnpm-cache|bun|uv|pip|cocoapods|cocoapods-repo:*|deno|yarn-berry|yarn-classic|cypress|playwright|brew|cargo|cargo-git|gradle|gradle-dists|gradle-jdks|xcode-derived|xcode-devicesupport|node-gyp|build:*)
             if [[ -n "$(find "$path" -maxdepth 2 -mmin -2 -print 2>/dev/null | head -n 1)" ]]; then
                 echo "being written: something in it changed in the last 2 minutes"
             fi ;;
@@ -1703,11 +1725,11 @@ _disk_offerable_tier2() {
             case "${DISK_VERDICT[$1]}:$id" in
                 regenerable:npx|regenerable:pnpm-cache|regenerable:node-gyp|regenerable:cargo-git \
                 |regenerable:gradle|regenerable:gradle-dists|regenerable:gradle-jdks \
-                |regenerable:cocoapods-repos|regenerable:xcode-derived|regenerable:xcode-devicesupport)
+                |regenerable:cocoapods-repo:master|regenerable:cocoapods-repo:trunk|regenerable:xcode-derived|regenerable:xcode-devicesupport)
                     return 0 ;;
                 stale:npx|stale:pnpm-cache|stale:node-gyp|stale:cargo-git \
                 |stale:gradle|stale:gradle-dists|stale:gradle-jdks \
-                |stale:cocoapods-repos|stale:xcode-derived|stale:xcode-devicesupport)
+                |stale:cocoapods-repo:master|stale:cocoapods-repo:trunk|stale:xcode-derived|stale:xcode-devicesupport)
                     return 0 ;;
             esac
             return 1 ;;
@@ -1775,7 +1797,11 @@ _disk_undo_text() {
     case "${DISK_HEAVY_KIND[$1]:-}" in
         worktree)  echo "git worktree add brings a checkout back: the branch and its commits stay in the repo" ;;
         fnm-links) echo "none needed: the links of processes that are gone" ;;
-        dir|build-dir|cargo-cache) echo "none: the folder is deleted; its tool downloads or rebuilds it on next use" ;;
+        dir|build-dir|cargo-cache)
+            case "${DISK_ID[$1]}" in
+                cocoapods-repo:*) echo "none: the folder is deleted; pod install fetches the public specs again (trunk from the CDN; master is cloned again only for a Podfile that names it)" ;;
+                *) echo "none: the folder is deleted; its tool downloads or rebuilds it on next use" ;;
+            esac ;;
         cmd)
             case "${DISK_ID[$1]}" in
                 playwright) echo "npx playwright install" ;;
