@@ -1,6 +1,6 @@
 #!/bin/bash
 # shellcheck disable=SC2015,SC2034,SC2154  # "A && B || fail" fails on either; DISK_* are read by the lib; the rest is set in disk_fixture.sh
-# Regression tests for what tier 2 of scripts/lib/disk.sh must never lose:
+# Regression tests for what the CONFIRM cleanups of scripts/lib/disk.sh must never lose:
 # build folders git does not ignore, worktrees whose edits or commits git
 # status cannot show, folders a process works in, a symlink or a folder
 # outside $HOME; that --yes never answers for what cannot be undone; that
@@ -80,35 +80,48 @@ done
     && "$(item "build:$(_perf_tilde "$nl/target")" why)" == *"git does not ignore it (git check-ignore)"* ]] \
     || fail "a build folder git does not ignore is not yours: $json"
 [[ "$(item "build:$(_perf_tilde "$nl/.next")" tier) $(item "build:$(_perf_tilde "$nl/.next")" needs_terminal)" == "2 true" ]] \
-    || fail "an ignored build folder of an idle repo is not tier 2 at a terminal: $json"
+    || fail "an ignored build folder of an idle repo is not CONFIRM at a terminal: $json"
 [[ "$(item "worktree:$(_perf_tilde "$W/idle")" verdict) $(item "worktree:$(_perf_tilde "$W/idle")" heavy_offered)" == "stale false" \
-    && "$(item "worktree:$(_perf_tilde "$W/idle")" fix_reason)" == *"a tier 2 cleanup"* ]] \
+    && "$(item "worktree:$(_perf_tilde "$W/idle")" fix_reason)" == *"in use: pid 777"* ]] \
     || fail "the idle worktree: $(item "worktree:$(_perf_tilde "$W/idle")" why)"
-[[ "$(_disk_tier2_reason "$(_disk_index_of "worktree:$(_perf_tilde "$W/idle")")")" == "in use: pid 777: working in "*"/idle/sub" ]] \
+[[ "$(_disk_fix_reason "$(_disk_index_of "worktree:$(_perf_tilde "$W/idle")")")" == "in use: pid 777: working in "*"/idle/sub" ]] \
     || fail "a process working in a worktree did not hold it back"
 pass "skip-worktree, assume-unchanged, reflog-only commits, own refs and a bisect make a worktree yours; so does a build folder git does not ignore; a process working in one holds it back"
 
-# 2. --fix --all with no terminal and no --yes runs nothing; with --yes it
-#    runs what is a tool's own regenerable cache command (brew cleanup, go
-#    clean -modcache) and skips, with a line each, what cannot be undone.
-#    Commands get /dev/null for stdin; the card shows the command that runs.
+# 2. --fix with no terminal and no --yes runs nothing. With --yes it runs no
+#    CONFIRM cleanup at all: not brew cleanup or go clean -modcache, not a
+#    folder, a worktree or an image prune. Each is skipped with a line saying
+#    how to be asked, and --all, the flag that once ran some of them, changes
+#    nothing. A "y" waiting on stdin is not an answer.
 : > "$tmp/state/calls"
-out="$(DISK_INCLUDE_HEAVY=true DISK_INTERACTIVE=false DISK_ASSUME_YES=false disk_apply 2>&1)"
-[[ ! -s "$tmp/state/calls" && "$out" == *"Not a terminal and no --yes: nothing ran"* ]] || fail "--all without a terminal or --yes ran: $(cat "$tmp/state/calls") $out"
-out="$(DISK_INCLUDE_HEAVY=true DISK_INTERACTIVE=false DISK_ASSUME_YES=true disk_apply 2>&1 <<< "secret")"
-grep -qxF "go clean -modcache" "$tmp/state/calls" && grep -q "brew cleanup -s --prune=all" "$tmp/state/calls" \
-    || fail "--all --yes did not run brew cleanup and go clean -modcache: $(cat "$tmp/state/calls")"
-! grep -Eq 'podman|docker|xcrun|read stdin' "$tmp/state/calls" || fail "--all --yes ran what cannot be undone, or a command read stdin: $(cat "$tmp/state/calls")"
+no_terminal; out="$(disk_apply 2>&1 <<< "y")"
+[[ ! -s "$tmp/state/calls" && "$out" == *"Not a terminal and no --yes: nothing ran"* ]] || fail "--fix without a terminal or --yes ran: $(cat "$tmp/state/calls") $out"
+with_yes; out="$(disk_apply 2>&1 <<< "y")"
+! grep -Eq 'brew|modcache|podman|docker|xcrun|playwright|fnm uninstall|uv python uninstall|worktree|read stdin' "$tmp/state/calls" \
+    || fail "--fix --yes ran a CONFIRM cleanup, or a command read stdin: $(cat "$tmp/state/calls")"
 [[ -d "$L/Developer/Xcode/iOS DeviceSupport" && -d "$W/done" && -d "$W/atmain" && -d "$oldrepo/node_modules" && -d "$notes/.next" ]] \
-    || fail "--all --yes removed a folder"
-for c in "podman image prune -f" "docker image prune -f" "xcrun simctl delete unavailable" "rm -rf ~/Library/Developer/Xcode/iOS\\ DeviceSupport" \
-    "rm -rf ~/workspace/old\\ app/node_modules" "worktree remove ~/my\\ code/fresh/.claude/worktrees/done"; do
-    [[ "$out" == *"skipped: "*"$c: it cannot be undone, so it runs only after a yes typed at a terminal (--yes does not cover it). Run 'tuidev disk --fix --all' or 'tuidev disk --fix --pick' in a terminal, without --yes."* ]] \
+    || fail "--fix --yes removed a folder"
+for c in "go clean -modcache" "brew cleanup -s --prune=all" "podman image prune -f" "docker image prune -f" "xcrun simctl delete unavailable" \
+    "rm -rf ~/Library/Developer/Xcode/iOS\\ DeviceSupport" "rm -rf ~/workspace/old\\ app/node_modules" "worktree remove ~/my\\ code/fresh/.claude/worktrees/done"; do
+    [[ "$out" == *"skipped (CONFIRM): "*"$c: it runs only after a yes typed at a terminal (--yes does not cover it). Run 'tuidev disk --fix' in a terminal, without --yes."* ]] \
         || fail "no skip line for '$c': $out"
 done
-[[ "$out" == *"Does:   env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all"* ]] \
-    || fail "the card does not show the command that runs: $out"
-pass "--all: no terminal and no --yes runs nothing; --yes runs brew and go modcache only, skips the rest with a line each; stdin is /dev/null"
+# Every item the plan holds is SAFE or CONFIRM, and nothing yours is either.
+for i in "${!DISK_ID[@]}"; do
+    case "${DISK_VERDICT[$i]}" in
+        yours|active) [[ "$(_disk_class "$i")" == never ]] || fail "${DISK_ID[$i]} (${DISK_VERDICT[$i]}) has the tier $(_disk_class "$i")" ;;
+    esac
+    case "${DISK_ID[$i]}" in
+        worktree:*|build:*) [[ "$(_disk_class "$i")" != safe ]] || fail "${DISK_ID[$i]} is SAFE: --yes would remove it" ;;
+    esac
+done
+: > "$tmp/state/calls"
+"$SCRIPT_DIR/../disk.sh" --fix --all --yes < /dev/null > "$tmp/all-yes.txt" 2>/dev/null || fail "disk.sh --fix --all --yes failed"
+! grep -Eq 'brew|modcache|podman|docker|xcrun|playwright|fnm uninstall|uv python uninstall|worktree' "$tmp/state/calls" \
+    || fail "disk.sh --fix --all --yes ran a CONFIRM cleanup: $(cat "$tmp/state/calls")"
+[[ -d "$L/Developer/Xcode/iOS DeviceSupport" && -d "$W/done" && -d "$W/atmain" && -d "$oldrepo/node_modules" && -d "$notes/.next" ]] \
+    || fail "disk.sh --fix --all --yes removed a folder"
+pass "no terminal and no --yes runs nothing; --yes (and --all --yes) runs no CONFIRM cleanup, skips each with a line; yours is never anything but NEVER"
 
 # 3. At a terminal, each yes typed: an idle repo's ignored build folder goes;
 #    one whose ignore rule went away after the plan, a worktree dirtied after
@@ -124,8 +137,12 @@ meanwhile() {
     return 0
 }
 DISK_FD="" disk_collect
-out="$(DISK_INCLUDE_HEAVY=true DISK_INTERACTIVE=true disk_apply meanwhile 2>&1)"
+at_terminal; out="$(disk_apply meanwhile 2>&1 <<< "secret")"
 [[ ! -e "$oldrepo/node_modules" && ! -e "$W/atmain" ]] || fail "an ignored build folder or a clean worktree did not go after a typed yes: $out"
+# Commands get /dev/null for stdin; the card shows the command that runs.
+! grep -q 'read stdin' "$tmp/state/calls" || fail "a command read stdin: $(cat "$tmp/state/calls")"
+[[ "$out" == *"Does:   env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all"* ]] \
+    || fail "the card does not show the command that runs: $out"
 [[ -f "$W/done/fresh.txt" && "$out" == *"skipped, changed since the plan: git -c status.showUntrackedFiles=all -C"*"worktrees/done: untracked files git worktree remove would delete: fresh.txt"* ]] \
     || fail "a worktree dirtied after the plan: $out"
 [[ -d "$notes/.next/cache" && "$out" == *"skipped, changed since the plan: rm -rf ~/code-link/notes/.next: git does not ignore it"* ]] \
@@ -151,9 +168,9 @@ DISK_PROC="$tmp/fakeproc" _disk_read_cwds
 : > "$tmp/state/cwds"; _disk_read_cwds
 [[ "$_DISK_CWDS_STATE" == fail ]] || fail "lsof with no answer counted as read"
 i="$(_disk_index_of "worktree:$(_perf_tilde "$W/idle")")"
-[[ "$(_disk_tier2_reason "$i")" == "the working folders of running processes could not be read"* ]] || fail "unknown cwds did not hold a worktree back"
+[[ "$(_disk_fix_reason "$i")" == "the working folders of running processes could not be read"* ]] || fail "unknown cwds did not hold a worktree back"
 printf 'p1\nfcwd\nn/\n' > "$tmp/state/cwds"; _disk_read_cwds
-[[ -z "$(_disk_tier2_reason "$i")" ]] || fail "the idle worktree is still held back: $(_disk_tier2_reason "$i")"
+[[ -z "$(_disk_fix_reason "$i")" ]] || fail "the idle worktree is still held back: $(_disk_fix_reason "$i")"
 pass "working folders come from /proc or lsof; a zombie is skipped; unreadable ones hold folders back"
 
 # A lsof that hangs (a stale network mount): the read ends within the bound,
@@ -164,7 +181,7 @@ PATH="$tmp/hangbin:$PATH" TUIDEV_DISK_LSOF_TIMEOUT=2 _disk_read_cwds
 (( $(date +%s) - start < 8 )) || fail "a hanging lsof was not cut off"
 [[ "$_DISK_CWDS_STATE" == fail && -z "$_DISK_CWDS" ]] || fail "a hanging lsof counted as read: $_DISK_CWDS_STATE"
 grep -q -- '-b -w' "$tmp/lsof.args" || fail "lsof was not run with -b -w: $(cat "$tmp/lsof.args")"
-[[ "$(_disk_tier2_reason "$i")" == "the working folders of running processes could not be read"* ]] || fail "a hanging lsof did not hold a worktree back"
+[[ "$(_disk_fix_reason "$i")" == "the working folders of running processes could not be read"* ]] || fail "a hanging lsof did not hold a worktree back"
 pass "a lsof that hangs is cut off, runs with -b -w, and holds folders back"
 
 # 5. Containers: dangling images only, and only on this machine: DOCKER_HOST,
@@ -185,7 +202,7 @@ printf 'ssh://core@127.0.0.1:52011/x\tfalse\nssh://me@build.example:22/run/podma
 echo "ssh://ci@build.example" > "$tmp/state/docker.host"
 DISK_FD="" disk_collect --quick; json="$(DISK_MIN_KB=0 disk_json)"
 [[ "$(item docker heavy_offered) $(item podman heavy_offered)" == "false false" && "$(item docker reclaim)" == "docker image prune -f" \
-    && "$(item docker why)" == *"--fix --all skips it now: the active docker context"* && "$(item podman why)" == *"podman's default connection is"* ]] \
+    && "$(item docker why)" == *"--fix skips it now: the active docker context"* && "$(item podman why)" == *"podman's default connection is"* ]] \
     || fail "remote engines offered: $(item docker why) / $(item podman why)"
 [[ "$(item docker cost)" == "removes dangling images only"*"local builds you never pushed included, stay"* ]] || fail "docker's cost: $(item docker cost)"
 rm -f "$tmp/state/docker.ctx" "$tmp/state/docker.host" "$tmp/state/podman.conns"
@@ -209,7 +226,16 @@ DISK_FD="" disk_collect --quick; json="$(DISK_MIN_KB=0 disk_json)"
 [[ "$(item cypress tier) $(item cypress reclaim)" == "1 cypress cache prune" && "$(item playwright tier) $(item playwright reclaim)" == "2 playwright uninstall --all" \
     && "$(item yarn-classic reclaim)" == "env COREPACK_ENABLE_NETWORK=0 yarn cache clean" ]] || fail "local cypress, playwright or corepack yarn: $json"
 : > "$tmp/state/calls"
-DISK_INCLUDE_HEAVY=true DISK_ASSUME_YES=true disk_apply >/dev/null 2>&1
+# Cypress's prune is SAFE; Playwright's uninstall is CONFIRM: not with --yes,
+# not on a no, only on a yes at a terminal.
+with_yes; disk_apply >/dev/null 2>&1 < /dev/null
+grep -qxF "cypress cache prune" "$tmp/state/calls" && ! grep -q "playwright" "$tmp/state/calls" \
+    || fail "--yes did not run cypress, or ran playwright: $(cat "$tmp/state/calls")"
+at_terminal; disk_apply no_fn >/dev/null 2>&1 < /dev/null
+! grep -q "playwright" "$tmp/state/calls" || fail "a no ran playwright: $(cat "$tmp/state/calls")"
+# shellcheck disable=SC2317,SC2329  # called by disk_apply, by name
+say_yes() { return 0; }
+at_terminal; disk_apply say_yes >/dev/null 2>&1 < /dev/null
 grep -qxF "cypress cache prune" "$tmp/state/calls" && grep -qxF "playwright uninstall --all" "$tmp/state/calls" && ! grep -q "^npx" "$tmp/state/calls" \
     || fail "cypress or playwright not run directly: $(cat "$tmp/state/calls")"
 rm -f "$tmp/bin/npx" "$tmp/bin/cypress" "$tmp/bin/playwright" "$tmp/bin/yarn"
@@ -230,7 +256,7 @@ for bad in "*" "1 x" "-1" "0" "9" "7-9" "1-" "2.5"; do
     [[ -n "$_DISK_PICK_ERR" && ${#_DISK_PICKED[@]} -eq 0 ]] || fail "'$bad' gave no message"
 done
 DISK_FD="" disk_collect --quick
-out="$(DISK_INTERACTIVE=true disk_pick 2>&1 <<< $'x\n1 1\nn')"
+at_terminal; out="$(disk_pick 2>&1 <<< $'x\n1 1\nn')"
 [[ "$out" == *"'x' is not a number or a range"* && "$(grep -c 'What:' <<< "$out")" == 1 && "$out" == *"you said no"* ]] \
     || fail "--pick at the prompt: $out"
 pass "--pick reads numbers in base 10, clamps ranges, picks each once, never globs, and asks again on anything else"

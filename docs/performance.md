@@ -8,10 +8,11 @@ Read this when the machine slows down under agents, or to see what `tuidev perf`
 
 ```bash
 tuidev perf              # the audit; changes nothing, runs no sudo
-tuidev perf --fix        # Tier 1 (no sudo, can be undone); then, at a terminal, offers to review Tier 2
-tuidev perf --fix --all  # Tier 1 and Tier 2 together, one question each
-tuidev perf --fix --yes  # answers yes for you (needed without a terminal); never for what the table marks "typed"
-tuidev perf --dry-run    # with --fix: the plan, the commands and the log lines; runs nothing
+tuidev perf --fix        # each fix: what it does, its undo, one question each (y/N/all/quit)
+tuidev perf --fix --yes  # apply the SAFE fixes without asking (for scripts); nothing else
+tuidev perf --dry-run    # the plan, the commands and the log lines --fix would produce; runs nothing
+tuidev perf --agent      # write a prompt with the findings for an agent CLI; print the command to start it
+tuidev tune              # perf, mem and disk in one run, with the same flags
 ```
 
 ```text
@@ -19,67 +20,126 @@ tuidev perf --dry-run    # with --fix: the plan, the commands and the log lines;
     how: ps -Ao time,comm (CPU time since boot) over sysctl -n kern.boottime: warns from 15% of one core, judged after the first hour
 ⚠ Time Machine backs up ~/go/pkg/mod
     how: tmutil destinationinfo, then tmutil isexcluded for each package store: wants them excluded
-    fix (--fix does this): tmutil addexclusion ~/go/pkg/mod
+    fix (SAFE, --fix does this): tmutil addexclusion ~/go/pkg/mod
     undo: tmutil removeexclusion ~/go/pkg/mod
 ⚠ Spotlight indexes 270240 files in ~/Library/pnpm/store/v11, a package store no one searches
-    fix: System Settings > Spotlight > Search Privacy > + > ~/Library/pnpm/store/v11   (macOS has no command for this list)
+    fix (NEVER automated: macOS has no command for the Search Privacy list, and its file is root's): System Settings > Spotlight > Search Privacy > + > ~/Library/pnpm/store/v11
     undo: System Settings > Spotlight > Search Privacy > select it > -
 ⚠ Low Power Mode is on while plugged in (about half the CPU throughput)
     how: pmset -g batt (on the charger?) and pmset -g (lowpowermode, powermode): wants it off on AC
-    fix (--fix --all does this): sudo pmset -c lowpowermode 0   (or System Settings > Battery > Low Power Mode > Only on Battery)
+    fix (NEVER automated: it needs sudo, which tuidev never runs): sudo pmset -c lowpowermode 0   (or System Settings > Battery > Low Power Mode > Only on Battery)
     undo: sudo pmset -c lowpowermode 1
-ℹ 3 to change, 1 safe via 'tuidev perf --fix' (+ 1 heavy via '--fix --all'). Why: tuidev docs performance
+ℹ 3 to change: 1 SAFE via 'tuidev perf --fix', 2 by hand. Why: tuidev docs performance
+ℹ Spotlight, by hand (macOS has no command for the Search Privacy list, and its file is root's):
+    System Settings > Spotlight > Search Privacy > +   then Cmd-Shift-G in the file dialog, paste one path, Enter
+      /Users/NAME/Library/pnpm/store/v11
+    Check: 'tuidev perf' counts an excluded folder as 0. Undo: select it in that list, then -
 ```
 
-Every line says how it was measured (the command, and the threshold it is compared against), so the report has numbers even when everything is right; every fix has its undo, or says it has none. `--fix` works in two tiers:
+Every line says how it was measured (the command, and the threshold it is compared against), so the report has numbers even when everything is right; every fix has its tier and its undo, or says it has none.
 
-- **Tier 1** is `--fix` alone: settings that need no `sudo` and can be undone.
-- **Tier 2** is `--fix --all`, or the review `--fix` offers at a terminal after Tier 1: changes that need `sudo`, refresh configs, or cannot be undone.
+### Fixes
 
-It prints the whole plan before asking anything, shows **Does / Impact / Undo** for each item, asks once per fix with No as the default (only `y` or `yes` and Enter is yes; an empty answer or end of input is No), and logs each change with its undo in `~/.config/tuidev/disk.log`. Without a terminal and without `--yes` it prints the plan and runs nothing. The plain audit and `--dry-run` change nothing and run no `sudo`; `--dry-run` prints the commands and log lines instead.
+`tuidev perf`, `tuidev mem`, `tuidev disk` and `tuidev tune` (all three in one run) take the same flags and sort every fix into the same three tiers. One function decides what may run (`fix_allows` in `scripts/lib/fix.sh`), and the tests hold every audit to it.
 
-| What | Exact command | Tier | `--yes` confirms? | `sudo`? |
-|------|---------------|------|-------------------|---------|
-| Time Machine skips a package store | `tmutil addexclusion PATH` | 1 | Yes | No |
-| `core.untrackedCache` while it is unset | `git config --global core.untrackedCache true` | 1 | Yes | No |
-| A global `core.fsmonitor` that is on | `git config --global --unset core.fsmonitor` | 1 | Yes | No |
-| Low Power Mode on the charger (macOS) | `sudo pmset -c lowpowermode 0` | 2 | Yes, with `--all` | Yes |
-| Low inotify limits (Linux, not in a container) | a drop-in `/etc/sysctl.d/zz-tuidev-inotify.conf`, then `sudo sysctl --system` | 2 | Yes, with `--all` | Yes |
-| An open-files limit that is still the system's, when `~/.zshrc` has tuidev's block | `tuidev update --configs` | 2 | No: a yes typed at a terminal | No |
-| Local Time Machine snapshots, when free disk is below 10% | `tmutil thinlocalsnapshots / 10000000000 4` | 2 | No: a yes typed at a terminal | No |
+| Run | What happens |
+|-----|--------------|
+| plain | The report. Nothing changes. |
+| `--fix`, at a terminal | The whole plan first, then for each fix what it **does**, its **impact** and its **undo**, and one question: `y` yes, `N` (or Enter, or end of input) no, `a` yes to this and every SAFE fix left, `q` stop. |
+| `--fix --yes` | The SAFE fixes, without asking. Every CONFIRM fix is skipped with one line saying how to be asked. |
+| `--fix`, no terminal, no `--yes` | The plan and the command to run. Nothing is asked, nothing runs, it never waits. |
+| `--dry-run` | The plan, the commands and the log lines; nothing runs. With `--yes` it shows what `--yes` would run. |
+| `--agent` | A prompt file for an agent CLI and the command to start it: [hand-off](#hand-off-to-an-agent). |
 
-Two items never run on `--yes`, because `--yes` cannot stand in for the person: thinning snapshots cannot be undone (they may hold the only copy of files changed since the last backup), and `tuidev update --configs` runs migrations that ask their own questions. With `--yes`, or without a terminal, each is skipped with one line saying so; run `tuidev perf --fix --all` in a terminal, without `--yes`. Opening Spotlight's Search Privacy pane is a separate prompt at a terminal (macOS has no command to add to that list); the plain `--fix --all --yes` never opens it. `tuidev perf` has no `--pick`.
+| Tier | What is in it | Who can say yes |
+|------|---------------|-----------------|
+| **SAFE** | Can be undone, or comes back by itself, and holds none of your data: a tool's own cache command, a git setting, a Time Machine exclusion, restarting the memory guard. | You at a terminal, or `--yes`. |
+| **CONFIRM** | Frees real space or changes behaviour: an old runtime, a folder removed with `rm`, a clean idle worktree, `brew cleanup`, stale processes stopped, snapshots thinned. | Only you, typing `y` at a terminal, one at a time. `--yes` never runs one, and `a` does not cover one. |
+| **NEVER** | Could lose your work, needs `sudo`, or has no supported command: worktrees and repos that hold work, Docker and Podman volumes, transcripts, Spotlight's privacy list, `pmset`, `sysctl`. | No one, through tuidev: it prints the reason and the exact command or setting, and has no code that runs it. |
+
+Each change is logged in `~/.config/tuidev/disk.log` (time, command, exit code, bytes before and after, and the undo), and the same checks run again afterwards, so the summary is measured: what was flagged before and what is flagged now, the bytes `du` and `df` report before and after. Whether there is a terminal is read from the terminal itself, never from the environment: `yes | tuidev disk --fix` answers nothing.
+
+`--all` and `--heavy`, the flags of the two-tier releases, are still accepted and now mean `--fix`.
+
+For `tuidev perf`:
+
+| What | Exact command | Tier | `sudo`? |
+|------|---------------|------|---------|
+| Time Machine skips a package store | `tmutil addexclusion PATH` | SAFE | No |
+| `core.untrackedCache` while it is unset | `git config --global core.untrackedCache true` | SAFE | No |
+| A global `core.fsmonitor` that is on | `git config --global --unset core.fsmonitor` | SAFE | No |
+| An open-files limit that is still the system's, when `~/.zshrc` has tuidev's block | `tuidev update --configs` | CONFIRM | No |
+| Local Time Machine snapshots, when free disk is below 10% | `tmutil thinlocalsnapshots / 10000000000 4` | CONFIRM | No |
+| Low Power Mode on the charger (macOS) | `sudo pmset -c lowpowermode 0` | NEVER: printed | Yes |
+| Low inotify limits (Linux, not in a container) | a drop-in `/etc/sysctl.d/zz-tuidev-inotify.conf`, then `sudo sysctl --system` | NEVER: printed | Yes |
+| A package store or a repos folder in the Spotlight index | System Settings > Spotlight > Search Privacy | NEVER: listed to paste | |
+
+The two CONFIRM fixes are not for `--yes` because `--yes` cannot stand in for the person: thinning snapshots cannot be undone (they may hold the only copy of files changed since the last backup), and `tuidev update --configs` runs migrations that ask their own questions. tuidev runs no `sudo`: the two lines that need it are printed for you to paste. For Spotlight it prints the folders as absolute paths, one per line, ready to paste into the file dialog, and at a terminal offers to open the pane.
 
 The same report closes every install, `tuidev update --check` and `tuidev update --all` (there without the `how:` lines and without what is fine), so the machine is checked again whenever you update: a new package manager's store, a backup disk you added, a limit a reinstall reset.
 
 | It checks | It fixes | Otherwise | How to undo |
 |-----------|----------|-----------|-------------|
-| Package stores and repo folders in the Spotlight index (it asks Spotlight how many files it holds under each) | | Names the folder to add in System Settings, and offers to open the pane | Search Privacy: select it, then − |
-| Package stores in Time Machine backups, when a backup disk is set up | `tmutil addexclusion` (Tier 1) | | `tmutil removeexclusion PATH` |
-| `core.untrackedCache`, and a global `core.fsmonitor` | Sets the first and unsets the second (Tier 1); the first is recorded for uninstall | | `git config --global --unset core.untrackedCache`; `git config --global core.fsmonitor true` |
-| The open-files limit in your shell | `tuidev update --configs` refreshes the shipped `.zshrc` block (Tier 2, typed yes), only when that block exists | Without the block, says to add `ulimit -n 65536` to `~/.zshrc.local` | Delete the `ulimit` line |
-| Low Power Mode on the charger | `sudo pmset -c lowpowermode 0` (Tier 2) | | `sudo pmset -c lowpowermode 1` |
+| Package stores and repo folders in the Spotlight index (it asks Spotlight how many files it holds under each) | | Lists the folders to add in System Settings, ready to paste, and offers to open the pane | Search Privacy: select it, then − |
+| Package stores in Time Machine backups, when a backup disk is set up | `tmutil addexclusion` (SAFE) | | `tmutil removeexclusion PATH` |
+| `core.untrackedCache`, and a global `core.fsmonitor` | Sets the first and unsets the second (SAFE); the first is recorded for uninstall | | `git config --global --unset core.untrackedCache`; `git config --global core.fsmonitor true` |
+| The open-files limit in your shell | `tuidev update --configs` refreshes the shipped `.zshrc` block (CONFIRM), only when that block exists | Without the block, says to add `ulimit -n 65536` to `~/.zshrc.local` | Delete the `ulimit` line |
+| Low Power Mode on the charger | | Prints `sudo pmset -c lowpowermode 0` | `sudo pmset -c lowpowermode 1` |
 | Repos in iCloud-synced folders; a store on another volume | | Says what to change | The same setting, back |
-| Linux: inotify limits | The sysctl drop-in (Tier 2, `sudo`); in a container, only says to raise them on the host | | `sudo rm /etc/sysctl.d/zz-tuidev-inotify.conf && sudo sysctl --system` |
+| Linux: inotify limits | | Prints the sysctl drop-in line; in a container, says to raise them on the host | `sudo rm /etc/sysctl.d/zz-tuidev-inotify.conf && sudo sysctl --system` |
 | Linux: swap, `updatedb` | | Prints the line, for you to run with `sudo` | Remove the package you installed |
-| Measured, macOS: CPU since boot of `mds`, `mds_stores`, `mdworker*`, `fseventsd`, `syspolicyd`, `XprotectService`, `logd` and endpoint agents (`ps -Ao time,comm` over `kern.boottime`); memory pressure and swap (`sysctl`); local Time Machine snapshots | `tmutil thinlocalsnapshots` (Tier 2, typed yes), only when free disk is below 10% | Warns from 15% of one core averaged since boot (after the first hour), on pressure `warn` or `critical`; notes swap past a quarter of RAM | Thinned snapshots cannot be restored; the rest only reads |
+| Measured, macOS: CPU since boot of `mds`, `mds_stores`, `mdworker*`, `fseventsd`, `syspolicyd`, `XprotectService`, `logd` and endpoint agents (`ps -Ao time,comm` over `kern.boottime`); memory pressure and swap (`sysctl`); local Time Machine snapshots | `tmutil thinlocalsnapshots` (CONFIRM), only when free disk is below 10% | Warns from 15% of one core averaged since boot (after the first hour), on pressure `warn` or `critical`; notes swap past a quarter of RAM | Thinned snapshots cannot be restored; the rest only reads |
 | Measured, both: free space on your home's volume (`df -Pk`); a corporate endpoint agent (CrowdStrike, Sophos, SentinelOne, Jamf Protect, Defender) | | Warns below 10% free and points at `tuidev disk`; for an endpoint agent, ask IT for exclusions, never turn it off | Nothing to undo |
 | Measured, Linux: load over 5 minutes against cores, swap in use, a `/tmp` in RAM (tmpfs) | | Warns when load exceeds the cores | Nothing to undo |
 
 The 15% threshold: on the test Mac, busy with agents, Spotlight averaged about 4% of one core. Averaged over the whole uptime, 15% means a service spent a seventh of every hour flat out: an index rebuild, a package store churning inside the index, or a scanner chasing every file a build writes. A sandbox that denies `ps` or `sysctl` makes those checks say nothing rather than guess.
 
-It finds your package stores by asking pnpm, Go, uv and npm, and looks for repos in the usual folders (`~/workspace`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/projects`, `~/repos`, `~/work`). Name others in `TUIDEV_PERF_DIRS`, colon-separated. It runs `sudo` only for the two Tier 2 items marked in the table, only after the plan and a yes (never in a dry run or a plain audit), and it never edits Spotlight's own files: [why](#1-spotlight). Asking npm for its cache folder would create `~/.npm`, so npm is asked only when that folder already exists.
+It finds your package stores by asking pnpm, Go, uv and npm, and looks for repos in the usual folders (`~/workspace`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/projects`, `~/repos`, `~/work`). Name others in `TUIDEV_PERF_DIRS`, colon-separated. It runs no `sudo`, in any mode, and it never edits Spotlight's own files or plants marker files: [why](#1-spotlight). Asking npm for its cache folder would create `~/.npm`, so npm is asked only when that folder already exists.
+
+### Hand-off to an agent
+
+`--agent`, on any of the audits, hands what is left to an agent CLI, and only as far as you take it:
+
+1. It writes a prompt file, `~/.config/tuidev/handoff/NAME-DATE-TIME.md` (mode 0600, in a 0700 folder): the rules below and the audit's findings. The findings are paths, sizes, tiers and commands, never the contents of a file, and a line that names a credential, shell-history or `.env` path is left out.
+2. It prints the command for each agent CLI on your `PATH` (`claude`, `codex`; `AGENT_HANDOFF_CLI` names another), to copy and paste: `claude "$(cat FILE)"`. With none installed it prints the prompt's path and says so.
+3. At a terminal it asks whether to start that CLI now, default No. A yes starts it in the foreground, with the prompt as its one argument and no other flag, so it runs in its usual mode and asks you before each command. Without a terminal it asks nothing and starts nothing.
+
+There is no flag that starts an agent unattended, and none that skips its permission questions. At a terminal, a `--fix` run that leaves items open ends with the same offer, default No; `tuidev tune` asks once, for all three audits. Starting the agent sends the prompt to its provider, which the tool says before it asks; nothing is sent otherwise.
+
+The rules the prompt gives the agent: ask before each deletion or change, one at a time; never delete a worktree, branch or repo folder with uncommitted, untracked, stashed or unpushed work, and check with git first; prefer each tool's own cleanup command over `rm`; no `sudo`; read no `.env`, credential or history file and print no file contents; leave container volumes, databases and documents alone; measure again after each change and say what it freed.
+
+The mechanism is `scripts/lib/agent_handoff.sh`, which other tuidev features can use for their own prompts.
+
+## Memory
+
+```bash
+tuidev mem               # the memory guard and leftover processes; stops nothing
+tuidev mem --fix         # each fix: what it does, its undo, one question each
+tuidev mem --fix --yes   # start a stopped memory guard again (SAFE); nothing else
+tuidev mem --dry-run     # the plan and the commands --fix would run; runs nothing
+tuidev mem --agent       # a prompt with the findings for an agent CLI
+```
+
+`tuidev mem` puts what [`agents`](agent-workflows.md#memory-guard-agents-mem) (the `monitoring` pack) already knows into the same [fix flow](#fixes). It decides nothing itself: the report is `agents mem show`, the memory guard's row of `agents doctor` and `agents reap -n`, and each fix is one of `agents`' own commands. Without the pack it says which pack has it and exits 0.
+
+| What | Exact command | Tier | Undo |
+|------|---------------|------|------|
+| The memory guard is installed but stopped or stalled | `agents mem restart` | SAFE | None needed; `AGENTS_MEM_GUARD=off` in `~/.config/agents.conf` keeps it off |
+| Leftover processes `agents` calls safe to stop (stale trees no agent owns any more) | `agents reap -y` (SIGTERM, then SIGKILL after 5 s), after the list is shown | CONFIRM | None: a stopped process is not started again |
+| Leftovers `agents` flags "check first" | `agents why PID` explains one; `agents reap --all` is yours to run | NEVER: they may be doing work only you can judge | |
+| Any other failure the doctor reports for the guard | The doctor's own line | NEVER: printed | |
+
+After a fix it asks `agents` again and prints the guard's state and the count of leftovers before and now.
 
 ## Disk
 
 ```bash
 tuidev disk                # a summary: one line per item, grouped by what to do, then the next step; deletes nothing
-tuidev disk --fix          # Tier 1: each tool's own cache command, one question each; then, at a terminal, offers to review Tier 2
-tuidev disk --fix --all    # Tier 1 and Tier 2 together, one question each
-tuidev disk --fix --pick   # pick from Tier 1 and Tier 2 (fzf, else numbers), with a What / Does / Impact preview, then one question each
-tuidev disk --fix --yes    # answers yes for you (needed without a terminal); never for what the table marks "typed"
-tuidev disk --dry-run      # with --fix: the plan, the commands and the log lines; runs nothing
-tuidev disk --agent        # ask Claude Code or Codex to look and write a cleanup plan (read-only; sends them the audit)
+tuidev disk --fix          # one question each (y/N/all/quit): the SAFE caches first, then, at a terminal, the CONFIRM cleanups
+tuidev disk --fix --pick   # pick from the SAFE and CONFIRM cleanups (fzf, else numbers), with a What / Does / Impact / Undo preview
+tuidev disk --fix --yes    # run the SAFE cleanups without asking (for scripts); never a CONFIRM one
+tuidev disk --dry-run      # the plan, the commands and the log lines --fix would produce; runs nothing
+tuidev disk --agent        # write a prompt with the findings for an agent CLI; print the command to start it
 tuidev disk --details      # every item in full: what, why, cost, command
 tuidev disk --explain ID   # one item in full (the ID is the summary's third column)
 tuidev disk --json         # one JSON object, for an agent you ask to plan a cleanup
@@ -90,41 +150,42 @@ tuidev disk --verbose      # say every place looked at and how, and which are no
 
 It is not a Mac cleaner. It looks only at what dev tools and agents leave behind, in places it names with `--verbose` (on stderr, so `--json` stays clean; without it, one line per stage of the scan): the Go build and module caches, the npm, npx, pnpm (store and metadata), Yarn, bun, uv, pip and Deno caches, node-gyp's headers, Homebrew's downloads, the Cargo registry and git checkouts, Maven's repository, Gradle's caches, distributions and JDKs, Playwright's and Cypress's browsers, CocoaPods' cache and spec repos, Xcode's DerivedData, iOS DeviceSupport and simulators, Podman, Docker and Apple `container` storage, Node versions fnm installed and Pythons uv installed that a newer patch has superseded, the versions RVM, rbenv, pyenv, nvm, rustup, SDKMAN, asdf and mise installed (listed with that manager's uninstall command, never offered: nothing here can tell whether a project needs one), Claude Code transcripts and Codex sessions, tuidev's own backups, and in each git repo in your code folders (to a depth of 4, `TUIDEV_DISK_DEPTH`) the untracked `node_modules`, `target`, `.next`, `.turbo`, `dist` and `.venv` at its root and its linked worktrees. Each is sized with one `du -sk`, eight at a time. On the test Mac a full run took 15 to 40 seconds depending on what else was running, and `--quick` about 8. It never walks the home folder, and never looks at app data, browser or system caches, Downloads or Trash. A code folder reached twice (a symlink, or `~/projects` and `~/Projects` on a case-insensitive disk) is scanned once.
 
-A plain run answers "what do I do": one line per item, in up to six groups, and the next command. A starred line (`*`) is a Tier 2 cleanup that cannot be undone.
+A plain run answers "what do I do": one line per item, in up to six groups named by [tier](#fixes), and the next command.
 
 ```text
-Ready to clear   6.3 GB   '--fix' asks before each one, default No
+SAFE: ready to clear   6.3 GB   '--fix' asks before each one, default No; '--fix --yes' runs them
      5.1 GB  npm cache                  npm                    npm cache clean --force
      1.1 GB  CocoaPods cache            cocoapods              pod cache clean --all
 
-Heavier cleanups (tier 2)   17 GB   '--fix --all' or '--fix --pick' asks before each; those marked * only at a terminal, never with --yes
-      13 GB  iOS DeviceSupport          xcode-devicesupport    * rm -rf ~/Library/Developer/Xcode/iOS\ DeviceSupport
-     2.8 GB  * ignored build output and dependencies in 5 folder(s) of repos untouched for 30 days (--details lists them)
+CONFIRM: heavier cleanups   17 GB   '--fix' asks before each, only at a terminal, one at a time; never with --yes
+      13 GB  iOS DeviceSupport          xcode-devicesupport    rm -rf ~/Library/Developer/Xcode/iOS\ DeviceSupport
+     2.8 GB  ignored build output and dependencies in 5 folder(s) of repos untouched for 30 days (--details lists them)
      930 MB  Go module cache            go-mod                 go clean -modcache
      679 MB  Homebrew downloads         brew                   env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBR...
 
-Safe to clear, by hand   1.2 GB   rebuilt or downloaded again when needed; --fix never runs these
+NEVER automated: safe to clear, by hand   1.2 GB   rebuilt or downloaded again when needed; --fix never runs these
      1.2 GB  build output and dependencies in 1 folder(s) of repos untouched for 30 days, never removed by --fix (--details lists them)
 
-Held back right now   7.2 GB   --fix (or --fix --all) would offer these, but not as things stand
+Held back right now   7.2 GB   --fix would offer these, but not as things stand
      7.2 GB  pnpm store                 pnpm                   in use: pnpm is running (pid 4242)
 
-Another tool's storage   74 GB   clear it with that tool's own command
+NEVER automated: another tool's storage   74 GB   clear it with that tool's own command
       29 GB  Podman storage             podman                 podman image prune -f
 
-Yours   11 GB   listed for information, never offered
+NEVER: yours   11 GB   listed for information, never offered: it may hold work that exists nowhere else
       11 GB  Claude Code transcripts    claude                 ~/.claude/projects
 
 Next
-  tuidev disk --fix          clear the tier 1 caches (one question each), then, at a terminal, review tier 2
-  tuidev disk --fix --pick   browse every item's What/Does/Impact and select what to clean
-  tuidev disk --fix --all    tier 1 and tier 2 together, one question each; * runs only after a yes typed at a terminal
+  tuidev disk --fix          one question each (y/N/all/quit): the SAFE caches first, then, at a terminal, the CONFIRM cleanups
+  tuidev disk --fix --yes    run the SAFE cleanups without asking; never a CONFIRM one
+  tuidev disk --dry-run      the plan and the commands --fix would run; changes nothing
+  tuidev disk --fix --pick   browse every item's What/Does/Impact/Undo and select what to clean
   tuidev disk --explain ID   one item: what it is, what clearing it costs, its command (ID: third column)
   tuidev disk --details      every item in full
-  tuidev disk --agent        ask Claude Code or Codex to look and write you a cleanup plan (read-only)
+  tuidev disk --agent        write a prompt with these findings for an agent CLI, and print the command to start it
 ```
 
-**`--agent` gets a second opinion.** It hands the audit, as JSON, to the agent CLI on your machine (`claude -p --permission-mode plan`, else `codex exec --sandbox read-only`; `TUIDEV_DISK_AGENT` names another) with rules: delete nothing, look to confirm, group into clear now, look first and leave alone, and use only the commands in the audit. The agent can check what the audit cannot, such as which projects pin a Node version it calls superseded. The audit's paths and sizes go to that CLI's provider, which the tool says before it starts; nothing is sent without `--agent`.
+**`--agent` gets a second opinion**, when you ask for one: it writes the findings and the cleanup rules to a prompt file and prints the command that starts your agent CLI with it. Nothing starts unless you say yes at a terminal: [hand-off to an agent](#hand-off-to-an-agent). The agent can check what the audit cannot, such as which projects pin a Node version it calls superseded.
 
 With `--details`, every item says what it is, why it got its verdict (who owns it, when it was last written, whether anything uses it now), what reclaiming it costs you, and the exact command:
 
@@ -134,67 +195,68 @@ regenerable: caches a tool rebuilds; safe to clear   35 GB in all
              what: Every package your projects' node_modules link to; prune removes only what no project uses, so it frees less than this.
              why:  a cache pnpm owns and rebuilds; written to in the last day
              cost: little: only packages no project links to go; an install fetches them again if needed
-             run (--fix offers this): pnpm store prune
+             SAFE (--fix offers this): pnpm store prune
 
 stale: superseded or unused; safe after a look   4.5 GB in all
      433 MB  Node v24.22.1 (fnm)   ~/.local/share/fnm/node-versions/v24.22.1
              what: Node.js v24.22.1, installed by fnm, with global npm packages: @openai/codex.
              why:  superseded by v24.22.3, the same major, and not fnm's default (v26.13.1); --fix skips it now: global npm packages installed with it would go too: @openai/codex
              cost: the version and every global npm package installed with it (@openai/codex); a project pinned to exactly v24.22.1 needs 'fnm install 24.22.1' again
-             run (--fix skips it now): fnm uninstall v24.22.1
+             CONFIRM (--fix skips it now): fnm uninstall v24.22.1
 ```
 
 | Verdict | Means | `--fix` |
 |---------|-------|---------|
-| `regenerable` | A cache a tool rebuilds. Safe to clear. | Tier 1: the tool's own command for the caches in [What `--fix` runs](#what---fix-runs). Tier 2: Homebrew's downloads (`brew cleanup` also removes old versions from Homebrew's prefix, outside your home), the Go module cache (it also holds downloaded Go toolchains and private modules that may need credentials to fetch again), and the caches with no cleanup command, by `rm -rf` after a typed yes. |
-| `stale` | Superseded or unused: a Node or Python patch with a newer one beside it, a merged or idle worktree, build output of a repo untouched for 30 days (`TUIDEV_DISK_STALE_DAYS`), a cache whose tool is gone, more than 1,000 fnm links of shells that have ended. Safe after a look. | Tier 1: `fnm uninstall` and `uv python uninstall` when the checks below pass. Tier 2: idle repos' ignored build folders, a clean worktree, fnm's dead links, each after a typed yes. A `.venv` and a leftover folder under `.claude/worktrees` stay report-only |
-| `managed` | Another tool owns the cleanup: Podman, Docker, Apple `container`, simulators. | Tier 2 only for dangling container images (`podman` or `docker image prune -f`) and unavailable simulator devices, each after a typed yes; otherwise it prints that tool's command |
-| `yours` | Transcripts, tuidev's backups, a worktree that holds work, a folder with its own `.git`. Listed from 1 GB, as information. | Never |
+| `regenerable` | A cache a tool rebuilds. Safe to clear. | SAFE: the tool's own command for the caches in [What `--fix` runs](#what---fix-runs). CONFIRM: Homebrew's downloads (`brew cleanup` also removes old versions from Homebrew's prefix, outside your home), the Go module cache (it also holds downloaded Go toolchains and private modules that may need credentials to fetch again), and the caches with no cleanup command, by `rm -rf`. |
+| `stale` | Superseded or unused: a Node or Python patch with a newer one beside it, a merged or idle worktree, build output of a repo untouched for 30 days (`TUIDEV_DISK_STALE_DAYS`), a cache whose tool is gone, more than 1,000 fnm links of shells that have ended. Safe after a look. | CONFIRM: `fnm uninstall` and `uv python uninstall` when the checks below pass, idle repos' ignored build folders, a clean worktree, fnm's dead links. A `.venv` and a leftover folder under `.claude/worktrees` stay report-only (NEVER) |
+| `managed` | Another tool owns the cleanup: Podman, Docker, Apple `container`, simulators. | CONFIRM only for dangling container images (`podman` or `docker image prune -f`) and unavailable simulator devices; otherwise NEVER: it prints that tool's command. Volumes are never touched |
+| `yours` | Transcripts, tuidev's backups, a worktree that holds work, a folder with its own `.git`. Listed from 1 GB, as information. | NEVER |
 
 Build output in a repo changed within the stale window is only counted ("In use: 26 GB ... in 16 repos"), never listed. `du` counts a hardlinked or cloned file in full, so deleting a `node_modules` that pnpm or bun linked from their store frees less than its size.
 
-**Worktrees.** A merged or idle worktree is `stale` only when removing it loses nothing: no changes, no untracked file (whatever `status.showUntrackedFiles` says), nothing ignored except build folders, no file marked skip-worktree or assume-unchanged (their edits are hidden from `git status`), no commit only its own HEAD reflog names, no refs of its own (`refs/worktree/*`, `refs/bisect/*`), no bisect, rebase, merge, cherry-pick or revert under way, and, when detached, a commit some branch, tag or remote contains. Anything else makes it `yours`. Ignored entries come from `git status -z --ignored=matching`, which shows an ignored folder as one entry; one counts as build output only when its own last path component is `node_modules`, `target`, `dist`, `.next`, `.turbo`, `__pycache__`, `.pytest_cache` or `coverage` (compared literally: `old dist/` is not, nor is a folder named `*`; a `.venv` is not), or when it lies inside such a folder. Everything inside those build folders goes with the worktree, unlooked at. A stale worktree is a Tier 2 cleanup: `git -c status.showUntrackedFiles=all -C REPO worktree remove PATH` (never `--force`, so git itself refuses a worktree with untracked files), after a yes typed at a terminal, checked again right before it runs, and refused while a process works inside it.
+**Worktrees.** A merged or idle worktree is `stale` only when removing it loses nothing: no changes, no untracked file (whatever `status.showUntrackedFiles` says), nothing ignored except build folders, no file marked skip-worktree or assume-unchanged (their edits are hidden from `git status`), no commit only its own HEAD reflog names, no refs of its own (`refs/worktree/*`, `refs/bisect/*`), no bisect, rebase, merge, cherry-pick or revert under way, and, when detached, a commit some branch, tag or remote contains. Anything else makes it `yours`. Ignored entries come from `git status -z --ignored=matching`, which shows an ignored folder as one entry; one counts as build output only when its own last path component is `node_modules`, `target`, `dist`, `.next`, `.turbo`, `__pycache__`, `.pytest_cache` or `coverage` (compared literally: `old dist/` is not, nor is a folder named `*`; a `.venv` is not), or when it lies inside such a folder. Everything inside those build folders goes with the worktree, unlooked at. A stale worktree is a CONFIRM cleanup: `git -c status.showUntrackedFiles=all -C REPO worktree remove PATH` (never `--force`, so git itself refuses a worktree with untracked files), after a yes typed at a terminal, checked again right before it runs, and refused while a process works inside it.
 
-**Build folders.** In a repo untouched for 30 days, a `node_modules`, `target`, `.next`, `.turbo` or `dist` at its root is a Tier 2 cleanup (`rm -rf`) only when git ignores the folder itself and tracks nothing in it; the check is made again right before the `rm`, together with the repo's last commit and index time. A `.venv` is listed but never offered: a venv often cannot be rebuilt exactly.
+**Build folders.** In a repo untouched for 30 days, a `node_modules`, `target`, `.next`, `.turbo` or `dist` at its root is a CONFIRM cleanup (`rm -rf`) only when git ignores the folder itself and tracks nothing in it; the check is made again right before the `rm`, together with the repo's last commit and index time. A `.venv` is listed but never offered: a venv often cannot be rebuilt exactly.
 
-**What a read touches.** Nothing under your home is written while it looks. It runs no tool that writes when asked: not `go` (`go env` updates its telemetry counters; the caches come from `GOCACHE`, `GOMODCACHE`, `GOPATH`, go's env file and its defaults), not `pnpm` (`pnpm store path` writes under its home; the store comes from `npm_config_store_dir`, `store-dir` in pnpm's rc file, read as text for that one key, then `PNPM_HOME`, `XDG_DATA_HOME` and pnpm's default; `~/.npmrc` holds registry tokens and is never read, so when it exists and `npm_config_store_dir` is unset, `pnpm store prune` moves from Tier 1 to Tier 2, where `--yes` can confirm it), and not `fnm` (`fnm ls` creates its aliases folder when it is missing; the versions are the `node-versions` folder's entries and the default is the `aliases/default` link). `npm` runs with its debug log off (`npm_config_logs_max=0`), and only when `~/.npm` already exists (npm creates the folder it names, even to answer `npm config get cache`), `uv` lists Pythons with `--no-cache`, and `git` runs with `--no-optional-locks` and `core.fsmonitor=false`, so `git status` neither rewrites an index nor starts a daemon. Tested against a throwaway home: every path and modification time is the same after a scan. What it does still run: `uv cache dir`, `uv python dir`, `uv tool dir`, `pip3 cache dir`, `brew --cache`, `podman system df`, `docker system df`, `readlink` on fnm's links of running shells, and `git log`, `ls-files`, `worktree list`, `status`, `for-each-ref` and `merge-base` in your repos; it reads the process table once (`ps`).
+**What a read touches.** Nothing under your home is written while it looks. It runs no tool that writes when asked: not `go` (`go env` updates its telemetry counters; the caches come from `GOCACHE`, `GOMODCACHE`, `GOPATH`, go's env file and its defaults), not `pnpm` (`pnpm store path` writes under its home; the store comes from `npm_config_store_dir`, `store-dir` in pnpm's rc file, read as text for that one key, then `PNPM_HOME`, `XDG_DATA_HOME` and pnpm's default; `~/.npmrc` holds registry tokens and is never read, so when it exists and `npm_config_store_dir` is unset, `pnpm store prune` moves from SAFE to CONFIRM, and the report says why), and not `fnm` (`fnm ls` creates its aliases folder when it is missing; the versions are the `node-versions` folder's entries and the default is the `aliases/default` link). `npm` runs with its debug log off (`npm_config_logs_max=0`), and only when `~/.npm` already exists (npm creates the folder it names, even to answer `npm config get cache`), `uv` lists Pythons with `--no-cache`, and `git` runs with `--no-optional-locks` and `core.fsmonitor=false`, so `git status` neither rewrites an index nor starts a daemon. Tested against a throwaway home: every path and modification time is the same after a scan. What it does still run: `uv cache dir`, `uv python dir`, `uv tool dir`, `pip3 cache dir`, `brew --cache`, `podman system df`, `docker system df`, `readlink` on fnm's links of running shells, and `git log`, `ls-files`, `worktree list`, `status`, `for-each-ref` and `merge-base` in your repos; it reads the process table once (`ps`).
 
-**For an agent.** `--json` prints `{generated_at, free_bytes, total_bytes, items: [{id, label, path, bytes, verdict, what, why, cost, evidence, reclaim, safe, tier, fix_offered, heavy_offered, needs_terminal, fix_reason}], reclaimable_bytes, in_use: {bytes, repos}}`. `evidence` repeats `why`. `safe` is true for `regenerable` only. `tier` is 1 or 2 for an item a `--fix` cleanup covers, else 0; `reclaim` is then the exact command it runs. `fix_offered` is the decision plain `--fix` (Tier 1) makes at that moment (false when the process table could not be read), and `fix_reason` says why not. `heavy_offered` is the same decision for `--fix --all` on a Tier 2 item, and `needs_terminal` is true when it cannot be undone and runs only after a yes typed at a terminal, never on `--yes`. Ask the agent to read it and propose; the commands are for you to run, or for `--fix`.
+**For an agent.** `--json` prints `{generated_at, free_bytes, total_bytes, items: [{id, label, path, bytes, verdict, what, why, cost, evidence, reclaim, undo, safe, class, tier, fix_offered, heavy_offered, needs_terminal, fix_reason}], reclaimable_bytes, in_use: {bytes, repos}}`. `evidence` repeats `why`. `safe` is true for `regenerable` only. `class` is the tier, `safe`, `confirm` or `never`; `reclaim` is the exact command `--fix` runs for the first two, and `undo` says how to get it back. `fix_offered` is the decision `--fix` makes at that moment for a `safe` or `confirm` item (false when the process table could not be read), and `fix_reason` says why not. `needs_terminal` is true for a `confirm` item: it runs only after a yes typed at a terminal, never on `--yes`. `tier` (1 `safe`, 2 `confirm`, 0 `never`) and `heavy_offered` (`fix_offered` of a `confirm` item) are kept for readers of the earlier format. Ask the agent to read it and propose; the commands are for you to run, or for `--fix`.
 
 ### What `--fix` runs
 
-Cleanups come in two tiers. Tier 1 runs only a tool's own cache command. Tier 2 adds heavier commands and `rm -rf` of folders a tool has no command for. Nothing in `tuidev disk` runs `sudo`. Every item prints a **What / Does / Impact** card before asking `[y/N]` (a Tier 2 item that cannot be undone adds `Undo: none`), re-checks running processes and the safety guards right before it runs, and logs bytes freed to `~/.config/tuidev/disk.log`. The plan marks with `*` what needs a yes typed at a terminal.
+Every cleanup has one [tier](#fixes). SAFE is only a tool's own cache command: what it clears is downloaded or rebuilt on next use. CONFIRM is everything that removes more than that: an old runtime, heavier tool commands, and `rm -rf` of folders a tool has no command for. Nothing in `tuidev disk` runs `sudo`. Every item prints a **What / Does / Impact / Undo** card before its question, re-checks running processes and the safety guards right before it runs, and logs the bytes freed and the undo to `~/.config/tuidev/disk.log`. The plan lists the SAFE cleanups first and marks each line `[SAFE]` or `[CONFIRM]`.
 
-| What | Exact command | Tier | `--yes` confirms? | `sudo`? |
-|------|---------------|------|-------------------|---------|
-| Go build cache | `go clean -cache` | 1 | Yes | No |
-| npm cache | `npm cache clean --force` | 1 | Yes | No |
-| pnpm store | `pnpm store prune`, when the store it found exists and no file that could name another store is unreadable; with `~/.npmrc` present and no `npm_config_store_dir`, Tier 2 | 1 (or 2) | Yes (Tier 2 needs `--all`) | No |
-| bun, uv, pip, CocoaPods caches | `bun pm cache rm`, `uv cache prune`, `pip3 cache purge`, `pod cache clean --all` | 1 | Yes | No |
-| Deno cache | `deno clean` | 1 | Yes | No |
-| Yarn cache | `env COREPACK_ENABLE_NETWORK=0 yarn cache clean` (`--mirror` for Yarn 2 and later), only when yarn runs without a download (corepack's shim counts only when its yarn is already cached) | 1 | Yes | No |
-| Cypress binaries | `cypress cache prune`, only when `cypress` is on `PATH` | 1 | Yes | No |
-| A superseded Node version with no global npm packages that no version file names | `fnm uninstall VERSION` | 1 | Yes | No |
-| A superseded Python no venv uses | `uv python uninstall KEY` | 1 | Yes | No |
-| Homebrew downloads and old versions | `env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all` | 2 | Yes, with `--all` | No |
-| Go module cache | `go clean -modcache` | 2 | Yes, with `--all` | No |
-| Playwright browsers | `playwright uninstall --all`, only when `playwright` is on `PATH` | 2 | Yes, with `--all` | No |
-| Dangling container images | `docker image prune -f` or `podman image prune -f` (never `-a`); refused for a non-local context or connection, or with `DOCKER_HOST` or `CONTAINER_HOST` set | 2 `*` | No: typed yes | No |
-| Simulator devices whose runtime is gone | `xcrun simctl delete unavailable` | 2 `*` | No: typed yes | No |
-| Caches with no cleanup command: the npx cache, pnpm's metadata cache, node-gyp headers, Cargo's registry (`cache/` and `src/`) and git checkouts, Gradle's caches, distributions and JDKs, CocoaPods' spec repos, Xcode's DerivedData and iOS DeviceSupport | `rm -rf PATH` | 2 `*` | No: typed yes | No |
-| Ignored build folders in a repo idle 30 days or more: `node_modules`, `target`, `.next`, `.turbo`, `dist` (never `.venv`) | `rm -rf PATH` | 2 `*` | No: typed yes | No |
-| fnm's links of ended shells, when there are more than 1,000 | `rm -f` on each link whose pid is not running | 2 `*` | No: typed yes | No |
-| A clean worktree, merged or idle | `git -c status.showUntrackedFiles=all -C REPO worktree remove PATH` (never `--force`) | 2 `*` | No: typed yes | No |
+| What | Exact command | Tier | Undo |
+|------|---------------|------|------|
+| Go build cache | `go clean -cache` | SAFE | None needed: rebuilt by the next build |
+| npm cache | `npm cache clean --force` | SAFE | None needed: downloaded again |
+| pnpm store | `pnpm store prune`, when the store it found exists and no file that could name another store is unreadable | SAFE; CONFIRM with `~/.npmrc` present and no `npm_config_store_dir` | None needed; `pnpm install` in a project |
+| bun, uv, pip, CocoaPods caches | `bun pm cache rm`, `uv cache prune`, `pip3 cache purge`, `pod cache clean --all` | SAFE | None needed |
+| Deno cache | `deno clean` | SAFE | None needed |
+| Yarn cache | `env COREPACK_ENABLE_NETWORK=0 yarn cache clean` (`--mirror` for Yarn 2 and later), only when yarn runs without a download (corepack's shim counts only when its yarn is already cached) | SAFE | None needed |
+| Cypress binaries | `cypress cache prune`, only when `cypress` is on `PATH` | SAFE | None needed |
+| A superseded Node version with no global npm packages that no version file names | `fnm uninstall VERSION` | CONFIRM | `fnm install VERSION` |
+| A superseded Python no venv uses | `uv python uninstall KEY` | CONFIRM | `uv python install KEY` |
+| Homebrew downloads and old versions | `env HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -s --prune=all` | CONFIRM | None: brew downloads again on reinstall |
+| Go module cache | `go clean -modcache` | CONFIRM | `go mod download`, in each project |
+| Playwright browsers | `playwright uninstall --all`, only when `playwright` is on `PATH` | CONFIRM | `npx playwright install` |
+| Dangling container images | `docker image prune -f` or `podman image prune -f` (never `-a`, never a volume); refused for a non-local context or connection, or with `DOCKER_HOST` or `CONTAINER_HOST` set | CONFIRM | None |
+| Simulator devices whose runtime is gone | `xcrun simctl delete unavailable` | CONFIRM | None |
+| Caches with no cleanup command: the npx cache, pnpm's metadata cache, node-gyp headers, Cargo's registry (`cache/` and `src/`) and git checkouts, Gradle's caches, distributions and JDKs, CocoaPods' spec repos, Xcode's DerivedData and iOS DeviceSupport | `rm -rf PATH` | CONFIRM | None: its tool downloads or rebuilds it |
+| Ignored build folders in a repo idle 30 days or more: `node_modules`, `target`, `.next`, `.turbo`, `dist` (never `.venv`) | `rm -rf PATH` | CONFIRM | None: the next install or build makes it again |
+| fnm's links of ended shells, when there are more than 1,000 | `rm -f` on each link whose pid is not running | CONFIRM | None needed |
+| A clean worktree, merged or idle | `git -c status.showUntrackedFiles=all -C REPO worktree remove PATH` (never `--force`) | CONFIRM | `git worktree add`: the branch and its commits stay in the repo |
+| A worktree, repo or folder that holds work; transcripts; tuidev's backups; container volumes and another tool's storage; a `.venv`; runtimes of version managers other than fnm and uv | Printed with the reason, and the owning tool's command where there is one | NEVER | |
 
-Tier 2 is `--fix --all`, `--fix --pick`, or the review `--fix` offers at a terminal after Tier 1. A starred row cannot be undone, so with `--yes`, or without a terminal, each is skipped with one line saying so: run `tuidev disk --fix --all` (or `--pick`) in a terminal, without `--yes`.
+`--yes` runs the SAFE rows and nothing else. A CONFIRM row is asked about one at a time, at a terminal, and `a` (all) does not cover it; with `--yes`, or without a terminal, each is skipped with one line saying so: run `tuidev disk --fix` (or `--fix --pick`) in a terminal, without `--yes`. Earlier releases ran `fnm uninstall`, `uv python uninstall`, `brew cleanup`, `go clean -modcache` and `playwright uninstall` on `--yes`; they no longer do.
 
-**How `--fix` works.** It reads the process table again, then prints the plan: every command it would run, its tier, the size of each and the total, and every item it will not offer now, with the reason. Then it asks once per command; only `y` or `yes` and Enter is yes, an empty answer or end of input is No, and anything typed while it scanned is thrown away first. Without a terminal and without `--yes` it stops after the plan and runs nothing. After each yes it looks again, with a fresh process table, and works out a runtime's safety check, a worktree's git state and a build folder's ignore rule again from the disk; anything that changed skips that item. Each command runs on its own: a failure stops that item, shows the command's output and is logged. Each item is measured again afterwards, and the run ends with what ran, what was skipped and why, and the bytes actually freed. `--dry-run` prints the plan, the commands and the log lines and runs nothing; the plain audit changes nothing either.
+**How `--fix` works.** It reads the process table again, then prints the plan: every command it would run, its tier, the size of each and the total, and every item it will not offer now, with the reason. Then it asks once per command, SAFE ones first; only `y` or `yes` and Enter is yes, an empty answer or end of input is No, `a` is yes to every SAFE cleanup left, `q` stops, and anything typed while it scanned is thrown away first. Without a terminal and without `--yes` it stops after the plan and runs nothing. After each yes it looks again, with a fresh process table, and works out a runtime's safety check, a worktree's git state and a build folder's ignore rule again from the disk; anything that changed skips that item. Each command runs on its own: a failure stops that item, shows the command's output and is logged. Each item is measured again afterwards, and the run ends with what ran, what was skipped and why, the bytes actually freed, and the volume's free space before and now (`df`, read again). `--dry-run` prints the plan, the commands and the log lines and runs nothing; the plain audit changes nothing either.
 
 **When `--fix` holds back.**
 
 | Item | Not offered while |
 |------|-------------------|
-| A tool's cache | That tool runs (`go`, `gopls`, `npm`, `pnpm`, `bun`, `uv`, `pip`, `pod`, and for Tier 2 the rest, such as `brew`, `gradle`, `docker`), or anything in it was written in the last two minutes |
+| A tool's cache | That tool runs (`go`, `gopls`, `npm`, `pnpm`, `bun`, `uv`, `pip`, `pod`, and for the CONFIRM cleanups the rest, such as `brew`, `gradle`, `docker`), or anything in it was written in the last two minutes |
 | A Node version | It has global npm packages besides npm and corepack (they are named; `fnm uninstall` deletes them), a `.nvmrc` or `.node-version` in your code folders (to a depth of 6) names exactly that version (a file that names a major, such as `24`, follows the newest and pins nothing; `--quick` reads no version files, so it holds every one back), a running process was started from it, or a running shell's fnm link points at it (fnm makes one link per shell, named after its PID; only the links of running shells are read) |
 | A Python | A venv points at it (`pyvenv.cfg` in the code folders to depth 7, uv tools, pipx, `~/.virtualenvs`, poetry, hatch), a running process was started from it, or `--quick` skipped the venv search. A venv elsewhere is not seen, and the cost line says so |
 | A build folder | Git tracks something in it, git does not ignore the folder itself, or the repo changed within the stale window since the scan |
@@ -206,7 +268,8 @@ Every `rm` target must be a real folder inside your home, not a symlink and not 
 
 **What it will never do.**
 
-- Run anything without asking, or without a terminal unless you passed `--yes`; and `--yes` never answers for what the table marks "typed yes".
+- Run anything without asking, or without a terminal unless you passed `--yes`; and `--yes` never answers for a CONFIRM cleanup.
+- Wait for an answer where there is no terminal: it prints the plan and the command to run, and ends.
 - Run `rm` outside the folders in the table, or on anything `yours` or `managed`. A `.venv`, a Maven repository and a folder under `.claude/worktrees` are only printed with their `rm` line, for you to run after a look; a folder there that has a `.git` of its own is never given one.
 - Use `git worktree remove --force`, or `docker` or `podman image prune -a`.
 - Change anything outside your home, except what a tool's own command does there (`brew cleanup` removes old versions from Homebrew's prefix).
@@ -251,11 +314,15 @@ On the test Mac, 77 minutes after boot with agents running, Spotlight (`mds`, `m
 | System Settings › Spotlight › Search Privacy | Yes | The supported way. There is no supported command for it: `mdutil` has no exclusion verb. |
 | A directory name ending in `.noindex` | Yes | No sudo; undo by renaming. [Eclectic Light, Jan 2026](https://eclecticlight.co/2026/01/06/exclude-or-include-items-in-backup-search-icloud-drive-and-quicklook-preview/) |
 | A dot-prefixed directory | Hidden from search | Whether its contents still cost indexing time is disputed; don't count on it for CPU. |
-| `.metadata_never_index` file | **No** | Stopped working in recent macOS ([Eclectic Light, 2025](https://eclecticlight.co/2025/06/16/spotlight-search-can-be-blocked-by-extended-attributes/)). Tools built on it no longer help. |
+| `.metadata_never_index` file | **No** | Stopped working in a folder in recent macOS ([Eclectic Light, 2025](https://eclecticlight.co/2025/06/16/spotlight-search-can-be-blocked-by-extended-attributes/); its [January 2026 list](https://eclecticlight.co/2026/01/06/exclude-or-include-items-in-backup-search-icloud-drive-and-quicklook-preview/) of what still excludes a folder has only the `.noindex` suffix and the dot prefix). Tools built on it no longer help, and tuidev does not plant it. |
 | `sudo mdutil -i off /Volumes/NAME` | Yes, per volume | Suits a separate APFS volume for code. Clones can't cross volumes, so the package stores must move there too. |
 | Editing `VolumeConfiguration.plist` with PlistBuddy | Unsupported | Needs root, and sources disagree on whether `mds` reads it before a reboot. Not something to script. |
 
-**So can a command line manage it?** Reading, yes; writing, no. `mdfind -onlyin DIR -count …` says how many files Spotlight holds under a folder, without root, and that is what `tuidev perf` runs on every update: an exclusion that works reads as zero. Adding to the list has one supported route, the Settings window. tuidev stops there on purpose. The plist edit writes as root into a file `mds` owns, and no source shows it taking effect on macOS 26 or 27 without a reboot.
+**So can a command line manage it?** Reading, yes; writing, no. `mdfind -onlyin DIR -count …` says how many files Spotlight holds under a folder, without root, and that is what `tuidev perf` runs on every update: an exclusion that works reads as zero. Adding to the list has one supported route, the Settings window. tuidev stops there on purpose, so Spotlight is a NEVER fix: `tuidev perf` prints the Settings path and the folders as absolute paths, one per line, to paste into the file dialog (Cmd-Shift-G), and `--fix` at a terminal offers to open the pane. What was checked for an automatic fix, on macOS 27.2:
+
+- `mdutil` has verbs for a whole volume (`-i on|off`, `-E`, `-d`) and none for a folder; `mdutil -P` (print the volume's configuration) answers "Must be root".
+- The privacy list is kept in `/System/Volumes/Data/.Spotlight-V100`, which is `root:_mds_stores`, mode `drwx--x---`: writing it needs `sudo`, and no source shows the edit taking effect on macOS 26 or 27 without a reboot.
+- A `.metadata_never_index` file in a folder is the only thing a tool could place without root and remove again, and the sources above say it no longer excludes a folder. It was not shipped as a fix because it could not be confirmed to work; renaming a store to `NAME.noindex` works, but breaks the tool that owns the store.
 
 **What to do.**
 
@@ -459,9 +526,10 @@ The memory guard, the link watcher, the fan daemon and the phone mirrors (with h
 | `cat`, `ls` and `top` that stay the real commands for agents | the shipped `.zshrc` |
 | An open-files limit of 65,536 for the shell and what it starts | the shipped `.zshrc` |
 | `core.untrackedCache`, while you have not set it | the git defaults |
-| Time Machine exclusions for package stores, and the git settings above, when you say yes | `tuidev perf --fix` |
-| Low Power Mode off on the charger and the Linux inotify drop-in (`sudo`), the open-files refresh and snapshot thinning, each when you say yes at the plan | `tuidev perf --fix --all` |
-| Tools' own cache cleanups and superseded runtimes, each when you say yes | `tuidev disk --fix` |
-| Heavier cleanups: Homebrew, the Go module cache, container images, build folders and clean worktrees, each when you say yes (the irreversible ones only at a terminal) | `tuidev disk --fix --all` or `--pick` |
+| Time Machine exclusions for package stores, and the git settings above (SAFE: when you say yes, or with `--yes`) | `tuidev perf --fix` |
+| The open-files refresh and snapshot thinning (CONFIRM: each after a yes typed at a terminal) | `tuidev perf --fix` |
+| Tools' own cache cleanups (SAFE: when you say yes, or with `--yes`) | `tuidev disk --fix` |
+| Superseded runtimes, Homebrew, the Go module cache, container images, build folders and clean worktrees (CONFIRM: each after a yes typed at a terminal) | `tuidev disk --fix` or `--pick` |
+| A stopped memory guard started again (SAFE); stale processes that `agents` calls safe to stop (CONFIRM) | `tuidev mem --fix` |
 
-It never edits Spotlight's list (it can only open the pane), and it does not touch Gatekeeper. Those belong to you, and one trades away a malware scan. Power settings and sysctls change only through the two `sudo` fixes above, after you say yes. `tuidev perf` tells you where everything stands.
+It never edits Spotlight's list (it prints the folders and can open the pane), it runs no `sudo`, and it does not touch Gatekeeper. Power settings and sysctls are yours to change: `tuidev perf` prints the exact line and tells you where everything stands.

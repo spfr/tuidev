@@ -15,8 +15,11 @@
 #   tuidev whatsnew [FROM]     the changelog of this release (or of all since FROM)
 #   tuidev docs [TOPIC]        read docs (profiles, sandboxing, remote, performance, ...)
 #   tuidev md [FILE]           read Markdown in the pager, rendered where glow is installed
-#   tuidev check | perf | disk | theme [NAME] | uninstall
-#                              health check, the audits, themes, removal
+#   tuidev check | theme [NAME] | uninstall
+#                              health check, themes, removal
+#   tuidev perf | mem | disk | tune
+#                              the audits (tune: all three); each takes --fix,
+#                              --fix --yes, --dry-run and --agent
 #   tuidev version | home      the installed version; where its files are
 #
 # It finds tuidev's files through the path the installer recorded
@@ -586,10 +589,12 @@ _tuidev_palette_rows() {
     _tuidev_row "Health check" "is everything the profile installed still working" 1 "tuidev check"
     _tuidev_row "Health check: repair" "repair jobs, units and tuidev files safely" 1 "tuidev check --fix"
     _tuidev_row "Performance audit" "what the OS does behind your agents; changes nothing" 1 "tuidev perf"
-    _tuidev_row "Performance: apply fixes" "two-tier: safe no-sudo fixes, then optional heavy ones" 1 "tuidev perf --fix"
+    _tuidev_row "Performance: apply fixes" "one question each: SAFE fixes, then the ones that need your yes" 1 "tuidev perf --fix"
     _tuidev_row "Disk audit" "what tools and agents left on disk; deletes nothing" 1 "tuidev disk"
-    _tuidev_row "Disk: clean up (safe)" "two-tier: safe tool caches first, then optional heavy cleanups" 1 "tuidev disk --fix"
-    _tuidev_row "Disk: cleanup picker" "browse sizes, what/does/impact and pick items to clear" 1 "tuidev disk --fix --pick"
+    _tuidev_row "Disk: clean up" "one question each: SAFE tool caches first, then the heavier cleanups" 1 "tuidev disk --fix"
+    _tuidev_row "Disk: cleanup picker" "browse sizes, what/does/impact/undo and pick items to clear" 1 "tuidev disk --fix --pick"
+    _tuidev_row "Memory audit" "the memory guard and leftover processes; stops nothing" 1 "tuidev mem"
+    _tuidev_row "Tune: all three audits" "performance, memory and disk in one run; changes nothing" 1 "tuidev tune"
     # A theme row only for a name a theme can have: it ends up in a command.
     for name in "$repo"/configs/themes/*/; do
         name="${name%/}"; name="${name##*/}"
@@ -653,6 +658,8 @@ main() {
         check)     _tuidev_repo || return 1; exec "$REPLY/scripts/health_check.sh" "$@" ;;
         perf)      _tuidev_repo || return 1; exec "$REPLY/scripts/perf.sh" "$@" ;;
         disk)      _tuidev_repo || return 1; exec "$REPLY/scripts/disk.sh" "$@" ;;
+        mem)       _tuidev_repo || return 1; exec "$REPLY/scripts/mem.sh" "$@" ;;
+        tune)      _tuidev_repo || return 1; exec "$REPLY/scripts/tune.sh" "$@" ;;
         theme)     _tuidev_repo || return 1; repo="$REPLY"
                    case "${1:-}" in
                        ""|list) exec "$repo/scripts/theme.sh" list ;;

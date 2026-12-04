@@ -128,6 +128,29 @@ yes_fn() {
 }
 # shellcheck disable=SC2317,SC2329
 no_fn() { return 1; }
+# The four ways --fix runs (scripts/lib/fix.sh), set as scripts/disk.sh sets
+# them. at_terminal: a person (the confirm function, or stdin, answers);
+# with_yes: --fix --yes; no_terminal: --fix from a script; dry [true]:
+# --dry-run, with --yes when true (DRY_RUN stays set until the next mode).
+# A confirm function only answers the question: the tier gate comes first.
+# shellcheck disable=SC2034  # read by the libs
+at_terminal() { DRY_RUN=false; FIX_TTY=true; fix_begin true false; }
+# shellcheck disable=SC2034
+with_yes()    { DRY_RUN=false; FIX_TTY=false; fix_begin true true; }
+# shellcheck disable=SC2034
+no_terminal() { DRY_RUN=false; FIX_TTY=false; fix_begin true false; }
+# shellcheck disable=SC2034
+dry()         { DRY_RUN=true; FIX_TTY=false; fix_begin true "${1:-false}"; }
+# yes_runtimes: yes to a superseded runtime's uninstall (CONFIRM), no to the rest.
+# shellcheck disable=SC2317,SC2329
+yes_runtimes() {
+    case "$1" in *"fnm uninstall"*|*"uv python uninstall"*) return 0 ;; esac
+    return 1
+}
+# yes_tools: yes to every SAFE item and to a runtime's uninstall; no to the
+# other CONFIRM items (folders, worktrees, heavier commands).
+# shellcheck disable=SC2317,SC2329
+yes_tools() { [[ "$_DISK_ASK_TIER" == safe ]] || yes_runtimes "$1"; }
 # when EPOCH FORMAT — a date, portably: BSD date -r, GNU and BusyBox date -d @.
 when() { date -r "$1" "+$2" 2>/dev/null || date -d "@$1" "+$2"; }
 old() { touch -t 202001010000 "$@"; }

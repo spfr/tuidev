@@ -8,7 +8,7 @@
         install install-minimal install-desktop install-remote install-full install-dry \
         uninstall \
         update update-check update-packages update-configs update-migrations update-all \
-        update-security perf perf-fix disk disk-fix disk-agent \
+        update-security perf perf-fix disk disk-fix disk-agent mem tune \
         test test-core test-ui test-all test-lib \
         check check-minimal check-desktop check-remote check-full \
         lint validate-configs validate check-links check-paths \
@@ -93,17 +93,23 @@ update-security: ## Audit Tailscale + SSH perms + Seatbelt profile drift
 perf: ## Performance audit: Spotlight, Time Machine, limits, git (changes nothing)
 	@./scripts/perf.sh
 
-perf-fix: ## Performance audit, then Tier 1 fixes (no root); at a terminal, offer Tier 2 (sudo, snapshots)
+perf-fix: ## Performance audit, then each fix, one question each: SAFE ones, then CONFIRM ones at a terminal
 	@./scripts/perf.sh --fix
 
 disk: ## Disk audit: what tools and agents left behind, grouped by what to do about it (deletes nothing)
 	@./scripts/disk.sh
 
-disk-fix: ## Disk audit, then Tier 1 cache commands, one question each; at a terminal, offer Tier 2 (heavier, rm)
+disk-fix: ## Disk audit, then each cleanup, one question each: SAFE cache commands, then CONFIRM ones at a terminal
 	@./scripts/disk.sh --fix
 
-disk-agent: ## Disk audit handed to Claude Code or Codex for a cleanup plan (read-only; sends them the audit)
+disk-agent: ## Disk audit, then a prompt with the findings for an agent CLI and the command to start it (starts nothing)
 	@./scripts/disk.sh --agent
+
+mem: ## Memory audit: the memory guard and leftover processes, from agents (stops nothing)
+	@./scripts/mem.sh
+
+tune: ## The three audits in one run: perf, mem, disk (changes nothing)
+	@./scripts/tune.sh
 
 dist: ## Build a release's assets in dist/ from the last commit (clean tree, CHANGELOG section for VERSION)
 	@./scripts/dist.sh --release
