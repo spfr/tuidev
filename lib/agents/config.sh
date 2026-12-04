@@ -7,8 +7,9 @@
 #   directories, and this process's own pid and uid.
 # The only module that does work when sourced: it reads agents.conf and
 #   checks what the environment set (bin/agents sources it first).
-# Uses: nothing when sourced; `agents config set` asks memory.sh where the
-#   guard's unit is (_agents_mem_unit), when that module is loaded.
+# Uses: nothing when sourced; `agents config set` takes util.sh's lock
+#   (_agents_lock, _agents_unlock) and asks memory.sh where the guard's unit
+#   is (_agents_mem_unit), when that module is loaded.
 # Public: agents_conf_load, agents_config (print, --edit, --template, get,
 #   set), _agents_is_root; the settings, and AGENTS_ORPHAN_PATTERNS (extend
 #   it here; it is not a setting).
@@ -541,17 +542,13 @@ _agents_conf_create() {
 
 # _agents_conf_set KEY VALUE — `agents config set`: one setting changed in
 # agents.conf, and nothing else in it. Only a key the file may set, with a
-# value of its shape. The line that sets it now is replaced; else the new
-# line goes right under the commented default that documents the key; else at
-# the end. Written beside the file (its mode kept), read back with the file's
-# own reader, and only then renamed over it: a reader never sees half a file,
-# and a line that would not read back as VALUE is never written. Then what
-# the change needs to take effect: the memory guard is restarted for an
+# value of its shape; the file is changed under a lock (_agents_conf_write),
+# so two sets at once (two clicks in the menu) never lose one. Then what the
+# change needs to take effect: the memory guard is restarted for an
 # AGENTS_MEM_* or AGENTS_NOTIFY_* key (it reads the file when it starts, and
 # its warnings follow the notification settings).
 _agents_conf_set() {
-    local key="${1:-}" val="${2-}" file line new tmp t='~' n=0 i at=-1 doc=-1
-    local lines=()
+    local key="${1:-}" val="${2-}" lock rc=0
     [[ $# -eq 2 ]] || { echo "usage: agents config set KEY VALUE" >&2; return 2; }
     case " $_AGENTS_CONF_KEYS " in
         *" $key "*) ;;
@@ -560,6 +557,39 @@ _agents_conf_set() {
     if [[ "$val" == *$'\n'* ]] || ! _agents_conf_valid "$key" "$val"; then
         echo "agents: bad value for $key ('$val')" >&2; return 2
     fi
+    lock="$AGENTS_RUN_DIR/agents.conf.lock"
+    if ! { mkdir -p "$AGENTS_RUN_DIR" 2>/dev/null && _agents_lock "$lock" 100 0.05; }; then
+        if [[ -d "$lock" ]]; then echo "agents: another agents is changing the settings; try again" >&2
+        else echo "agents: cannot write in $AGENTS_RUN_DIR (inside a sandbox? run it in your own terminal)" >&2; fi
+        return 1
+    fi
+    _agents_conf_write "$key" "$val" || rc=$?
+    _agents_unlock "$lock"
+    [[ $rc -eq 0 ]] || { [[ $rc -eq 3 ]] && return 0; return "$rc"; }
+    # This process read the old file: what applies the change starts again.
+    case "$key" in
+        AGENTS_MEM_*|AGENTS_NOTIFY_*)
+            if declare -F _agents_mem_unit >/dev/null && [[ -f "$(_agents_mem_unit)" ]]; then
+                "${BASH:-bash}" "$AGENTS_PATH" mem restart >/dev/null 2>&1 \
+                    || echo "agents: the memory guard did not restart: agents mem restart" >&2
+            fi ;;
+        AGENTS_LINK|AGENTS_REMOTE_HOSTS) echo "agents link restart applies it to the link watcher" ;;
+        AGENTS_BAR_REFRESH)              echo "tuidev update --configs renames the menu plugin to match" ;;
+    esac
+    return 0
+}
+
+# _agents_conf_write KEY VALUE — the file's part of _agents_conf_set, under
+# its lock: from the read to the rename. The line that sets KEY now is
+# replaced; else the new line goes right under the commented default that
+# documents the key; else at the end. Written beside the file (its mode
+# kept), read back with the file's own reader, and only then renamed over
+# it: a reader never sees half a file, and a line that would not read back as
+# VALUE is never written. 3 when the file says VALUE already (nothing
+# written).
+_agents_conf_write() {
+    local key="$1" val="$2" file line new tmp t='~' n=0 i at=-1 doc=-1
+    local lines=()
     _agents_conf_real; file="$REPLY"
     _agents_conf_create "$file" || return 1
     [[ -f "$file" && -r "$file" && -w "$file" && -w "${file%/*}" ]] \
@@ -573,7 +603,7 @@ _agents_conf_set() {
     done < "$file"
     if [[ $at -ge 0 && "${lines[at]}" == "$new" ]]; then
         printf '%s (already in %s)\n' "$new" "${file/#"$HOME"/$t}"
-        return 0
+        return 3
     fi
     tmp="$file.tmp.$$"
     # cp -p: the copy has the file's mode; then its new contents go into it.
@@ -594,17 +624,6 @@ _agents_conf_set() {
     fi
     mv -f "$tmp" "$file" || { rm -f "$tmp"; echo "agents: cannot replace ${file/#"$HOME"/$t}" >&2; return 1; }
     printf '%s (in %s)\n' "$new" "${file/#"$HOME"/$t}"
-    # This process read the old file: what applies the change starts again.
-    case "$key" in
-        AGENTS_MEM_*|AGENTS_NOTIFY_*)
-            if declare -F _agents_mem_unit >/dev/null && [[ -f "$(_agents_mem_unit)" ]]; then
-                "${BASH:-bash}" "$AGENTS_PATH" mem restart >/dev/null 2>&1 \
-                    || echo "agents: the memory guard did not restart: agents mem restart" >&2
-            fi ;;
-        AGENTS_LINK|AGENTS_REMOTE_HOSTS) echo "agents link restart applies it to the link watcher" ;;
-        AGENTS_BAR_REFRESH)              echo "tuidev update --configs renames the menu plugin to match" ;;
-    esac
-    return 0
 }
 
 # _agents_conf_edit FILE — open FILE to edit: $VISUAL, else $EDITOR (either

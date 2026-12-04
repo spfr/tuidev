@@ -157,6 +157,25 @@ fi
 rm -f "$CONF"
 pass "config set writes through a symlink and leaves a read-only file alone"
 
+# --- 4b. Sets at once: each under the lock, none lost ------------------------------------------
+# Three clicks in the menu at once (or a script and a click): each set reads,
+# writes and renames under one lock, so none overwrites another's line.
+lost=""
+for round in 1 2 3 4 5 6; do
+    printf '# round %s\n' "$round" > "$CONF"
+    ag config set AGENTS_HOG_PCT 6$round >/dev/null 2>&1 &
+    ag config set AGENTS_DESKTOP 0 >/dev/null 2>&1 &
+    ag config set AGENTS_AUTO_REAP 1 >/dev/null 2>&1 &
+    wait
+    for want in "AGENTS_HOG_PCT=6$round" AGENTS_DESKTOP=0 AGENTS_AUTO_REAP=1; do
+        grep -qx "$want" "$CONF" || lost+=" round $round: $want;"
+    done
+done
+[[ -z "$lost" ]] || fail "parallel sets lost a setting:$lost"
+[[ -z "$(find "$HOME/.config" -name 'agents.conf.tmp.*')" ]] || fail "parallel sets left a temporary file"
+rm -f "$CONF"
+pass "three sets at once keep all three settings"
+
 # --- 5. No file yet: set and --edit write the template first -------------------------------------
 ag config set AGENTS_AUTO_REAP 1 >/dev/null
 [[ "$(grep -c '^# AGENTS_[A-Z_]*=' "$CONF")" == "$(wc -l <<<"$KEYS" | tr -d ' ')" ]] || fail "set with no file did not start from the template"
