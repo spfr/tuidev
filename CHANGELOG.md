@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.31.0] - 2026-12-04
+
 ### Added
 
 - **`agents mem mute NAME`: no size warning about a program you know about.** It names a program, not a process, acknowledges the size it holds now and stays quiet only up to the larger of 1.5 times that and 2 GB more; the stop size, fast growth and critical memory pressure are never muted, and a mute ends 30 days after it last applied (`--for 7d`, `--forever`; `agents mem mutes`, `unmute`; `AGENTS_MEM_IGNORE` for a settings file). [Muting a program](docs/agent-workflows.md#muting-a-program-you-know-about)
