@@ -256,7 +256,14 @@ done
 if grep -q "^bootstrap" "$LOG"; then fail "no desktop: a job was bootstrapped: $(cat "$LOG")"; fi
 [[ "$(grep -c "next login" <<< "$out")" == 1 ]] || fail "no desktop: not said exactly once: $out"
 if grep -q "did not start" <<< "$out"; then fail "no desktop: reported as a failure: $out"; fi
-pass "with no desktop login the jobs are placed, not loaded, and one line says they start at the next login"
+# SwiftBar at login, with no desktop: nothing starts now, so the pack says
+# only "at every login".
+mkdir -p "$tmp/apps10b/SwiftBar.app/Contents"; : > "$tmp/apps10b/SwiftBar.app/Contents/Info.plist"
+TUIDEV_APP_DIRS="$tmp/apps10b" GUI=0 run true _monitoring_login
+rm -rf "$tmp/apps10b"
+grep -q "SwiftBar starts at every login" <<< "$out" || fail "no desktop: the login job's line: $out"
+if grep -q "starts now" <<< "$out"; then fail "no desktop: says SwiftBar starts now: $out"; fi
+pass "with no desktop login the jobs are placed, not loaded, and one line says they start at the next login; SwiftBar is not said to start now"
 
 # 11. SwiftBar at login: a LaunchAgent of the pack's own (one run of `agents
 # bar start --login`), only where SwiftBar is installed; placed without being
@@ -287,6 +294,15 @@ case "$f" in *"<key>RunAtLoad</key><true/>"*) ;; *) fail "login: the job does no
 case "$f" in *"<key>KeepAlive</key>"*|*"<key>StartInterval</key>"*) fail "login: the job would start SwiftBar again after you quit it" ;; esac
 grep -q "AGENTS_BAR_LOGIN=0" <<< "$out" || fail "login: no off switch printed: $out"
 grep -q "starts now and at every login" <<< "$out" || fail "login: not said: $out"
+# An update (the job loaded already): the plist is rewritten for the next
+# login, and the job is neither booted out nor bootstrapped, so a SwiftBar
+# you quit stays quit.
+: > "$LOG"; printf '<!-- old -->\n' > "$LOGIN_PLIST"
+LOADED=1 run true _monitoring_login
+grep -q '<string>--login</string>' "$LOGIN_PLIST" || fail "login, loaded: the plist was not rewritten"
+if grep -Eq "^(bootout|bootstrap)" "$LOG"; then fail "login, loaded: the job was reloaded (that opens SwiftBar again): $(cat "$LOG")"; fi
+grep -q "SwiftBar starts at every login" <<< "$out" || fail "login, loaded: what is said: $out"
+[[ "$(grep -cxF "file $LOGIN_PLIST" "$TUIDEV_MANIFEST_FILE")" == 1 ]] || fail "login, loaded: manifest record duplicated"
 # shellcheck source=../install/packs/monitoring.sh disable=SC1091
 jobs_now="$(PATH="$SAFE_PATH"; . "$PACK"; printf '%s\n' "${MONITORING_JOBS[@]}")"
 if grep -q "dev.tuidev.swiftbar" <<< "$jobs_now"; then
