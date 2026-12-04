@@ -8,11 +8,16 @@
 # command and runs it, or says yes and it runs here, in the foreground.
 #
 # What it guarantees, whatever the caller does:
-#   - The agent starts in its ordinary interactive mode, where it asks before
-#     it runs or edits anything. No flag is ever added to the command: no
-#     permission mode, no bypass, no "skip", no non-interactive -p or exec.
-#     (_agent_handoff_argv is the whole command line; test_agent_handoff.sh
-#     holds it to that.)
+#   - The agent starts in its ordinary interactive mode. No flag is ever
+#     added to the command: no permission mode, no bypass, no "skip", no
+#     non-interactive -p or exec. (_agent_handoff_argv is the whole command
+#     line; test_agent_handoff.sh holds it to that.) What it then does
+#     without asking is up to its own permission settings, which tuidev
+#     cannot promise: with tuidev's shipped settings Claude Code runs
+#     sandboxed commands without asking, and Codex's workspace-write runs
+#     commands that write inside its folder. So it starts in the handoff
+#     folder, never in the caller's directory (often $HOME), and the prompt
+#     is what tells it to ask before each change.
 #   - It starts only when stdin and stdout are a terminal and the person
 #     answered y or yes to a question naming the CLI. Never on --yes, never
 #     from a script, never on its own.
@@ -29,16 +34,20 @@
 #                                 write "# TITLE", a blank line and BODY to a
 #                                 new file; its path is printed and left in
 #                                 REPLY ("" under DRY_RUN, or when it failed)
-#   agent_handoff_command CLI FILE
-#                                 the line to copy: CLI "$(cat FILE)"
-#   agent_handoff_print FILE      that line for every CLI found, or the path
+#   agent_handoff_command CLI FILE [DIR]
+#                                 the line to copy: CLI "$(cat FILE)", or with
+#                                 DIR (cd DIR && CLI "$(cat FILE)")
+#   agent_handoff_print FILE [DIR]
+#                                 that line for every CLI found, or the path
 #                                 alone with a sentence saying none was found
-#   agent_handoff_start CLI FILE  run CLI with the prompt, in the foreground;
+#   agent_handoff_start CLI FILE  run CLI with the prompt, in the foreground,
+#                                 from FILE's folder (the handoff folder);
 #                                 returns its exit code, 1 when there is no
 #                                 terminal or CLI is not one this lib offers
-#   agent_handoff_offer FILE      agent_handoff_print, then, at a terminal,
-#                                 one question per CLI found (default No) and
-#                                 agent_handoff_start on the first yes
+#   agent_handoff_offer FILE      agent_handoff_print with FILE's folder, then,
+#                                 at a terminal, one question per CLI found
+#                                 (default No) and agent_handoff_start on the
+#                                 first yes
 #   agent_handoff_scrub           a filter (stdin to stdout): a line that
 #                                 names a credential, shell-history or .env
 #                                 path is replaced by one saying a line was
@@ -100,10 +109,16 @@ agent_handoff_write() {
 
 # agent_handoff_command CLI FILE — the command a person copies. The prompt is
 # read from the file by their shell, so the line stays short and the file is
-# what the agent gets, byte for byte.
+# what the agent gets, byte for byte. With DIR the agent starts there (in a
+# subshell, so the pasting shell stays where it is), as agent_handoff_start
+# starts it.
 agent_handoff_command() {
     # shellcheck disable=SC2016  # the $(cat ...) is for the shell of whoever pastes the line
-    printf '%s "$(cat %q)"\n' "$1" "$2"
+    if [[ -n "${3:-}" ]]; then
+        printf '(cd %q && %s "$(cat %q)")\n' "$3" "$1" "$2"
+    else
+        printf '%s "$(cat %q)"\n' "$1" "$2"
+    fi
 }
 
 # _agent_handoff_argv CLI FILE — the command line agent_handoff_start runs, in
@@ -113,14 +128,23 @@ _agent_handoff_argv() {
     _AGENT_HANDOFF_ARGV=("$1" "$(cat "$2")")
 }
 
-# agent_handoff_print FILE
+# agent_handoff_print FILE [DIR] — the commands; with DIR, each starts the
+# agent there.
 agent_handoff_print() {
-    local f="$1" c n=0
+    local f="$1" dir="${2:-}" c n=0
     while IFS= read -r c; do
         [[ -n "$c" ]] || continue
-        if (( n == 0 )); then echo "  Start an agent with it (it asks before it runs or changes anything):"; fi
+        if (( n == 0 )); then
+            if [[ -n "$dir" ]]; then
+                echo "  Start an agent with it, from the handoff folder, not your current one. It follows its own"
+                echo "  permission settings; the prompt tells it to ask you before each change:"
+            else
+                echo "  Start an agent with it. It follows its own permission settings; the prompt tells it to ask"
+                echo "  you before each change:"
+            fi
+        fi
         n=$((n + 1))
-        echo "    $(agent_handoff_command "$c" "$f")"
+        echo "    $(agent_handoff_command "$c" "$f" "$dir")"
     done < <(agent_handoff_clis)
     if (( n == 0 )); then
         echo "  No agent CLI (claude, codex) is on PATH. The prompt is in:"
@@ -130,38 +154,41 @@ agent_handoff_print() {
     return 0
 }
 
-# agent_handoff_start CLI FILE — in the foreground, with this terminal.
+# agent_handoff_start CLI FILE — in the foreground, with this terminal, from
+# FILE's folder: an agent started in the caller's directory (often $HOME)
+# could act there under its own settings without asking.
 agent_handoff_start() {
-    local cli="$1" f="$2"
+    local cli="$1" f="$2" dir
     if ! _agent_handoff_offered "$cli" || ! command -v "$cli" >/dev/null 2>&1; then
         echo "agent_handoff: '$cli' is not an agent CLI this starts" >&2
         return 1
     fi
     if [[ ! -r "$f" ]]; then echo "agent_handoff: no prompt at $f" >&2; return 1; fi
+    dir="$(dirname "$f")"
     if [[ ! -t 0 || ! -t 1 ]]; then
-        echo "agent_handoff: not a terminal, so nothing is started. Run: $(agent_handoff_command "$cli" "$f")" >&2
+        echo "agent_handoff: not a terminal, so nothing is started. Run: $(agent_handoff_command "$cli" "$f" "$dir")" >&2
         return 1
     fi
     if [[ "${DRY_RUN:-false}" == true ]]; then
-        echo "[DRY RUN] $(agent_handoff_command "$cli" "$f")"
+        echo "[DRY RUN] $(agent_handoff_command "$cli" "$f" "$dir")"
         return 0
     fi
     _agent_handoff_argv "$cli" "$f"
-    "${_AGENT_HANDOFF_ARGV[@]}"
+    ( cd "$dir" || exit 1; "${_AGENT_HANDOFF_ARGV[@]}" )
 }
 
 # agent_handoff_offer FILE — print the commands; at a terminal ask, per CLI
 # found, whether to start it now. Only y or yes (then Enter) is yes.
 agent_handoff_offer() {
     local f="$1" c reply clis
-    agent_handoff_print "$f"
+    agent_handoff_print "$f" "$(dirname "$f")"
     [[ -t 0 && -t 1 && "${DRY_RUN:-false}" != true ]] || return 0
     clis="$(agent_handoff_clis)"
     # Keys typed while the work before ran are not an answer.
     tuidev_drain_input
     for c in $clis; do
         reply=""
-        printf '  Start %s with this prompt now, here, in its usual asking mode? [y/N] ' "$c" >&2
+        printf '  Start %s with this prompt now, from the handoff folder? It follows its own permission settings; the prompt tells it to ask before each change. [y/N] ' "$c" >&2
         read -r reply || true
         case "$reply" in
             y|Y|yes|Yes|YES) agent_handoff_start "$c" "$f"; return $? ;;

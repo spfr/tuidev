@@ -2159,7 +2159,7 @@ disk_findings() {
 
 # disk_handoff — --agent: write the findings and the cleanup rules to a
 # prompt file and print the command that starts an agent CLI with it. At a
-# terminal it asks whether to start one, in its usual asking mode; nothing
+# terminal it asks whether to start one, from the handoff folder; nothing
 # starts otherwise (scripts/lib/agent_handoff.sh).
 disk_handoff() { fix_handoff disk "disk findings" "$(disk_findings)"; }
 

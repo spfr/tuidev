@@ -136,6 +136,8 @@ fix_handoff_rules() {
 You are helping me clean up this developer machine. Below are the findings of
 tuidev's read-only audit: paths, sizes, each item's tier and the command that
 reclaims it. Nothing has been changed. Work through them with me.
+You were started in tuidev's handoff folder, not in my home folder or a
+project: every path below is absolute or starts with ~ (my home folder).
 
 Rules. They are not negotiable:
 - Ask me before each deletion or change, one at a time, and wait for my yes.

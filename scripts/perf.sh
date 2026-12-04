@@ -32,8 +32,8 @@
 # plan is printed with the command to run. An empty answer, or end of input,
 # is No. Each change is logged with its undo in ~/.config/tuidev/disk.log,
 # and the checks are run again afterwards: what was flagged before and after.
-# --agent starts nothing by itself: it writes the prompt, prints the command,
-# and asks at a terminal before it starts an agent, in its usual asking mode.
+# --agent writes the prompt and prints the command; at a terminal it asks
+# before it starts an agent, from the handoff folder, under its own settings.
 # Exit 0 always: a finding is advice, not a failure. See docs/performance.md.
 # ============================================================================
 

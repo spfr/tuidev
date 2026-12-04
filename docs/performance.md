@@ -101,14 +101,14 @@ It finds your package stores by asking pnpm, Go, uv and npm, and looks for repos
 `--agent`, on any of the audits, hands what is left to an agent CLI, and only as far as you take it:
 
 1. It writes a prompt file, `~/.config/tuidev/handoff/NAME-DATE-TIME.md` (mode 0600, in a 0700 folder): the rules below and the audit's findings. The findings are paths, sizes, tiers and commands, never the contents of a file, and a line that names a credential, shell-history or `.env` path is left out.
-2. It prints the command for each agent CLI on your `PATH` (`claude`, `codex`; `AGENT_HANDOFF_CLI` names another), to copy and paste: `claude "$(cat FILE)"`. With none installed it prints the prompt's path and says so.
-3. At a terminal it asks whether to start that CLI now, default No. A yes starts it in the foreground, with the prompt as its one argument and no other flag, so it runs in its usual mode and asks you before each command. Without a terminal it asks nothing and starts nothing.
+2. It prints the command for each agent CLI on your `PATH` (`claude`, `codex`; `AGENT_HANDOFF_CLI` names another), to copy and paste: `(cd ~/.config/tuidev/handoff && claude "$(cat FILE)")`. With none installed it prints the prompt's path and says so.
+3. At a terminal it asks whether to start that CLI now, default No. A yes starts it in the foreground, from the handoff folder, with the prompt as its one argument and no other flag. Without a terminal it asks nothing and starts nothing.
 
-There is no flag that starts an agent unattended, and none that skips its permission questions. At a terminal, a `--fix` run that leaves items open ends with the same offer, default No; `tuidev tune` asks once, for all three audits. Starting the agent sends the prompt to its provider, which the tool says before it asks; nothing is sent otherwise.
+What the agent then does without asking is up to its own permission settings, not tuidev: with tuidev's shipped settings Claude Code runs sandboxed commands without asking (`autoAllowBashIfSandboxed`), and Codex's `workspace-write` runs commands that write inside its folder. That is why it starts in the handoff folder rather than where you ran the audit (often your home folder), why every path in the prompt is absolute or `~`-based, and why the prompt's first rule is to ask before each change. tuidev adds no flag that starts an agent unattended or loosens its permissions. At a terminal, a `--fix` run that leaves items open ends with the same offer, default No; `tuidev tune` asks once, for all three audits. Starting the agent sends the prompt to its provider, which the tool says before it asks; nothing is sent otherwise.
 
 The rules the prompt gives the agent: ask before each deletion or change, one at a time; never delete a worktree, branch or repo folder with uncommitted, untracked, stashed or unpushed work, and check with git first; prefer each tool's own cleanup command over `rm`; no `sudo`; read no `.env`, credential or history file and print no file contents; leave container volumes, databases and documents alone; measure again after each change and say what it freed.
 
-The mechanism is `scripts/lib/agent_handoff.sh`, which other tuidev features use for their own prompts: `install.sh --agent-merge` writes its zshrc prompt the same way and prints the same commands, without the question ([profiles.md](profiles.md#an-existing-zshrc)).
+The mechanism is `scripts/lib/agent_handoff.sh`, which other tuidev features use for their own prompts: `install.sh --agent-merge` writes its zshrc prompt the same way and prints the plain command, `claude "$(cat FILE)"`, which starts the agent wherever you run it, and never asks or starts one ([profiles.md](profiles.md#an-existing-zshrc)).
 
 ## Memory
 

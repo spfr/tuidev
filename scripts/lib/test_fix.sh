@@ -137,7 +137,7 @@ f="$(find "$TUIDEV_STATE_DIR/handoff" -name 'disk-*.md' | head -n 1)"
 [[ "$(sed -n 1p "$f")" == "# tuidev: disk findings" ]] || fail "the prompt title: $(sed -n 1p "$f")"
 for rule in "Ask me before each deletion or change" "Never delete a git worktree" "uncommitted" "not on a remote" \
     "Prefer each tool's own cleanup command" "No sudo" "Do not read .env files, credentials, keychains or shell history" \
-    "measure again" "Docker or Podman volumes"; do
+    "measure again" "Docker or Podman volumes" "started in tuidev's handoff folder" "every path below is absolute or starts with ~"; do
     grep -qF -- "$rule" "$f" || fail "the prompt lacks the rule: $rule"
 done
 grep -qF -- "- [CONFIRM] ~/Library/Caches/thing 3.0 GB" "$f" && grep -qF "reclaim: thing cache clean" "$f" || fail "the prompt lacks a finding: $(cat "$f")"

@@ -53,7 +53,7 @@
 # before and after (du, measured again) and how to get it back. --agent
 # starts nothing by itself: it writes the prompt (paths, sizes and commands,
 # no file contents), prints the command, and asks at a terminal before it
-# starts an agent, in its usual asking mode. Exit 0, or 2 on a bad option or
+# starts an agent from the handoff folder. Exit 0, or 2 on a bad option or
 # ID. See docs/performance.md#disk.
 # ============================================================================
 
