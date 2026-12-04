@@ -109,8 +109,8 @@ Set up tuidev (https://github.com/spfr/tuidev) on this machine.
 4. Run the same command without `--dry-run`. Use only install.sh: no edits to my dotfiles by
    hand. If it needs sudo, a password, or a path your sandbox denies, stop and give me the
    exact command to run myself.
-5. Run `tuidev check` and `tuidev perf`, and report what failed or warned, with the fix each
-   one prints. Change nothing else. Remind me to run `exec zsh -l`, and that `tuidev uninstall` undoes it.
+5. Run `~/.local/bin/tuidev check` and `~/.local/bin/tuidev perf` (this shell may not have
+   ~/.local/bin on PATH yet), and report what failed or warned, with the fix each one prints. Change nothing else. Remind me to run `exec zsh -l`, and that `tuidev uninstall` undoes it.
 ```
 
 </details>
