@@ -791,6 +791,19 @@ psfix="$(ideafix 640 09:10:00 $((11 * G)))"; out="$(loud 31800)$(loud 31805)"
 [[ "$out" == "idea in store holds 11.0G: it grew past what you muted (7.0G, quiet up to 10.5G); stopped at 24.0G" ]] || fail "past a lower ceiling than the one said before: '$out'"
 pass "mute: by pid it is the program's; quiet under 1.5x its size for that process and a restart; past it one warning that says so, a lower ceiling too"
 
+# A mute names a program, not a process: when more than one runs by that
+# name now, the mute says how many it covers (one line; nothing else changes).
+reset
+idea2="  641   610   501 me    2.0 $((2 * G))   1:00.00 00:10:00 Wed Oct 14 09:20:00 2026     /Applications/IntelliJ IDEA.app/Contents/MacOS/idea"
+psfix="$(ideafix 640 09:10:00 $((9 * G)); printf '%s\n' "$idea2")"
+for how in 640 idea; do
+    out="$(mem 32000 mute "$how")" || fail "mute $how with two running: $out"
+    [[ "$(sed -n 3p <<<"$out")" == "2 processes run as idea now: the mute covers each of them" && "$(wc -l <<<"$out" | tr -d ' ')" == 3 ]] \
+        || fail "mute $how does not say it covers two processes: $out"
+    [[ "$(cut -f1,2 "$MUTES")" == $'idea\t'$((9 * G)) ]] || fail "mute $how with two running: $(cat "$MUTES")"
+done
+pass "mute: says how many running processes it covers when more than one goes by that name"
+
 # (b) What a mute never touches: the stop, the growth warning, critical
 #     pressure; another program; a dry run writes nothing.
 [[ ! -s "$tmp/killed" ]] || fail "nothing was stopped so far: $(killed)"
