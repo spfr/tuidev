@@ -80,9 +80,12 @@ set_mode() {
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [OPTIONS]
+Usage: tuidev update [MODE] [OPTIONS]
 
-Modes (pick one; default is an interactive menu):
+With no mode, tuidev update updates tuidev itself (--self); scripts/update.sh
+run on its own opens a menu of these modes.
+
+Modes (pick one):
   --check             Preview outdated packages and config drift; mutate nothing
   --packages          upgrade packages (brew, apt, dnf, pacman) of active packs,
                       and Herdr's release binary (herdr update --handoff)
@@ -97,6 +100,8 @@ Modes (pick one; default is an interactive menu):
   --perf              Performance audit (Spotlight, Time Machine, limits, git),
                       then offer the fixes that need no root
   --all               packages + configs + repo + performance report (NOT security)
+  --ask               say what is installed and what is out, then ask (tuidev update only)
+  --rollback          back to the release before this one (tuidev update only)
 
 Options:
   --dry-run           Print commands instead of executing them (honored in every mode)

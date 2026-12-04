@@ -8,11 +8,11 @@
 # fix. Reading changes nothing.
 #
 # Usage:
-#   ./scripts/perf.sh              # report
-#   ./scripts/perf.sh --fix        # report, then each fix: what it does, its undo, one question each (y/N/all/quit)
-#   ./scripts/perf.sh --fix --yes  # apply the SAFE fixes without asking (for scripts); nothing else
-#   ./scripts/perf.sh --dry-run    # the plan and the commands --fix would run; changes nothing
-#   ./scripts/perf.sh --agent      # write a prompt with the findings for an agent CLI, and print the command to start it
+#   tuidev perf                    # report
+#   tuidev perf --fix              # report, then each fix: what it does, its undo, one question each (y/N/all/quit)
+#   tuidev perf --fix --yes        # apply the SAFE fixes without asking (for scripts); nothing else
+#   tuidev perf --dry-run          # the plan and the commands --fix would run; changes nothing
+#   tuidev perf --agent            # write a prompt with the findings for an agent CLI, and print the command to start it
 #
 # Every fix has one tier, the same in tuidev perf, mem, disk and tune:
 #   SAFE     no root, can be undone: git config --global (core.untrackedCache,

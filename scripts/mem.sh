@@ -9,11 +9,11 @@
 # commands. Reading changes nothing.
 #
 # Usage:
-#   ./scripts/mem.sh              # report
-#   ./scripts/mem.sh --fix        # report, then each fix: what it does, its undo, one question each (y/N/all/quit)
-#   ./scripts/mem.sh --fix --yes  # apply the SAFE fix without asking (for scripts); nothing else
-#   ./scripts/mem.sh --dry-run    # the plan and the commands --fix would run; changes nothing
-#   ./scripts/mem.sh --agent      # write a prompt with the findings for an agent CLI, and print the command to start it
+#   tuidev mem                    # report
+#   tuidev mem --fix              # report, then each fix: what it does, its undo, one question each (y/N/all/quit)
+#   tuidev mem --fix --yes        # apply the SAFE fix without asking (for scripts); nothing else
+#   tuidev mem --dry-run          # the plan and the commands --fix would run; changes nothing
+#   tuidev mem --agent            # write a prompt with the findings for an agent CLI, and print the command to start it
 #
 # Every fix has one tier, the same in tuidev perf, mem, disk and tune:
 #   SAFE     agents mem restart, when the memory guard is installed but not
