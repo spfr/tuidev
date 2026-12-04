@@ -1,118 +1,59 @@
 #!/bin/bash
 
 # ============================================================================
-# Fix Insecure Zsh Completion Directories
+# Fix insecure zsh completion directories
 # ============================================================================
-# This script fixes permissions and removes insecure completion directories.
-# zsh's compaudit checks both completion directories and their parents, so a
-# group-writable Homebrew prefix parent such as /opt/homebrew/share can trigger
-# prompts even when share/zsh/site-functions itself is already locked down.
+# What zsh's compaudit reports (and the Homebrew completion dirs the shipped
+# ~/.zshrc adds to fpath), repaired as scripts/lib/completions.sh says: group
+# and other write removed from yours; root's through sudo, when it can ask
+# without hanging (sudo -n, or this terminal), else the command is named.
+# Another user's are never changed (a note names them). A repair removes
+# zsh's completion dump, so a new terminal loads the dirs it skipped.
+#
+# Usage:
+#   "$(tuidev home)/scripts/fix_completions.sh" [--dry-run]
+#   make fix-completions                         (in a clone)
+#
+# Exit: 0 nothing of yours or root's is left, 1 something is (its command
+# printed), 2 a bad argument. tuidev install runs the same step; tuidev
+# check --fix repairs what is yours, without sudo.
 
-set -euo pipefail
+set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/ui.sh disable=SC1091
 . "$SCRIPT_DIR/lib/ui.sh"
+# shellcheck source=lib/completions.sh disable=SC1091
+. "$SCRIPT_DIR/lib/completions.sh"
 
-fix_path_permissions() {
-    local path="$1"
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run|-n) DRY_RUN=true ;;
+        -h|--help)    sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *)            print_error "Unknown argument: $arg"; exit 2 ;;
+    esac
+done
 
-    [[ -e "$path" ]] || return 0
+print_header "Fixing zsh completion directories"
 
-    print_step "fixing: $path"
-
-    local owner
-    owner="$(file_owner "$path" || true)"
-
-    if [[ "$owner" != "$(whoami)" && "$owner" != "root" ]]; then
-        sudo chown "$(whoami)":admin "$path" 2>/dev/null \
-            || sudo chown "$(whoami)":staff "$path" 2>/dev/null \
-            || true
-    fi
-    chmod go-w "$path" 2>/dev/null || sudo chmod go-w "$path" 2>/dev/null || true
-
-    print_success "fixed permissions for $path"
-}
-
-collect_compaudit_paths() {
-    zsh -f -c 'autoload -Uz compaudit; compaudit' 2>/dev/null \
-        | sed -n '/^There are insecure /d; /^$/d; p' \
-        || true
-}
-
-print_header "Fixing Zsh Completion Directories"
-
-# Fix Homebrew completion directories
-if command -v brew &>/dev/null; then
-    BREW_PREFIX=$(brew --prefix)
-
-    print_info "Homebrew completion directories"
-
-    for path in \
-        "$BREW_PREFIX/share" \
-        "$BREW_PREFIX/share/zsh" \
-        "$BREW_PREFIX/share/zsh-completions" \
-        "$BREW_PREFIX/share/zsh/site-functions"; do
-        fix_path_permissions "$path"
-    done
+if ! command -v zsh >/dev/null 2>&1; then
+    print_info "zsh is not installed: nothing to check"
+    exit 0
 fi
-
-# Fix anything compaudit still reports. This catches non-Homebrew completion
-# paths without relying on a hard-coded fpath list.
-INSECURE_PATHS=()
-while IFS= read -r path; do
-    INSECURE_PATHS+=("$path")
-done < <(collect_compaudit_paths)
-if [[ ${#INSECURE_PATHS[@]} -gt 0 ]]; then
-    print_info "compaudit-reported paths"
-    for path in "${INSECURE_PATHS[@]}"; do
-        fix_path_permissions "$path"
-    done
+if [[ -z "$(completions_audit)" ]]; then
+    print_success "compaudit clean: nothing to fix"
+    exit 0
 fi
-
-# Fix Docker completions
-if [[ -d "$HOME/.docker/completions" ]]; then
-    chmod -R go-w "$HOME/.docker/completions"
-    chown -R "$(whoami)":staff "$HOME/.docker/completions" 2>/dev/null || true
-    print_success "fixed permissions for $HOME/.docker/completions"
+completions_plan
+if ! completions_pending; then
+    completions_notes
+    print_success "nothing of yours or root's to fix"
+    exit 0
 fi
-
-# Fix zcompdump file
-if [[ -f "$HOME/.zcompdump" ]]; then
-    chmod 644 "$HOME/.zcompdump"
-    chown "$(whoami)":staff "$HOME/.zcompdump" 2>/dev/null || true
-    print_success "fixed permissions for .zcompdump"
+if completions_repair; then
+    [[ "$DRY_RUN" == true ]] || print_success "zsh completion dirs pass compaudit: open a new terminal to load the completions it skipped"
+    completions_notes
+    exit 0
 fi
-
-# Remove old completion cache
-if rm -f "$HOME"/.zcompdump* "${XDG_CACHE_HOME:-$HOME/.cache}"/zsh/zcompdump* 2>/dev/null; then
-    print_success "removed old completion cache"
-else
-    print_warning "could not remove every completion cache file; continuing"
-fi
-
-# Verify compaudit is clean, then regenerate completions without suppressing
-# security checks.
-print_step "checking compaudit"
-REMAINING_PATHS=()
-while IFS= read -r path; do
-    REMAINING_PATHS+=("$path")
-done < <(collect_compaudit_paths)
-if [[ ${#REMAINING_PATHS[@]} -gt 0 ]]; then
-    print_warning "some completion paths are still insecure:"
-    printf '  %s\n' "${REMAINING_PATHS[@]}"
-    # shellcheck disable=SC2016  # printed for the reader to run, not expanded here
-    print_info 'fix these manually, then rerun: "$(tuidev home)/scripts/fix_completions.sh"'
-else
-    print_success "compaudit clean"
-    print_step "regenerating completions"
-    zsh -f -c '
-        _dump_dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
-        mkdir -p "$_dump_dir" 2>/dev/null || true
-        autoload -Uz compinit
-        compinit -d "$_dump_dir/zcompdump-${ZSH_VERSION}"
-    ' 2>/dev/null || true
-    print_success "completions regenerated"
-fi
-
-print_header "Done — restart your shell to apply: exec zsh"
+completions_notes
+exit 1

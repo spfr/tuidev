@@ -250,7 +250,7 @@ start="$(date +%s)"
 [[ -z "$(find "$wdtmp" -name 'tuidev-rel-out.*')" ]] || fail "watchdog path left a temp file"
 sleep 0.5
 # shellcheck disable=SC2009
-ps -ax -o command= | grep -qx 'sleep 2.5' && fail "the watchdog left its sleep running"
+grep -qx 'sleep 2.5' <<< "$(ps -ax -o command=)" && fail "the watchdog left its sleep running"
 pass "without timeout(1) a watchdog cuts a hanging command off, leaves no temp file and no sleep"
 
 reset_auth
@@ -261,13 +261,18 @@ out="$(GH_TOKEN=tok STUB_CURL_403=1 release_install herdrdev/herdr latest herdr-
 out="$(STUB_GH=out STUB_CURL_403='' release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" 2>&1 || true)"
 [[ "$out" != *"HTTP 403"* ]] || fail "a plain failure was called a 403: $out"
 rm -f "$tmp/bin/gh"; unset TUIDEV_GH_TOKEN_TIMEOUT
-# Restore default curl stub for remaining tests.
+# Restore default curl stub for remaining tests. STUB_CURL_28: the API times
+# out; STUB_CURL_DL_FAIL: the asset's host can't be resolved (offline).
 # shellcheck disable=SC2016
 stub curl 'out="" url=""
 while [[ $# -gt 0 ]]; do case "$1" in -o) out="$2"; shift 2 ;; https://*) url="$1"; shift ;; *) shift ;; esac; done
 case "$url" in
-    https://api.github.com/*) cat "'"$tmp"'/fix/release.json" ;;
-    https://github.com/*) cp "'"$tmp"'/fix/asset" "$out"
+    https://api.github.com/*)
+        if [[ -n "${STUB_CURL_28:-}" ]]; then echo "curl: (28) Operation timed out" >&2; exit 28; fi
+        cat "'"$tmp"'/fix/release.json" ;;
+    https://github.com/*)
+        if [[ -n "${STUB_CURL_DL_FAIL:-}" ]]; then echo "curl: (6) Could not resolve host: github.com" >&2; exit 6; fi
+        cp "'"$tmp"'/fix/asset" "$out"
         if [[ -n "${STUB_CURL_INT:-}" ]]; then kill -INT "$PPID"; exit 130; fi ;;
     *) exit 22 ;;
 esac'
@@ -670,3 +675,113 @@ out="$(STUB_PS="$server" uninstall "tool $DEST" --dry-run --all < /dev/null)" ||
 out="$(STUB_PS="$server" uninstall "tool $DEST" --all < /dev/null)" || fail "uninstall (server on another binary): $out"
 [[ ! -e "$DEST" && -x "$keg/herdr" ]] || fail "uninstall --all kept an unused binary, or touched Homebrew's: $out"
 pass "uninstall: removes the binary only when asked and no server runs from it (or can't tell); prints rm otherwise"
+
+# --- release_install: the reason a caller's to-do carries --------------------
+release_fixture "\"sha256:$good\""
+rm -f "$DEST"
+RELEASE_ERROR=""
+STUB_CURL_DL_FAIL=1 release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" > "$tmp/rel.out" 2>&1 && fail "a failed download succeeded"
+[[ "$RELEASE_ERROR" == "download of herdr-macos-aarch64 failed: curl: (6) Could not resolve host: github.com" ]] || fail "RELEASE_ERROR after a failed download: $RELEASE_ERROR"
+grep -q "download of herdr-macos-aarch64 failed: curl: (6) Could not resolve host" "$tmp/rel.out" || fail "the warning has no reason: $(cat "$tmp/rel.out")"
+[[ ! -e "$DEST" && -z "$(find "$HOME/.local/bin" -name '.herdr-*')" ]] || fail "a failed download left files: $(ls -a "$HOME/.local/bin")"
+STUB_CURL_28=1 release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" >/dev/null 2>&1 && fail "an API timeout succeeded"
+[[ "$RELEASE_ERROR" == *"GitHub API (curl: (28) Operation timed out)" ]] || fail "RELEASE_ERROR after an API timeout: $RELEASE_ERROR"
+release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" >/dev/null 2>&1 || fail "install after failures"
+[[ -z "$RELEASE_ERROR" ]] || fail "a success kept the last reason: $RELEASE_ERROR"
+pass "release_install keeps the reason it printed (curl's own message for a download) in RELEASE_ERROR, and clears it on success"
+
+# --- the herdr pack: what a failed install says, and leaves to do ------------
+# pack ARGS... — the herdr pack's function in a subshell, then its to-dos.
+pack() (
+    # shellcheck source=../install/packs/herdr.sh disable=SC1091
+    . "$LIB_DIR/../install/packs/herdr.sh" >/dev/null 2>&1
+    set +e
+    "$@"
+    print_todos
+)
+HCONF="$HOME/.config/herdr/config.toml"
+rm -rf "$DEST" "$HOME/.config/herdr" "$HOME/.local/lib/tuidev"
+out="$(STUB_CURL_DL_FAIL=1 pack herdr_install 2>&1)"
+[[ "$out" == *"⚠ herdr not installed: download of herdr-macos-aarch64 failed: curl: (6) Could not resolve host: github.com (continuing"* ]] || fail "no reason for a failed download: $out"
+[[ "$(grep -c 'Could not resolve host' <<< "$out")" == 1 ]] || fail "the reason is said more than once: $out"
+[[ "$out" == *"To do by hand:"$'\n'"  1. Install herdr: tuidev install --pack herdr" ]] || fail "the to-do: $out"
+[[ "$out" == *"ℹ Try again: tuidev install --pack herdr"$'\n'"ℹ Or by hand: download herdr-macos-aarch64 from https://github.com/herdrdev/herdr/releases,"* ]] \
+    || fail "the by-hand recipe goes on info lines: $out"
+[[ "$out" != *"herdr pack complete"* ]] || fail "a pack that installed nothing claims it is complete: $out"
+[[ ! -e "$DEST" && ! -e "$HCONF" ]] || fail "a failed install wrote herdr or its config"
+release_fixture "\"sha256:$(printf 'b%.0s' {1..64})\""
+out="$(pack herdr_install 2>&1)"
+[[ "$out" == *"herdr not installed: herdr-macos-aarch64 checksum mismatch"* && "$(grep -c 'checksum mismatch' <<< "$out")" == 1 ]] \
+    || fail "a checksum mismatch, said once: $out"
+release_fixture "\"sha256:$good\""
+out="$(STUB_OS=FreeBSD pack herdr_install 2>&1)"
+[[ "$out" == *"herdr not installed: herdr publishes no release binary for FreeBSD arm64"* \
+    && "$out" == *"Install herdr another way (https://herdr.dev), then: tuidev install --pack herdr"* \
+    && "$(grep -c 'no release binary for FreeBSD' <<< "$out")" == 1 ]] \
+    || fail "an unsupported platform: $out"
+[[ "$out" != *"github.com/herdrdev/herdr/releases"* ]] || fail "an unsupported platform was sent to download a binary that does not exist: $out"
+pass "the herdr pack: a failed download, checksum or platform says why once, on its warning, and its to-do names the command"
+
+# Homebrew's herdr is still there when the release binary can't be: the rest
+# of the pack runs with it (config, plugin, keys), and the to-do says to switch.
+keg2="$tmp/brew2/Cellar/herdr/0.9.4/bin"; mkdir -p "$keg2"
+cat > "$keg2/herdr" <<STUB
+#!/bin/bash
+echo "keg-herdr \$*" >> "$log"
+case "\$1 \$2" in
+    "plugin list") [[ ! -e "$tmp/linked" ]] || echo "- tuidev.link (tuidev link) enabled" ;;
+    "plugin link") if [[ -n "\${STUB_LINK_FAIL:-}" ]]; then echo "error: plugin manifest invalid" >&2; echo "  at line 3" >&2; exit 1; fi
+                   : > "$tmp/linked" ;;
+    "plugin unlink") rm -f "$tmp/linked" ;;
+esac
+exit 0
+STUB
+chmod +x "$keg2/herdr"
+rm -f "$DEST"; ln -s "$keg2/herdr" "$DEST"; : > "$log"
+out="$(STUB_CURL_DL_FAIL=1 pack herdr_install 2>&1)"
+[[ "$out" == *"Homebrew's herdr stays for now; its release binary could not be installed: download of herdr-macos-aarch64 failed"* ]] || fail "brew fallback: $out"
+[[ "$out" == *"Switch herdr to its release binary: tuidev install --pack herdr"* && "$(grep -c 'Could not resolve host' <<< "$out")" == 1 ]] || fail "brew fallback to-do, the reason once: $out"
+grep -q '^keg-herdr plugin link ' "$log" || fail "the plugin was not linked with Homebrew's herdr: $(cat "$log")"
+grep -q 'tuidev\.link\.palette' "$HCONF" || fail "the palette key was not written with Homebrew's herdr"
+pass "the herdr pack: with Homebrew's herdr in place, a failed download still links the plugin and binds the palette"
+
+# The plugin link fails: its reason, no keys, and a to-do that binds them too.
+rm -rf "$HOME/.config/herdr" "$HOME/.local/lib/tuidev" "$tmp/linked"
+out="$(STUB_CURL_DL_FAIL=1 STUB_LINK_FAIL=1 pack herdr_install 2>&1)"
+[[ "$out" == *"⚠ could not link the tuidev.link plugin, so the palette key, prefix+a (ctrl+b a), is not bound: error: plugin manifest invalid (continuing)"* ]] || fail "link failure reason: $out"
+[[ "$out" == *"ℹ   herdr plugin link "*" said that. An older herdr may not read this plugin: compare herdr --version"* ]] || fail "link failure: what to look at: $out"
+[[ "$out" == *"Link the tuidev.link plugin, once herdr plugin link no longer fails as it did: tuidev install --pack herdr, from a normal pane, not a tuidev popup (prefix+a, prefix+u)"* ]] \
+    || fail "link failure to-do: $out"
+[[ "$out" == *"ℹ herdr pack done, with the follow-ups above (listed again at the end)"* && "$out" != *"herdr pack complete"* ]] || fail "a pack with to-dos claims it is complete: $out"
+! grep -q 'tuidev-keys' "$HCONF" 2>/dev/null || fail "keys written for a plugin that is not linked"
+# The keys block can't be written (its markers don't pair up): said, with a to-do.
+printf '%s\n' '# >>> tuidev managed (tuidev-keys) >>>' 'x = 1' >> "$HCONF"
+out="$(STUB_CURL_DL_FAIL=1 pack herdr_install 2>&1)"
+[[ "$out" == *"the palette key, prefix+a (ctrl+b a), was not written to $HCONF"* && "$out" == *"Bind the palette key in Herdr: fix the tuidev-keys markers"* ]] \
+    || fail "an unwritable keys block: $out"
+rm -rf "$HOME/.config/herdr" "$HOME/.local/lib/tuidev" "$tmp/linked" "$DEST"
+# Started from a tuidev popup (TUIDEV_PLUGIN_PANE): no link, which would close
+# it; the to-do says where to run the pack instead.
+rm -rf "$HOME/.config/herdr" "$HOME/.local/lib/tuidev" "$tmp/linked"; ln -s "$keg2/herdr" "$DEST"
+out="$(STUB_CURL_DL_FAIL=1 TUIDEV_PLUGIN_PANE=1 pack herdr_install 2>&1)"
+[[ "$out" == *"from here would close this popup"* && "$out" == *"Link the tuidev.link plugin: tuidev install --pack herdr, from a normal pane, not a tuidev popup (prefix+a, prefix+u)"* ]] \
+    || fail "from a popup: $out"
+[[ "$out" != *"update --configs"* ]] || fail "from a popup: another command for the same thing: $out"
+rm -rf "$HOME/.config/herdr" "$HOME/.local/lib/tuidev" "$tmp/linked" "$DEST"
+pass "the herdr pack: a failed link keeps herdr's first line and says what to look at; one command, one phrase for where to run it"
+
+# herdr_path_note: the release binary in place, its directory not on PATH.
+cp "$tmp/fix/asset" "$DEST"; chmod +x "$DEST"
+out="$(herdr_path_note; print_todos)"
+[[ "$out" == *"herdr is at $DEST, but $HOME/.local/bin is not on this PATH; add this line to your shell's startup file: export PATH=\"\$HOME/.local/bin:\$PATH\""* \
+    && "$out" == *"Put $HOME/.local/bin on your PATH, so a shell finds herdr"* ]] || fail "off-PATH note: $out"
+# tuidev's ~/.zshrc block puts ~/.local/bin on PATH: a new terminal, no to-do.
+# shellcheck disable=SC2016  # the .zshrc's own text
+{ echo '# >>> tuidev managed (tuidev-zshrc) >>>'; echo 'path=("$HOME/.local/bin" $path)'; echo '# <<< tuidev managed (tuidev-zshrc) <<<'; } > "$HOME/.zshrc"
+out="$(herdr_path_note; print_todos)"
+[[ "$out" == *"tuidev's ~/.zshrc block puts it there: open a new terminal"* && "$out" != *"To do"* ]] || fail "off-PATH with the .zshrc block: $out"
+out="$(HERDR_INSTALL_DIR="$HOME/opt" herdr_path_by_zshrc && echo yes || true)"; [[ -z "$out" ]] || fail "a HERDR_INSTALL_DIR of your own is not what the block adds"
+rm -f "$HOME/.zshrc"
+out="$(PATH="$HOME/.local/bin:$PATH" herdr_path_note)"; [[ -z "$out" ]] || fail "the release binary on PATH: $out"
+rm -f "$DEST"; out="$(herdr_path_note)"; [[ -z "$out" ]] || fail "no herdr at all is not a PATH problem: $out"
+pass "herdr_path_note: the release binary off PATH is said, with the export line"

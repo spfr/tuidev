@@ -105,6 +105,8 @@ TUIDEV_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$TUIDEV_REPO/scripts/lib/bootstrap.sh"
 # shellcheck source=scripts/lib/shell_clash.sh disable=SC1091
 . "$TUIDEV_REPO/scripts/lib/shell_clash.sh"
+# shellcheck source=scripts/lib/completions.sh disable=SC1091
+. "$TUIDEV_REPO/scripts/lib/completions.sh"
 
 # Ensure ~/.local/bin and any on-disk Homebrew prefix are on PATH right away.
 tuidev_ensure_path --with-brew
@@ -1388,6 +1390,14 @@ _install_cross_cutting "$HOME/.config/starship.toml"   "$TUIDEV_REPO/configs/sta
 
 # tmux.conf (and TPM) belong to `--pack tmux`, Neovim's config to `--pack nvim`,
 # and the Claude Code / Codex configs to `--pack ai-clis`; none is written here.
+
+# --- zsh completion dirs ---
+# compinit leaves out each dir zsh's compaudit calls insecure (and tuidev
+# check fails on it). After the packs, so the Homebrew completion dirs exist:
+# group and other write off yours, off root's through sudo only where it
+# can't hang, a to-do naming the command for whatever is left, and a note
+# for another user's, which are never changed (lib/completions.sh).
+completions_install_step || true
 
 # --- Git defaults ---
 

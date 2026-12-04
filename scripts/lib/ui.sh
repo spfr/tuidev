@@ -270,6 +270,29 @@ tuidev_ensure_path() {
     export PATH
 }
 
+# tuidev_path_cmd DIR — the one command line, for a person to paste, that
+# puts DIR first on their shell's PATH: export PATH="$HOME/…:$PATH" (DIR's
+# home part as $HOME; ", $, ` and \ escaped).
+tuidev_path_cmd() {
+    local dir="$1" head="" rest
+    rest="$dir"
+    # shellcheck disable=SC2016  # for the user's shell to expand
+    if [[ "$dir" == "$HOME"/* ]]; then head='$HOME/'; rest="${dir#"$HOME"/}"; fi
+    rest="${rest//\\/\\\\}"; rest="${rest//\"/\\\"}"; rest="${rest//\$/\\\$}"; rest="${rest//\`/\\\`}"
+    # shellcheck disable=SC2016  # $PATH is for the user's shell
+    printf 'export PATH="%s%s:$PATH"\n' "$head" "$rest"
+}
+
+# tuidev_zshrc_adds_local_bin — ~/.zshrc has tuidev's block, and the block
+# puts ~/.local/bin on PATH: a new terminal has it there.
+tuidev_zshrc_adds_local_bin() {
+    [[ -f "$HOME/.zshrc" ]] || return 1
+    awk '$0 == "# >>> tuidev managed (tuidev-zshrc) >>>" { b = 1; next }
+         $0 == "# <<< tuidev managed (tuidev-zshrc) <<<" { b = 0; next }
+         b && /^[[:space:]]*path=\("\$HOME\/\.local\/bin"/ { f = 1 }
+         END { exit !f }' "$HOME/.zshrc"
+}
+
 # _stat_fmt GNU_FORMAT BSD_FORMAT PATH — one stat field, portably. GNU first:
 # BSD stat rejects -c outright, whereas GNU `stat -f` means "filesystem
 # status" and would succeed with the wrong answer.

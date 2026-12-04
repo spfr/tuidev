@@ -32,7 +32,10 @@
 #   herdr_install_kind       direct | brew | other | none
 #   herdr_brew_installed     Homebrew still has the herdr formula
 #   herdr_ensure_direct      install the release binary unless a herdr is in place
-#   herdr_install_direct     download and install it (TUIDEV_HERDR_VERSION pins one)
+#   herdr_install_direct     download and install it (TUIDEV_HERDR_VERSION pins one);
+#                            on failure HERDR_INSTALL_ERROR says why, in one line
+#                            (with RELEASE_QUIET set, for a caller that prints
+#                            it, it is not also printed as a warning)
 #   herdr_server_pids        running `herdr server` processes
 #   herdr_server_on_brew     a running server uses Homebrew's binary (or can't tell)
 #   herdr_server_uses P      a running server uses binary P (or can't tell)
@@ -42,7 +45,9 @@
 #   herdr_self_update        either of: herdr update (--handoff while a server runs), or the above
 #   herdr_service_files      the user's LaunchAgents / systemd units that run herdr server
 #   herdr_service_note F     what to change in one of them
-#   herdr_path_note          when PATH doesn't find the release binary first
+#   herdr_path_note          when PATH doesn't find the release binary first, or at all
+#   herdr_path_fix           the one line that puts the release binary's directory first on PATH
+#   herdr_path_by_zshrc      that directory is the one tuidev's ~/.zshrc block puts on PATH
 #   herdr_cutover_hint       when to `brew uninstall herdr`
 #   herdr_switch_to_direct   Homebrew's herdr -> the release binary, then what is left by hand
 #   herdr_has_own_sidebar F  F sets the sidebar's space or agent rows outside tuidev's block
@@ -65,6 +70,13 @@ HERDR_RELOAD_HINT="for live upgrades give the unit an ExecReload that runs a her
 : "${_HERDR_PROC:=/proc}"   # tests point it at a fixture
 # shellcheck disable=SC2034  # read by the herdr pack
 HERDR_INSTALLED_NOW=false   # set by herdr_install_direct
+# shellcheck disable=SC2034  # read by the herdr pack
+HERDR_INSTALL_ERROR=""      # why herdr_install_direct failed, one line
+
+# The one phrase for where `tuidev install --pack herdr` must run: linking
+# the tuidev.link plugin closes its own popups, the one it runs from included.
+# shellcheck disable=SC2034  # read by the herdr pack and the health check
+HERDR_RUN_FROM="from a normal pane, not a tuidev popup (prefix+a, prefix+u)"
 
 herdr_direct_path() { printf '%s/herdr\n' "${HERDR_INSTALL_DIR:-$HOME/.local/bin}"; }
 
@@ -134,12 +146,17 @@ herdr_brew_installed() {
 herdr_install_direct() {
     local dest asset tag="${TUIDEV_HERDR_VERSION:-latest}"
     dest="$(herdr_direct_path)"
+    HERDR_INSTALL_ERROR=""
     if ! asset="$(herdr_asset)"; then
-        print_warning "herdr publishes no release binary for $(uname -s) $(uname -m)"
+        HERDR_INSTALL_ERROR="herdr publishes no release binary for $(uname -s) $(uname -m)"
+        [[ -n "${RELEASE_QUIET:-}" ]] || print_warning "$HERDR_INSTALL_ERROR"
         return 1
     fi
     case "$tag" in latest|v*) ;; *) tag="v$tag" ;; esac
-    release_install "$HERDR_REPO" "$tag" "$asset" "$dest" || return 1
+    if ! release_install "$HERDR_REPO" "$tag" "$asset" "$dest"; then
+        HERDR_INSTALL_ERROR="${RELEASE_ERROR:-the download of $asset failed}"
+        return 1
+    fi
     # shellcheck disable=SC2034  # read by the herdr pack
     HERDR_INSTALLED_NOW=true
     # A `tool`, not a `file`: uninstall removes it only when asked, and never
@@ -463,11 +480,29 @@ herdr_service_note() {
     return 0
 }
 
+herdr_path_fix() { tuidev_path_cmd "$(dirname "$(herdr_direct_path)")"; }
+
+herdr_path_by_zshrc() {
+    [[ "$(dirname "$(herdr_direct_path)")" == "$HOME/.local/bin" ]] && tuidev_zshrc_adds_local_bin
+}
+
 herdr_path_note() {
-    local dir found
-    dir="$(dirname "$(herdr_direct_path)")"
+    local dir found direct
+    direct="$(herdr_direct_path)"
+    dir="$(dirname "$direct")"
     found="$(command -v herdr 2>/dev/null)" || found=""
-    [[ -z "$found" || "$found" == "$(herdr_direct_path)" ]] && return 0
+    [[ "$found" == "$direct" ]] && return 0
+    if [[ -z "$found" ]]; then
+        [[ -x "$direct" ]] || return 0
+        # A HERDR_INSTALL_DIR of your own is not what tuidev's block adds.
+        if herdr_path_by_zshrc; then
+            print_info "herdr is at $direct; $dir is not on this shell's PATH yet, and tuidev's ~/.zshrc block puts it there: open a new terminal"
+            return 0
+        fi
+        print_info "herdr is at $direct, but $dir is not on this PATH; add this line to your shell's startup file: $(herdr_path_fix)"
+        print_todo "Put $dir on your PATH, so a shell finds herdr: add this line to your shell's startup file: $(herdr_path_fix)"
+        return 0
+    fi
     print_info "herdr on this PATH is $found; put $dir first (the tuidev .zshrc does: path=(\"\$HOME/.local/bin\" \$path))"
     print_todo "Put $dir first on your PATH, so herdr is the release binary and not $found"
 }

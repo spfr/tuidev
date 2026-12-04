@@ -602,13 +602,13 @@ STUB
     echo "# edited" >> "$dest/run.sh"; : > "$hlog"
     out="$(TUIDEV_PLUGIN_PANE=1 _herdr_install_plugin 2>&1)"
     [[ "$(relinks)" == 0 ]] || fail "linked from inside the plugin's popup: $(cat "$hlog")"
-    [[ "$out" == *"tuidev update --configs"* && "$out" == *"outside this popup"* ]] || fail "no warning to update outside the popup: $out"
+    [[ "$out" == *"tuidev install --pack herdr from a normal pane, not a tuidev popup (prefix+a, prefix+u)"* ]] || fail "no warning to link it from outside the popup: $out"
     cmp -s "$dest/run.sh" "$REPO_DIR/configs/herdr/plugins/tuidev-link/run.sh" || fail "the popup run did not copy the files"
     [[ "$out" == *"plugin changed"* ]] || fail "a changed plugin's warning does not say it changed: $out"
     # Unchanged but not linked, from inside the popup: the warning says that, not "changed".
     rm -f "$linked"; : > "$hlog"
     out="$(TUIDEV_PLUGIN_PANE=1 _herdr_install_plugin 2>&1)"
-    [[ "$(relinks)" == 0 && "$out" == *"plugin is not linked"*"to link it"* && "$out" != *"changed"* ]] \
+    [[ "$(relinks)" == 0 && "$out" == *"plugin is not linked"*"tuidev install --pack herdr"* && "$out" != *"changed"* ]] \
         || fail "an unchanged, unlinked plugin from the popup: $out / $(cat "$hlog")"
     exit 0
 ) || exit 1

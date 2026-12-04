@@ -100,6 +100,20 @@ _herdr_install_ghostty_key() {
     fi
 }
 
+# The plugin's keys (configs/herdr/keys.toml: prefix+a is the palette), the
+# tuidev-keys managed block. A config whose markers don't pair up is never
+# rewritten (install_config warns and goes on): then the keys are missing,
+# and the to-do says so.
+_herdr_install_keys() {
+    local dest="$HOME/.config/herdr/config.toml"
+    install_config "$dest" "$REPO_ROOT/configs/herdr/keys.toml" --managed-block tuidev-keys
+    [[ "$DRY_RUN" != true ]] || return 0
+    grep -q 'tuidev\.link\.palette' <<< "$(read_managed_block "$dest" tuidev-keys 2>/dev/null)" && return 0
+    print_warning "herdr: the palette key, prefix+a (ctrl+b a), was not written to $dest (continuing)"
+    print_todo "Bind the palette key in Herdr: fix the tuidev-keys markers in $dest (the message above says how), then run tuidev install --pack herdr $HERDR_RUN_FROM"
+    return 1
+}
+
 # tuidev's Herdr plugin (configs/herdr/plugins/tuidev-link): a Ctrl-click on a
 # localhost or file link opens on the machine you sit at, and a Ports popup.
 # Copied to $TUIDEV_LIB_DIR and linked from there, so it runs without the
@@ -119,47 +133,79 @@ _herdr_install_plugin() {
     done
     # The binary this pack just placed: ~/.local/bin may not be on PATH yet.
     local herdr; herdr="$(herdr_direct_path)"; [[ -x "$herdr" ]] || herdr="herdr"
-    if [[ "$changed" == false && "$DRY_RUN" != true ]] && "$herdr" plugin list 2>/dev/null | grep -q 'tuidev\.link'; then
-        install_config "$HOME/.config/herdr/config.toml" "$REPO_ROOT/configs/herdr/keys.toml" --managed-block tuidev-keys
+    # Read whole, then matched: grep -q on a pipe can fail the pipe (pipefail).
+    local listed=""
+    [[ "$DRY_RUN" == true ]] || listed="$("$herdr" plugin list 2>/dev/null)" || listed=""
+    if [[ "$changed" == false && "$DRY_RUN" != true ]] && grep -q 'tuidev\.link' <<< "$listed"; then
+        _herdr_install_keys || true
         return 0
     fi
     # Linking closes the plugin's own popups: an update started from one
     # (prefix+u, the palette) leaves that to a run outside it.
     if [[ -n "${TUIDEV_PLUGIN_PANE:-}" && "$DRY_RUN" != true ]]; then
         if [[ "$changed" == true ]]; then
-            print_warning "the tuidev.link plugin changed: run 'tuidev update --configs' from a shell outside this popup to load it"
-            print_todo "Load the tuidev.link plugin: run tuidev update --configs from a shell outside Herdr"
+            print_warning "the tuidev.link plugin changed, and linking it again from here would close this popup: run tuidev install --pack herdr $HERDR_RUN_FROM"
         else
-            print_warning "the tuidev.link plugin is not linked: run 'tuidev update --configs' from a shell outside this popup to link it"
-            print_todo "Load the tuidev.link plugin: run tuidev update --configs from a shell outside Herdr"
+            print_warning "the tuidev.link plugin is not linked, and linking it from here would close this popup: run tuidev install --pack herdr $HERDR_RUN_FROM"
         fi
+        print_todo "Link the tuidev.link plugin: tuidev install --pack herdr, $HERDR_RUN_FROM"
         return 0
     fi
     if [[ "$DRY_RUN" == true ]]; then
         run_cmd "$herdr" plugin link "$dest"
+        _herdr_install_keys || true
         return 0
     fi
     # Linked again so Herdr reads a changed manifest; a link that was there
     # and can't be made again is put back as it was (the files are the new
     # ones either way), and without one the keys are not written.
     local had=false link_err=""
-    ! "$herdr" plugin list 2>/dev/null | grep -q 'tuidev\.link' || had=true
+    ! grep -q 'tuidev\.link' <<< "$listed" || had=true
     "$herdr" plugin unlink tuidev.link >/dev/null 2>&1 || true
     if ! link_err="$("$herdr" plugin link "$dest" 2>&1)"; then
         [[ "$had" == false ]] || "$herdr" plugin link "$dest" >/dev/null 2>&1 || true
-        print_warning "could not link the tuidev.link plugin: herdr plugin link $dest (continuing)"
-        [[ -z "$link_err" ]] || print_info "  reason: $(printf '%s\n' "$link_err" | head -n 2 | tr '\n' ' ')"
-        print_todo "Link the tuidev.link plugin: herdr plugin link $dest"
+        link_err="$(printf '%s\n' "$link_err" | grep -v '^[[:space:]]*$' | head -n 1)"
+        print_warning "could not link the tuidev.link plugin, so the palette key, prefix+a (ctrl+b a), is not bound: ${link_err:-herdr plugin link failed} (continuing)"
+        # It fails the same way again until that is dealt with.
+        print_info "  herdr plugin link $dest said that. An older herdr may not read this plugin: compare herdr --version with the latest release, and look at $dest."
+        print_todo "Link the tuidev.link plugin, once herdr plugin link no longer fails as it did: tuidev install --pack herdr, $HERDR_RUN_FROM"
         return 0
     fi
     # Its keys, as a managed block in your config (the plugin first: a key
     # for an action Herdr does not know would be an error).
-    install_config "$HOME/.config/herdr/config.toml" "$REPO_ROOT/configs/herdr/keys.toml" --managed-block tuidev-keys
-    "$herdr" server reload-config >/dev/null 2>&1 || true
-    print_info "tuidev.link: prefix+a is the palette (everything tuidev can do), prefix+u its updates,"
+    _herdr_install_keys || return 0
+    # A running server reads its config again now; without that, the keys
+    # come with its next start.
+    local reload_err=""
+    if ! reload_err="$("$herdr" server reload-config 2>&1)" && [[ -n "$(herdr_server_pids 2>/dev/null)" ]]; then
+        print_info "herdr: the running server did not reload its config, so its keys (prefix+a, the palette) come with its next start${reload_err:+ ($(printf '%s\n' "$reload_err" | head -n 1))}"
+        print_todo "Load tuidev's Herdr keys into the running server: herdr server reload-config"
+    fi
+    print_info "tuidev.link: prefix+a (ctrl+b a) is the palette (everything tuidev can do), prefix+u its updates,"
     print_info "  prefix+space the board (every session, by who needs you; ? lists its keys),"
     print_info "  prefix+m the map (what runs where, and stop it), prefix+shift+o the ports."
     print_info "  Ctrl-click a localhost link in a pane of another machine to open it here (needs --pack monitoring on both; docs/remote.md)."
+}
+
+# No herdr could be installed: the reason (the GitHub API's, the download's,
+# the checksum's, the platform's) and the command that tries again. A
+# platform with no release binary needs herdr installed another way, which
+# the pack then leaves alone.
+# The reason is said once, on the warning (the download's own warning is
+# held back: RELEASE_QUIET in herdr_install).
+_herdr_not_installed() {
+    local asset why="${HERDR_INSTALL_ERROR:-}" direct
+    direct="$(herdr_direct_path)"
+    print_warning "herdr not installed: ${why:-its release binary could not be installed} (continuing; its config, plugin and palette key wait for it)"
+    if ! asset="$(herdr_asset 2>/dev/null)"; then
+        print_info "Install herdr another way (https://herdr.dev) so it is on PATH, then run: tuidev install --pack herdr"
+        print_todo "Install herdr another way (https://herdr.dev), then: tuidev install --pack herdr"
+        return 0
+    fi
+    print_info "Try again: tuidev install --pack herdr"
+    print_info "Or by hand: download $asset from https://github.com/herdrdev/herdr/releases,"
+    print_info "  check it against the sha256 the release lists, put it at $direct, then run tuidev install --pack herdr."
+    print_todo "Install herdr: tuidev install --pack herdr"
 }
 
 _herdr_first_run_hints() {
@@ -172,13 +218,18 @@ _herdr_first_run_hints() {
 
 herdr_install() {
     print_header "Pack: herdr"
+    local todos_before="$TUIDEV_TODOS"
 
-    if ! herdr_ensure_direct; then
-        print_warning "herdr not installed (continuing)."
-        print_info "Download $(herdr_asset 2>/dev/null || echo "your platform's binary") from https://github.com/herdrdev/herdr/releases,"
-        print_info "  check it against the sha256 the release lists, put it at $(herdr_direct_path), then re-run this pack."
-        print_todo "Install herdr from https://github.com/herdrdev/herdr/releases (check its sha256) at $(herdr_direct_path), then: tuidev install --pack herdr"
-        return 0
+    # The reason a download failed goes in this pack's own warning, once.
+    if ! RELEASE_QUIET=1 herdr_ensure_direct; then
+        # Homebrew's herdr is still in place: the rest of the pack runs with it.
+        if [[ "$(herdr_install_kind)" == brew ]]; then
+            print_warning "herdr: Homebrew's herdr stays for now; its release binary could not be installed: ${HERDR_INSTALL_ERROR:-the download failed} (continuing)"
+            print_todo "Switch herdr to its release binary: tuidev install --pack herdr"
+        else
+            _herdr_not_installed
+            return 0
+        fi
     fi
     if [[ "${HERDR_INSTALLED_NOW:-false}" == true ]]; then
         tuidev_record_outcome pkg_installed herdr
@@ -199,11 +250,18 @@ herdr_install() {
     print_info "After an upgrade: tuidev check names outdated integrations and a stale server."
     herdr_path_note
     herdr_cutover_hint
-    print_success "herdr pack complete"
+    # Not "complete" when it left something to do by hand.
+    if [[ "$TUIDEV_TODOS" == "$todos_before" ]]; then
+        print_success "herdr pack complete"
+    else
+        print_info "herdr pack done, with the follow-ups above (listed again at the end)"
+    fi
 }
 
 # The health check's probe (pack_check): herdr on PATH. It has no package
-# array (never brew); the health check's herdr section looks further.
+# array (never brew); the health check's herdr section (check_herdr_pack)
+# says why it fails (not installed, or installed off PATH) and checks the
+# palette key.
 herdr_check() { command -v herdr >/dev/null 2>&1; }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
