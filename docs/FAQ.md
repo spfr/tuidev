@@ -46,6 +46,12 @@ Short answers: first to what people ask before they install, then to what they h
 
 **Up arrow doesn't open atuin.** By design: Up recalls history entries that start with what you have typed. `Ctrl+r` opens atuin.
 
+**`cd foo` used to jump to another `foo`, and now it fails.** By design, since `cd` stopped being zoxide: `cd` goes into `foo` from where you are or prints an error, and when zoxide knows a `foo` elsewhere a second line names the jump (`cd: z foo would go to ~/work/foo`). `z foo` is the jump, and it prints where it went. Open a new shell (`exec zsh -l`) after an update to get this.
+
+**`z` takes me to the wrong directory.** It goes to the best-ranked match among the directories you have been in. `zoxide query -ls WORDS` shows the candidates and their scores, `zi WORDS` lets you pick, `zoxide remove PATH` forgets one and `zoxide edit` opens the whole list. Temp directories are no longer recorded; `_ZO_EXCLUDE_DIRS` sets what else is left out. See [Moving between directories](CHEATSHEET.md#moving-between-directories).
+
+**The grey suggestion offers a `cd` I can't use here.** It should not: a `cd` from history is suggested only when its directory exists from the current one. If you set `ZSH_AUTOSUGGEST_STRATEGY` yourself in `~/.zshrc.local`, that replaces tuidev's `tuidev_history` strategy and the plugin's own `history` offers any earlier line.
+
 **The shell is slow to start.** Measure it with `time zsh -i -c exit`. Tool init scripts (starship, zoxide, atuin, fzf) are cached in `~/.cache/zsh/init-*.zsh` and regenerate when the tool's binary changes. Look in `~/.zshrc.local` for anything that sources `nvm.sh` or runs `eval "$(tool init)"` eagerly. After installing new completions, run `rm ~/.cache/zsh/zcompdump-*`.
 
 **Word jumps, Home or End print garbage.** In Ghostty, Option acts as Alt (`macos-option-as-alt = true`), so `Alt+b` / `Alt+f` move by word, and the shipped `.zshrc` binds Home, End and Delete. In iTerm2, set Preferences → Profiles → Keys → Left/Right Option key to `Esc+`. To see what a key actually sends, run `cat -v` and press it.

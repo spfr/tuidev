@@ -35,9 +35,13 @@ _tuidev_state="${XDG_CONFIG_HOME:-$HOME/.config}/tuidev"
 # not cached (`brew shellenv` prints nothing when PATH already starts with its
 # prefix, as in a nested shell): there is nothing to source, and the next
 # shell asks again, so an empty cache never stands in for the real script.
+# Words of the form VAR=value before CMD are not run: they name settings CMD
+# reads from the environment when it prints the script (zoxide's _ZO_ECHO), so
+# a change of one asks CMD again, like a change of its command line.
 _cache_init() {
   local name=$1; shift
-  local bin cache line body tmp
+  local bin cache line body tmp key=
+  while [[ $1 == [A-Za-z_]*=* && ${1%%=*} != *[^A-Za-z0-9_]* ]]; do key+="$1 "; shift; done
   # CMD may be an absolute path (a tool not on PATH yet, like brew before its
   # own shellenv ran), else it is looked up on PATH.
   if [[ $1 == /* ]]; then [[ -x $1 ]] && bin=$1; else bin=${commands[$1]}; fi
@@ -46,10 +50,10 @@ _cache_init() {
   cache=${XDG_CACHE_HOME:-$HOME/.cache}/zsh/init-$name.zsh
   # The header, and whether anything follows it.
   [[ -r $cache ]] && { read -r line; read -r body || [[ -n $body ]] && body=1 } < $cache
-  if [[ $line != "# $bin $*" || -z $body || $bin -nt $cache ]]; then
+  if [[ $line != "# $key$bin $*" || -z $body || $bin -nt $cache ]]; then
     mkdir -p -- ${cache:h}
     tmp=$cache.$$
-    { { print -r -- "# $bin $*" && "$@" } >| $tmp 2>/dev/null } || { rm -f -- $tmp; return 1; }
+    { { print -r -- "# $key$bin $*" && "$@" } >| $tmp 2>/dev/null } || { rm -f -- $tmp; return 1; }
     body=
     { read -r line; read -r body || [[ -n $body ]] && body=1 } < $tmp
     [[ -n $body ]] || { rm -f -- $tmp $cache; return 0; }
@@ -177,8 +181,19 @@ export FZF_DEFAULT_OPTS='
 export FZF_CTRL_T_OPTS="--preview 'bat --style=numbers --color=always --line-range :500 {}'"
 export FZF_ALT_C_OPTS="--preview 'eza --tree --level=2 --color=always {} | head -200'"
 
-# zoxide - Smarter cd
-_cache_init zoxide zoxide init zsh
+# zoxide: `z WORDS` jumps to the best-ranked directory you have been in that
+# matches, `zi` picks from the list. `cd` is not zoxide (see Navigation below).
+# - _ZO_ECHO=1: z prints the directory it went to, so no jump is silent.
+# - _ZO_EXCLUDE_DIRS: what zoxide never records. Its own default ($HOME) plus
+#   everything under the temp dirs, which would otherwise rank beside real
+#   projects. A list of globs with `:` between them; `/tmp/*` leaves /tmp.
+# A value you set wins. _ZO_ECHO has to be set before this block (above it in
+# ~/.zshrc, or in ~/.zshenv): zoxide reads it when it prints the init script,
+# which is why it is part of the cache key. _ZO_EXCLUDE_DIRS is read on every
+# directory change, so ~/.zshrc.local works for it too.
+export _ZO_ECHO="${_ZO_ECHO-1}"
+export _ZO_EXCLUDE_DIRS="${_ZO_EXCLUDE_DIRS-$HOME:/tmp/*:/private/tmp/*:/var/tmp/*:/var/folders/*:/private/var/folders/*}"
+_cache_init zoxide "_ZO_ECHO=$_ZO_ECHO" "_ZO_RESOLVE_SYMLINKS=${_ZO_RESOLVE_SYMLINKS-}" zoxide init zsh
 
 # atuin - Better shell history. Ctrl-R opens atuin's search; Up stays plain
 # prefix history (see Key Bindings) instead of opening the full-screen UI.
@@ -209,9 +224,85 @@ for _tuidev_dir in "${_tuidev_plugin_dirs[@]}"; do
 done
 unset _tuidev_plugin_dirs _tuidev_dir _tuidev_brew_prefix
 
-# Autosuggestion behavior
-ZSH_AUTOSUGGEST_STRATEGY=(history completion)
+# Autosuggestion behavior: the grey text is the newest history line that
+# starts with what is typed, else what completion would add. The history part
+# is the plugin's own strategy with one rule more: a `cd` or `pushd` line is
+# offered only when its directory exists from here, so the suggestion never
+# leads into a path that is somewhere else. `z` lines are offered as they are:
+# z matches by words, from anywhere. For the plugin's own behaviour, set
+# ZSH_AUTOSUGGEST_STRATEGY=(history completion) in ~/.zshrc.local.
+ZSH_AUTOSUGGEST_STRATEGY=(tuidev_history completion)
 ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=20
+
+# _tuidev_cd_target LINE — read the directory a `cd` or `pushd` line names,
+# without running anything in it. Pure zsh, no process. Returns
+#   0  REPLY is the target as a path: quotes removed, a leading ~, ~name or
+#      $VAR resolved. reply is the target as typed, then the word after it
+#      (empty, or what continues the line: `&&`, `;`, a redirection);
+#   1  LINE is not a cd, or has nothing to check (no target, `-`, `+2`);
+#   2  a cd whose target only the shell could work out: a glob, a command
+#      substitution, an expansion in the middle, cd's two-argument form.
+_tuidev_cd_target() {
+  emulate -L zsh
+  setopt extended_glob
+  local -a w match mbegin mend; w=(${(z)1})
+  [[ $w[1] == (cd|pushd) ]] || return 1
+  local -i i=2
+  while [[ $w[i] == -[LPqs]## ]]; do (( i++ )); done
+  [[ $w[i] != -- ]] || (( i++ ))
+  local t=$w[i] next=$w[i+1] sep='([;&|)]|[0-9]#[<>])*' base= name
+  [[ -z $t || $t == $~sep || $t == [-+]<-># ]] && return 1
+  [[ -z $next || $next == $~sep ]] || return 2
+  reply=("$t" "$next")
+  if [[ $t == \~* ]]; then
+    name=${${t#\~}%%/*}
+    if [[ -z $name ]]; then base=$HOME
+    elif (( $+nameddirs[$name] )); then base=$nameddirs[$name]
+    elif (( $+userdirs[$name] )); then base=$userdirs[$name]
+    else return 2
+    fi
+    t=${t#\~$name}
+  elif [[ $t == (#b)\$([A-Za-z_][A-Za-z0-9_]#)(|/*) ]]; then
+    base=${(P)match[1]} t=$match[2]
+    [[ -n $base ]] || return 2
+  fi
+  [[ $t != *[\$\`\*\?\[\{\<\(]* ]] || return 2
+  REPLY=$base${(Q)t}
+}
+
+# _tuidev_cd_line_ok LINE — false when LINE is a cd or pushd whose target is
+# not a directory from $PWD ($cdpath counts), or cannot be read (2 above);
+# true for every other line. A stat or two.
+_tuidev_cd_line_ok() {
+  emulate -L zsh
+  local REPLY dir; local -a reply
+  _tuidev_cd_target $1
+  case $? in 1) return 0 ;; 2) return 1 ;; esac
+  [[ -d $REPLY ]] && return 0
+  [[ $REPLY != /* ]] || return 1
+  for dir in $cdpath; do [[ -d $dir/$REPLY ]] && return 0; done
+  return 1
+}
+
+# The strategy. Usually one lookup, as in the plugin: the newest match is not
+# a cd, or its directory is there. Only when it is a cd into a missing
+# directory are the older matches walked, newest first, 100 at the most (a
+# few ms over a 50000-line history, in the plugin's background process).
+_zsh_autosuggest_strategy_tuidev_history() {
+  emulate -L zsh
+  setopt extended_glob
+  typeset -g suggestion=
+  local pattern="${(b)1}*" line
+  [[ -z $ZSH_AUTOSUGGEST_HISTORY_IGNORE ]] || pattern="($pattern)~($ZSH_AUTOSUGGEST_HISTORY_IGNORE)"
+  line=${history[(r)$pattern]}
+  if [[ -z $line ]] || _tuidev_cd_line_ok $line; then suggestion=$line; return 0; fi
+  local -i n=0
+  for line in "${(@)history[(R)$pattern]}"; do
+    (( ++n > 100 )) && return 0
+    if _tuidev_cd_line_ok $line; then suggestion=$line; return 0; fi
+  done
+  return 0
+}
 
 # The key that accepts the grey suggestion. Right-arrow always does (the
 # plugin's default). With TUIDEV_SUGGEST_KEY=tab (the env file sourced at the
@@ -297,13 +388,41 @@ command -v tldr &>/dev/null && alias help='tldr'
 alias ..='cd ..'
 alias ...='cd ../..'
 alias ....='cd ../../..'
-# cd is zoxide for a person. Agents inherit this shell, and `z` takes none of
-# cd's flags, so anything that is not a terminal, or passes a flag, gets cd.
+# cd is the shell's own cd: `cd foo` goes to ./foo (or through $cdpath) or
+# fails, and never jumps to a match somewhere else. `z WORDS` and `zi` are the
+# jumps (zoxide, above), and zoxide still learns every directory: its chpwd
+# hook sees each change, whatever made it. Nothing stands in front of cd, so
+# its flags and its errors are the builtin's, for agents and scripts as well.
+# (cd used to be a function that ran `z`; a `reload` drops that one.)
 unalias cd 2>/dev/null
+[[ ${functions[cd]-} != *'z "$@"'* ]] || unfunction cd
+
+# The one addition is a hint, for a person: after a `cd X` typed at the prompt
+# has failed because X is not here, and zoxide has a match for it, one line
+# says where `z X` would go. Nothing jumps. Two hooks: preexec keeps a typed
+# `cd ...` line (one test per command), precmd looks at it only after a
+# failure, and asks zoxide only when the line was a cd into nothing. A cd
+# that works costs nothing more, and commands that are not typed (scripts,
+# agents, a cd inside a function) never reach the hooks.
 if [[ -o interactive ]]; then
-  function cd {
-    if [[ -t 1 && "${1:-}" != -?* ]] && (( $+functions[z] )); then z "$@"; else builtin cd "$@"; fi
+  _tuidev_cd_typed() {
+    typeset -g _tuidev_cd_line=
+    [[ $1 != cd[[:space:]]* ]] || _tuidev_cd_line=$1
   }
+  _tuidev_cd_hint() {
+    local -i ret=$?
+    emulate -L zsh
+    local line=${_tuidev_cd_line-}; typeset -g _tuidev_cd_line=
+    (( ret )) && [[ -n $line ]] && (( $+commands[zoxide] && $+functions[z] )) || return 0
+    local REPLY to; local -a reply
+    _tuidev_cd_target $line && [[ -z $reply[2] && ! -e $REPLY ]] || return 0
+    to="$(command zoxide query --exclude "$PWD" -- "$REPLY" 2>/dev/null)" && [[ -n $to ]] \
+      && print -ru2 -- "cd: z $reply[1] would go to ${(D)to}"
+    return 0
+  }
+  autoload -Uz add-zsh-hook
+  add-zsh-hook preexec _tuidev_cd_typed
+  add-zsh-hook precmd _tuidev_cd_hint
 fi
 
 # System
