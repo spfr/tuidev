@@ -317,7 +317,7 @@ notified() { cat "$tmp/notified" 2>/dev/null; }
 reset; rm -f "$tmp/notified"
 psfix="$(fix $((9 * G)) $((30 * G)))"; FPS=""    # node 9 GB in claude's tree, Chrome 30 GB, root's VM 6 GB
 out="$(loud 8500)"
-[[ "$(notified)" == "node (invoiceTotalSum.test.js) in store holds 9.0G; stopped at 24.0G" ]] || fail "only the agent tree's process is notified: $(notified)"
+[[ "$(notified)" == "node (invoiceTotalSum.test.js) in store holds 9.0G; stopped at 24.0G. To mute it: agents mem mute 'node (invoiceTotalSum.test.js)'" ]] || fail "only the agent tree's process is notified: $(notified)"
 [[ "$out" == *"Google Chrome in store holds 30.0G (not stopped by the guard)"* ]] || fail "the app is still said to whoever runs the check: $out"
 [[ "$(cut -f2,3 "$AGENTS_DATA_DIR/memory.tsv")" == $'warn\t620' ]] || fail "only the agent tree's process is recorded: $(cat "$AGENTS_DATA_DIR/memory.tsv")"
 row="$(_agents_mem_tsv_row)"
@@ -666,6 +666,281 @@ out="$(GS=unknown MACH=$'50331648\t40\t-\t-\t-' show)"
 out="$(GS="on 42" TOP_RC=124 show)"
 [[ "$out" == *"top did not answer in 5 s: no footprints this time"* ]] || fail "a top cut off is said: $out"
 pass "agents mem: stalled, escalations with why and the log, and a sandbox said as such"
+
+# 4i. Mutes: `agents mem mute` holds a program's size warnings back, by its
+#     identity (not its pid) and up to a ceiling over the size it was muted
+#     at; AGENTS_MEM_IGNORE does it from the settings. Never a stop, never the
+#     growth warning, never while memory pressure is critical.
+# ideafix PID CLOCK KIB — claude's tree with an IDE started from its shell
+# (PID, started at CLOCK, holding KIB), node and Chrome small.
+ideafix() {
+    printf '%s\n' "$psfix_small" | awk '$1 == 620 || $1 == 700 { $6 = 1000 } { print }'
+    echo "  $1   610   501 me    2.0 $3   1:00.00 00:10:00 Wed Oct 14 $2 2026     /Applications/IntelliJ IDEA.app/Contents/MacOS/idea"
+}
+mem() { local t="$1"; shift; ( AGENTS_NOW="$t" TZ=UTC agents_mem "$@" ); }
+MUTES="$AGENTS_RUN_DIR/memguard.mutes"
+warns() { grep -c $'\twarn\t' "$AGENTS_DATA_DIR/memory.tsv" 2>/dev/null || true; }
+DAY=86400
+MACH=$'50331648\t40\tnormal\t1048576\t2097152'; FPS=""
+
+# (a) A warning names the command; a mute by pid is the program's, at the
+#     size it holds; the process it was warned about and a new one of the
+#     same program are then quiet under the ceiling (9 GB: 13.5 GB).
+reset; rm -f "$tmp/notified"
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"
+out="$(loud 20000)"
+[[ "$out" == "idea in store holds 9.0G; stopped at 24.0G" ]] || fail "the IDE's warning: $out"
+[[ "$(notified)" == "idea in store holds 9.0G; stopped at 24.0G. To mute it: agents mem mute idea" ]] || fail "the notification names the mute: $(notified)"
+out="$(mem 20005 mute 640)" || fail "mute by pid failed: $out"
+[[ "$out" == "muted idea at 9.0G: no size warning about it under 13.5G (ends: Jan 31, 30 days after it last applied)"$'\n'"still on: its stop size, the growth warning, and every warning while memory pressure is critical (agents mem unmute idea)" ]] \
+    || fail "mute by pid says what it muted: $out"
+[[ "$(cat "$MUTES")" == $'idea\t'$((9 * G))$'\t20005\t20005\t2592000\t0' ]] || fail "the mute's line: $(cat "$MUTES")"
+[[ "$(_agents_mem_mute_ceil $((9 * G)); echo "$REPLY")" == $((27 * G / 2)) ]] || fail "ceiling of 9 GB: half as much again"
+[[ "$(_agents_mem_mute_ceil $((3 * G)); echo "$REPLY")" == $((5 * G)) ]] || fail "ceiling of 3 GB: 2 GB more"
+rm -f "$tmp/notified"
+psfix="$(ideafix 640 09:10:00 $((12 * G)))"; out="$(loud 20600)"
+psfix="$(ideafix 641 09:20:00 $((9 * G)))"; out+="$(loud 21200)"
+psfix="$(ideafix 641 09:20:00 $((13 * G)))"; out+="$(loud 21800)"
+[[ -z "$out" && -z "$(notified)" && "$(warns)" == 1 ]] || fail "muted under the ceiling, the same process and a restart: '$out' '$(notified)' $(warns)"
+# Past the ceiling: one warning, saying what it outgrew; not again when it
+# hovers there, nor after the guard lost sight of it.
+psfix="$(ideafix 641 09:20:00 $((14 * G)))"; out="$(loud 22400)"
+[[ "$out" == "idea in store holds 14.0G: it grew past what you muted (9.0G, quiet up to 13.5G); stopped at 24.0G" ]] || fail "past the ceiling: $out"
+[[ "$(notified)" == "$out. To mute it: agents mem mute idea" && "$(warns)" == 2 ]] || fail "past the ceiling is notified and recorded: $(notified)"
+grep -q "^641@Wed_Oct_14_09:20:00_2026 1 $((14 * G)) 22400 0 $((14 * G)) $((27 * G / 2))\$" "$AGENTS_RUN_DIR/memguard.state" || fail "the ceiling said is in the state: $(cat "$AGENTS_RUN_DIR/memguard.state")"
+out="$(loud 22405)"
+psfix="$(ideafix 641 09:20:00 $((13 * G)))"; out+="$(loud 23000)"
+psfix="$(ideafix 641 09:20:00 1000)"; out+="$(loud 23600)"
+grep -q "^641@Wed_Oct_14_09:20:00_2026 1 0 0 0 0 $((27 * G / 2))\$" "$AGENTS_RUN_DIR/memguard.state" || fail "out of the candidates, what was said is kept: $(cat "$AGENTS_RUN_DIR/memguard.state")"
+psfix="$(ideafix 641 09:20:00 $((14 * G)))"; out+="$(loud 24200)$(loud 24205)"
+[[ -z "$out" && "$(warns)" == 2 ]] || fail "past the ceiling is said once per process: $out"
+# The one warned about before the mute (its step is taken) says it too.
+reset; rm -f "$tmp/notified"
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"; loud 25000 >/dev/null
+mem 25005 mute idea >/dev/null
+psfix="$(ideafix 640 09:10:00 $((14 * G)))"; out="$(loud 25600)$(loud 25605)"
+[[ "$out" == "idea in store holds 14.0G: it grew past what you muted (9.0G, quiet up to 13.5G); stopped at 24.0G" ]] || fail "a process warned before the mute, past the ceiling: $out"
+# Muted again at the new size: quiet to its ceiling (21 GB), said past it.
+mem 25610 mute idea >/dev/null
+psfix="$(ideafix 640 09:10:00 $((20 * G)))"; out="$(loud 26200)"
+[[ -z "$out" ]] || fail "muted again at 14 GB, 20 GB is quiet (a doubling of the warning too): $out"
+psfix="$(ideafix 640 09:10:00 $((22 * G)))"; out="$(loud 26800)$(loud 26805)"
+[[ "$out" == "idea in store holds 22.0G: it grew past what you muted (14.0G, quiet up to 21.0G); stopped at 24.0G" ]] || fail "past the second ceiling: $out"
+pass "mute: by pid it is the program's; quiet under 1.5x its size for that process and a restart; past it one warning that says so"
+
+# (b) What a mute never touches: the stop, the growth warning, critical
+#     pressure; another program; a dry run writes nothing.
+[[ ! -s "$tmp/killed" ]] || fail "nothing was stopped so far: $(killed)"
+psfix="$(ideafix 640 09:10:00 $((25 * G)))"; out="$(loud 27400)"
+[[ "$(killed)" == "640@Wed_Oct_14_09:10:00_2026 " && "$out" == "Stopped idea in store: it held 25.0G past the 24.0G limit (claude:600)" ]] || fail "a muted program past the stop size is stopped: $out $(killed)"
+reset; rm -f "$tmp/notified"
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"; mem 28000 mute idea >/dev/null
+loud 28005 >/dev/null
+psfix="$(ideafix 640 09:10:00 $((12 * G)))"; out="$(loud 28010)"
+[[ "$out" == "idea in store is growing 614 MB/s (12.0G now)" && "$(notified)" == "$out" ]] || fail "a muted program growing fast is warned about: $out"
+# Critical pressure: nothing is held back. Warn mode says it; kill mode stops.
+reset; rm -f "$tmp/notified"
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"; mem 29000 mute idea >/dev/null
+out="$(AGENTS_MEM_GUARD=warn loud 29005)"
+[[ -z "$out" ]] || fail "muted, pressure normal: $out"
+MACH=$'50331648\t3\tcritical\t2097152\t2097152'
+out="$(AGENTS_MEM_GUARD=warn loud 29010)"
+[[ "$out" == *"idea in store holds 9.0G (not stopped by the guard)"* ]] || fail "critical pressure speaks about a muted program: $out"
+MACH=$'50331648\t40\tnormal\t1048576\t2097152'
+out="$(AGENTS_MEM_GUARD=warn loud 29015)"
+MACH=$'50331648\t3\tcritical\t2097152\t2097152'
+out+="$(AGENTS_MEM_GUARD=warn loud 29020)"
+[[ "$out" != *"idea in store holds 9.0G"* ]] || fail "and once: the next turn to critical does not repeat it: $out"
+reset
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"; mem 29100 mute idea >/dev/null
+out="$(tick 29105)"
+[[ "$(killed)" == "640@Wed_Oct_14_09:10:00_2026 " && "$out" == *"Stopped idea in store: it held 9.0G while memory pressure is critical"* ]] || fail "critical pressure stops a muted program as any other: $out"
+MACH=$'50331648\t40\tnormal\t1048576\t2097152'
+# A mute is one program's: node, beside it, is warned about as ever.
+reset
+psfix="$(ideafix 640 09:10:00 $((9 * G)) | awk -v g="$G" '$1 == 620 { $6 = g * 9 } { print }')"
+mem 29200 mute idea >/dev/null
+out="$(tick 29205)"
+[[ "$out" == "node (invoiceTotalSum.test.js) in store holds 9.0G; stopped at 24.0G" ]] || fail "a mute of the IDE quiets only the IDE: $out"
+# An app outside every agent tree: its line in the check is held back too.
+reset
+psfix="$(fix 1000 $((9 * G)))"
+mem 29300 mute "Google Chrome" >/dev/null || fail "mute by a name with a space"
+[[ "$(cut -f1,2 "$MUTES")" == $'Google Chrome\t'$((9 * G)) ]] || fail "the app's mute: $(cat "$MUTES")"
+out="$(tick 29305)"
+[[ "$out" != *"Google Chrome"* ]] || fail "a muted app's line: $out"
+# A dry run says nothing about a muted program and rewrites nothing.
+reset
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"
+mkdir -p "$AGENTS_RUN_DIR"; printf 'idea\t%s\t1\t1\t0\t0\nold\t1024\t1\t1\t60\t0\n' $((9 * G)) > "$MUTES"; before="$(cat "$MUTES")"
+out="$(AGENTS_DRY_RUN=true tick 29400)"
+[[ -z "$out" && "$(cat "$MUTES")" == "$before" ]] || fail "dry run with a mute: '$out' $(cat "$MUTES")"
+pass "a mute never holds back a stop, the growth warning or anything under critical pressure, and covers one program"
+
+# (c) Ending: 30 days after it last applied (refreshed once a day while it
+#     does), at a deadline (--for), never (--forever); unmute; a warning held
+#     back is then said, once.
+reset
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"
+mem 30000 mute idea >/dev/null
+# A look that changes nothing leaves the file as it is (the same inode: a
+# rewrite renames a new file over it) and takes no lock.
+ln "$MUTES" "$tmp/mutes.was"
+out="$(tick 30005)$(tick 30010)$(tick $((30000 + DAY - 1)))"
+[[ -z "$out" && "$MUTES" -ef "$tmp/mutes.was" && "$(cut -f4 "$MUTES")" == 30000 ]] || fail "a look does not rewrite the mutes: $(cat "$MUTES")"
+out="$(tick $((30000 + 2 * DAY)))"
+[[ -z "$out" && ! "$MUTES" -ef "$tmp/mutes.was" ]] || fail "after a day the mute's last use is written: $out"
+rm -f "$tmp/mutes.was"
+[[ "$(cat "$MUTES")" == $'idea\t'$((9 * G))$'\t30000\t'$((30000 + 2 * DAY))$'\t2592000\t0' ]] || fail "applied two days on: used again: $(cat "$MUTES")"
+out="$(tick $((30000 + 31 * DAY)))"
+[[ -z "$out" ]] || fail "31 days after the mute, 29 after it last applied: still muted: $out"
+# Not run for 30 days: the mute is gone, and the file with it.
+psfix="$(ideafix 640 09:10:00 1000)"
+tick $((30000 + 40 * DAY)) >/dev/null
+[[ -s "$MUTES" ]] || fail "a mute idle for 9 days was dropped"
+psfix="$(ideafix 642 09:30:00 $((9 * G)))"
+out="$(tick $((30000 + 62 * DAY)))"
+[[ "$out" == "idea in store holds 9.0G; stopped at 24.0G" && ! -e "$MUTES" ]] || fail "idle for 31 days: the mute ended: '$out' $(cat "$MUTES" 2>/dev/null)"
+# --for 7d: a deadline, whatever it applied to.
+reset
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"
+out="$(mem 31000 mute idea --for 7d)"
+[[ "$out" == "muted idea at 9.0G: no size warning about it under 13.5G (ends: Jan 08 08:36)"* ]] || fail "--for 7d: $out"
+[[ "$(cut -f5,6 "$MUTES")" == $'0\t'$((31000 + 7 * DAY)) ]] || fail "--for 7d line: $(cat "$MUTES")"
+out="$(tick $((31000 + 6 * DAY)))"
+[[ -z "$out" ]] || fail "six days into --for 7d: $out"
+out="$(tick $((31000 + 7 * DAY)))$(tick $((31000 + 7 * DAY + 5)))"
+[[ "$out" == "idea in store holds 9.0G; stopped at 24.0G" && ! -e "$MUTES" ]] || fail "--for 7d ended: the warning held back is said, once: '$out'"
+# --forever.
+reset
+mem 32000 mute 640 --forever >/dev/null
+[[ "$(cut -f5,6 "$MUTES")" == $'0\t0' ]] || fail "--forever line: $(cat "$MUTES")"
+out="$(tick $((32000 + 400 * DAY)))"
+[[ -z "$out" && -s "$MUTES" ]] || fail "--forever, 400 days on: $out"
+[[ "$(mem 32005 mutes)" == *"idea "*" 9.0G "*" 13.5G  never" ]] || fail "--forever in the list: $(mem 32005 mutes)"
+# unmute: by name, --all; one that is not there fails.
+out="$(mem 32010 unmute idea)"
+[[ "$out" == "unmuted idea" && ! -e "$MUTES" ]] || fail "unmute: $out"
+out="$(tick $((32000 + 400 * DAY + 5)))"
+[[ "$out" == "idea in store holds 9.0G; stopped at 24.0G" ]] || fail "after unmute the warning is said: $out"
+rc=0; out="$(mem 32020 unmute idea 2>&1)" || rc=$?
+[[ $rc == 1 && "$out" == "agents: no mute for 'idea' (agents mem mutes)" ]] || fail "unmute of nothing: $rc $out"
+reset
+psfix="$(ideafix 640 09:10:00 $((9 * G)) | awk -v g="$G" '$1 == 620 { $6 = g * 10 } { print }')"
+mem 33000 mute idea >/dev/null
+out="$(mem 33000 mute node --for 7d)"
+[[ "$out" == "muted node (invoiceTotalSum.test.js) at 10.0G: no size warning about it under 15.0G"*"(agents mem unmute 'node (invoiceTotalSum.test.js)')" ]] || fail "mute by a program's name takes its largest process: $out"
+out="$(mem 33005 mutes)"
+[[ "$out" == *"PROGRAM "*"MUTED AT "*"SPEAKS PAST  ENDS"$'\n'"idea "*" 9.0G "*" 13.5G  Jan 31, 30 days after it last applied"$'\n'"node (invoiceTotalSum.test.js) "*" 10.0G "*" 15.0G  Jan 08 09:10" ]] || fail "agents mem mutes: $out"
+[[ -z "$(tick 33010)" ]] || fail "both muted"
+out="$(mem 33015 unmute node)"
+[[ "$out" == "unmuted node (invoiceTotalSum.test.js)" && "$(cut -f1 "$MUTES")" == idea ]] || fail "unmute by the program's name: $out"
+mem 33020 mute 620 >/dev/null
+out="$(mem 33025 unmute --all)"
+[[ "$out" == $'unmuted idea\nunmuted node (invoiceTotalSum.test.js)' && ! -e "$MUTES" ]] || fail "unmute --all: $out"
+[[ "$(mem 33030 unmute --all)" == "nothing is muted" && "$(mem 33030 mutes)" == "nothing is muted (agents mem mute NAME|PID)" ]] || fail "nothing muted"
+pass "a mute ends 30 days after it last applied, at --for's deadline, or never; unmute by name or --all; the warning held back is then said once"
+
+# (d) What `mute` takes: the footprint over RSS; a program that does not run,
+#     from its last warning; nothing else.
+reset
+psfix="$(ideafix 640 09:10:00 $((5 * G)))"; FPS=$'640\t'$((9 * G))
+out="$(mem 34000 mute idea)"
+[[ "$out" == "muted idea at 9.0G:"* ]] || fail "muted at the footprint, not the RSS: $out"
+FPS=""
+reset
+psfix="$(ideafix 640 09:10:00 $((11 * G)))"; tick 34100 >/dev/null
+psfix="$psfix_small"
+out="$(mem 34200 mute idea)"
+[[ "$out" == "muted idea at 11.0G: no size warning about it under 16.5G"* ]] || fail "a program that ended, from its last warning: $out"
+for bad in nosuch 4242; do
+    rc=0; out="$(mem 34300 mute "$bad" 2>&1)" || rc=$?
+    [[ $rc == 1 && "$out" == "agents: "* ]] || fail "mute $bad: $rc $out"
+done
+for bad in "" "--for 7d" "idea --for soon" "idea node" "idea --never"; do
+    rc=0
+    # shellcheck disable=SC2086  # the words of a command line
+    out="$(mem 34300 mute $bad 2>&1)" || rc=$?
+    [[ $rc == 2 && "$out" == "usage: agents mem mute NAME|PID [--for 7d|--forever]" ]] || fail "mute $bad: $rc $out"
+done
+rc=0; out="$(mem 34300 unmute 2>&1)" || rc=$?
+[[ $rc == 2 && "$out" == "usage: agents mem unmute NAME|--all" ]] || fail "unmute with no name: $rc $out"
+[[ "$(cut -f1 "$MUTES")" == idea ]] || fail "a refused mute wrote something: $(cat "$MUTES")"
+pass "mute takes the footprint, or the last warning of a program that ended; a pid or name it can't find, and bad options, change nothing"
+
+# (e) The file: one that is missing, damaged or held by another writer never
+#     fails a look; lines that are not mutes mute nothing and are dropped.
+reset
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"
+mkdir -p "$AGENTS_RUN_DIR"
+{ printf 'garbage\n\n\001\002 binary \377\n'; printf 'idea\tNaN\t1\t1\t0\t0\n'; printf 'node\t-5\t1\t1\t0\t0\ttoo\tmany\n'
+  printf 'idea\t%s\t35000\t35000\t2592000\t0\n' $((9 * G)); printf 'old\t1024\t1\t1\t60\t0\n'; printf 'java\t0\t1\t1\t0\t0'; } > "$MUTES"
+rc=0; out="$(tick 35005)" || rc=$?
+[[ $rc == 0 && -z "$out" ]] || fail "a damaged file with one good mute: rc $rc '$out'"
+[[ "$(cat "$MUTES")" == $'idea\t'$((9 * G))$'\t35000\t35000\t2592000\t0' ]] || fail "the damaged lines were dropped, the good one kept: $(cat "$MUTES")"
+printf '\000\377\376 junk \t\t\t' > "$MUTES"
+rc=0; out="$(tick 35010)" || rc=$?
+[[ $rc == 0 && "$out" == "idea in store holds 9.0G; stopped at 24.0G" && ! -e "$MUTES" ]] || fail "a file that is all junk mutes nothing and goes: rc $rc '$out'"
+[[ "$(mem 35015 mutes)" == "nothing is muted (agents mem mute NAME|PID)" ]] || fail "no file: no mutes"
+# Held by another writer: a look goes on without its upkeep; mute says so.
+reset
+mkdir -p "$MUTES.lock"; echo "$$ -" > "$MUTES.lock/holder"
+printf 'old\t1024\t1\t1\t60\t0\n' > "$MUTES"; before="$(cat "$MUTES")"
+SECONDS=0
+rc=0; out="$(tick 35100)" || rc=$?
+[[ $rc == 0 && "$out" == "idea in store holds 9.0G; stopped at 24.0G" && "$(cat "$MUTES")" == "$before" ]] || fail "a look with the mutes locked: rc $rc '$out'"
+rc=0; out="$(mem 35105 mute idea 2>&1)" || rc=$?
+[[ $rc == 1 && "$out" == "agents: another agents is writing the mutes; try again" && $SECONDS -lt 10 ]] || fail "mute with the mutes locked: $rc $out (${SECONDS}s)"
+rm -rf "$MUTES.lock"
+pass "the mutes file: missing, damaged or locked never fails a look; what is not a mute is dropped"
+
+# (f) AGENTS_MEM_IGNORE: the same from the settings, by identity or by the
+#     program alone, with no ceiling; the stop, growth and critical pressure
+#     as ever.
+reset; rm -f "$tmp/notified"
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"; out="$(AGENTS_MEM_IGNORE="java, idea" loud 36000)"
+psfix="$(ideafix 640 09:10:00 $((14 * G)))"; out+="$(AGENTS_MEM_IGNORE="java, idea" loud 36600)"
+psfix="$(ideafix 640 09:10:00 $((20 * G)))"; out+="$(AGENTS_MEM_IGNORE="java, idea" loud 37200)"
+[[ -z "$out" && -z "$(notified)" && ! -e "$AGENTS_DATA_DIR/memory.tsv" && ! -e "$MUTES" ]] || fail "AGENTS_MEM_IGNORE: no size warning at any size: '$out' '$(notified)'"
+psfix="$(ideafix 640 09:10:00 $((23 * G)))"; out="$(AGENTS_MEM_IGNORE="java, idea" loud 37205)"
+[[ "$out" == "idea in store is growing 614 MB/s (23.0G now)" ]] || fail "AGENTS_MEM_IGNORE keeps the growth warning: $out"
+psfix="$(ideafix 640 09:10:00 $((25 * G)))"; out="$(AGENTS_MEM_IGNORE="java, idea" loud 37800)"
+[[ "$(killed)" == "640@Wed_Oct_14_09:10:00_2026 " && "$out" == "Stopped idea in store: it held 25.0G past the 24.0G limit (claude:600)" ]] || fail "AGENTS_MEM_IGNORE keeps the stop: $out"
+reset
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"
+MACH=$'50331648\t3\tcritical\t2097152\t2097152'
+out="$(AGENTS_MEM_GUARD=warn AGENTS_MEM_IGNORE=idea tick 38000)"
+[[ "$out" == *"idea in store holds 9.0G (not stopped by the guard)"* ]] || fail "AGENTS_MEM_IGNORE under critical pressure: $out"
+MACH=$'50331648\t40\tnormal\t1048576\t2097152'
+reset
+psfix="$(printf '%s\n' "$psfix_small" | awk -v g="$G" '$1 == 620 { $6 = g * 9 } { print }')"
+[[ -z "$(AGENTS_MEM_IGNORE=node tick 38100)" ]] || fail "AGENTS_MEM_IGNORE by the program alone covers its scripts"
+[[ -z "$(AGENTS_MEM_IGNORE="idea,node (invoiceTotalSum.test.js)" tick 38105)" ]] || fail "AGENTS_MEM_IGNORE by identity"
+out="$(AGENTS_MEM_IGNORE="nod, invoiceTotalSum.test.js,,(" tick 38110)"
+[[ "$out" == "node (invoiceTotalSum.test.js) in store holds 9.0G; stopped at 24.0G" ]] || fail "AGENTS_MEM_IGNORE matches whole names only: $out"
+_agents_conf_valid AGENTS_MEM_IGNORE "idea, Google Chrome,node (server.js)" || fail "a list of names is valid"
+_agents_conf_valid AGENTS_MEM_IGNORE "" || fail "an empty AGENTS_MEM_IGNORE is valid"
+! _agents_conf_valid AGENTS_MEM_IGNORE $'idea\tnode' || fail "a tab in AGENTS_MEM_IGNORE is not"
+printf '%s\n' '# kept in a file' 'AGENTS_MEM_IGNORE=idea, Google Chrome' > "$tmp/ignore.conf"
+[[ "$(unset AGENTS_MEM_IGNORE; agents_conf_load "$tmp/ignore.conf"; echo "$AGENTS_MEM_IGNORE")" == "idea, Google Chrome" ]] || fail "agents.conf sets AGENTS_MEM_IGNORE"
+[[ "$(AGENTS_MEM_IGNORE=java mem 38200 mutes)" == "never warned about for its size (AGENTS_MEM_IGNORE): java" ]] || fail "the list names AGENTS_MEM_IGNORE"
+pass "AGENTS_MEM_IGNORE: no size warning for those names, read from agents.conf; the stop, growth and critical pressure as ever"
+
+# (g) `agents mem` marks a muted program's row and counts the mutes.
+reset
+psfix="$(ideafix 640 09:10:00 $((9 * G)) | awk -v g="$G" '$1 == 620 { $6 = g * 9 } $1 == 700 { $6 = g * 6 } { print }')"
+mem 39000 mute idea >/dev/null
+# shellcheck disable=SC2329  # the stubs are called by _agents_mem_show
+showtop() { ( m="$1"; _agents_mem_top() { printf '%s\n' 'PID MEM' "640 $m" '620 9216M' '700 6144M'; }; OSTYPE=darwin25; _agents_mem_guard_state() { echo "on 42"; }; AGENTS_NOW=39005 AGENTS_WIDTH=160 _agents_mem_show ); }
+out="$(AGENTS_MEM_IGNORE="Google Chrome" showtop 9216M)"
+[[ "$out" == *"GUARD   running (pid 42) · kill · 1 muted (agents mem mutes)"* ]] || fail "the guard's line counts the mutes: $out"
+[[ "$out" == *"  idea · muted to 13.5G · store · claude:600 · rss "* ]] || fail "a muted row: $out"
+[[ "$out" == *"  Google Chrome · ignored · store · rss "* ]] || fail "an ignored row: $out"
+[[ "$out" == *"  node (invoiceTotalSum.test.js) · store · claude:600 · rss "* ]] || fail "a row that is not muted: $out"
+out="$(showtop 14G)"
+[[ "$out" == *"  idea · past its mute (13.5G) · store · claude:600 · rss "* ]] || fail "a row past its mute: $out"
+psfix="$psfix_small"; FPS=""; reset
+pass "agents mem: a muted row says so, with the size it is quiet up to, and the guard's line counts the mutes"
 
 # 5. The menu's memg row: the guard's state and the last incident.
 reset

@@ -7,14 +7,15 @@
 #   machine's memory (total, free %, pressure, swap), the
 #   memory guard (`agents mem guard`: warn about, record and stop a runaway
 #   in an agent tree before macOS runs out of application memory), its
-#   state and its incident log, memory.tsv.
+#   state, its incident log, memory.tsv, and the mutes (`agents mem mute`,
+#   memguard.mutes; AGENTS_MEM_IGNORE): a program whose size you know about.
 # Uses: config.sh, util.sh, palette.sh (the colors), snapshot.sh
 #   (agents_snapshot, _agents_cwds), classify.sh (agents_project), system.sh
 #   (_agents_parse_memfree), kill.sh (_agents_kill_unattended), events.sh
 #   (_agents_data_dir), notify.sh, where.sh (agents_root_of); awk/memory.awk, awk/mem_view.awk.
 # Public: agents_mem, agents_mem_tick, agents_mem_machine, _agents_mem_fp,
 #   _agents_mem_tsv_row, _agents_mem_guard_state, _agents_swap_high,
-#   _agents_swap_row.
+#   _agents_swap_row, _agents_mem_muted.
 #
 # memory.tsv, in $AGENTS_DATA_DIR (private, names only, pruned with the
 # history), one line per incident:
@@ -261,28 +262,32 @@ _agents_mem_record() {
     return 0
 }
 
-# _agents_mem_say MESSAGE PID SNAPSHOT — MESSAGE on stdout and as a
+# _agents_mem_say MESSAGE PID SNAPSHOT [NOTE] — MESSAGE on stdout and as a
 # notification (unless AGENTS_MEM_QUIET=1), a click going to the session PID
-# runs under (when it runs under one).
+# runs under (when it runs under one). NOTE follows it in the notification
+# only: what to type about it (_agents_mem_mute_hint).
 _agents_mem_say() {
     local target=""
     printf '%s\n' "$1"
     [[ "${AGENTS_MEM_QUIET:-0}" != 1 ]] || return 0
     target="$(agents_root_of "$2" "$3" 2>/dev/null)" || target=""
-    AGENTS_NOTIFY=true _agents_notify "$1" "$target" memory
+    AGENTS_NOTIFY=true _agents_notify "$1${4:-}" "$target" memory
 }
 
-# _agents_mem_state_get TOKEN — set the caller's step, last, ts, grew and srss
-# from the guard's state (_AGENTS_MEM_STATE: "TOKEN step last_kib ts grew
-# srss_kib" lines; last and ts are the last sample's footprint and time, srss
-# the RSS then; 0 for anything unknown).
+# _agents_mem_state_get TOKEN — set the caller's step, last, ts, grew, srss and
+# said from the guard's state (_AGENTS_MEM_STATE: "TOKEN step last_kib ts grew
+# srss_kib [said_kib]" lines; last and ts are the last sample's footprint and
+# time, srss the RSS then; 0 for anything unknown. said is the mute ceiling
+# the process was last said to be past, empty when none: the field is only
+# there for a process that outgrew a mute).
 _agents_mem_state_get() {
-    local t s l w g r
-    step=0 last=0 ts=0 grew=0 srss=0
-    while read -r t s l w g r; do
+    local t s l w g r m
+    step=0 last=0 ts=0 grew=0 srss=0 said=""
+    while read -r t s l w g r m; do
         [[ "$t" == "$1" ]] || continue
         step="$s" last="$l" ts="$w" grew="$g"
         [[ "$r" =~ ^[0-9]+$ ]] && srss="$r"
+        [[ "$m" =~ ^[1-9][0-9]*$ ]] && said="$m"
         return 0
     done <<<"${_AGENTS_MEM_STATE:-}"
 }
@@ -293,19 +298,20 @@ _agents_mem_state_get() {
 # and a process whose RSS falls under the screening size, or that was among
 # them only while memory pressure was up, would otherwise come back as new and
 # be warned about again, each time (a VM or a JVM whose footprint is mostly
-# compressed). Only its step and grew are kept: its last footprint, that
+# compressed). Only its step, grew and said are kept: its last footprint, that
 # sample's time and RSS are zeroed, so when it comes back it is sampled at
 # once and never judged by a size it held before it left. At most 32, and
 # one more awk only when there is one. Any pid may be kept (self=0): the
 # session that runs `agents mem check` too.
 _agents_mem_state_keep() {
-    local t s g pids="" left="" alive n=0
-    while read -r t s _ _ g _; do
+    local t s g m pids="" left="" alive n=0
+    while read -r t s _ _ g _ m; do
         [[ "$t" =~ ^([0-9]+)@ && $'\n'"$1" != *$'\n'"$t "* ]] || continue
         [[ $((n += 1)) -le 32 ]] || break
         [[ "$s" =~ ^[0-9]+$ ]] || s=0
         [[ "$g" =~ ^[0-9]+$ ]] || g=0
-        pids+="${t%%@*} " left+="$t $s 0 0 $g 0"$'\n'
+        [[ "$m" =~ ^[1-9][0-9]*$ ]] || m=""
+        pids+="${t%%@*} " left+="$t $s 0 0 $g 0${m:+ $m}"$'\n'
     done <<<"${_AGENTS_MEM_STATE:-}"
     [[ -n "$pids" ]] || return 0
     alive="$(printf '%s\n' "$2" | AGENTS_NAMES="$AGENTS_NAMES" \
@@ -323,6 +329,183 @@ _agents_mem_step() {
     [[ "$t" -gt 0 ]] || { echo 0; return; }
     while [[ $fp -ge $t && $s -lt 16 ]]; do s=$((s + 1)); t=$((t * 2)); done
     echo "$s"
+}
+
+# --- Mutes: a program whose size you know about -------------------------------
+#
+# `agents mem mute NAME|PID` says "I know this program holds that much": the
+# guard's size warnings about it are held back, and nothing else is. A mute
+#   - names a program, not a process, so it outlives a restart: its identity
+#     is what `agents mem` shows under PROCESS, the executable's name (an
+#     app's own: idea) and, for an interpreter, the script it runs
+#     (node (server.js)). A pid ends with the process, and a path changes
+#     with every update of the program;
+#   - acknowledges a size, not the program: it records the footprint at the
+#     time and holds warnings back only under that size's ceiling
+#     (_agents_mem_mute_ceil). Past it the guard says so, once per process;
+#   - never touches a stop or the growth warning, and holds nothing back
+#     while memory pressure is critical;
+#   - ends by itself: _AGENTS_MEM_MUTE_IDLE after it last applied to a
+#     running process, at its deadline (--for), or never (--forever).
+# A warning held back is not used up: when the mute stops applying (it ends,
+# `agents mem unmute`, critical pressure) one still due is said, once.
+# AGENTS_MEM_IGNORE is the same from agents.conf, by name, with no size and
+# no end.
+#
+# memguard.mutes, in the run dir (names only, private), one mute a line,
+# tab-separated:
+#   IDENTITY LEVEL_KIB MUTED_EPOCH USED_EPOCH IDLE_SECS UNTIL_EPOCH
+#   USED:  when it last applied (the guard refreshes it once a day while it does)
+#   IDLE:  it ends this long after USED (0: not by idleness)
+#   UNTIL: it ends then (0: no deadline)
+# Written whole (_agents_replace) under memguard.mutes.lock, by `agents mem
+# mute|unmute` and by the guard, which drops the lines that ended or are not
+# a mute. The guard reads it once a look and starts no process for it.
+
+# _AGENTS_MEM_MUTE_GROW — the one factor: a muted program is spoken about
+# again past this % of the size it was muted at (150: half as much again).
+# _AGENTS_MEM_MUTE_ROOM — or past that size and this many KiB (2 GB), when
+# that is more: a small program's ordinary swings do not outgrow its mute.
+_AGENTS_MEM_MUTE_GROW=150
+_AGENTS_MEM_MUTE_ROOM=2097152
+# _AGENTS_MEM_MUTE_IDLE — seconds a mute lives after it last applied (30
+# days): one for a tool you stopped using goes by itself.
+# _AGENTS_MEM_MUTE_TOUCH — seconds between the guard's refreshes of USED
+# while a mute applies (a day: the file is not rewritten at every look).
+# _AGENTS_MEM_MUTE_MAX — mutes read from the file, and kept in it.
+_AGENTS_MEM_MUTE_IDLE=2592000
+_AGENTS_MEM_MUTE_TOUCH=86400
+_AGENTS_MEM_MUTE_MAX=64
+
+# _agents_mem_mute_ceil LEVEL_KIB — REPLY: the size past which a program
+# muted at LEVEL_KIB is spoken about again: max(LEVEL x _AGENTS_MEM_MUTE_GROW
+# %, LEVEL + _AGENTS_MEM_MUTE_ROOM).
+_agents_mem_mute_ceil() {
+    REPLY=$(($1 * _AGENTS_MEM_MUTE_GROW / 100))
+    [[ $REPLY -ge $(($1 + _AGENTS_MEM_MUTE_ROOM)) ]] || REPLY=$(($1 + _AGENTS_MEM_MUTE_ROOM))
+}
+
+# _agents_mem_mutes_read NOW — _AGENTS_MEM_MUTES: the mutes that hold at NOW,
+# as the file's lines; _AGENTS_MEM_MUTES_STALE: 1 when the file has a line to
+# drop (it ended, or it is not a mute: a damaged file mutes nothing, and is
+# rewritten without what can't be read). No file is no mutes. No process is
+# started.
+_agents_mem_mutes_read() {
+    local f="$AGENTS_RUN_DIR/memguard.mutes" id lv at used idle til rest n=0 num='^(0|[1-9][0-9]{0,10})$'
+    _AGENTS_MEM_MUTES="" _AGENTS_MEM_MUTES_STALE=0
+    [[ -f "$f" && -r "$f" ]] || return 0
+    {
+        while IFS=$'\t' read -r id lv at used idle til rest || [[ -n "$id" ]]; do
+            if [[ -n "$id" && -z "$rest" && $((n += 1)) -le $_AGENTS_MEM_MUTE_MAX ]] \
+                && [[ "$lv" =~ $num && $lv -gt 0 && "$at" =~ $num && "$used" =~ $num && "$idle" =~ $num && "$til" =~ $num ]] \
+                && [[ $til -eq 0 || $1 -lt $til ]] && [[ $idle -eq 0 || $(($1 - used)) -lt $idle ]]; then
+                _AGENTS_MEM_MUTES+="$id"$'\t'"$lv"$'\t'"$at"$'\t'"$used"$'\t'"$idle"$'\t'"$til"$'\n'
+            else
+                _AGENTS_MEM_MUTES_STALE=1
+            fi
+        done < "$f"
+    } 2>/dev/null
+    # Bytes read cannot tell of (a NUL first: bash 3.2 reads nothing) are a
+    # damaged file all the same.
+    [[ -n "$_AGENTS_MEM_MUTES" || ! -s "$f" ]] || _AGENTS_MEM_MUTES_STALE=1
+    return 0
+}
+
+# _agents_mem_muted NAME WHAT — true when size warnings about the program
+# WHAT (its identity; NAME is the program alone) are held back: by
+# AGENTS_MEM_IGNORE (a comma-separated list of identities or bare names),
+# REPLY_CEIL 0 and REPLY ""; or by a mute of exactly WHAT, REPLY its
+# identity, REPLY_LEVEL the size it was muted at and REPLY_CEIL the size past
+# which it is spoken about again. From _AGENTS_MEM_MUTES
+# (_agents_mem_mutes_read); no process is started.
+_agents_mem_muted() {
+    local id lv list="${AGENTS_MEM_IGNORE:-}" e
+    REPLY="" REPLY_CEIL=0 REPLY_LEVEL=0
+    [[ -n "${_AGENTS_MEM_MUTES:-}$list" ]] || return 1
+    while [[ -n "$list" ]]; do
+        e="${list%%,*}"
+        if [[ "$list" == *,* ]]; then list="${list#*,}"; else list=""; fi
+        e="${e#"${e%%[![:space:]]*}"}"; e="${e%"${e##*[![:space:]]}"}"
+        [[ -z "$e" ]] || [[ "$e" != "$1" && "$e" != "$2" ]] || return 0
+    done
+    while IFS=$'\t' read -r id lv _; do
+        [[ -n "$id" && "$id" == "$2" ]] || continue
+        _agents_mem_mute_ceil "$lv"
+        REPLY_CEIL="$REPLY" REPLY_LEVEL="$lv" REPLY="$id"
+        return 0
+    done <<<"${_AGENTS_MEM_MUTES:-}"
+    return 1
+}
+
+# _agents_mem_mute_word WHAT — REPLY: the identity WHAT as one shell word to
+# type after `agents mem mute` (quoted only when the shell needs it).
+_agents_mem_mute_word() {
+    REPLY="$1"
+    [[ "$1" =~ ^[A-Za-z0-9._+-]+$ ]] || REPLY="$(_agents_quote "$1")"
+}
+
+# _agents_mem_mute_hint WHAT — REPLY: what a size warning's notification
+# ends with, the command that mutes that program.
+_agents_mem_mute_hint() {
+    _agents_mem_mute_word "$1"
+    REPLY=". To mute it: agents mem mute $REPLY"
+}
+
+_agents_mem_mutes_lock() {
+    mkdir -p "$AGENTS_RUN_DIR" 2>/dev/null
+    _agents_lock "$AGENTS_RUN_DIR/memguard.mutes.lock" "${1:-20}" 0.05
+}
+_agents_mem_mutes_unlock() { _agents_unlock "$AGENTS_RUN_DIR/memguard.mutes.lock"; }
+# _agents_mem_mutes_nolock — why `agents mem mute|unmute` could not take the
+# lock, on stderr: another run holds it, or the run dir can't be written
+# (inside an agent's sandbox).
+_agents_mem_mutes_nolock() {
+    if [[ -d "$AGENTS_RUN_DIR/memguard.mutes.lock" ]]; then echo "agents: another agents is writing the mutes; try again" >&2
+    else echo "agents: cannot write in $AGENTS_RUN_DIR (inside a sandbox? run it in your own terminal)" >&2; fi
+}
+
+# _agents_mem_mutes_write LINES — memguard.mutes now holds LINES (no file
+# when there are none), private. Under the lock. False when it can't be
+# written.
+_agents_mem_mutes_write() {
+    local f="$AGENTS_RUN_DIR/memguard.mutes"
+    if [[ -z "${1//$'\n'/}" ]]; then
+        rm -f "$f" 2>/dev/null
+        [[ ! -e "$f" ]]
+        return
+    fi
+    ( umask 077; mkdir -p "$AGENTS_RUN_DIR" && _agents_replace "$f" "${1%$'\n'}" ) 2>/dev/null
+}
+
+# _agents_mem_mutes_tend HITS NOW — the guard's upkeep after a look. HITS:
+# the identities, one a line, of the mutes that applied to a running process
+# in it. The file is rewritten, under its lock and from what it holds then
+# (a mute made meanwhile is kept), only when it has a line to drop or a
+# hit's USED is _AGENTS_MEM_MUTE_TOUCH old; otherwise nothing is written and
+# no process started. Tried once a minute at most (a run dir that can't be
+# written, a lock that is held).
+_agents_mem_mutes_tend() {
+    local hits=$'\n'"$1" now="$2" id lv at used idle til due="${_AGENTS_MEM_MUTES_STALE:-0}" out="" d
+    if [[ $due == 0 && -n "$1" ]]; then
+        while IFS=$'\t' read -r id _ _ used _; do
+            [[ -n "$id" && "$hits" == *$'\n'"$id"$'\n'* && $((now - used)) -ge $_AGENTS_MEM_MUTE_TOUCH ]] || continue
+            due=1; break
+        done <<<"${_AGENTS_MEM_MUTES:-}"
+    fi
+    [[ $due == 1 ]] || return 0
+    d=$((now - ${_AGENTS_MEM_MUTES_TENDED:-0}))
+    [[ $d -ge 60 || $d -lt 0 ]] || return 0
+    _AGENTS_MEM_MUTES_TENDED="$now"
+    _agents_mem_mutes_lock 1 || return 0
+    _agents_mem_mutes_read "$now"
+    while IFS=$'\t' read -r id lv at used idle til; do
+        [[ -n "$id" ]] || continue
+        [[ "$hits" != *$'\n'"$id"$'\n'* || $((now - used)) -lt $_AGENTS_MEM_MUTE_TOUCH ]] || used="$now"
+        out+="$id"$'\t'"$lv"$'\t'"$at"$'\t'"$used"$'\t'"$idle"$'\t'"$til"$'\n'
+    done <<<"$_AGENTS_MEM_MUTES"
+    _agents_mem_mutes_write "$out" || true
+    _agents_mem_mutes_unlock
+    return 0
 }
 
 # agents_mem_tick — one look by the memory guard (AGENTS_MEM_GUARD; `agents
@@ -343,16 +526,20 @@ _agents_mem_step() {
 # events.tsv too) and notified, a click going to its session. One outside
 # every agent tree (an app, a browser, a system service, another user's
 # process) is nobody's alarm: past the warning or growing fast it gets its
-# line on stdout, once, and no record and no notification. A pressure
+# line on stdout, once, and no record and no notification. The size warning
+# about a muted program (`agents mem mute`, AGENTS_MEM_IGNORE) is held back
+# under the mute's ceiling: nothing said, recorded or notified; the mutes
+# file is read once a look. A pressure
 # level turning critical is recorded with the biggest process, whichever
 # it is. With AGENTS_DRY_RUN=true it only says what it would stop.
 agents_mem_tick() {
     local total free level su stot warn stopkib screen floor snap cands fps="" now
     local pid start rss uid name label root rkind fp f v tok step last ts grew srss rate news="" prev="" first=""
     local what proj session msg stopped="" dry="${AGENTS_DRY_RUN:-false}" meas=0 busy=0 want=" " pf pts seen
-    local fall=0 hot=0 late=0 tool tstart tname esc gone=" " why kept read
+    local fall=0 hot=0 late=0 tool tstart tname esc gone=" " why kept read said quiet mceil mlev mhit="" hint
     [[ "$AGENTS_MEM_GUARD" != off ]] || { echo "the memory guard is off (AGENTS_MEM_GUARD=off)"; return 0; }
     _agents_now now
+    _agents_mem_mutes_read "$now"
     IFS=$'\t' read -r total free level su stot <<<"$(agents_mem_machine)"
     [[ "$total" =~ ^[0-9]+$ ]] || total=0
     stopkib="$(_agents_mem_kill_kib "$total")"; warn="$(_agents_mem_warn_kib "$stopkib")"
@@ -439,14 +626,33 @@ agents_mem_tick() {
             else
                 _agents_mem_record refused "$pid" "$name" "$label" "$proj" "$session" "$fp" "$rss" "$free" "$su"
                 _agents_mem_say "Could not stop $what in $proj ($(_agents_mem_gb "$fp")): agents kill $tok" "$pid" "$snap"
-                news+="$tok $step $seen $grew $srss"$'\n'
+                news+="$tok $step $seen $grew $srss${said:+ $said}"$'\n'
             fi
             continue
         fi
         v="$(_agents_mem_step "$fp" "$warn")"
-        if [[ $v -gt $step ]]; then
+        # A muted program (`agents mem mute`, AGENTS_MEM_IGNORE): its size
+        # warning is held back (quiet 1) under the mute's ceiling, and said
+        # with what it outgrew past it (quiet 2), once per process and
+        # ceiling (said). Held back, not used up: the step stays, so the
+        # warning is said when the mute no longer applies. Never while memory
+        # pressure is critical; the stop above and the growth warning below
+        # never ask.
+        quiet=0 mceil=0 mlev=0
+        if [[ $fp -ge $warn && "$level" != critical ]] && _agents_mem_muted "$name" "$what"; then
+            quiet=1 mceil="$REPLY_CEIL" mlev="$REPLY_LEVEL"
+            [[ -z "$REPLY" ]] || mhit+="$REPLY"$'\n'
+            [[ $mceil -eq 0 || $fp -lt $mceil ]] || quiet=2
+        fi
+        if [[ $quiet == 1 ]]; then
+            :
+        elif [[ $v -gt $step ]] || [[ $quiet == 2 && $mceil -gt ${said:-0} ]]; then
             proj="$(_agents_mem_project "$pid")"
             msg="$what in $proj holds $(_agents_mem_gb "$fp")"
+            if [[ $quiet == 2 ]]; then
+                msg+=": it grew past what you muted ($(_agents_mem_gb "$mlev"), quiet up to $(_agents_mem_gb "$mceil"))"
+                said="$mceil"
+            fi
             if [[ "$root" == - || "$root" == "$pid" || "$AGENTS_MEM_GUARD" != kill ]]; then msg+=" (not stopped by the guard)"
             else msg+="; stopped at $(_agents_mem_gb "$stopkib")"; fi
             # Outside every agent tree (an app, a browser, a system service):
@@ -455,9 +661,10 @@ agents_mem_tick() {
             elif [[ "$dry" == true ]]; then echo "would warn: $msg"
             else
                 _agents_mem_record warn "$pid" "$name" "$label" "$proj" "$session" "$fp" "$rss" "$free" "$su"
-                _agents_mem_say "$msg" "$pid" "$snap"
+                _agents_mem_mute_hint "$what"; hint="$REPLY"
+                _agents_mem_say "$msg" "$pid" "$snap" "$hint"
             fi
-            step="$v"
+            [[ $v -le $step ]] || step="$v"
         elif [[ $v -lt $step && $read == 1 ]]; then
             # Down a step only on a reading of this look (one not sampled may
             # show its RSS alone), and only an eighth under that step's size:
@@ -479,7 +686,7 @@ agents_mem_tick() {
                 fi
             fi
         fi
-        news+="$tok $step $seen $grew $srss"$'\n'
+        news+="$tok $step $seen $grew $srss${said:+ $said}"$'\n'
     done <<<"${cands:-}"
     if [[ "$level" == critical && "$prev" != critical && -n "$first" && "$dry" != true ]]; then
         IFS=$'\t' read -r pid name label session fp rss <<<"$first"
@@ -493,6 +700,7 @@ agents_mem_tick() {
     [[ -z "$kept" ]] || news+="$kept"$'\n'
     _AGENTS_MEM_STATE="$news" _AGENTS_MEM_LEVEL="$level" _AGENTS_MEM_FREE="$free $now"
     _agents_mem_state_save
+    _agents_mem_mutes_tend "$mhit" "$now"
 }
 
 # _agents_mem_next LEVEL FALL_KIBS HOT STOP_KIB SCREEN_KIB CANDS SNAP — when
@@ -680,13 +888,17 @@ _agents_mem_tsv_row() {
 
 # _agents_mem_show — `agents mem`: the machine's memory and swap as bars, the
 # guard, the processes holding the most (by footprint on macOS) on a bar to the
-# guard's stop size, with the session and project each runs in, and the last
+# guard's stop size, with the session and project each runs in (a muted
+# program marked, and how many are in the guard's line), and the last
 # incidents (an escalation with why under it). The bars are awk/mem_view.awk's.
 _agents_mem_show() {
     local total free level su stot st gpid gage top pids="" rows line pid fp cwds e ev name label proj session rss what n=0 stops="0 0" list=""
-    local stop note late=0
+    local stop note late=0 now mark mutes=0
     IFS=$'\t' read -r total free level su stot <<<"$(agents_mem_machine)"
     read -r st gpid gage <<<"$(_agents_mem_guard_state)"
+    _agents_now now
+    _agents_mem_mutes_read "$now"
+    while IFS= read -r line; do [[ -z "$line" ]] || mutes=$((mutes + 1)); done <<<"$_AGENTS_MEM_MUTES"
     stop="$(_agents_mem_kill_kib "$total")"
     # The ten holding the most: top's own order on macOS, ps's RSS elsewhere.
     if [[ "$OSTYPE" == darwin* ]]; then
@@ -714,13 +926,21 @@ _agents_mem_show() {
         if [[ "$proj" == /* ]]; then proj="$(agents_project "$proj")"; else proj=-; fi
         session=-; [[ "$root" == - ]] || session="$rkind:$root"
         what="$(_agents_mem_what "$name" "$label")"
-        list+="$pid"$'\t'"$fp"$'\t'"$rss"$'\t'"$what"$'\t'"$proj"$'\t'"$session"$'\n'
+        # A muted program says so on its row, with the size it is quiet up to.
+        mark=-
+        if _agents_mem_muted "$name" "$what"; then
+            if [[ $REPLY_CEIL -eq 0 ]]; then mark="ignored"
+            elif [[ $fp -ge $REPLY_CEIL ]]; then mark="past its mute ($(_agents_mem_gb "$REPLY_CEIL"))"
+            else mark="muted to $(_agents_mem_gb "$REPLY_CEIL")"; fi
+        fi
+        list+="$pid"$'\t'"$fp"$'\t'"$rss"$'\t'"$what"$'\t'"$proj"$'\t'"$session"$'\t'"$mark"$'\n'
     done <<<"$top"
     [[ ! -s "$AGENTS_DATA_DIR/memory.tsv" ]] || stops="$(_agents_mem_stops)"
     printf '%s' "$list" | W="${AGENTS_WIDTH:-120}" _agents_awk_colored "lib_fmt mem_view" -F '\t' \
         -v total="${total:--}" -v free="${free:--}" -v level="${level:--}" -v su="${su:--}" -v stot="${stot:--}" \
         -v gstate="$st" -v gpid="${gpid:--}" -v gage="${gage:-0}" -v gmode="$AGENTS_MEM_GUARD" -v stops="${stops% *}" -v escal="${stops#* }" \
-        -v warn="$(_agents_mem_warn_kib "$stop")" -v stop="$stop" -v high="$_AGENTS_SWAP_HIGH" -v late="$late" -v wait="$_AGENTS_MEM_PROBE_WAIT"
+        -v warn="$(_agents_mem_warn_kib "$stop")" -v stop="$stop" -v high="$_AGENTS_SWAP_HIGH" -v late="$late" -v wait="$_AGENTS_MEM_PROBE_WAIT" \
+        -v mutes="$mutes"
     [[ -s "$AGENTS_DATA_DIR/memory.tsv" ]] || return 0
     echo
     # A quoted \~ stays \~ in bash 3.2's replacement: the tilde from a variable.
@@ -746,11 +966,178 @@ _agents_mem_stops() {
         END { print n + 0, x + 0 }' "$AGENTS_DATA_DIR/memory.tsv"
 }
 
-# agents_mem [show|check [-n]|guard|log [N]|restart] — `agents mem`.
+# _agents_mem_mute_find NAME|PID — the program to mute: REPLY its identity,
+# REPLY_LEVEL the footprint in KiB (RSS when larger) of its largest process
+# now. A PID names its process's program. A NAME is an identity as `agents
+# mem` shows it (node (server.js)), or the program alone (node), which names
+# the largest process of that name, looked for among the 400 holding the most
+# (one worth a mute is large). One that does not run is taken from its
+# last warning in memory.tsv, at the size warned about: the notification
+# names this command, and the process may have ended since. False when there
+# is neither.
+_agents_mem_mute_find() {
+    local rows pid rss name label what id="" pids="" level=0 v n=0 byname=""
+    if [[ "$1" =~ ^[0-9]+$ ]]; then
+        rows="$(agents_snapshot | AGENTS_NAMES="$AGENTS_NAMES" _agents_awk "lib_proc memory" -v self=0 -v screen=0 -v max=1 -v pids=" $1 ")"
+    else
+        rows="$(agents_snapshot | AGENTS_NAMES="$AGENTS_NAMES" _agents_awk "lib_proc memory" -v self=0 -v screen=0 -v max=400)"
+    fi
+    while IFS=$'\t' read -r pid _ _ _ name label _; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        what="$name"; [[ "$label" == - || -z "$label" ]] || what="$name ($label)"
+        if [[ "$1" =~ ^[0-9]+$ || "$what" == "$1" ]]; then id="$what"; break; fi
+        [[ -n "$byname" || "$name" != "$1" ]] || byname="$what"
+    done <<<"$rows"
+    [[ -n "$id" ]] || id="$byname"
+    if [[ -n "$id" ]]; then
+        while IFS=$'\t' read -r pid _ rss _ name label _; do
+            [[ "$pid" =~ ^[0-9]+$ ]] || continue
+            what="$name"; [[ "$label" == - || -z "$label" ]] || what="$name ($label)"
+            [[ "$what" == "$id" ]] || continue
+            [[ $((n += 1)) -le 8 ]] || break
+            pids+="$pid "
+            [[ $rss -le $level ]] || level="$rss"
+        done <<<"$rows"
+        # shellcheck disable=SC2086  # one pid per word
+        while IFS=$'\t' read -r _ v; do
+            [[ ! "$v" =~ ^[0-9]+$ || $v -le $level ]] || level="$v"
+        done <<<"$(_agents_mem_fp $pids)"
+    elif [[ ! "$1" =~ ^[0-9]+$ && -s "$AGENTS_DATA_DIR/memory.tsv" ]]; then
+        IFS=$'\t' read -r id level <<<"$(_T="$1" LC_ALL=C awk -F '\t' '
+            $2 == "warn" && $8 ~ /^[1-9][0-9]*$/ {
+                w = ($5 == "-" || $5 == "") ? $4 : $4 " (" $5 ")"
+                if (w == ENVIRON["_T"]) { id = w; fp = $8 } else if ($4 == ENVIRON["_T"] && id != ENVIRON["_T"]) { id = w; fp = $8 }
+            }
+            END { if (id != "") print id "\t" fp }' "$AGENTS_DATA_DIR/memory.tsv" 2>/dev/null)"
+    fi
+    [[ -n "$id" && "$level" =~ ^[1-9][0-9]{0,10}$ ]] || return 1
+    REPLY="$id" REPLY_LEVEL="$level"
+}
+
+# _agents_mem_mute_ends USED IDLE UNTIL — REPLY: when a mute ends, in words.
+_agents_mem_mute_ends() {
+    local d
+    if [[ $3 -gt 0 ]]; then
+        _agents_strftime d '%b %d %H:%M' "$3"; REPLY="$d"
+    elif [[ $2 -gt 0 ]]; then
+        _agents_strftime d '%b %d' $(($1 + $2)); REPLY="$d, $(($2 / 86400)) days after it last applied"
+    else
+        REPLY="never"
+    fi
+}
+
+# _agents_mem_mute NAME|PID [--for DURATION|--forever] — `agents mem mute`:
+# hold back the size warnings about that program, at the size it holds now
+# (_agents_mem_mute_find). A second mute of the same program replaces the
+# first, at the new size.
+_agents_mem_mute() {
+    local u="usage: agents mem mute NAME|PID [--for 7d|--forever]"
+    local target="" idle="$_AGENTS_MEM_MUTE_IDLE" til=0 span="" now id level out="" line n=0 word ends
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --forever) idle=0 span="" ;;
+            --for)     span="$(agents_parse_duration "${2:-}")" || { echo "$u" >&2; return 2; }
+                       idle=0; shift ;;
+            -*)        echo "$u" >&2; return 2 ;;
+            *)         [[ -z "$target" ]] || { echo "$u" >&2; return 2; }
+                       target="$1" ;;
+        esac
+        shift
+    done
+    [[ -n "$target" ]] || { echo "$u" >&2; return 2; }
+    _agents_now now
+    if ! _agents_mem_mute_find "$target"; then
+        if [[ "$target" =~ ^[0-9]+$ ]]; then echo "agents: no process with pid $target" >&2
+        else echo "agents: nothing named '$target' is among the processes holding the most memory, and the guard has not warned about it (agents mem lists them; a PID names any process)" >&2; fi
+        return 1
+    fi
+    id="$REPLY" level="$REPLY_LEVEL"
+    [[ -z "$span" ]] || til=$((now + span))
+    _agents_mem_mutes_lock || { _agents_mem_mutes_nolock; return 1; }
+    _agents_mem_mutes_read "$now"
+    while IFS= read -r line; do
+        [[ -n "$line" && "${line%%$'\t'*}" != "$id" ]] || continue
+        out+="$line"$'\n'; n=$((n + 1))
+    done <<<"$_AGENTS_MEM_MUTES"
+    if [[ $n -ge $_AGENTS_MEM_MUTE_MAX ]]; then
+        _agents_mem_mutes_unlock
+        echo "agents: $n programs are muted already (agents mem mutes, agents mem unmute NAME)" >&2
+        return 1
+    fi
+    out+="$id"$'\t'"$level"$'\t'"$now"$'\t'"$now"$'\t'"$idle"$'\t'"$til"$'\n'
+    if ! _agents_mem_mutes_write "$out"; then
+        _agents_mem_mutes_unlock
+        echo "agents: cannot write $AGENTS_RUN_DIR/memguard.mutes" >&2
+        return 1
+    fi
+    _agents_mem_mutes_unlock
+    _agents_mem_mute_word "$id"; word="$REPLY"
+    _agents_mem_mute_ends "$now" "$idle" "$til"; ends="$REPLY"
+    _agents_mem_mute_ceil "$level"
+    echo "muted $id at $(_agents_mem_gb "$level"): no size warning about it under $(_agents_mem_gb "$REPLY") (ends: $ends)"
+    echo "still on: its stop size, the growth warning, and every warning while memory pressure is critical (agents mem unmute $word)"
+}
+
+# _agents_mem_unmute NAME|--all — `agents mem unmute`: drop the mute of that
+# identity; with none of exactly that name, of every script of that program
+# (node: node (a.js) and node (b.js)); --all, every mute.
+_agents_mem_unmute() {
+    local now line id out="" gone="" exact=0
+    [[ $# -eq 1 && -n "$1" ]] && [[ "$1" == --all || "$1" != -* ]] || { echo "usage: agents mem unmute NAME|--all" >&2; return 2; }
+    _agents_now now
+    _agents_mem_mutes_lock || { _agents_mem_mutes_nolock; return 1; }
+    _agents_mem_mutes_read "$now"
+    [[ $'\n'"$_AGENTS_MEM_MUTES" != *$'\n'"$1"$'\t'* ]] || exact=1
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        id="${line%%$'\t'*}"
+        if [[ "$1" == --all || "$id" == "$1" ]] || [[ $exact == 0 && "$id" == "$1 ("*")" ]]; then
+            gone+="$id"$'\n'
+        else
+            out+="$line"$'\n'
+        fi
+    done <<<"$_AGENTS_MEM_MUTES"
+    if [[ -n "$gone" || $_AGENTS_MEM_MUTES_STALE == 1 ]] && ! _agents_mem_mutes_write "$out"; then
+        _agents_mem_mutes_unlock
+        echo "agents: cannot write $AGENTS_RUN_DIR/memguard.mutes" >&2
+        return 1
+    fi
+    _agents_mem_mutes_unlock
+    if [[ -z "$gone" ]]; then
+        if [[ "$1" == --all ]]; then echo "nothing is muted"; return 0; fi
+        echo "agents: no mute for '$1' (agents mem mutes)" >&2
+        return 1
+    fi
+    while IFS= read -r id; do [[ -z "$id" ]] || echo "unmuted $id"; done <<<"$gone"
+}
+
+# _agents_mem_mutes_list — `agents mem mutes`: each mute that holds, with the
+# size it was made at, the size past which the guard speaks again and when
+# it ends; then AGENTS_MEM_IGNORE.
+_agents_mem_mutes_list() {
+    local now id lv used idle til ceil n=0
+    _agents_now now
+    _agents_mem_mutes_read "$now"
+    while IFS=$'\t' read -r id lv _ used idle til; do
+        [[ -n "$id" ]] || continue
+        [[ $((n += 1)) -gt 1 ]] || printf '%s%-36s %9s %12s  %s%s\n' "${C_DIM:-}" PROGRAM "MUTED AT" "SPEAKS PAST" ENDS "${C_0:-}"
+        _agents_mem_mute_ceil "$lv"; ceil="$REPLY"
+        _agents_mem_mute_ends "$used" "$idle" "$til"
+        printf '%-36s %9s %12s  %s\n' "$id" "$(_agents_mem_gb "$lv")" "$(_agents_mem_gb "$ceil")" "$REPLY"
+    done <<<"$_AGENTS_MEM_MUTES"
+    [[ -z "${AGENTS_MEM_IGNORE:-}" ]] || echo "never warned about for its size (AGENTS_MEM_IGNORE): $AGENTS_MEM_IGNORE"
+    [[ $n -gt 0 || -n "${AGENTS_MEM_IGNORE:-}" ]] || echo "nothing is muted (agents mem mute NAME|PID)"
+}
+
+# agents_mem [show|check [-n]|guard|log [N]|restart|mute …|unmute …|mutes] —
+# `agents mem`.
 agents_mem() {
     local a
     case "${1:-show}" in
         show)   _agents_mem_show ;;
+        mute)   shift; _agents_mem_mute "$@" ;;
+        unmute) shift; _agents_mem_unmute "$@" ;;
+        mutes)  _agents_mem_mutes_list ;;
         check)  shift
                 for a in "$@"; do
                     case "$a" in
@@ -775,6 +1162,6 @@ agents_mem() {
                 fi
                 launchctl bootstrap "gui/$UID" "$HOME/Library/LaunchAgents/$AGENTS_MEM_LABEL.plist" 2>/dev/null || true
                 launchctl kickstart -k "gui/$UID/$AGENTS_MEM_LABEL" ;;
-        *)      echo "usage: agents mem [show|check [-n]|guard|log [N]|restart]" >&2; return 2 ;;
+        *)      echo "usage: agents mem [show|check [-n]|guard|log [N]|restart|mute NAME|PID [--for 7d|--forever]|unmute NAME|--all|mutes]" >&2; return 2 ;;
     esac
 }

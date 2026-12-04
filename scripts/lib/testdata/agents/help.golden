@@ -35,6 +35,17 @@ LOOK
                                The monitoring pack runs it as a LaunchAgent (macOS)
                                or a systemd user service (Linux)
   agents mem log [N]           the last N (20) incidents (memory.tsv)
+  agents mem mute NAME|PID [--for 7d|--forever]
+                               no size warning about that program (as PROCESS names
+                               it: idea, 'node (server.js)') while it stays under 1.5x
+                               what it holds now (2 GB more, when that is larger); past
+                               that the guard says so once. The stop, the growth
+                               warning and critical pressure are never muted. Ends 30
+                               days after it last applied (--for: after that long;
+                               --forever: never). AGENTS_MEM_IGNORE: names never
+                               warned about for their size
+  agents mem unmute NAME|--all take a mute back
+  agents mem mutes             the mutes: size, the size the guard speaks past, the end
   agents mem restart           restart that service (after editing the settings)
   agents thermal               thermal pressure and energy mode (display only)
   agents cool [cool|auto|quiet|max|off]
