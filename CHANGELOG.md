@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.29.2] - 2026-12-04
+
 ### Fixed
 
 - **A memory warning is said once per process**: the guard forgot a process whose RSS fell out of its view (a VM or JVM whose memory is mostly compressed) and warned about it again each time it came back, and again at every crossing for one sitting at the warning size. It now keeps what it said while the process lives. [The memory guard](docs/agent-workflows.md#memory-guard-agents-mem)
