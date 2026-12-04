@@ -13,7 +13,8 @@ tuidev latest [on|off]             # the latest release known; the daily check o
 tuidev whatsnew [FROM]             # this release's changelog, or all since FROM
 tuidev docs [TOPIC]                # list the docs, or read one (profiles, remote, ...)
 tuidev md [FILE]                   # read Markdown in the pager (rendered with glow from --extras)
-tuidev check [--brief] | perf | disk  # health check and the two audits; perf/disk --fix [--all]: Tier 1 safe, Tier 2 heavy
+tuidev check [--brief]             # health check
+tuidev perf | mem | disk | tune    # the audits (tune: all three); each: --fix (asks per fix), --fix --yes (SAFE only), --dry-run, --agent
 tuidev check --fix [--dry-run]     # repair what runs (jobs, tuidev's files, the manifest), then check again
 tuidev theme [NAME]                # list themes, or apply one
 tuidev uninstall                   # remove what the manifest records
@@ -280,8 +281,9 @@ make test                          # tests for the installed profile (test-core 
 make update-check / make update    # preview / apply updates (update-all is non-interactive)
 make update-migrations             # pending one-shot migrations only
 make update-security               # Tailscale, SSH permissions, Seatbelt drift
-make perf | perf-fix               # performance audit; --fix: Tier 1 (no sudo), then Tier 2 (sudo, snapshots) at a terminal; --all for both
-make disk | disk-fix | disk-agent  # what dev tools left on disk; Tier 1 cache commands, then Tier 2 (--all, --pick; rm and worktrees need a typed yes); an agent's plan
+make perf | perf-fix               # performance audit; --fix asks per fix: SAFE ones (--yes covers them), then CONFIRM ones at a terminal; never sudo
+make disk | disk-fix | disk-agent  # what dev tools left on disk; SAFE cache commands, then CONFIRM cleanups (typed yes, one at a time); a prompt for an agent CLI
+make mem | tune                    # the memory guard and leftover processes; all three audits in one run
 make lint                          # shellcheck every shell script
 make validate-configs              # JSON / TOML / Lua / shell syntax
 make test-lib                      # unit harnesses

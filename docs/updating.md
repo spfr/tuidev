@@ -245,7 +245,7 @@ tuidev update --configs        # migrations, then re-apply managed blocks + pack
 tuidev update --all            # non-interactive: repo first, then packages + configs
 tuidev update --security       # audit Tailscale, SSH permissions, Seatbelt profile drift
 tuidev perf                    # performance audit: Spotlight, Time Machine, limits, git
-tuidev perf --fix              # the same, then offer each fix that needs no root
+tuidev perf --fix              # the same, then each fix, one question each (--yes: the SAFE ones only); never sudo
 ```
 
 `tuidev update --check` and `tuidev update --all` end with the performance report, so a package store that crept back into the Spotlight index or a new backup disk shows up the next time you update. It only reports there; `tuidev perf --fix` (or `tuidev update --perf`) applies. What it checks and why is in [performance.md](performance.md#let-tuidev-check).
