@@ -319,7 +319,7 @@ else
     new_home; release 1.0.0
     rc=0; ERR="$(get --profile full 2>&1 >/dev/null </dev/null)" || rc=$?
     [[ "$rc" != 0 ]] || fail "without a terminal or --yes, get.sh installed"
-    [[ "$ERR" == *"no terminal to ask on"* && "$ERR" == *"bash -s -- --yes --profile full"* \
+    [[ "$ERR" == *"no terminal to ask on"* && "$ERR" == *"curl -fsSL $TUIDEV_RELEASE_URL/latest/download/get.sh | bash -s -- --yes --profile full"* \
         && "$ERR" == *"$TUIDEV_HOME/versions/1.0.0/install.sh --profile full --dry-run"* ]] || fail "the refusal does not say how to go on: $ERR"
     [[ ! -e "$INSTALL_LOG" ]] || fail "install.sh ran without a terminal and without --yes"
     [[ -d "$TUIDEV_HOME/versions/1.0.0" && ! -e "$TUIDEV_HOME/current" ]] || fail "the release is unpacked, but current must not be set by a refusal"

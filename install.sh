@@ -1556,8 +1556,18 @@ fi
 # Performance: what the OS does behind your agents (read-only; never fatal).
 # ----------------------------------------------------------------------------
 
-print_step "Performance check (changes nothing; 'tuidev perf --fix' offers the fixes)"
-{ perf_collect && perf_report --brief; } || print_info "performance check skipped"
+# A dry run changed nothing, so the machine measured is the one before the
+# plan above (its git defaults and ~/.zshrc fix two of the findings): no
+# check then. The findings are advice with their own count line, not this
+# run's warnings: they stay out of the count at the end.
+if [[ "$DRY_RUN" == true ]]; then
+    print_step "Performance check: after a real run ('tuidev perf' measures this machine now)"
+else
+    print_step "Performance check (changes nothing; 'tuidev perf --fix' offers the fixes)"
+    _perf_w0=$TUIDEV_WARNINGS
+    { perf_collect && perf_report --brief; } || print_info "performance check skipped"
+    TUIDEV_WARNINGS=$_perf_w0
+fi
 
 # ----------------------------------------------------------------------------
 # Post-install health check (brief summary; never aborts the summary footer).

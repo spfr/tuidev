@@ -127,10 +127,11 @@ for flags in "--check" "--repo --dry-run"; do
     [[ "$(cur)" == versions/1.0.0 && ! -e "$TUIDEV_HOME/versions/2.0.0" && ! -e "$TUIDEV_HOME/previous" && -z "$(ran)" ]] || fail "$flags changed or ran things: $(cur) $(ran)"
     [[ "$out" == *"Release:"*"1.0.0"* && "$out" == *"2.0.0 is out"* ]] || fail "$flags did not report the newer release: $out"
     [[ -z "$(find "$TUIDEV_HOME" -name '.get.*')" ]] || fail "$flags left a temp dir"
+    [[ "$out" == *"complete: nothing was changed"* && "$out" != *"Update Complete"* ]] || fail "$flags: a preview's header says it updated: $(echo "$out" | tail -5)"
 done
 setup; out="$(update --check)" || fail "--check offline: $out"
 [[ "$out" == *"no release checked yet"* && "$(cur)" == versions/1.0.0 ]] || fail "--check without an answer: $out"
-pass "--check and --dry-run: report the latest release and change nothing"
+pass "--check and --dry-run: report the latest release, change nothing, and end saying so"
 
 # --- 4. nothing newer, and a fetch that fails ----------------------------------------------------------
 setup; publish "$OLD"

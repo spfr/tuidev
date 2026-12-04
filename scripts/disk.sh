@@ -11,18 +11,18 @@
 # Reading changes nothing; nothing is deleted without a yes.
 #
 # Usage:
-#   ./scripts/disk.sh               # summary: one line per item, grouped by what to do, then the next step
-#   ./scripts/disk.sh --details     # every item in full: what, why, cost, command
-#   ./scripts/disk.sh --explain ID  # one item in full (ID: the summary's third column)
-#   ./scripts/disk.sh --json        # one JSON object, for an agent planning a cleanup
-#   ./scripts/disk.sh --quick       # skip the repos in your code folders
-#   ./scripts/disk.sh --min 1G      # hide items below a size (default 100M)
-#   ./scripts/disk.sh --verbose     # say every place looked at and how, and which are not there
-#   ./scripts/disk.sh --fix         # the plan, then each cleanup: what it does, its undo, one question each (y/N/all/quit)
-#   ./scripts/disk.sh --fix --yes   # run the SAFE cleanups without asking (for scripts); nothing else
-#   ./scripts/disk.sh --fix --pick  # pick from the list (What/Does/Impact/Undo preview), then one question each
-#   ./scripts/disk.sh --dry-run     # the plan, commands and log lines --fix would produce; changes nothing
-#   ./scripts/disk.sh --agent       # write a prompt with the findings for an agent CLI, and print the command to start it
+#   tuidev disk                     # summary: one line per item, grouped by what to do, then the next step
+#   tuidev disk --details           # every item in full: what, why, cost, command
+#   tuidev disk --explain ID        # one item in full (ID: the summary's third column)
+#   tuidev disk --json              # one JSON object, for an agent planning a cleanup
+#   tuidev disk --quick             # skip the repos in your code folders
+#   tuidev disk --min 1G            # hide items below a size (default 100M)
+#   tuidev disk --verbose           # say every place looked at and how, and which are not there
+#   tuidev disk --fix               # the plan, then each cleanup: what it does, its undo, one question each (y/N/all/quit)
+#   tuidev disk --fix --yes         # run the SAFE cleanups without asking (for scripts); nothing else
+#   tuidev disk --fix --pick        # pick from the list (What/Does/Impact/Undo preview), then one question each
+#   tuidev disk --dry-run           # the plan, commands and log lines --fix would produce; changes nothing
+#   tuidev disk --agent             # write a prompt with the findings for an agent CLI, and print the command to start it
 #
 # Every cleanup has one tier, the same in tuidev perf, mem, disk and tune:
 #   SAFE     a tool's own cache command (go clean -cache, npm cache clean,

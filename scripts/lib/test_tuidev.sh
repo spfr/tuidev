@@ -642,5 +642,19 @@ out="$(tuidev help)"; last="$(printf '%s\n' "$out" | tail -1)"
 [[ "$(tuidev </dev/null)" == "$out" ]] || fail "no args and no terminal prints the usage"
 pass "uninstall passes through, unknown commands exit 2, usage is the command list"
 
+# --- 10. each command's --help names the command you typed, not a script path ----------
+# The real scripts: what `tuidev X --help` prints is what a first-time user reads.
+reset; export TUIDEV_REPO="$REPO_DIR"
+for c in perf disk mem tune check update; do
+    rc=0; out="$(tuidev "$c" --help 2>&1 </dev/null)" || rc=$?
+    [[ "$rc" == 0 && "$out" == *"tuidev $c"* ]] || fail "tuidev $c --help: rc=$rc, no 'tuidev $c' in: $out"
+    [[ "$out" != *"./scripts/"* && "$out" != *"Usage: $c.sh"* && "$out" != *"health_check.sh ["* && "$out" != *"update.sh [OPTIONS]"* ]] \
+        || fail "tuidev $c --help names a script path: $out"
+done
+out="$(tuidev update --help)"
+[[ "$out" == *"With no mode, tuidev update updates tuidev itself (--self)"* && "$out" == *"--rollback"* && "$out" == *"--ask"* \
+    && "$out" != *"default is an interactive menu"* ]] || fail "update --help: the default and tuidev's own modes: $out"
+pass "perf, disk, mem, tune, check and update --help name the tuidev command; update's says what no mode does"
+
 echo ""
 echo "All tuidev CLI tests passed."

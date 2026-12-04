@@ -7,6 +7,10 @@
 #   required  → failure is counted toward the pass/fail summary and the
 #               script exits non-zero if any required probe fails.
 #   optional  → failure prints a warning only; never affects the exit code.
+#   n/a       → does not apply on this machine: a group the profile does not
+#               require and the install never chose, a GUI app on an account
+#               with no desktop login (SSH only). One info line, counted
+#               apart, never a warning or a failure.
 #
 # Categories (which categories are required depends on the active profile):
 #
@@ -14,7 +18,8 @@
 #              without Homebrew, tools the distro may not package are optional)
 #   remote   — tailscale, mosh (required only in the `remote` profile)
 #   sandbox  — Seatbelt (macOS only; required in desktop, full & remote)
-#   ui       — Ghostty + macOS GUI apps (required in `desktop` and `full`, macOS)
+#   ui       — Ghostty + macOS GUI apps (Ghostty required in `desktop` and
+#              `full`, macOS; Rectangle optional)
 #   extras   — optional quality-of-life tools (never required)
 #   packs    — optional packs listed in the profile manifest (never required)
 #   runtime  — what runs, not only what is installed: each pack's jobs loaded
@@ -76,6 +81,7 @@ REQ_PASS=0
 REQ_FAIL=0
 OPT_WARN=0
 RUN_FAIL=0
+NA_COUNT=0
 
 # ---------------------------------------------------------------------------
 # Argument parsing
@@ -87,7 +93,7 @@ BRIEF=false
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--profile minimal|desktop|remote|full|auto] [--brief] [--fix [--dry-run]]
+Usage: tuidev check [--profile minimal|desktop|remote|full|auto] [--brief] [--fix [--dry-run]]
 
   --profile P   Force a specific profile.
                 Default: 'auto' (reads the tuidev profile, else
@@ -204,6 +210,39 @@ check_optional() {
         OPT_WARN=$((OPT_WARN + 1))
         return 1
     fi
+}
+
+# check_na NAME WHY — a probe that does not apply on this machine: one info
+# line (left out of --brief), counted apart, never a failure or a warning.
+check_na() {
+    [[ "${BRIEF:-false}" == true ]] || print_info "$1: not applicable here ($2)"
+    NA_COUNT=$((NA_COUNT + 1))
+}
+
+# no_desktop_login — true on macOS when this account has no desktop session
+# (an SSH-only login): launchd has no gui domain, so a GUI app can't be used
+# and a LaunchAgent waits for the next login. Asked once a run. Inside a
+# sandbox launchd answers otherwise, which is not "no login".
+no_desktop_login() {
+    if [[ -z "${HC_NOGUI:-}" ]]; then
+        HC_NOGUI=false
+        if [[ "$TUIDEV_OS" == Darwin ]] && command -v launchctl >/dev/null 2>&1 \
+            && [[ "$(launchctl print "gui/$UID" 2>&1 >/dev/null)" == *"Could not find domain"* ]]; then
+            HC_NOGUI=true
+        fi
+    fi
+    [[ "$HC_NOGUI" == true ]]
+}
+NO_GUI_WHY="no desktop login for this account (SSH?)"
+
+# check_gui FN NAME PROBE — a GUI app: FN (check_required or check_optional)
+# decides, except that with no desktop login a missing app does not apply.
+check_gui() {
+    if no_desktop_login && ! eval "$3" >/dev/null 2>&1; then
+        check_na "$2" "$NO_GUI_WHY"
+        return 0
+    fi
+    "$1" "$2" "$3"
 }
 
 # Convenience probe: command is on PATH. Invoked indirectly via
@@ -351,15 +390,17 @@ check_ui() {
     [[ "$required" == "required" ]] && fn="check_required"
 
     # Ghostty: either the app bundle or the ghostty binary counts.
-    "$fn" "Ghostty installed" \
+    check_gui "$fn" "Ghostty installed" \
         "have_app Ghostty || have_cmd ghostty"
     "$fn" "Ghostty config (~/.config/ghostty/config)" \
         "[[ -f \"$HOME/.config/ghostty/config\" ]]"
 
+    # The ui pack's other apps (Rectangle) are conveniences beside the
+    # terminal: optional in every profile.
     local cask app
     while IFS= read -r cask; do
         app="$(tuidev_cask_app "$cask")"
-        "$fn" "$app.app" "have_app '$app'"
+        check_gui check_optional "$app.app" "have_app '$app'"
     done < <(pack_array ui casks)
 }
 
@@ -743,6 +784,7 @@ launchd_state() {
     if [[ $rc -eq 0 ]]; then REPLY=loaded
     elif [[ "$out" == *"Could not find service"* ]]; then REPLY=unloaded
     elif [[ "$out" == *"Operation not permitted"* ]]; then REPLY="skip launchd can't be asked from inside a sandbox"
+    elif [[ "$out" == *"Could not find domain"* ]]; then REPLY="skip $NO_GUI_WHY: launchd loads it at your next login"
     else REPLY="skip launchctl print said: ${out%%$'\n'*}"
     fi
 }
@@ -1299,7 +1341,7 @@ manifest_record_jobs() {
 check_manifest() {
     local act
     if ! tuidev_manifest_present; then
-        print_info "manifest: skipped: there is none ($TUIDEV_MANIFEST_FILE)"
+        [[ "$BRIEF" == true ]] || print_info "manifest: skipped: there is none ($TUIDEV_MANIFEST_FILE)"
         return 0
     fi
     for act in $(manifest_gone | awk -F '\t' '$1 != "-" { print $1 }' | sort -u); do
@@ -1332,6 +1374,11 @@ check_doctor() {
         return 0
     fi
     while IFS=$'\t' read -r status name detail fix; do
+        # The sampler and the guard are LaunchAgents: with no desktop login
+        # they wait for the next one, which is not a failure.
+        if [[ "$status" == fail && ( "$name" == sampler || "$name" == "memory guard" ) ]] && no_desktop_login; then
+            status=skip detail="$NO_GUI_WHY: launchd starts it at your next login"
+        fi
         case "$status" in
             ok)     [[ "$BRIEF" == true ]] || print_success "$name: $detail" ;;
             warn)   print_warning "$name: $detail${fix:+ (fix: $fix)}"; OPT_WARN=$((OPT_WARN + 1)) ;;
@@ -1412,7 +1459,29 @@ check_group() {
         print_info "$name: excluded on this machine (--without $name); not checked"
         return 0
     fi
+    # A group the profile does not require and the install never chose: its
+    # tools being absent is how it should be, not a warning per tool.
+    if [[ "${1:-optional}" != required ]] && ! in_install "$name"; then
+        case "$name:$TUIDEV_OS" in
+            sandbox:Darwin|ui:Darwin|remote:*|extras:*) check_na "$name" "not part of this install: tuidev install --$name adds it" ;;
+            *) check_na "$name" "macOS only" ;;
+        esac
+        return 0
+    fi
     "$fn" "$@"
+}
+
+# in_install NAME — the recorded install has the built-in group NAME. With
+# no install recorded, every group counts as in it.
+in_install() {
+    $TUIDEV_PROFILE_FOUND || return 0
+    case "$1" in
+        remote)  $TUIDEV_PACK_REMOTE ;;
+        sandbox) $TUIDEV_PACK_SANDBOX ;;
+        ui)      $TUIDEV_PACK_UI ;;
+        extras)  $TUIDEV_PACK_EXTRAS ;;
+        *)       return 0 ;;
+    esac
 }
 
 run_checks() {
@@ -1452,6 +1521,7 @@ print_summary() {
     printf '  Required failed:   %b%d%b\n' "$RED"    "$REQ_FAIL" "$NC"
     printf '  Runtime failed:    %b%d%b\n' "$RED"    "$RUN_FAIL" "$NC"
     printf '  Optional warnings: %b%d%b\n' "$YELLOW" "$OPT_WARN" "$NC"
+    (( NA_COUNT == 0 )) || printf '  Not applicable:    %d (not counted)\n' "$NA_COUNT"
     echo
 
     if [[ $REQ_FAIL -eq 0 && $RUN_FAIL -eq 0 ]]; then

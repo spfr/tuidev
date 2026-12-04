@@ -100,6 +100,24 @@ for p in minimal full; do
 done
 pass "the warning line counts what was printed, and is absent without warnings"
 
+# A dry run measures nothing for the performance check: the machine as it is
+# would report what the plan itself fixes (git's untrackedCache, the open
+# files limit of tuidev's .zshrc). A real run's findings stay out of the
+# warning count: they have their own line, and tuidev check does not list them.
+all="$("$SH" "$INSTALL" --profile minimal --dry-run < /dev/null 2>&1 | strip)"
+[[ "$all" == *"Performance check: after a real run ('tuidev perf' measures this machine now)"* ]] || fail "dry run: no line for the skipped check: $all"
+[[ "$all" != *"core.untrackedCache is unset"* && "$all" != *"Open files:"* && "$all" != *"to change:"* ]] || fail "dry run: the check ran on the machine before the plan: $all"
+body="$(sed -n '/^# A dry run changed nothing, so the machine measured/,/^fi$/p' "$INSTALL")"
+[[ -n "$body" ]] || fail "install.sh: the performance step is not where this test looks"
+out="$(
+    DRY_RUN=false TUIDEV_WARNINGS=3
+    perf_collect() { return 0; }
+    perf_report() { print_warning "a finding"; print_info "1 to change"; }
+    eval "$body"; echo "count=$TUIDEV_WARNINGS"
+)"
+[[ "$out" == *"⚠ "*"a finding"*"count=3" ]] || fail "a real run: perf findings counted as the run's warnings: $out"
+pass "the performance check: none in a dry run; a real run's findings are not counted as warnings"
+
 # --- 3. the summary speaks of what landed; packs that warned are named ----------------
 # install.sh's own functions, against set state: no pack really runs.
 for f in _collapse_cfg_list _format_outcome_list _landed _print_install_summary _print_next_steps _pack_order _dispatch_packs; do

@@ -120,6 +120,39 @@ out="$(smoke ok)"
 [[ "$out" != *"skipped"* && "$out" == *"fail=2 pass=1" ]] || fail "a working sandbox-exec passes: $out"
 pass "sandbox-exec refused for nesting is a skip; any other failure is still a required failure"
 
+# --- GUI apps: Rectangle is optional; no desktop login makes a missing app n/a ----------
+# shellcheck source=packs.sh disable=SC1091
+. "$LIB_DIR/packs.sh"
+# shellcheck source=brew.sh disable=SC1091
+. "$LIB_DIR/brew.sh"
+for f in check_na no_desktop_login check_gui check_ui; do
+    body="$(sed -n "/^$f() [{]/,/^[}]/p" "$LIB_DIR/../health_check.sh")"
+    eval "$body"
+done
+eval "$(grep '^NO_GUI_WHY=' "$LIB_DIR/../health_check.sh")"
+cat > "$STUBS/launchctl" <<'EOF'
+#!/bin/bash
+if [[ -n "${NOGUI:-}" ]]; then printf 'Bad request.\nCould not find domain for user gui: 501\n' >&2; exit 112; fi
+exit 0
+EOF
+chmod +x "$STUBS/launchctl"
+have_app() { [[ " ${APPS:-} " == *" $1 "* ]]; }
+mkdir -p "$HOME/.config/ghostty"; : > "$HOME/.config/ghostty/config"
+# shellcheck disable=SC2034  # read by the eval'd checks
+gui() { ( PATH="$STUBS:/usr/bin:/bin" TUIDEV_OS=Darwin BRIEF=false REQ_PASS=0 REQ_FAIL=0 OPT_WARN=0 NA_COUNT=0 HC_NOGUI=""
+          APPS="$1" check_ui required 2>&1; echo "fail=$REQ_FAIL warn=$OPT_WARN na=$NA_COUNT" ); }
+out="$(gui Ghostty)"
+[[ "$out" == *"⚠ Rectangle.app (optional)"* && "$out" == *"fail=0 warn=1 na=0" ]] || fail "a missing Rectangle must be an optional warning: $out"
+out="$(gui "")"
+[[ "$out" == *"✗ Ghostty installed (required)"* && "$out" == *"fail=1 warn=1 na=0" ]] || fail "a missing Ghostty stays required: $out"
+out="$(NOGUI=1 gui "")"
+[[ "$out" == *"ℹ Ghostty installed: not applicable here (no desktop login for this account (SSH?))"* \
+    && "$out" == *"ℹ Rectangle.app: not applicable here"* && "$out" == *"fail=0 warn=0 na=2" ]] || fail "no desktop login: missing apps are n/a: $out"
+out="$(NOGUI=1 gui "Ghostty Rectangle")"
+[[ "$out" == *"✓ Rectangle.app"* && "$out" == *"fail=0 warn=0 na=0" ]] || fail "no desktop login, apps there: they pass: $out"
+rm -rf "$HOME/.config/ghostty"
+pass "GUI apps: Ghostty required, Rectangle optional; with no desktop login a missing app is not applicable"
+
 # --- Pack probes (scripts/lib/packs.sh pack_check, each pack's <pack>_check) ----------
 # shellcheck source=packs.sh disable=SC1091
 . "$LIB_DIR/packs.sh"
@@ -257,6 +290,9 @@ cat > "$RL/launchctl" <<'EOF'
 echo "launchctl $*" >> "$RTM.calls"
 case "$1" in
     print) if [[ "${LCTL:-}" == sandbox ]]; then echo "Could not print domain: 1: Operation not permitted" >&2; exit 1; fi
+           # NOGUI=1: an account with no desktop login (SSH only).
+           if [[ -n "${NOGUI:-}" ]]; then printf 'Bad request.\nCould not find domain for user gui: 501\n' >&2; exit 112; fi
+           [[ "$2" == */*/* ]] || exit 0   # the gui domain itself: a desktop login
            [[ ! -e "$RTM.loaded.${2##*/}" ]] || exit 0
            printf 'Bad request.\nCould not find service "%s" in domain for user gui: 501\n' "${2##*/}" >&2; exit 113 ;;
     bootstrap) l="${3##*/}"; : > "$RTM.loaded.${l%.plist}" ;;
@@ -552,6 +588,32 @@ out="$(PRE="$tmp/dr" hc --fix --dry-run)"; grep -q "agents doctor --tsv --fix -n
 out="$(DOCTOR_RC=2 PRE="$tmp/dr" hc)"; has "agents doctor: skipped: this agents has no doctor"
 out="$(DOCTOR_RC=1 PRE="$tmp/dr" hc)"; has "⚠ agents doctor gave no answer (exit 1; agents --help says why)"
 pass "agents doctor's rows: counted as the check's own, --fix and -n passed on, an agents without doctor is a skip"
+
+# 6b. An account with no desktop login (SSH only, macOS): the LaunchAgents
+# wait for the next login, and so do the sampler and the guard doctor finds
+# not running: skipped with the reason, never a failure.
+for l in sample memguard link; do printf '<plist/>\n' > "$H/Library/LaunchAgents/dev.tuidev.$l.plist"; done
+out="$(NOGUI=1 PRE="$tmp/dr" hc)"
+has "ℹ dev.tuidev.sample loaded: skipped: no desktop login for this account (SSH?): launchd loads it at your next login"
+has "ℹ memory guard: skipped: no desktop login for this account (SSH?): launchd starts it at your next login"
+hasnt "✗ memory guard"; hasnt "Bad request"; has "Runtime failed:    0"; has "rc=0" "no desktop login is not a failure"
+out="$(PRE="$tmp/dr" hc)"; has "✗ memory guard: installed, but no guard runs" "with a desktop login the guard's failure stays"
+pass "no desktop login: LaunchAgents and the doctor's sampler and guard are skipped with the reason, never failed"
+
+# 6c. Built-in groups the profile does not require and the install never
+# chose: one not-applicable line each (out of --brief), never a warning per
+# tool; a group the install chose is checked as optional.
+rt_fixture ""
+out="$(hc)"
+for g in remote sandbox ui extras; do has "ℹ $g: not applicable here (not part of this install: tuidev install --$g adds it)"; done
+hasnt "mosh on PATH"; hasnt "sbx wrapper on PATH"; hasnt "Rectangle.app"; hasnt "Extras (optional"
+has "Not applicable:    4 (not counted)"; has "rc=0"
+out="$(hc --brief)"; hasnt "not applicable here" "--brief lists only what needs you"
+printf 'profile=minimal\ncore=true\nremote=true\nsandbox=false\nui=false\nextras=false\nextra_packs=\nrepo=%s\n' "$REPO" > "$HS/profile"
+out="$(hc)"; has "mosh on PATH" "a group the install chose is checked"; hasnt "ℹ remote: not applicable"
+out="$(FAKE_OS=Linux hc)"; has "ℹ ui: not applicable here (macOS only)"; has "ℹ sandbox: not applicable here (macOS only)"; hasnt "tuidev install --ui"
+rm "$HS/profile"; out="$(hc)"; has "mosh on PATH" "with no install recorded every group is checked"; hasnt "not applicable here"
+pass "groups outside the install are one not-applicable line each, counted apart; chosen ones are checked"
 
 # 7. A terminal-notifier that is installed and fails, as notify.sh recorded
 # it ($TUIDEV_STATE_DIR/run/notifier.fail): a warning with what it said and

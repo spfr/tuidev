@@ -80,9 +80,12 @@ set_mode() {
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [OPTIONS]
+Usage: tuidev update [MODE] [OPTIONS]
 
-Modes (pick one; default is an interactive menu):
+With no mode, tuidev update updates tuidev itself (--self); scripts/update.sh
+run on its own opens a menu of these modes.
+
+Modes (pick one):
   --check             Preview outdated packages and config drift; mutate nothing
   --packages          upgrade packages (brew, apt, dnf, pacman) of active packs,
                       and Herdr's release binary (herdr update --handoff)
@@ -97,6 +100,8 @@ Modes (pick one; default is an interactive menu):
   --perf              Performance audit (Spotlight, Time Machine, limits, git),
                       then offer the fixes that need no root
   --all               packages + configs + repo + performance report (NOT security)
+  --ask               say what is installed and what is out, then ask (tuidev update only)
+  --rollback          back to the release before this one (tuidev update only)
 
 Options:
   --dry-run           Print commands instead of executing them (honored in every mode)
@@ -1353,7 +1358,10 @@ case "$MODE" in
         ;;
 esac
 
-print_header "Update Complete"
+# A preview updated nothing: its header says so.
+if [[ "$MODE" == check ]]; then print_header "Check complete: nothing was changed"
+elif [[ "$DRY_RUN" == true ]]; then print_header "Dry run complete: nothing was changed"
+else print_header "Update Complete"; fi
 if [[ -n "${TUIDEV_UPDATED_FROM:-}" ]]; then
     _cur_ver="$(cat "$REPO_DIR/VERSION" 2>/dev/null || true)"
     echo -e "  ${GREEN}Updated tuidev ${TUIDEV_UPDATED_FROM}${_cur_ver:+ → $_cur_ver}.${NC} See what changed: ${CYAN}tuidev whatsnew ${TUIDEV_UPDATED_FROM}${NC}"

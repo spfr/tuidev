@@ -9,11 +9,11 @@
 # commands. Reading changes nothing.
 #
 # Usage:
-#   ./scripts/mem.sh              # report
-#   ./scripts/mem.sh --fix        # report, then each fix: what it does, its undo, one question each (y/N/all/quit)
-#   ./scripts/mem.sh --fix --yes  # apply the SAFE fix without asking (for scripts); nothing else
-#   ./scripts/mem.sh --dry-run    # the plan and the commands --fix would run; changes nothing
-#   ./scripts/mem.sh --agent      # write a prompt with the findings for an agent CLI, and print the command to start it
+#   tuidev mem                    # report
+#   tuidev mem --fix              # report, then each fix: what it does, its undo, one question each (y/N/all/quit)
+#   tuidev mem --fix --yes        # apply the SAFE fix without asking (for scripts); nothing else
+#   tuidev mem --dry-run          # the plan and the commands --fix would run; changes nothing
+#   tuidev mem --agent            # write a prompt with the findings for an agent CLI, and print the command to start it
 #
 # Every fix has one tier, the same in tuidev perf, mem, disk and tune:
 #   SAFE     agents mem restart, when the memory guard is installed but not
@@ -94,8 +94,10 @@ mem_collect() {
     local row n
     MEM_TIER=(); MEM_TEXT=(); MEM_CMD=(); MEM_IMPACT=(); MEM_UNDO=(); MEM_NEVER=()
     MEM_GUARD=""; MEM_REAP_N=0; MEM_REAP_LEFT=0
-    row="$("$AGENTS" doctor --tsv 2>/dev/null | awk -F '\t' '$2 == "memory guard" { print $1 "\t" $3 "\t" $4; exit }')" || row=""
-    MEM_GUARD="$row"
+    # doctor exits 1 when any of its rows failed (the sampler, say): its rows
+    # are read either way.
+    row="$("$AGENTS" doctor --tsv 2>/dev/null)" || true
+    MEM_GUARD="$(printf '%s\n' "$row" | awk -F '\t' '$2 == "memory guard" { print $1 "\t" $3 "\t" $4; exit }')"
     MEM_REAP_OK=true
     MEM_REAP_OUT="$("$AGENTS" reap -n 2>&1 < /dev/null)" || MEM_REAP_OK=false
     n="$(printf '%s\n' "$MEM_REAP_OUT" | sed -n 's/^dry run: would send SIGTERM to \([0-9][0-9]*\) process.*/\1/p' | head -n 1)"
@@ -128,7 +130,9 @@ mem_report() {
         ok)   print_success "Memory guard: $(printf '%s' "$MEM_GUARD" | cut -f2)" ;;
         fail) print_warning "Memory guard: $(printf '%s' "$MEM_GUARD" | cut -f2)" ;;
         "")   print_info "Memory guard: agents doctor has no row for it" ;;
-        *)    print_info "Memory guard: $(printf '%s' "$MEM_GUARD" | cut -f2)" ;;
+        *)    print_info "Memory guard: $(printf '%s' "$MEM_GUARD" | cut -f2)"
+              line="$(printf '%s' "$MEM_GUARD" | cut -f3)"
+              [[ -z "$line" ]] || echo "    fix: $line" ;;
     esac
     echo "    how: agents doctor --tsv"
     if [[ "$MEM_REAP_OK" != true ]]; then

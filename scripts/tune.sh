@@ -8,12 +8,12 @@
 # check and no fix of its own.
 #
 # Usage:
-#   ./scripts/tune.sh              # the three reports
-#   ./scripts/tune.sh --fix        # each audit's fixes, one question each (y/N/all/quit); q stops the whole run
-#   ./scripts/tune.sh --fix --yes  # the SAFE fixes of all three, without asking; nothing else
-#   ./scripts/tune.sh --dry-run    # the plans and the commands --fix would run; changes nothing
-#   ./scripts/tune.sh --agent      # one prompt with all three audits' findings for an agent CLI, and the command to start it
-#   ./scripts/tune.sh --quick      # the disk audit skips the repos in your code folders
+#   tuidev tune                    # the three reports
+#   tuidev tune --fix              # each audit's fixes, one question each (y/N/all/quit); q stops the whole run
+#   tuidev tune --fix --yes        # the SAFE fixes of all three, without asking; nothing else
+#   tuidev tune --dry-run          # the plans and the commands --fix would run; changes nothing
+#   tuidev tune --agent            # one prompt with all three audits' findings for an agent CLI, and the command to start it
+#   tuidev tune --quick            # the disk audit skips the repos in your code folders
 #
 # The tiers are the same everywhere: SAFE (--fix asks; --yes runs them),
 # CONFIRM (only after a yes typed at a terminal, one at a time) and NEVER
