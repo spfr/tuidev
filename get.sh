@@ -123,7 +123,7 @@ _get_fetch() {
     _GET_DEST=""
     trap - INT TERM HUP EXIT
     _get_cleanup; _GET_TMP=""
-    GET_VERSION="$v" GET_HOME="$home" GET_DIR="$home/current" GET_UNPACKED="$dest"
+    GET_VERSION="$v" GET_HOME="$home" GET_DIR="$home/current" GET_UNPACKED="$dest" GET_FROM="$from"
 }
 
 # _get_flip HOME VERSION — HOME/current to versions/VERSION in one rename, so
@@ -194,7 +194,7 @@ _get_main() {
     # agent) there is nobody to ask, so nothing runs unless --yes says so.
     if [[ "$yes" == false ]] && ! _get_tty; then
         _get_say "no terminal to ask on, so nothing was installed. Either add --yes:"
-        _get_say "  curl -fsSL ... | bash -s -- --yes${args[*]:+ ${args[*]}}"
+        _get_say "  curl -fsSL $GET_FROM/get.sh | bash -s -- --yes${args[*]:+ ${args[*]}}"
         _get_die "or preview first: $GET_UNPACKED/install.sh${args[*]:+ ${args[*]}} --dry-run"
     fi
     if [[ "$yes" == false ]]; then
