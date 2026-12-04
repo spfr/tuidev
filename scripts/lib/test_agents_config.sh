@@ -191,6 +191,37 @@ done
 rm -f "$CONF"
 pass "three sets at once keep all three settings"
 
+# --- 4c. A click in the menu (--notify): a change that fails is a notification -------------------
+# The click has no terminal: a read-only file, or a value the environment
+# overrides, is said in one notification; a change that went through says
+# nothing more.
+printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -message ] && echo "$2" >> "%s/notified"; shift; done\n' "$tmp" > "$tmp/bin/tn"
+chmod +x "$tmp/bin/tn"
+notified() { cat "$tmp/notified" 2>/dev/null || true; }
+export TUIDEV_TERMINAL_NOTIFIER="$tmp/bin/tn"
+printf 'AGENTS_DESKTOP=1\n' > "$CONF"
+rm -f "$tmp/notified"
+ag config set AGENTS_DESKTOP 0 --notify >/dev/null 2>&1 || fail "a click's set failed"
+[[ -z "$(notified)" ]] || fail "a change that went through was notified: $(notified)"
+grep -qx 'AGENTS_DESKTOP=0' "$CONF" || fail "a click's set was not written"
+if [[ "$(id -u)" != 0 ]]; then
+    chmod 400 "$CONF"
+    if ag config set AGENTS_DESKTOP 1 --notify >/dev/null 2>&1; then fail "a click's set on a read-only file succeeded"; fi
+    [[ "$(notified)" == "AGENTS_DESKTOP not changed: cannot write ~/.config/agents.conf" ]] || fail "a read-only file was not notified: '$(notified)'"
+    chmod 600 "$CONF"
+fi
+rm -f "$tmp/notified"
+AGENTS_DESKTOP=0 ag config set AGENTS_DESKTOP 1 --notify >/dev/null 2>&1 || fail "a set the environment overrides failed"
+grep -qx 'AGENTS_DESKTOP=1' "$CONF" || fail "the file was not changed under an environment value"
+[[ "$(notified)" == "AGENTS_DESKTOP=0 in the environment wins over the file; unset it there for this to apply" ]] || fail "the environment's override was not notified: '$(notified)'"
+err="$(AGENTS_DESKTOP=0 ag config set AGENTS_DESKTOP 1 2>&1 >/dev/null)"
+[[ "$err" == *"in the environment wins over the file"* ]] || fail "a set the environment overrides says nothing at a terminal: $err"
+rm -f "$tmp/notified"
+if ag config set AGENTS_DESKTOP 1 --nope >/dev/null 2>&1; then fail "config set took a third word that is not --notify"; fi
+unset TUIDEV_TERMINAL_NOTIFIER
+rm -f "$CONF"
+pass "config set --notify (a Settings click): a read-only file or an environment override is one notification; a change that went through is none"
+
 # --- 5. No file yet: set and --edit write the template first -------------------------------------
 ag config set AGENTS_AUTO_REAP 1 >/dev/null
 [[ "$(grep -c '^# AGENTS_[A-Z_]*=' "$CONF")" == "$(wc -l <<<"$KEYS" | tr -d ' ')" ]] || fail "set with no file did not start from the template"

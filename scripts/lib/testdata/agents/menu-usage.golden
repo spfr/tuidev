@@ -586,13 +586,13 @@ Open agents watch | bash="@TMP@/menu-agents" param1=open-term terminal=false par
 --Full table (agents ls) | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=ls sfimage=tablecells
 Settings… | bash="@TMP@/menu-agents" terminal=false param1=config param2=--edit sfimage=slider.horizontal.3
 --Memory guard | size=11
---Stop runaway processes | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill checked=true
---Warn only | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn
---Off | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=off
+--Stop runaway processes | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill param5=--notify checked=true
+--Warn only | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn param5=--notify
+--Off | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=off param5=--notify
 -----
---Watch desktop apps (Codex, Antigravity) | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_DESKTOP param4=0 checked=true
---Clean up leftovers automatically | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_AUTO_REAP param4=1
---Start at login | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 checked=true
+--Watch desktop apps (Codex, Antigravity) | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_DESKTOP param4=0 param5=--notify checked=true
+--Clean up leftovers automatically | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_AUTO_REAP param4=1 param5=--notify
+--Start at login | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 param5=--notify checked=true
 -----
 --Edit all settings… | bash="@TMP@/menu-agents" terminal=false param1=config param2=--edit sfimage=square.and.pencil
 Guide | sfimage=book bash="@TMP@/menu-agents" terminal=false param1=bar param2=guide param3=menu

@@ -2474,11 +2474,13 @@ echo "--Full table (agents ls) | $TERM_OPEN param2=--hold param3=ls sfimage=tabl
 # Settings: a click opens agents.conf in your editor (`agents config --edit`
 # writes a commented one first when there is none). Its submenu has the few
 # switches people flip, each showing what is in effect and changing it through
-# `agents config set`, which edits that one line of the file.
+# `agents config set`, which edits that one line of the file; --notify: a
+# change that fails (a read-only file, the environment overriding it) says
+# so in a notification, as the click has no terminal.
 # sw LABEL KEY NOW — a switch for a 0/1 setting: checked at 1, a click flips it.
 sw() {
-    if [[ "$3" == 1 ]]; then echo "--$1 | $ACT param1=config param2=set param3=$2 param4=0 checked=true"
-    else echo "--$1 | $ACT param1=config param2=set param3=$2 param4=1"; fi
+    if [[ "$3" == 1 ]]; then echo "--$1 | $ACT param1=config param2=set param3=$2 param4=0 param5=--notify checked=true"
+    else echo "--$1 | $ACT param1=config param2=set param3=$2 param4=1 param5=--notify"; fi
 }
 # guard_ck MODE — REPLY: the check mark of the memory guard's mode in effect.
 guard_ck() { REPLY=""; [[ "$BAR_GUARD" == "$1" ]] && REPLY=" checked=true"; return 0; }
@@ -2486,9 +2488,9 @@ echo "Settings… | $NOREF param1=config param2=--edit sfimage=slider.horizontal
 if [[ -n "$health_have" ]]; then
     if [[ -n "$BAR_GUARD" ]]; then
         echo "--Memory guard | size=11"
-        guard_ck kill; echo "--Stop runaway processes | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill$REPLY"
-        guard_ck warn; echo "--Warn only | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn$REPLY"
-        guard_ck off;  echo "--Off | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=off$REPLY"
+        guard_ck kill; echo "--Stop runaway processes | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill param5=--notify$REPLY"
+        guard_ck warn; echo "--Warn only | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn param5=--notify$REPLY"
+        guard_ck off;  echo "--Off | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=off param5=--notify$REPLY"
         echo "-----"
     fi
     [[ -z "$BAR_DESKTOP" ]] || sw "Watch desktop apps (Codex, Antigravity)" AGENTS_DESKTOP "$BAR_DESKTOP"

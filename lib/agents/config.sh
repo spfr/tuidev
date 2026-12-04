@@ -573,7 +573,13 @@ _agents_conf_set() {
     fi
     _agents_conf_write "$key" "$val" || rc=$?
     _agents_unlock "$lock"
-    [[ $rc -eq 0 ]] || { [[ $rc -eq 3 ]] && return 0; return "$rc"; }
+    [[ $rc -eq 0 || $rc -eq 3 ]] || return "$rc"
+    # The environment wins over the file (agents_conf_load): without a word,
+    # the change would look lost.
+    if [[ "$(declare -p "$key" 2>/dev/null)" =~ ^declare\ -[a-zA-Z]*x && "${!key}" != "$val" ]]; then
+        echo "agents: $key=${!key} in the environment wins over the file; unset it there for this to apply" >&2
+    fi
+    [[ $rc -eq 0 ]] || return 0
     # This process read the old file: what applies the change starts again.
     case "$key" in
         AGENTS_MEM_*|AGENTS_NOTIFY_*)
@@ -585,6 +591,26 @@ _agents_conf_set() {
         AGENTS_BAR_REFRESH)              echo "tuidev update --configs renames the menu plugin to match" ;;
     esac
     return 0
+}
+
+# _agents_conf_set_told KEY VALUE — `config set KEY VALUE --notify`, a
+# Settings switch in the menu, whose click has no terminal: what went wrong
+# (a file that cannot be written, a value the environment overrides) is also
+# one notification, an answer to the click (quiet hours never hold it back).
+# Nothing more when the change went through.
+_agents_conf_set_told() {
+    local err rc=0
+    { err="$(_agents_conf_set "$1" "$2" 2>&1 >&3 3>&-)" || rc=$?; } 3>&1
+    [[ -n "$err" || $rc -eq 0 ]] || err="agents: nothing changed"
+    [[ -n "$err" ]] || return 0
+    printf '%s\n' "$err" >&2
+    err="${err%%$'\n'*}"; err="${err#agents: }"
+    if [[ $rc -ne 0 ]]; then err="$1 not changed: $err"
+    else err="$(tr '[:lower:]' '[:upper:]' <<<"${err:0:1}")${err:1}"; fi
+    if declare -F _agents_notify >/dev/null; then
+        AGENTS_NOTIFY=true _AGENTS_NOTIFY_KIND=action _agents_notify "$err"
+    fi
+    return "$rc"
 }
 
 # _agents_conf_write KEY VALUE — the file's part of _agents_conf_set, under
@@ -669,7 +695,7 @@ _agents_conf_edit() {
 # effective settings and where they came from; --edit opens the file to edit
 # (_agents_conf_edit; made from the template first when there is none);
 # --template prints that template; get prints one value; set changes one in
-# the file.
+# the file (--notify after its value: the menu's click, _agents_conf_set_told).
 agents_config() {
     local key
     case "${1:-}" in
@@ -684,7 +710,9 @@ agents_config() {
             _agents_conf_edit "$AGENTS_CONF"
             return ;;
         --template) _agents_conf_template; return ;;
-        set)        shift; _agents_conf_set "$@"; return ;;
+        set)        shift
+                    if [[ $# -eq 3 && "$3" == --notify ]]; then _agents_conf_set_told "$1" "$2"; return; fi
+                    _agents_conf_set "$@"; return ;;
         get)        key="${2:-}"
                     case " $_AGENTS_CONF_KEYS " in
                         *" $key "*) [[ $# -ne 2 ]] || { printf '%s\n' "${!key-}"; return 0; } ;;
