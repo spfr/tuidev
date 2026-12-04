@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.30.1] - 2026-12-04
+
 ### Fixed
 
 - **A fan daemon that could not be reinstalled**: `tuidev-fan install` started the new daemon while the old one was still stopping, and `launchctl` refused it; it now waits for the old one. The next `tuidev update` rebuilds the root daemon and asks for your password once ([docs/agent-workflows.md](docs/agent-workflows.md#fans---pack-cooling)).
