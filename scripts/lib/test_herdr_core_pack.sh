@@ -28,11 +28,15 @@ mkdir -p "$HOME/.local/bin" "$tmp/stub"
 LOG="$tmp/launchctl.log"; export LOG
 PLIST="$HOME/Library/LaunchAgents/dev.tuidev.hc.plist"
 
-# launchctl: logs "args"; `print` answers success only when LOADED=1.
+# launchctl: logs "args"; `print` of a job answers success only when
+# LOADED=1; of the gui domain itself, always (a desktop login).
 cat > "$tmp/stub/launchctl" <<'EOF2'
 #!/bin/sh
 echo "$*" >> "$LOG"
-if [ "$1" = print ]; then [ "${LOADED:-0}" = 1 ]; exit $?; fi
+if [ "$1" = print ]; then
+    case "$2" in gui/*/*) ;; *) exit 0 ;; esac
+    [ "${LOADED:-0}" = 1 ]; exit $?
+fi
 exit 0
 EOF2
 chmod +x "$tmp/stub/launchctl"
