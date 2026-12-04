@@ -549,6 +549,30 @@ CPU 84% · Mem 58% · Thermal nominal | sfimage=cpu bash="@TMP@/menu-agents" par
 --Memory guard: not set up (agents mem guard) | sfimage=shield.slash sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjOEU4RTkzIl19 bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=mem
 ----Memory view (agents mem) | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=mem sfimage=memorychip
 ---
+tuidev · all good | size=12 sfimage=checkmark.seal sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjOEU4RTkzIl19 bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=bar param4=check symbolize=false
 Open agents watch | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=watch sfimage=rectangle.and.text.magnifyingglass
 --Full table (agents ls) | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=ls sfimage=tablecells
+Settings… | bash="@TMP@/menu-agents" terminal=false param1=config param2=--edit sfimage=slider.horizontal.3
+--Memory guard | size=11
+--Stop runaway processes | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill checked=true
+--Warn only | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn
+--Off | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=off
+-----
+--Watch desktop apps (Codex, Antigravity) | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_DESKTOP param4=0 checked=true
+--Clean up leftovers automatically | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_AUTO_REAP param4=1
+--Start at login | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 checked=true
+-----
+--Edit all settings… | bash="@TMP@/menu-agents" terminal=false param1=config param2=--edit sfimage=square.and.pencil
+Guide | sfimage=book bash="@TMP@/menu-agents" terminal=false param1=bar param2=guide param3=menu
+--What this menu shows | size=11
+--A session needs you: it waits for your answer or a permission | symbolize=false
+--A session is to review: it finished, and you have not looked yet | symbolize=false
+--A session is running: it works; a flagged command takes its row | symbolize=false
+--A session is parked: it finished a while ago, or idles; nothing to do | symbolize=false
+--A maintenance line: an update is waiting; nothing urgent | symbolize=false
+--Click a session to go to it; its submenu has the folder and actions | symbolize=false
+-----
+--Open the guide | bash="@TMP@/menu-agents" terminal=false param1=bar param2=guide param3=menu sfimage=book
+--Cheatsheet | bash="@TMP@/menu-agents" terminal=false param1=bar param2=guide param3=cheatsheet sfimage=keyboard
+--Check this install | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=bar param4=check sfimage=stethoscope
 Refresh | refresh=true sfimage=arrow.clockwise

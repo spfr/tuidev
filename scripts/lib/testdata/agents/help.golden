@@ -75,6 +75,14 @@ LOOK
                                of a burst at the window's end; --settle: once more
                                then. Claude Code's hooks, Herdr's events and the
                                menu itself run it; AGENTS_BAR_REFRESH is the backstop
+  agents bar start [--login]   start SwiftBar when it is installed and not running
+                               (macOS); --login is the pack's run at login, which
+                               AGENTS_BAR_LOGIN=0 turns off
+  agents bar guide [menu|cheatsheet]
+                               the menu's guide or the cheatsheet: tuidev's own copy
+                               in a terminal, else the page on GitHub
+  agents bar check | fix       what the menu's Guide and health line run: tuidev
+                               check (else agents doctor) · tuidev update --configs
   agents why [--copy] [PID[@START]]
                                why an item is listed, the evidence (owner, age,
                                ports, the file a loop watches and its last line)
@@ -296,12 +304,21 @@ CLAUDE CODE HOOKS AND STATUS LINE (shipped in ~/.claude/settings.json; JSON on s
 
 SETTINGS
   agents config [--edit]       effective settings, and the file they came from;
-                               --edit opens the file in your text editor
+                               --edit opens the file in your text editor (a
+                               commented one is written first when there is none;
+                               --template prints it)
+  agents config get KEY        one setting's value in effect
+  agents config set KEY VALUE  change one setting in the file: only a known key
+                               and a value of its shape, that one line replaced (or
+                               added under the key's comment), nothing else touched;
+                               an AGENTS_MEM_* change restarts the memory guard
   agents doctor [--fix [-n]]   is the monitoring pack's runtime working: ps can be
                                read, the sampler's last sample, the memory guard,
                                Claude Code's hooks calling this agents, the data and
-                               run dirs writable; --fix restarts the sampler's job
-                               and the guard (-n: says what it would run)
+                               run dirs writable, and on macOS the menu plugin
+                               being this install's and SwiftBar starting at login;
+                               --fix restarts the sampler's job and the guard (-n:
+                               says what it would run)
   @TMP@/none.conf (KEY=value; AGENTS_CONF picks another file).
   'agents config' prints every key with its value, and the file documents each
   one. The same names in the environment win. NO_COLOR=1 turns colors off.

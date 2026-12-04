@@ -36,10 +36,22 @@
 #              to it too); dropped when no poke can go out
 #   bar.poked  EPOCH of the last poke sent (the idle fast path compares its age)
 #   bar.next   DUE TOKEN  the plugin's one pending early refresh (the plugin's)
+#   bar.welcome  the monitoring pack's mark for the menu's one-time
+#              "Welcome" row; `agents bar guide --welcome` removes it
 #
-# Uses: config.sh (AGENTS_RUN_DIR, AGENTS_BAR_REFRESH), util.sh (_agents_now,
-#   _agents_detach).
-# Public: agents_bar, agents_bar_poke, _agents_bar_secs.
+# The menu's own commands are here too, each a fixed word the plugin passes:
+# `agents bar start` (SwiftBar started when it is installed and not running;
+# with --login it is what the pack's LaunchAgent dev.tuidev.swiftbar runs at
+# login, and AGENTS_BAR_LOGIN=0 makes that do nothing), `agents bar guide`
+# (the menu's guide or the cheatsheet: tuidev's own copy in a terminal, else
+# the page on GitHub), `agents bar check` (`tuidev check`, else `agents
+# doctor`) and `agents bar fix` (`tuidev update --configs`, the repair
+# behind the menu's health line).
+#
+# Uses: config.sh (AGENTS_RUN_DIR, AGENTS_BAR_REFRESH, AGENTS_BAR_LOGIN),
+#   util.sh (_agents_now, _agents_detach), doctor.sh (agents_doctor, for
+#   `bar check` without tuidev).
+# Public: agents_bar, agents_bar_poke, _agents_bar_secs, _agents_bar_app.
 
 _AGENTS_BAR_GAP=2      # seconds between two pokes, at least
 _AGENTS_BAR_STALE=10   # a bar.busy this old lost its keeper: taken over
@@ -180,13 +192,126 @@ agents_bar_status() {
     printf 'backstop: %s (AGENTS_BAR_REFRESH)\n' "$AGENTS_BAR_REFRESH"
 }
 
-# agents bar poke [--settle] | status
+# --- The menu's own commands -----------------------------------------------------
+
+# Where the docs are read when tuidev's own copy is not on this machine.
+_AGENTS_BAR_DOCS="https://github.com/spfr/tuidev/blob/main/docs"
+# The menu-bar section's heading in docs/agent-workflows.md, as a pattern
+# less finds in the rendered or the plain page (a dot for each bracket, so
+# it reads the same as a basic and as an extended regex), and its anchor on
+# GitHub. test_agents_menu.sh fails when the doc's heading stops matching.
+_AGENTS_BAR_GUIDE_FIND="Menu bar .SwiftBar, macOS."
+_AGENTS_BAR_GUIDE_ANCHOR="#menu-bar-swiftbar-macos"
+# _agents_bar_tty — is there a terminal to read in (a function, so a test can say).
+_agents_bar_tty() { [[ -t 1 ]]; }
+
+# _agents_bar_app — true when SwiftBar is installed (file tests only: the
+# menu's health row asks on every refresh). Under the test harness only the
+# folders it names (AGENTS_APP_DIRS) are looked in, never this machine's.
+_agents_bar_app() {
+    local d
+    if [[ -n "${AGENTS_TESTING:-}" ]]; then
+        for d in ${AGENTS_APP_DIRS:-}; do [[ ! -d "$d/SwiftBar.app" ]] || return 0; done
+        return 1
+    fi
+    [[ -d /Applications/SwiftBar.app || -d "$HOME/Applications/SwiftBar.app" ]]
+}
+
+# agents_bar_start [--login] — start SwiftBar when it is installed and not
+# running (macOS; nothing anywhere else). --login is the run the pack's
+# LaunchAgent makes when you log in: it does nothing with AGENTS_BAR_LOGIN=0,
+# and says nothing when there is no SwiftBar to start.
+agents_bar_start() {
+    local login=false a
+    for a in "$@"; do
+        case "$a" in
+            --login) login=true ;;
+            *) echo "usage: agents bar start [--login]" >&2; return 2 ;;
+        esac
+    done
+    [[ "$login" == false || "$AGENTS_BAR_LOGIN" != 0 ]] || return 0
+    if [[ "${OSTYPE:-}" != darwin* ]]; then
+        [[ "$login" == true ]] || echo "agents: the menu bar is SwiftBar's, on macOS only" >&2
+        return 0
+    fi
+    if ! _agents_bar_app; then
+        [[ "$login" == true ]] || { echo "agents: SwiftBar is not installed: tuidev install --pack monitoring" >&2; return 1; }
+        return 0
+    fi
+    # Running already: nothing to open (an `open` would only ask it to come forward).
+    ! pgrep -xq SwiftBar 2>/dev/null || return 0
+    open -g -a SwiftBar
+}
+
+# agents_bar_guide [menu|cheatsheet] [--welcome] — read the menu's guide (the
+# menu-bar section of docs/agent-workflows.md) or the cheatsheet. In a
+# terminal, with tuidev installed beside this agents: its own copy, the
+# version you run (`tuidev docs`), opened at the menu's section when the
+# pager is less. Anywhere else (a click with no terminal, no tuidev, no
+# files): the page on GitHub, in your browser. --welcome also drops the
+# menu's one-time Welcome row (bar.welcome) and refreshes the menu.
+agents_bar_guide() {
+    local topic=menu welcome=false a doc anchor="" find="" url cli="${AGENTS_PATH%/*}/tuidev"
+    for a in "$@"; do
+        case "$a" in
+            menu|cheatsheet) topic="$a" ;;
+            --welcome)       welcome=true ;;
+            *) echo "usage: agents bar guide [menu|cheatsheet] [--welcome]" >&2; return 2 ;;
+        esac
+    done
+    case "$topic" in
+        menu)       doc=agent-workflows; anchor="$_AGENTS_BAR_GUIDE_ANCHOR"; find="$_AGENTS_BAR_GUIDE_FIND" ;;
+        cheatsheet) doc=CHEATSHEET ;;
+    esac
+    if [[ "$welcome" == true ]]; then
+        rm -f "$AGENTS_RUN_DIR/bar.welcome"
+        agents_bar_poke
+    fi
+    if [[ -x "$cli" ]] && _agents_bar_tty; then
+        if [[ -n "$find" && ( -z "${PAGER:-}" || "$PAGER" == less || "$PAGER" == "less "* ) ]]; then
+            PAGER="${PAGER:-less} '+/$find'" "$cli" docs "$doc" && return 0
+        else
+            "$cli" docs "$doc" && return 0
+        fi
+    fi
+    url="$_AGENTS_BAR_DOCS/$doc.md$anchor"
+    if [[ "${OSTYPE:-}" == darwin* ]]; then open "$url"
+    elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1
+    else printf '%s\n' "$url"; fi
+}
+
+# agents_bar_check — the menu's "Check this install": `tuidev check` (every
+# pack, the jobs, and the doctor's rows), else `agents doctor` alone.
+agents_bar_check() {
+    local cli="${AGENTS_PATH%/*}/tuidev"
+    if [[ -x "$cli" ]]; then "$cli" check; else agents_doctor; fi
+}
+
+# agents_bar_fix — the repair behind the menu's health line when Claude
+# Code's hooks, the menu plugin or SwiftBar's login job are not this
+# install's: `tuidev update --configs` writes all three again, and nothing
+# of yours.
+agents_bar_fix() {
+    local cli="${AGENTS_PATH%/*}/tuidev"
+    if [[ ! -x "$cli" ]]; then
+        echo "agents: tuidev is not installed beside agents (${cli}); from tuidev's files: ./install.sh --pack monitoring" >&2
+        return 1
+    fi
+    echo "Running: tuidev update --configs"
+    "$cli" update --configs
+}
+
+# agents bar [status] | poke [--settle] | start [--login] | guide [menu|cheatsheet] | check | fix
 agents_bar() {
     local sub="${1:-status}"
     [[ $# -gt 0 ]] && shift
     case "$sub" in
         poke)   agents_bar_poke "$@" ;;
         status) agents_bar_status ;;
-        *)      echo "usage: agents bar [status | poke [--settle]]" >&2; return 2 ;;
+        start)  agents_bar_start "$@" ;;
+        guide)  agents_bar_guide "$@" ;;
+        check)  agents_bar_check ;;
+        fix)    agents_bar_fix ;;
+        *)      echo "usage: agents bar [status | poke [--settle] | start [--login] | guide [menu|cheatsheet] | check | fix]" >&2; return 2 ;;
     esac
 }

@@ -295,6 +295,7 @@ power	automatic
 hist	ok	5400	test	3000
 lid	off	-	0	28800
 memg	none	-	8388608	25165824	0	-	-	-	0
+health	version	-	-
 conf	AGENTS_BAR_TITLE	triage awake
 conf	AGENTS_BAR_SECTIONS	needs review running parked limits today stale hogs machines awake system
 conf	AGENTS_BAR_ICON	terminal
@@ -304,5 +305,7 @@ conf	AGENTS_LID	1
 conf	AGENTS_CONF	@TMP@/none.conf
 conf	AGENTS_AUTO_REAP	0
 conf	AGENTS_MEM_GUARD	kill
+conf	AGENTS_DESKTOP	1
+conf	AGENTS_BAR_LOGIN	1
 conf	AGENTS_SERVICE_PATH	^/(usr/libexec|usr/sbin|sbin)/|^/System/Library/(CoreServices|PrivateFrameworks|Frameworks/CoreServices\.framework)/
 [rc=0]

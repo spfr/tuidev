@@ -382,8 +382,12 @@ menu_case() {   # NAME TSV_FILE
 ( agents_main tsv ) > "$tmp/tsv.raw" 2>/dev/null || true
 menu_case menu "$tmp/tsv.raw"
 # The same with the Usage section (two Claude accounts, a CLI by model, a
-# window past 80%) and Herdr's maintenance (a session works: no restart).
+# window past 80%), Herdr's maintenance (a session works: no restart), and a
+# health line with an installed version and two things to repair (a made-up
+# version: the fixture's own tsv has none recorded, and says "all good").
 { cat "$tmp/tsv.raw"; printf '%s\n' \
+    $'health\tversion\t9.9.9\tmissing' $'health\tproblem\thooks\tClaude Code\'s hooks do not call agents' \
+    $'health\tproblem\tlogin\tSwiftBar does not start at login' \
     $'limit\tClaude\t5h\t86\t14:05\tclaude\t60' $'limit\tClaude\tweek\t41\tMon 09:00\tclaude\t60' \
     $'limit\tClaude · work\t5h\t12\t15:40\tclaude:work\t300' $'limit\tCodex\tweek\t0\t-\tcodex\t5400' \
     $'limit\tAntigravity · Claude and GPT\tweek\t3\t-\tagy:3p\t900' $'limit\tAntigravity · Gemini\t5h\t9\t21:10\tagy:gemini\t900' \
