@@ -45,10 +45,11 @@ tuidev_git_defaults() {
     tuidev_git_default rerere.enabled true
 
     # Stacked, agent-heavy branch work: fixup!/squash! commits land where they
-    # belong, dirty trees survive a rebase, and stacked branch refs follow.
+    # belong and dirty trees survive a rebase. Not rebase.updateRefs: it makes
+    # every rebase move other branches too, which plain rebase does not do.
+    # Migration 202612041300 unsets the one earlier installs set.
     tuidev_git_default rebase.autoSquash true
     tuidev_git_default rebase.autoStash true
-    tuidev_git_default rebase.updateRefs true
 
     tuidev_git_default push.autoSetupRemote true
     # Not push.followTags: a plain `git push` would then push annotated tags
