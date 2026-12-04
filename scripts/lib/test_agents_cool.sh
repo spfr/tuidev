@@ -1,8 +1,9 @@
 #!/bin/bash
 # Unit tests for fan control: lib/agents/cool.sh (the daemon's status file,
 # `agents cool`, the tsv's cool row), the menu's Fans line and `temp` title
-# token, and tuidev-fan's curve (lib/fan/tuidev-fan.swift, built here when
-# swiftc is around; its `curve` command needs no fans and no root).
+# token, and tuidev-fan's curve, takeover and hand-back (lib/fan/tuidev-fan.swift,
+# built here when swiftc is around; its `curve` and `selftest` commands need
+# no fans and no root).
 # Run: bash scripts/lib/test_agents_cool.sh  -> exit 0 on pass.
 #
 # Everything runs in temp dirs with a fixed clock (AGENTS_NOW), a stand-in
@@ -156,8 +157,9 @@ printf '%s\n' "$sys" "cool${T}absent${T}-${T}-${T}-${T}-${T}-${T}-${T}-" > "$tmp
 pass "menu: Fans line with Cool/Balanced/Quiet/Max/Off under System, not applied (with why) when the daemon can't take them or hand them back, stopped when stale, none without the pack; temp token"
 
 # --- 5. The curve (tuidev-fan curve) --------------------------------------------------------
+# The module cache goes to the temp dir: a sandbox denies the default one.
 if [[ "$(uname)" == Darwin ]] && command -v swiftc >/dev/null 2>&1 \
-    && swiftc -O -swift-version 5 "$REPO_DIR/lib/fan/tuidev-fan.swift" -o "$tmp/tuidev-fan" 2>"$tmp/swiftc.err"; then
+    && swiftc -O -swift-version 5 -module-cache-path "$tmp/mc" "$REPO_DIR/lib/fan/tuidev-fan.swift" -o "$tmp/tuidev-fan" 2>"$tmp/swiftc.err"; then
     c() { "$tmp/tuidev-fan" curve "$@"; }
     [[ "$(c 59 0)" == macos && "$(c 60 0)" == 1350 && "$(c 80 0)" == 3880 && "$(c 95 0)" == 5777 && "$(c 104 0)" == 5777 ]] \
         || fail "curve: 59→$(c 59 0) 60→$(c 60 0) 80→$(c 80 0) 95→$(c 95 0)"
@@ -174,8 +176,18 @@ if [[ "$(uname)" == Darwin ]] && command -v swiftc >/dev/null 2>&1 \
     rc=0; c nan 0 >/dev/null 2>&1 || rc=$?
     [[ $rc -eq 2 && "$(c 70 0 auto 60 60 1350 5777)" == 5777 ]] || fail "nan ($rc) or low = high did not hold"
     pass "curve: balanced 60–95 °C, cool 55–85, quiet 70–100; macOS below, full at heavy pressure, hysteresis and a gentle fall"
+
+    # --- 6. Takeover and hand-back (tuidev-fan selftest) ------------------------------------
+    # The daemon's own ticks against a scripted SMC inside the binary: a fan
+    # macOS yields on a later write, one it keeps for all 50 (every fan asked
+    # for is written back, whatever it reads), one it yields late, and a
+    # hand-back the SMC refuses. No hardware is read or written.
+    out="$("$tmp/tuidev-fan" selftest 2>&1)" || fail "tuidev-fan selftest: $out"
+    [[ "$out" == "selftest: ok" ]] || fail "tuidev-fan selftest said: $out"
+    pass "selftest: taken on write N; a failed takeover hands every fan back, a late one after two ticks; a refused hand-back is retried"
 else
-    echo "SKIP: tuidev-fan curve (needs macOS and swiftc)"
+    # With swiftc here, say why it did not build: a skip must not hide an error.
+    echo "SKIP: tuidev-fan curve and selftest (needs macOS and swiftc)$(sed -n '1s/^/: /p' "$tmp/swiftc.err" 2>/dev/null)"
 fi
 
 echo "all cool tests passed"

@@ -14,6 +14,8 @@
 //   curve TEMP [PRESSURE] [MODE LOW HIGH MIN MAX PREVIOUS]
 //                        the RPM the curve asks for, or "macos" (no hardware:
 //                        the tests run it)
+//   selftest             takeover and hand-back against a scripted SMC (no
+//                        hardware either: the tests run it)
 //
 // Apple has no public fan API: this writes the SMC keys the established fan
 // tools write (F<n>Md mode, F<n>Tg target). The mode write is read back and
@@ -26,7 +28,9 @@
 // at, and never set below its own minimum; heavy thermal pressure means full
 // speed. Every failure, exit signal and system sleep hands the fans back to
 // macOS, and the daemon releases them when it starts (launchd restarts it
-// after a crash). The SoC's own thermal protection keeps working underneath.
+// after a crash). A takeover that gives up writes automatic mode whatever the
+// fan reads and checks it again, because macOS can yield a fan late. The SoC's
+// own thermal protection keeps working underneath.
 //
 // Build: swiftc -O -swift-version 5 lib/fan/tuidev-fan.swift -o tuidev-fan
 
@@ -66,6 +70,8 @@ enum SMCError: Error, CustomStringConvertible {
     case badValue(String)
     /// The SMC took the write, and the key still reads something else.
     case notApplied(String, Double)
+    /// Written back to automatic, twice, and the key still reads manual.
+    case stillManual(String, Double)
 
     var description: String {
         switch self {
@@ -75,6 +81,7 @@ enum SMCError: Error, CustomStringConvertible {
         case .notFound(let key): return "\(key): no such key"
         case .badValue(let key): return "\(key): unexpected type or size"
         case .notApplied(let key, let now): return "\(key): the SMC took the write, but it still reads \(whole(now)) (macOS kept the fan)"
+        case .stillManual(let key, let now): return "\(key): written back to automatic, but it still reads \(whole(now)) (the fan is still manual)"
         }
     }
 }
@@ -84,7 +91,17 @@ func fourCCString(_ v: UInt32) -> String {
     String(decoding: [UInt8(v >> 24 & 0xff), UInt8(v >> 16 & 0xff), UInt8(v >> 8 & 0xff), UInt8(v & 0xff)], as: UTF8.self)
 }
 
-final class SMC {
+/// What Machine asks of the SMC. `selftest` puts a scripted one behind it.
+protocol SMCAccess: AnyObject {
+    var lock: NSRecursiveLock { get }
+    func exists(_ key: String) -> Bool
+    func read(_ key: String) throws -> (type: String, bytes: [UInt8])
+    func write(_ key: String, _ bytes: [UInt8]) throws
+    func number(_ key: String) throws -> Double
+    func keys() throws -> [String]
+}
+
+final class SMC: SMCAccess {
     private static let selector: UInt32 = 2
     private enum Command: UInt8 { case readBytes = 5, writeBytes = 6, readIndex = 8, readInfo = 9 }
     private var conn: io_connect_t = 0
@@ -201,7 +218,9 @@ struct Fan {
 func whole(_ x: Double) -> Int { x.isFinite ? Int(x.rounded()) : 0 }
 
 final class Machine {
-    let smc: SMC
+    let smc: SMCAccess
+    /// Every wait between SMC calls (`selftest` doesn't wait).
+    var pause: (useconds_t) -> Void = { _ = usleep($0) }
     /// The SoC's die sensors: performance cores (Tp*), efficiency cores (Te*)
     /// and GPU (Tg*), the same key families on every M-series chip. Found
     /// once, by enumeration.
@@ -217,6 +236,7 @@ final class Machine {
     }()
 
     init() throws { smc = try SMC() }
+    init(smc: SMCAccess) { self.smc = smc }
 
     var fanCount: Int { Int((try? smc.number("FNum")) ?? 0) }
 
@@ -259,7 +279,7 @@ final class Machine {
         var last: Error = SMCError.unavailable("never tried")
         for attempt in 0..<attempts {
             do { try body(); return } catch { last = error }
-            if attempt < attempts - 1 { usleep(delay) }
+            if attempt < attempts - 1 { pause(delay) }
         }
         throw last
     }
@@ -293,10 +313,10 @@ final class Machine {
         if taken() { return 1 }
         if smc.exists("Ftst"), try smc.number("Ftst") != 1 {
             try retry(20, delay: 50_000) { try smc.write("Ftst", [1]) }
-            usleep(3_000_000)
+            pause(3_000_000)
         }
         for write in 2...Machine.takeWrites {
-            usleep(100_000)
+            pause(100_000)
             if taken() { return write }
         }
         throw last
@@ -309,18 +329,40 @@ final class Machine {
     }
 
     /// Hand every fan back to macOS: automatic mode, then Ftst cleared.
-    func release() throws {
+    /// A fan that reads automatic already is left alone, except those in
+    /// `gaveUp`, the fans of a takeover that failed: macOS can yield a fan
+    /// late, after its mode read 0 here, and it would then sit in manual mode
+    /// with nobody driving it. Those are written whatever they read, read
+    /// back 300 ms later and written again if they are manual by then; one
+    /// that still reads manual after that is a failure (the caller retries).
+    func release(gaveUp: Set<Int> = []) throws {
         var failure: Error?
         for id in 0..<fanCount {
             let key = modeKey(id)
             do {
-                if try smc.number(key) != 0 { try retry(10, delay: 50_000) { try smc.write(key, [0]) } }
+                if try gaveUp.contains(id) || smc.number(key) != 0 { try retry(10, delay: 50_000) { try smc.write(key, [0]) } }
             } catch { failure = error }
         }
         if smc.exists("Ftst"), (try? smc.number("Ftst")) != 0 {
             do { try retry(10, delay: 50_000) { try smc.write("Ftst", [0]) } } catch { failure = error }
         }
+        if !gaveUp.isEmpty { pause(300_000) }
+        for id in gaveUp.sorted() {
+            let key = modeKey(id)
+            do {
+                if try smc.number(key) == 0 { continue }
+                try retry(10, delay: 50_000) { try smc.write(key, [0]) }
+                let now = try smc.number(key)
+                if now != 0 { failure = SMCError.stillManual(key, now) }
+            } catch { failure = error }
+        }
         if let failure { throw failure }
+    }
+
+    /// Automatic mode for one fan, whatever it reads, and no other touched.
+    func handBack(_ id: Int) throws {
+        let key = modeKey(id)
+        try retry(10, delay: 50_000) { try smc.write(key, [0]) }
     }
 }
 
@@ -490,11 +532,17 @@ func tryHold(_ m: Machine, rpm requested: Double?, seconds: Int) throws {
     guard !fans.isEmpty else { fail("this Mac has no fans") }
     // Holding the SMC's lock while releasing and exiting: the main thread
     // can't take a fan back in between.
-    onExitSignal { m.smc.lock.lock(); try? m.release(); print("interrupted: fans released to macOS") }
+    // Interrupted or refused halfway through a takeover, every fan is handed
+    // back whatever it reads: no daemon runs to catch one macOS yields late.
+    let all = Set(fans.map { $0.id })
+    onExitSignal { m.smc.lock.lock(); try? m.release(gaveUp: all); print("interrupted: fans released to macOS") }
+    func take(_ id: Int) throws -> Int {
+        do { return try m.takeControl(id) } catch { try? m.release(gaveUp: all); throw error }
+    }
     let rpm = requested ?? (fans[0].min + fans[0].max) / 2
     print("taking the fans, holding \(whole(rpm)) rpm for \(seconds)s…")
     for f in fans {
-        let writes = try m.takeControl(f.id)
+        let writes = try take(f.id)
         print("  fan \(f.id): taken on mode write \(writes) of \(Machine.takeWrites)")
         try m.setTarget(f.id, rpm: min(max(rpm, f.min), f.max))
     }
@@ -505,7 +553,7 @@ func tryHold(_ m: Machine, rpm requested: Double?, seconds: Int) throws {
             if !f.manual {
                 reverts += 1
                 print("  \(second)s fan \(f.id): macOS took it back; taking it again")
-                try m.takeControl(f.id)
+                _ = try take(f.id)
                 try m.setTarget(f.id, rpm: min(max(rpm, f.min), f.max))
             }
         }
@@ -562,6 +610,11 @@ final class Daemon {
     /// A hand-back that failed: the fans may still be ours. It is tried
     /// again every tick, and stands (ahead of lastError) until one works.
     var releaseError: String?
+    /// The fans this process has asked macOS for since it started, and how
+    /// many ticks in a row each has read manual while we hold nothing
+    /// (releaseStrays). Another fan tool's fans are never in here.
+    var attempted: Set<Int> = []
+    var strays: [Int: Int] = [:]
     var interval = Daemon.busyInterval
     let timer = DispatchSource.makeTimerSource(queue: .main)
     var watchers: [String: DispatchSourceFileSystemObject] = [:]
@@ -576,11 +629,27 @@ final class Daemon {
         settings = Settings.load(from: dir)
     }
 
-    func releaseAll(_ why: String) {
-        do { try m.release(); releaseError = nil } catch { releaseError = "release failed: \(error)" }
+    func releaseAll(_ why: String, gaveUp: Set<Int> = []) {
+        do { try m.release(gaveUp: gaveUp); releaseError = nil } catch { releaseError = "release failed: \(error)" }
         lastError = why
         engaged = false
         targets.removeAll()
+        strays.removeAll()
+    }
+
+    /// While we hold nothing and want nothing: a fan this process once asked
+    /// for that reads manual two ticks in a row is one macOS yielded late,
+    /// after the takeover gave up and handed it back. Nobody drives it, so
+    /// it goes back to macOS. `fans` must be a reading from this tick.
+    func releaseStrays(_ fans: [Fan]) {
+        guard !engaged, releaseError == nil else { return }
+        for f in fans where f.controllable && attempted.contains(f.id) {
+            guard f.manual else { strays[f.id] = nil; continue }
+            strays[f.id, default: 0] += 1
+            guard strays[f.id, default: 0] >= 2 else { continue }
+            strays[f.id] = nil
+            do { try m.handBack(f.id) } catch { releaseError = "release failed: \(error)" }
+        }
     }
 
     /// One reading and, when it calls for it, one change: the SoC's
@@ -591,7 +660,9 @@ final class Daemon {
             // A hand-back that failed is tried here too; the takeover's
             // error stays underneath it.
             if releaseError != nil { releaseAll(lastError) }
-            writeStatus(temp: smoothed, pressure: m.thermalPressure(), fans: (try? m.fans()) ?? [])
+            let fans = (try? m.fans()) ?? []
+            releaseStrays(fans)
+            writeStatus(temp: smoothed, pressure: m.thermalPressure(), fans: fans)
             return
         }
         backoffUntil = nil
@@ -612,12 +683,17 @@ final class Daemon {
             let why = settings.mode == .off ? "" : "no temperature: \(error)"
             if engaged || releaseError != nil { releaseAll(why) } else { lastError = why }
             lastTick = now
-            writeStatus(temp: nil, pressure: pressure, fans: (try? m.fans()) ?? [])
+            let fans = (try? m.fans()) ?? []
+            releaseStrays(fans)
+            writeStatus(temp: nil, pressure: pressure, fans: fans)
             reschedule()
             return
         }
         lastTick = now
         var fans: [Fan] = []
+        // The fans this tick asks macOS for: if it fails, they are handed
+        // back whatever they read.
+        var asked: Set<Int> = []
         do {
             fans = try m.fans()
             var want: [Int: Double] = [:]
@@ -639,7 +715,7 @@ final class Daemon {
                 // Nothing to take now: an earlier error (a takeover that
                 // failed, a temperature that was missing) is history, not
                 // the state of things. A hand-back that failed is tried again.
-                if engaged || releaseError != nil { releaseAll("") } else { lastError = "" }
+                if engaged || releaseError != nil { releaseAll("") } else { lastError = ""; releaseStrays(fans) }
             } else {
                 for f in fans {
                     guard let rpm = want[f.id] else {
@@ -651,6 +727,8 @@ final class Daemon {
                     if !f.manual {
                         // macOS took it back from us, or the first take.
                         if targets[f.id] != nil { reverts += 1 }
+                        asked.insert(f.id)
+                        attempted.insert(f.id)
                         try m.takeControl(f.id)
                         try m.setTarget(f.id, rpm: rpm)
                         targets[f.id] = rpm
@@ -667,7 +745,7 @@ final class Daemon {
             }
             failures = 0
         } catch {
-            releaseAll("\(error)")
+            releaseAll("\(error)", gaveUp: asked)
             // A Mac whose firmware keeps refusing: stop trying for a while
             // rather than toggling Ftst every tick, and say so in the status.
             failures += 1
@@ -962,9 +1040,142 @@ func uninstall(_ m: Machine?) throws {
     print("uninstalled: the fans are macOS's again")
 }
 
+// MARK: - Self-test
+
+/// `selftest`'s SMC: two fans and one die sensor, scripted to do what a real
+/// Mac can't be asked for on demand (keep a fan, yield it late, refuse a
+/// hand-back). No hardware behind it.
+final class ScriptedSMC: SMCAccess {
+    let lock = NSRecursiveLock()
+    var values: [String: Double] = [
+        "FNum": 2, "Tp01": 50,
+        "F0Ac": 1400, "F0Tg": 1400, "F0Mn": 1350, "F0Mx": 5777, "F0Md": 0,
+        "F1Ac": 1400, "F1Tg": 1400, "F1Mn": 1350, "F1Mx": 5777, "F1Md": 0,
+    ]
+    /// How many more writes of 1 a mode key takes and ignores.
+    var keeps: [String: Int] = [:]
+    /// While set, a write of 0 to a mode key is refused.
+    var refusesRelease = false
+    /// Every one-byte write asked for, in order ("F0Md=1"), refused or not.
+    var log: [String] = []
+
+    func exists(_ key: String) -> Bool { values[key] != nil }
+    func keys() throws -> [String] { Array(values.keys) }
+    func number(_ key: String) throws -> Double {
+        guard let v = values[key] else { throw SMCError.notFound(key) }
+        return v
+    }
+    func read(_ key: String) throws -> (type: String, bytes: [UInt8]) { ("flt ", Float(try number(key)).bytes) }
+    func write(_ key: String, _ bytes: [UInt8]) throws {
+        guard exists(key), let byte = bytes.first else { throw SMCError.notFound(key) }
+        if bytes.count == 4 {
+            values[key] = Double(bytes.withUnsafeBytes { $0.loadUnaligned(as: Float.self) })
+            return
+        }
+        log.append("\(key)=\(byte)")
+        if key.hasSuffix("Md") {
+            if byte == 0, refusesRelease { throw SMCError.firmware(key, 0x82) }
+            // With an Ftst flag a fan is yielded only once it is set.
+            if byte == 1, values["Ftst"] == 0 { return }
+            if byte == 1, let left = keeps[key], left > 0 { keeps[key] = left - 1; return }
+        }
+        values[key] = Double(byte)
+    }
+}
+
+/// Takeover and hand-back, the daemon's ticks included, against ScriptedSMC.
+func selftest() -> Never {
+    var failed = 0
+    func check(_ ok: Bool, _ what: String) {
+        if !ok { failed += 1; print("FAIL: \(what)") }
+    }
+    // No such folder: the settings are the defaults, and no status file is written.
+    let dir = URL(fileURLWithPath: "/nonexistent/tuidev-fan-selftest", isDirectory: true)
+    // Kept to the end: a daemon's timer is never resumed here, and libdispatch
+    // traps when such a source is released.
+    var kept: [Daemon] = []
+    func rig(_ mode: Settings.Mode) -> (ScriptedSMC, Machine, Daemon) {
+        let smc = ScriptedSMC()
+        let m = Machine(smc: smc)
+        m.pause = { _ in }
+        let d = Daemon(m, dir: dir)
+        d.settings.mode = mode
+        kept.append(d)
+        return (smc, m, d)
+    }
+
+    // A fan macOS yields on the third write; one that waits for Ftst.
+    var (smc, m, d) = rig(.off)
+    smc.keeps["F0Md"] = 2
+    check((try? m.takeControl(0)) == 3 && smc.values["F0Md"] == 1, "a fan yielded on the third write is taken on write 3")
+    check(!smc.log.contains { $0.hasPrefix("Ftst") }, "no Ftst key, and Ftst was written")
+    smc.values["Ftst"] = 0
+    check((try? m.takeControl(1)) == 2 && smc.values["Ftst"] == 1, "a fan that waits for Ftst is taken on write 2, with Ftst set")
+    try? m.release()
+    check(smc.values["F0Md"] == 0 && smc.values["F1Md"] == 0 && smc.values["Ftst"] == 0, "release leaves a fan manual or Ftst set")
+
+    // Fan 0 is taken, fan 1 never: after 50 writes both are written back,
+    // fan 1 although it reads 0, and fan 0 again when it reads manual 300 ms
+    // later (yielded late).
+    (smc, m, d) = rig(.max)
+    smc.keeps["F1Md"] = .max
+    m.pause = { [smc] in if $0 == 300_000 { smc.values["F0Md"] = 1 } }
+    d.tick()
+    check(smc.log.filter { $0 == "F1Md=1" }.count == Machine.takeWrites, "a fan macOS keeps is not asked for \(Machine.takeWrites) times")
+    check(Array(smc.log.suffix(3)) == ["F0Md=0", "F1Md=0", "F0Md=0"], "a failed takeover does not write every fan it asked for back, and check: \(smc.log.suffix(4))")
+    check(smc.values["F0Md"] == 0 && smc.values["F1Md"] == 0 && !d.engaged && d.releaseError == nil, "a failed takeover leaves a fan manual")
+    check(d.lastError.hasPrefix("F1Md") && d.lastError.contains("macOS kept the fan"), "a failed takeover does not say why: \(d.lastError)")
+
+    // Yielded later still, with nothing wanted: handed back on the second
+    // tick it reads manual. A fan this process never asked for is not ours.
+    m.pause = { _ in }
+    d.settings.mode = .off
+    smc.values["F1Md"] = 1
+    smc.log.removeAll()
+    d.tick()
+    check(smc.log.isEmpty, "a fan manual for one tick is written already: \(smc.log)")
+    d.tick()
+    check(smc.log == ["F1Md=0"] && smc.values["F1Md"] == 0 && d.releaseError == nil, "a fan we asked for, manual for two ticks, is not handed back: \(smc.log)")
+    (smc, m, d) = rig(.off)
+    smc.values["F0Md"] = 1
+    for _ in 1...3 { d.tick() }
+    check(smc.log.isEmpty && smc.values["F0Md"] == 1, "a fan this process never asked for was written: \(smc.log)")
+
+    // The same while backing off after three failures.
+    (smc, m, d) = rig(.max)
+    smc.keeps["F0Md"] = .max
+    for _ in 1...3 { d.tick() }
+    check(d.backoffUntil != nil && d.lastError.hasPrefix("fan control failed 3 times"), "three failures do not back off: \(d.lastError)")
+    smc.values["F0Md"] = 1
+    smc.log.removeAll()
+    d.tick(); d.tick()
+    check(smc.log == ["F0Md=0"] && smc.values["F0Md"] == 0, "a late fan is not handed back while backing off: \(smc.log)")
+
+    // A hand-back the SMC refuses stands as the error, is tried again every
+    // tick, and clears when one works.
+    (smc, m, d) = rig(.max)
+    smc.keeps["F1Md"] = .max
+    smc.refusesRelease = true
+    d.tick()
+    check(d.releaseError?.hasPrefix("release failed") == true && !d.engaged && smc.values["F0Md"] == 1, "a refused hand-back is not the error: \(d.releaseError ?? "none")")
+    d.settings.mode = .off
+    smc.log.removeAll()
+    d.tick()
+    check(smc.log.contains("F0Md=0") && d.releaseError != nil && smc.values["F0Md"] == 1, "a refused hand-back is not tried again: \(smc.log)")
+    smc.refusesRelease = false
+    d.tick()
+    check(d.releaseError == nil && d.lastError.isEmpty && smc.values["F0Md"] == 0, "a hand-back that works does not clear the error: \(d.releaseError ?? d.lastError)")
+
+    print(failed == 0 ? "selftest: ok" : "selftest: \(failed) failed")
+    exit(failed == 0 ? 0 : 1)
+}
+
 // MARK: - Main
 
 let args = Array(CommandLine.arguments.dropFirst())
+
+// Takeover and hand-back against a scripted SMC: no hardware, no root.
+if args.first == "selftest" { selftest() }
 
 // The curve alone, on numbers: no SMC, so it runs anywhere.
 if args.first == "curve" {
