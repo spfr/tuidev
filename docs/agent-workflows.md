@@ -531,7 +531,7 @@ A test that leaks can take a Mac's memory in under a minute: one node process an
 
 What it does:
 
-- **Warns** when a process in an agent tree (the agent itself included) passes the warning, and again at each doubling: a notification names the process, the script it runs, its project and session (`node (invoiceTotalSum.test.js) in store holds 16.6G; stopped at 24.0G`), and a click jumps to that session. Each is said once per process: one that hovers at the warning, or that the guard stops watching for a while and then sees again, is not warned about a second time, only one that fell an eighth under the warning and climbed back. One growing faster than `AGENTS_MEM_RATE` (200 MB/s) gets one warning too. A process outside every agent tree (your apps, a system service, another user's process) gets neither, whatever it holds: no notification and no incident, only its line in `agents mem check` and its plain row among the [hogs](#what-runs-agents---pack-monitoring). The warning is the smaller of `AGENTS_MEM_WARN` (8 GB) and 60% of the stop size, so it always comes before the stop.
+- **Warns** when a process in an agent tree (the agent itself included) passes the warning, and again at each doubling: a notification names the process, the script it runs, its project and session (`node (invoiceTotalSum.test.js) in store holds 16.6G; stopped at 24.0G`), then the command that [mutes](#muting-a-program-you-know-about) it, and a click jumps to that session. Each is said once per process: one that hovers at the warning, or that the guard stops watching for a while and then sees again, is not warned about a second time, only one that fell an eighth under the warning and climbed back. One growing faster than `AGENTS_MEM_RATE` (200 MB/s) gets one warning too. A process outside every agent tree (your apps, a system service, another user's process) gets neither, whatever it holds: no notification and no incident, only its line in `agents mem check` and its plain row among the [hogs](#what-runs-agents---pack-monitoring). The warning is the smaller of `AGENTS_MEM_WARN` (8 GB) and 60% of the stop size, so it always comes before the stop.
 - **Stops** a process in an agent tree, below the agent and yours, past `AGENTS_MEM_KILL` (half the RAM), or the largest such past the warning while macOS reports critical memory pressure. It stops the tree through the same engine as `agents kill`: its refusals, a start-time check, SIGTERM, then SIGKILL after `AGENTS_GRACE`. An agent session itself is only ever warned about; your apps and other users' processes, outside every agent tree, are neither stopped nor warned about.
 - **Escalates to the tool command.** When it stops the same script again under the same tool command (the command the agent started, such as a test runner) within 120 seconds, that runner keeps restarting it, so the guard stops the tool command's tree instead. Never the agent, and never anything outside the agent's tree.
 - **Records** every warning (so none for a process outside every agent tree), stop and escalation in `memory.tsv` in the data directory (`epoch event pid name label project session footprint rss free% swap`, then why for an escalation; names only), and stops in `events.tsv`. A turn to critical pressure is recorded with the biggest process at the time, so the next morning `agents mem` says what happened.
@@ -564,11 +564,33 @@ agents mem                # the view above
 agents mem check -n       # what the guard would do right now
 agents mem log 20         # the last incidents
 agents mem restart        # after editing the settings (Linux: systemctl --user restart tuidev-memguard.service)
+agents mem mute idea      # no size warning about a program you know about (below)
 ```
 
 `AGENTS_MEM_GUARD=warn` keeps the warnings and the log but never stops anything; `off` turns the guard off. On Linux, RSS stands in for the footprint and `/proc/meminfo` for the machine; without systemd (a container), run `agents mem guard` in a tmux pane.
 
-**What it costs.** A look with nothing large running is one `ps` snapshot, about 0.05 s of CPU. A footprint sample costs more, so the guard samples a process it could stop on every look while it is past half the warning, and any other large process (an app, a VM, an agent session) only when its RSS moves by an eighth (at least 512 MB) or every 5 minutes, unless memory pressure is up.
+**What it costs.** A look with nothing large running is one `ps` snapshot, about 0.05 s of CPU. A footprint sample costs more, so the guard samples a process it could stop on every look while it is past half the warning, and any other large process (an app, a VM, an agent session) only when its RSS moves by an eighth (at least 512 MB) or every 5 minutes, unless memory pressure is up. The [mutes](#muting-a-program-you-know-about) add one small file read a look and no process.
+
+#### Muting a program you know about
+
+An IDE or a JVM that runs in an agent session can sit past the warning all day, and each new one is warned about once. `agents mem mute idea` says you know. The warning's notification ends with that command.
+
+- **It names a program, not a process.** The identity is what `agents mem` shows under PROCESS: the executable's own name (`idea`), with the script for an interpreter (`node (server.js)`). The mute therefore holds when the program restarts. A PID stands for the program it runs (`agents mem mute 2141`), a program's name alone (`node`) for its largest process, and a program that has ended is muted from its last warning.
+- **It acknowledges a size.** The mute records the footprint at that moment and holds size warnings back only under the larger of 1.5 times that size and that size plus 2 GB (muted at 9 GB: quiet to 13.5 GB; at 3 GB: to 5 GB). Past it the guard speaks, once per process: `idea in store holds 14.0G: it grew past what you muted (9.0G, quiet up to 13.5G)`. Mute it again to accept the new size.
+- **It never mutes danger.** The stop size, the escalation and the growth warning work as before, and nothing is held back while memory pressure is critical. A warning held back is not used up: when the mute ends, one still due is said once.
+- **It ends by itself.** A mute lasts 30 days after it last applied to a running process, so one for a tool you stopped using goes away and one for a tool you use every day stays. `--for 7d` sets a deadline instead, and `--forever` neither.
+
+```bash
+agents mem mute idea       # or a PID; --for 7d, --forever
+agents mem mutes           # each mute: its size, the size the guard speaks past, when it ends
+agents mem unmute idea     # or --all
+```
+
+`agents mem` marks a muted row (`idea · muted to 13.5G`) and counts the mutes in the guard's line. The guard reads them at every look (`memguard.mutes` in the run directory, names only), so a mute works at once, without a restart, and it drops the ones that ended. A mute covers the size warning wherever it is said, an app's line in `agents mem check` included; the [hogs](#what-runs-agents---pack-monitoring) list every large process as before.
+
+For settings kept in a file, `AGENTS_MEM_IGNORE=idea,node (server.js)` lists programs whose size is never warned about, by the same identity or by the program alone (`node`: every script it runs). It has no size and no end, and the same limits: only the size warning goes. Like the other settings it needs `agents mem restart`.
+
+The guard does not quiet a process by itself because most of its footprint is compressed or swapped: that is also what a leak looks like while the compressor keeps up with it.
 
 ### Keep awake: `agents awake`
 
@@ -1003,6 +1025,7 @@ The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf)
 | `AGENTS_MEM_RATE` | `200` | MB/s of growth that gets a process in an agent tree one warning |
 | `AGENTS_MEM_POLL` | `5` | Seconds between the guard's looks while something needs watching |
 | `AGENTS_MEM_IDLE` | `20` | Seconds between looks when nothing does (a minute with no agent session), clamped so a runaway at 4x `AGENTS_MEM_RATE` can't get from half the warning to the stop size between two looks |
+| `AGENTS_MEM_IGNORE` | empty | Programs whose size the guard never warns about, comma-separated, as `agents mem` names them (`idea`, `node (server.js)`) or by the program alone (`node`); the stop, the growth warning and critical pressure are not covered. [`agents mem mute`](#muting-a-program-you-know-about) does it for one machine, up to a size |
 | **History** | | |
 | `AGENTS_HISTORY` | `1` | Keep a local history under `~/.local/state/tuidev/agents` (names only; nothing leaves the machine). `0` records nothing |
 | `AGENTS_HISTORY_DAYS` | `30` | Days of history kept |
