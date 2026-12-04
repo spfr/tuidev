@@ -329,7 +329,9 @@ final class Machine {
     }
 
     /// Hand every fan back to macOS: automatic mode, then Ftst cleared.
-    /// A fan that reads automatic already is left alone, except those in
+    /// Only a fan that reads manual (1) is written: one macOS already runs
+    /// reads 0 on some Macs and 3 on others, and there the SMC refuses the
+    /// write. The exception is the fans in
     /// `gaveUp`, the fans of a takeover that failed: macOS can yield a fan
     /// late, after its mode read 0 here, and it would then sit in manual mode
     /// with nobody driving it. Those are written whatever they read, read
@@ -340,8 +342,12 @@ final class Machine {
         for id in 0..<fanCount {
             let key = modeKey(id)
             do {
-                if try gaveUp.contains(id) || smc.number(key) != 0 { try retry(10, delay: 50_000) { try smc.write(key, [0]) } }
-            } catch { failure = error }
+                if try gaveUp.contains(id) || smc.number(key) == 1 { try retry(10, delay: 50_000) { try smc.write(key, [0]) } }
+            } catch {
+                // Refused, and the fan is not manual: it is macOS's already.
+                if let now = try? smc.number(key), now != 1 { continue }
+                failure = error
+            }
         }
         if smc.exists("Ftst"), (try? smc.number("Ftst")) != 0 {
             do { try retry(10, delay: 50_000) { try smc.write("Ftst", [0]) } } catch { failure = error }
@@ -350,10 +356,10 @@ final class Machine {
         for id in gaveUp.sorted() {
             let key = modeKey(id)
             do {
-                if try smc.number(key) == 0 { continue }
+                if try smc.number(key) != 1 { continue }
                 try retry(10, delay: 50_000) { try smc.write(key, [0]) }
                 let now = try smc.number(key)
-                if now != 0 { failure = SMCError.stillManual(key, now) }
+                if now == 1 { failure = SMCError.stillManual(key, now) }
             } catch { failure = error }
         }
         if let failure { throw failure }
@@ -911,12 +917,16 @@ enum Paths {
 }
 
 @discardableResult
-func launchctl(_ args: String...) -> Int32 {
+func launchctl(_ args: String...) -> Int32 { launchctl(args, quiet: true) }
+
+/// `quiet: false` lets launchctl's own error through, for the call whose
+/// failure the user has to act on.
+func launchctl(_ args: [String], quiet: Bool) -> Int32 {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
     p.arguments = args
     p.standardOutput = FileHandle.nullDevice
-    p.standardError = FileHandle.nullDevice
+    if quiet { p.standardError = FileHandle.nullDevice }
     do { try p.run() } catch { return -1 }
     p.waitUntilExit()
     return p.terminationStatus
@@ -990,6 +1000,32 @@ func checkRootPath(_ path: String) throws {
     }
 }
 
+/// `launchctl bootout` returns while the old daemon is still handing the fans
+/// back (up to the plist's ExitTimeOut), and a bootstrap in that window fails.
+/// Wait until launchd no longer knows the service; false when it still does.
+@discardableResult
+func waitUntilUnloaded() -> Bool {
+    for n in 0..<350 {
+        if launchctl("print", "system/\(Paths.label)") != 0 { return true }
+        if n == 10 { print("waiting for the running daemon to hand the fans back and stop…") }
+        usleep(200_000)
+    }
+    return false
+}
+
+/// Start the daemon. `oldGone`: launchd had dropped the previous one before
+/// this build's files went in. A refusal while the old one is still loaded
+/// gets one more try once it is gone; one that outlasts the wait is a failure,
+/// since a booted-out daemon is not restarted when it exits.
+func bootstrap(oldGone: Bool) -> Bool {
+    if launchctl("bootstrap", "system", Paths.plist) == 0 { return true }
+    let loaded = launchctl("print", "system/\(Paths.label)") == 0
+    if oldGone && loaded { return true }   // launchd reported an error and loaded it all the same
+    guard waitUntilUnloaded() else { return false }
+    usleep(500_000)
+    return launchctl(["bootstrap", "system", Paths.plist], quiet: false) == 0
+}
+
 func install(_ m: Machine) throws {
     requireRoot()
     guard m.fanCount > 0 else {
@@ -1013,6 +1049,7 @@ func install(_ m: Machine) throws {
     // bytes copied below are this running binary's file, the one sudo was
     // asked to run.
     launchctl("bootout", "system/\(Paths.label)")
+    let oldGone = waitUntilUnloaded()
     try fm.createDirectory(atPath: "/Library/PrivilegedHelperTools", withIntermediateDirectories: true)
     try place(try Data(contentsOf: URL(fileURLWithPath: me)), at: Paths.binary, perms: 0o755)
     try fm.createDirectory(atPath: Paths.dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
@@ -1031,7 +1068,9 @@ func install(_ m: Machine) throws {
         """)
     try place(try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0), at: Paths.plist, perms: 0o644)
     launchctl("enable", "system/\(Paths.label)")
-    guard launchctl("bootstrap", "system", Paths.plist) == 0 else { fail("launchctl bootstrap failed (see /var/log/tuidev-fan.log)") }
+    guard bootstrap(oldGone: oldGone) else {
+        fail("launchctl could not start the daemon; its files are in place, so try: sudo launchctl bootstrap system \(Paths.plist)")
+    }
     print("installed: \(Paths.binary) runs as the \(Paths.label) LaunchDaemon (mode: \((try? String(contentsOfFile: Paths.dir + "/mode", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "auto"))")
 }
 
@@ -1119,6 +1158,16 @@ func selftest() -> Never {
     check((try? m.takeControl(1)) == 2 && smc.values["Ftst"] == 1, "a fan that waits for Ftst is taken on write 2, with Ftst set")
     try? m.release()
     check(smc.values["F0Md"] == 0 && smc.values["F1Md"] == 0 && smc.values["Ftst"] == 0, "release leaves a fan manual or Ftst set")
+
+    // A fan macOS runs can read 3, and the SMC refuses a mode write there:
+    // a release (the daemon's first act) writes nothing and is no error.
+    smc.values["F0Md"] = 3
+    smc.values["F1Md"] = 3
+    smc.refusesRelease = true
+    smc.log.removeAll()
+    check((try? m.release()) != nil && smc.log.isEmpty, "a fan that reads 3 (macOS's) was written on release: \(smc.log)")
+    check((try? m.release(gaveUp: [0])) != nil && smc.values["F0Md"] == 3, "a refused write to a fan macOS runs is a failed hand-back")
+    smc.refusesRelease = false
 
     // Fan 0 is taken, fan 1 never: after 50 writes both are written back,
     // fan 1 although it reads 0, and fan 0 again when it reads manual 300 ms

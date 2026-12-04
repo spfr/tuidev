@@ -122,7 +122,7 @@ cooling_install() {
         3)  print_info "cooling: this Mac has no fans; nothing to run" ;;
         *)  print_todo "Install the fan daemon as root: sudo '$bin' install"
             if [[ -f "$COOLING_PLIST" ]]; then
-                print_warning "cooling: the new build is not installed; the fan daemon keeps running the previous one"
+                print_warning "cooling: the new build is not installed; 'agents cool' says whether the previous fan daemon still runs"
             else
                 print_warning "cooling: fan control is built but not running yet"
             fi ;;
