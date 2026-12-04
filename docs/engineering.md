@@ -21,7 +21,8 @@ every mutation → ~/.config/tuidev/manifest   (read by uninstall.sh)
 |-------------|--------------|-----|
 | `configs/zsh/.zshrc` | `~/.zshrc` | managed block `tuidev-zshrc` |
 | `configs/starship/starship.toml` | `~/.config/starship.toml` | managed block `tuidev-starship` |
-| `configs/ghostty/config` | `~/.config/ghostty/config` | managed block (ui pack) |
+| `configs/ghostty/config` | `~/.config/ghostty/config` | managed block `tuidev-ghostty` (ui pack) |
+| `configs/ghostty/herdr-keys` | `~/.config/ghostty/config` | managed block `tuidev-ghostty-herdr`, only beside the ui pack's block and while the file has no Cmd+P line of yours (herdr pack) |
 | `configs/ssh/config`, `configs/ssh/sshd_config.d/` | `~/.ssh/config`, `/etc/ssh/sshd_config.d/` | managed block / copied when writable (remote pack) |
 | `bin/secret` | `~/.local/bin/secret` | overwrite (core pack) |
 | `bin/sbx`, `configs/sandbox/profiles/*.sb` | `~/.local/bin/sbx`, `~/.config/tuidev/sandbox/` | overwrite / upgrade-shipped (sandbox pack) |

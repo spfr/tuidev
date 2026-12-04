@@ -1,0 +1,9 @@
+# tuidev palette: Cmd+P types ctrl+b then a, Herdr's prefix+a
+# (tuidev.link.palette). `--pack herdr` writes this block, because the key
+# only means that inside Herdr: any other program in front gets a literal
+# ctrl+b (readline: cursor left; Claude Code: run in the background) and "a".
+# If you also run agents in Ghostty outside Herdr, turn it off with a line of
+# your own anywhere outside tuidev's blocks; the next update then leaves this
+# block out:
+#   keybind = cmd+p=unbind
+keybind = cmd+p=text:\x02a
