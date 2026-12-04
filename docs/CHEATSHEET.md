@@ -166,9 +166,9 @@ Emacs keymap; put `bindkey -v` in `~/.zshrc.local` for vi mode (and, with `--sug
 
 | Command | Runs |
 |---------|------|
-| `ls`, `cat`, `top`, `cd` | `eza`, `bat`, `btm` (`--pack monitoring`) and zoxide's `z` at a terminal; the real commands in pipes, scripts and agents |
+| `ls`, `cat`, `top` | `eza`, `bat` and `btm` (`--pack monitoring`) at a terminal; the real commands in pipes, scripts and agents |
 | `ll`, `la`, `lt`, `tree` | `eza` long, all, tree (with git status) |
-| `zi` | zoxide's interactive pick |
+| `cd DIR`, `z WORDS`, `zi` | The shell's own `cd`; zoxide's jump; zoxide's pick from a list ([below](#moving-between-directories)) |
 | `v`, `vi`, `vim` | `nvim` (`--pack nvim`) |
 | `gs` `ga` `gc` `gp` `gl` `gd` `gco` `gb` | `git status` / `add` / `commit` / `push` / `pull` / `diff` / `checkout` / `branch` |
 | `lg` | `lazygit` (`--extras`) |
@@ -181,6 +181,43 @@ Emacs keymap; put `bindkey -v` in `~/.zshrc.local` for vi mode (and, with `--sug
 | `reload`, `zshconfig` | Re-source / edit `~/.zshrc` |
 
 `procs` and `dust` keep their own names. Personal aliases go in `~/.zshrc.local`.
+
+### Moving between directories
+
+`cd` goes where you say or fails. `z` is the one that guesses, and it says where it went.
+
+| You type | What happens |
+|----------|--------------|
+| `cd DIR` | The shell's own `cd`: into `DIR` from here (or through `$cdpath`), or an error. It never jumps somewhere else. |
+| `z WORDS` | zoxide: jumps to the best-ranked directory you have been in whose path matches the words, and prints it. `z DIR` is a plain `cd` when `DIR` exists here. |
+| `zi WORDS` | The same matches as a list to pick from (fzf) |
+| `cd -`, `..`, `...` | The previous directory; up one or two levels |
+| `Tab` after `cd ` | Completes the directories that exist here |
+| `Alt+c`, `fcd` | fzf over the directories below this one |
+
+When a `cd foo` you typed fails because there is no `foo` here, and zoxide knows one, a second line says so. Nothing moves:
+
+```text
+cd: no such file or directory: foo
+cd: z foo would go to ~/work/foo
+```
+
+The hint is for typed lines only. Scripts, agents and a `cd` inside a function get `cd` and nothing else.
+
+**The grey suggestion** is the newest history line that starts with what you have typed, else what completion would add. One rule is added: a `cd` or `pushd` line whose directory can be read off the line, and is not a directory from where you are (through `$cdpath` too), is skipped for the next older match. So `Right` (or `Tab`, with `--suggest-key tab`) does not accept a `cd` into a path that belongs to another directory. Read off the line, without running anything, are: a plain path, relative or absolute; one quoted or escaped (`my\ dir`, `'my dir'`, `"my dir"`); a leading `~`, `~name` (a named directory or a user), `$VAR` or `${VAR}` holding a path, also inside one pair of double quotes (`"$HOME/Library/Application Support"`); and a `# comment` after it. Every other `cd` line is offered as the plugin offers it, unchecked and never run: `$(…)` or backticks, a glob or a brace, `~-` or `~+1`, a variable anywhere but at the start, an unknown `~name`, two arguments. So is `cd NAME` when `NAME` is a named directory or a variable holding a path (under `CDABLE_VARS` that is where it goes). The walk back past skipped lines stops after about 300 lines or 32 different skipped `cd`s; past that, completion suggests. `z` lines are offered as they are, because `z` matches by words from anywhere, and so is every `cd` line while `cd` is zoxide's (below). For the plugin's own behaviour, put `ZSH_AUTOSUGGEST_STRATEGY=(history completion)` in `~/.zshrc.local`.
+
+**zoxide as `cd`.** To have `cd` jump after all, put `eval "$(zoxide init zsh --cmd cd)"` or `alias cd=z` in `~/.zshrc.local`, which loads after tuidev's block. Above the block in `~/.zshrc` either one is undone: the block removes an alias `cd` and a `cd` function that hands over to `z` (another `cd` function of yours stays), and the installer and `tuidev check` name the line ([profiles.md](profiles.md#an-existing-zshrc)).
+
+**What zoxide remembers** is every directory you change into, however you got there, except your home directory and anything under the temp directories (`/tmp`, `/var/tmp`, macOS's `/var/folders`). When `z` picks the wrong place:
+
+```bash
+zoxide query -ls WORDS    # the matches for WORDS and their scores, best first
+zoxide remove PATH        # forget one directory
+zoxide edit               # the whole list in fzf, to lower, raise or delete entries
+```
+
+- `_ZO_EXCLUDE_DIRS` is the list zoxide never records: globs with `:` between them. Yours replaces tuidev's, so keep `$HOME` in it: `export _ZO_EXCLUDE_DIRS="$HOME:/tmp/*:$HOME/Downloads/*"` in `~/.zshrc.local`. It stops new entries; `zoxide remove` takes out the ones already there.
+- `export _ZO_ECHO=0` makes `z` silent again. It has to be set before tuidev's block runs: in `~/.zshenv`, or above the block in `~/.zshrc`.
 
 ## AI CLIs
 

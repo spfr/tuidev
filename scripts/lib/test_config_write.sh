@@ -520,5 +520,43 @@ pass "--overwrite: link and mode kept, new files take the source's mode"
 )
 pass "uninstall: a failed backup removes nothing; an unpaired block is kept, and uninstall goes on"
 
+# 20. A file this user may not write is never rewritten: the block is neither
+#     added (no block yet) nor refreshed (the block is there, as on
+#     `tuidev update --configs`), in a real run or a dry one, directly or
+#     through a link, and install_config goes on. One warning, the file byte
+#     for byte with its mode, no backup, no temp file. Root may write
+#     anything, so there is nothing to check as root.
+if [[ "$(id -u)" != 0 ]]; then
+    ro="$tmp/ro"; mkdir -p "$ro/home" "$ro/dotfiles"
+    printf 'mine\n' > "$ro/plain"
+    printf 'mine\n%s\nold\n%s\nafter\n' "$B" "$E" > "$ro/block"
+    printf 'mine\n%s\nold\n%s\n' "$B" "$E" > "$ro/dotfiles/rc"; ln -s ../dotfiles/rc "$ro/home/rc"
+    echo "new" > "$ro/src"
+    for f in "$ro/plain" "$ro/block" "$ro/dotfiles/rc"; do cp "$f" "$f.orig"; chmod 444 "$f"; done
+    before="$(nfiles "$tmp/backups")"
+    for f in "$ro/plain" "$ro/block" "$ro/home/rc"; do
+        for dry in false true; do
+            TUIDEV_WARNINGS=0; rc=0
+            DRY_RUN=$dry write_managed_block "$f" um "new" > "$ro/out" 2> "$ro/err" || rc=$?
+            [[ "$rc" == 1 ]] || fail "read-only $f (dry run: $dry): returned $rc, not 1"
+            [[ "$TUIDEV_WARNINGS" == 1 && "$(grep -c 'is read-only, so it was left as it is' "$ro/err")" == 1 && ! -s "$ro/out" ]] \
+                || fail "read-only $f (dry run: $dry): not one warning: $(cat "$ro/out" "$ro/err")"
+        done
+    done
+    install_config "$ro/block" "$ro/src" --managed-block um >/dev/null 2>&1 || fail "install_config stopped at a read-only file"
+    for f in "$ro/plain" "$ro/block" "$ro/dotfiles/rc"; do
+        cmp -s "$f" "$f.orig" || fail "read-only $f was rewritten: $(cat "$f")"
+        [[ "$(file_mode "$f")" == 444 ]] || fail "read-only $f: mode is now $(file_mode "$f")"
+    done
+    [[ -L "$ro/home/rc" ]] || fail "read-only: the link was replaced"
+    [[ "$(nfiles "$tmp/backups")" == "$before" ]] || fail "read-only: a backup was made of a file that was not changed"
+    [[ -z "$(find "$ro" -name '.*tuidev*')" ]] || fail "read-only: a temp file was left: $(find "$ro" -name '.*tuidev*')"
+    # Writable again: the write goes through.
+    chmod 644 "$ro/block"
+    write_managed_block "$ro/block" um "new" >/dev/null || fail "a file made writable again was not written"
+    [[ "$(cat "$ro/block")" == mine$'\n'"$B"$'\n'new$'\n'"$E"$'\n'after ]] || fail "after chmod 644: $(cat "$ro/block")"
+    pass "a read-only file: the block is neither added nor refreshed (dry run and link included), one warning, byte for byte"
+fi
+
 echo ""
 echo "All config_write tests passed."

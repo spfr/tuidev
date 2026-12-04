@@ -7,8 +7,8 @@
 #   ./install.sh [--profile minimal|desktop|remote|full]
 #       [--core] [--remote] [--sandbox] [--ui] [--extras]
 #       [--pack NAME ...] [--without NAME ...] [--suggest-key right|tab]
-#       [--no-overwrite] [--adopt-existing] [--dry-run] [--yes] [--no-check]
-#       [--list-packs]
+#       [--no-overwrite] [--adopt-existing] [--agent-merge] [--dry-run] [--yes]
+#       [--no-check] [--list-packs]
 #
 # With no flags on a terminal it shows an interactive menu explaining what
 # each profile and optional pack installs, lets you toggle any tool on or off
@@ -56,13 +56,20 @@
 #   --no-check             skip the automatic `tuidev check` at the end
 #   --no-overwrite,
 #   --adopt-existing       leave existing config files untouched entirely
+#   --agent-merge          after the normal install, write a prompt that lists
+#                          what in your own zsh startup files clashes with
+#                          tuidev's block, and print the command that hands it
+#                          to Claude Code or Codex. tuidev starts nothing and
+#                          sends nothing; the agent asks before each edit
 #   --dry-run, -d          preview the changes without mutating anything
 #
 # Config write policy:
 #   By default, tuidev writes managed blocks into your shell config files
 #   wrapped in '# >>> tuidev managed (ID) >>>' markers; content outside
 #   the block is preserved. Use --no-overwrite to leave existing files
-#   untouched entirely.
+#   untouched entirely. Before it writes ~/.zshrc, the installer reads your
+#   zsh startup files (it never runs them) and lists what in them clashes
+#   with its block, and which of the two wins; `tuidev check` lists it again.
 #
 # Dry run:
 #   --dry-run prints every mutating command without executing. Safe to
@@ -93,6 +100,8 @@ TUIDEV_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$TUIDEV_REPO/scripts/lib/lock.sh"
 # shellcheck source=scripts/lib/bootstrap.sh disable=SC1091
 . "$TUIDEV_REPO/scripts/lib/bootstrap.sh"
+# shellcheck source=scripts/lib/shell_clash.sh disable=SC1091
+. "$TUIDEV_REPO/scripts/lib/shell_clash.sh"
 
 # Ensure ~/.local/bin and any on-disk Homebrew prefix are on PATH right away.
 tuidev_ensure_path --with-brew
@@ -126,6 +135,7 @@ WITHOUT_PACKS=()
 EXPLICIT_PACKS=" "           # packs this run's flags name: --pack NAME, --remote/--sandbox/--ui/--extras
 SUGGEST_KEY=""               # --suggest-key right|tab; empty: the recorded value, the question, or right
 WRITE_MODE="managed-block"   # or "adopt-existing"
+AGENT_MERGE=false            # --agent-merge: a prompt for an agent CLI about the zshrc clashes
 CHOOSE_ONLY=false            # --choose: ask, print the flags, install nothing
 LIST_PACKS=false             # --list-packs: print profiles + packs, exit 0
 YES=false                    # --yes / -y: skip interactive confirmations
@@ -184,6 +194,7 @@ _parse_flags() {
                                shift ;;
             --no-overwrite|--adopt-existing)
                                WRITE_MODE="adopt-existing"; shift ;;
+            --agent-merge)     AGENT_MERGE=true; shift ;;
             --dry-run|-d)      DRY_RUN=true; shift ;;
             --yes|-y)          YES=true; shift ;;
             --no-check)        NO_CHECK=true; shift ;;
@@ -900,8 +911,9 @@ if $CHOOSE_ONLY; then
     exit 0
 fi
 # --suggest-key alone on a machine with a record changes that one setting: the
-# record says what to install (re-run below), so the menu is not shown.
-_setting_only() { [[ -n "$SUGGEST_KEY" ]] && $REC_FOUND; }
+# record says what to install (re-run below), so the menu is not shown. The
+# same for --agent-merge alone, which adds its prompt to a re-run.
+_setting_only() { { [[ -n "$SUGGEST_KEY" ]] || $AGENT_MERGE; } && $REC_FOUND; }
 CHOSE_INTERACTIVELY=false
 CHOSEN_FLAGS=""
 if _no_packs_named && [[ -t 0 ]] && [[ "$YES" != true ]] && ! _setting_only; then
@@ -933,8 +945,9 @@ if $CHOSE_INTERACTIVELY && [[ "$DRY_RUN" != true ]] && [[ "$YES" != true ]] && [
                 fi
                 ;;
             p|P)
+                _merge_flag=""; $AGENT_MERGE && _merge_flag="--agent-merge"
                 # shellcheck disable=SC2086
-                "$TUIDEV_REPO/install.sh" $CHOSEN_FLAGS ${SUGGEST_KEY:+--suggest-key "$SUGGEST_KEY"} --dry-run < /dev/null || true
+                "$TUIDEV_REPO/install.sh" $CHOSEN_FLAGS ${SUGGEST_KEY:+--suggest-key "$SUGGEST_KEY"} $_merge_flag --dry-run < /dev/null || true
                 ;;
             n|N|q|Q)
                 print_info "nothing installed"
@@ -945,7 +958,7 @@ if $CHOSE_INTERACTIVELY && [[ "$DRY_RUN" != true ]] && [[ "$YES" != true ]] && [
                 ;;
         esac
     done
-    unset _confirm_reply
+    unset _confirm_reply _merge_flag
 fi
 
 # No flag says what to install and no one was asked (no terminal, or --yes):
@@ -953,7 +966,7 @@ fi
 # record gets the default below.
 _REUSED_RECORD=false
 _NO_FLAGS="no flags given"
-[[ -z "$SUGGEST_KEY" ]] || _NO_FLAGS="no profile or pack named"
+{ [[ -z "$SUGGEST_KEY" ]] && ! $AGENT_MERGE; } || _NO_FLAGS="no profile or pack named"
 if _no_packs_named && $REC_FOUND; then
     if tuidev_is_valid_profile "$REC_PROFILE"; then
         print_info "$_NO_FLAGS — re-running this machine's recorded profile: --profile $REC_PROFILE"
@@ -1355,7 +1368,19 @@ _install_cross_cutting() {
     esac
 }
 
-_install_cross_cutting "$HOME/.zshrc"                  "$TUIDEV_REPO/configs/zsh/.zshrc"                   tuidev-zshrc
+# ~/.zshrc is the one file here that people have already filled: what in their
+# own startup files clashes with the block is said first (read, never run),
+# then the block is written as ever (scripts/lib/shell_clash.sh). No question
+# is asked, so a run without a terminal does the same. --agent-merge comes
+# after the write: tuidev's own install is in place whatever an agent does.
+tuidev_shell_install "$TUIDEV_REPO/configs/zsh/.zshrc" "$WRITE_MODE"
+if $AGENT_MERGE; then
+    if [[ "$WRITE_MODE" == adopt-existing ]]; then
+        print_info "--agent-merge: nothing to merge under --adopt-existing (tuidev's block is not written into an existing ~/.zshrc)"
+    else
+        tuidev_shell_agent_merge "$TUIDEV_REPO/configs/zsh/.zshrc"
+    fi
+fi
 _install_cross_cutting "$HOME/.config/starship.toml"   "$TUIDEV_REPO/configs/starship/starship.toml"       tuidev-starship
 
 # tmux.conf (and TPM) belong to `--pack tmux`, Neovim's config to `--pack nvim`,
@@ -1702,6 +1727,14 @@ _print_next_steps() {
         printf '%b\n' "  - Grey suggestion:     ${YELLOW}Tab${NC} accepts it (and completes when none shows); Right arrow too   |   ${YELLOW}tuidev install --suggest-key right${NC}  gives Tab back to completion"
     else
         printf '%b\n' "  - Grey suggestion:     ${YELLOW}Right arrow${NC} accepts it, Tab completes   |   ${YELLOW}tuidev install --suggest-key tab${NC}  makes Tab accept it"
+    fi
+    # Lines of the user's own that clash with the block (listed under
+    # "Configuring the shell"): the command --agent-merge wrote a prompt for,
+    # else the offer of it. Never started from here.
+    if [[ -n "${TUIDEV_SHELL_MERGE_CMD:-}" ]]; then
+        printf '%b\n' "  - Your zshrc lines:    ${YELLOW}${TUIDEV_SHELL_MERGE_CMD}${NC}  (it asks before each edit)"
+    elif [[ "${TUIDEV_SHELL_COUNT:-0}" -gt 0 && "${AGENT_MERGE:-false}" != true ]]; then
+        printf '%b\n' "  - Your zshrc lines:    ${TUIDEV_SHELL_COUNT} meet tuidev's block (listed above)   |   ${YELLOW}tuidev install --agent-merge${NC}  writes a prompt for Claude Code or Codex to sort them out with you"
     fi
     if _landed monitoring agents; then
         printf '%b\n' "  - Monitor agents:      ${YELLOW}agents${NC}   |   ${YELLOW}agents board${NC}   |   ${YELLOW}agents watch${NC}"

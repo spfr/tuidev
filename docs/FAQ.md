@@ -42,9 +42,17 @@ Short answers: first to what people ask before they install, then to what they h
 
 ## Shell and terminal
 
+**I already have a `~/.zshrc` (oh-my-zsh, powerlevel10k, my own aliases). What happens to it?** Your lines stay. tuidev appends its block and, before it writes, lists what in your startup files clashes with it and which of the two wins: later in the file wins, so the block wins over lines above it and `~/.zshrc.local` wins over the block. `tuidev install --dry-run` shows the list without changing anything, `tuidev check` shows it again, and `tuidev install --agent-merge` writes a prompt for Claude Code or Codex to settle the lines with you. See [profiles.md](profiles.md#an-existing-zshrc).
+
 **Where did Ruby, jenv, RVM and the Android SDK go?** Out of the shipped `.zshrc` (since 3.21), as personal toolchains. `tuidev update --configs` moved the ones it found into a marked section of `~/.zshrc.local`; on a new machine, set up the ones you use there.
 
 **Up arrow doesn't open atuin.** By design: Up recalls history entries that start with what you have typed. `Ctrl+r` opens atuin.
+
+**`cd foo` used to jump to another `foo`, and now it fails.** By design, since `cd` stopped being zoxide: `cd` goes into `foo` from where you are or prints an error, and when zoxide knows a `foo` elsewhere a second line names the jump (`cd: z foo would go to ~/work/foo`). `z foo` is the jump, and it prints where it went. Open a new shell (`exec zsh -l`) after an update to get this.
+
+**`z` takes me to the wrong directory.** It goes to the best-ranked match among the directories you have been in. `zoxide query -ls WORDS` shows the candidates and their scores, `zi WORDS` lets you pick, `zoxide remove PATH` forgets one and `zoxide edit` opens the whole list. Temp directories are no longer recorded; `_ZO_EXCLUDE_DIRS` sets what else is left out. See [Moving between directories](CHEATSHEET.md#moving-between-directories).
+
+**The grey suggestion offers a `cd` I can't use here.** It should not: a `cd` from history is suggested only when its directory exists from the current one. If you set `ZSH_AUTOSUGGEST_STRATEGY` yourself in `~/.zshrc.local`, that replaces tuidev's `tuidev_history` strategy and the plugin's own `history` offers any earlier line.
 
 **The shell is slow to start.** Measure it with `time zsh -i -c exit`. Tool init scripts (starship, zoxide, atuin, fzf) are cached in `~/.cache/zsh/init-*.zsh` and regenerate when the tool's binary changes. Look in `~/.zshrc.local` for anything that sources `nvm.sh` or runs `eval "$(tool init)"` eagerly. After installing new completions, run `rm ~/.cache/zsh/zcompdump-*`.
 

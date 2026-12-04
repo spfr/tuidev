@@ -60,6 +60,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/manifest.sh"
 # shellcheck source=lib/lock.sh disable=SC1091
 . "$SCRIPT_DIR/lib/lock.sh"
+# shellcheck source=lib/shell_clash.sh disable=SC1091
+. "$SCRIPT_DIR/lib/shell_clash.sh"
 
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -383,11 +385,16 @@ check_extras() {
 # tuidev's. Counts the calls (a command word, not a comment or `autoload`) in
 # ~/.zshrc and ~/.zshrc.local; the tuidev block counts once however many
 # branches it has (it runs one). Warns only, with what to do; it never edits
-# the file. ZDOTDIR, when set, is where zsh reads them.
+# the file. With a ZDOTDIR (tuidev_zsh_dir: not an editor terminal's
+# temporary one), its .zshrc is counted too, once when it is ~/.zshrc itself.
 check_zshrc_compinit() {
-    local dir="${ZDOTDIR:-$HOME}" f n total=0 begin end where="" tilde='~'
+    local f n total=0 begin end where="" tilde='~'
+    local -a rcs
     begin="$(tuidev_block_begin tuidev-zshrc)"; end="$(tuidev_block_end tuidev-zshrc)"
-    for f in "$dir/.zshrc" "$dir/.zshrc.local"; do
+    tuidev_zsh_dir
+    rcs=("$HOME/.zshrc" "$HOME/.zshrc.local")
+    [[ "$TUIDEV_ZSH_DIR" == "$HOME" || "$TUIDEV_ZSH_DIR/.zshrc" -ef "$HOME/.zshrc" ]] || rcs=("$TUIDEV_ZSH_DIR/.zshrc" "${rcs[@]}")
+    for f in "${rcs[@]}"; do
         [[ -f "$f" ]] || continue
         n="$(LC_ALL=C awk -v b="$begin" -v e="$end" '
             $0 == b { inb = 1; if (!blk++) c++; next }
@@ -403,6 +410,23 @@ check_zshrc_compinit() {
     print_header "Shell"
     print_warning "compinit runs $total times per new shell ($where): remove the ones an installer added after tuidev's, which already runs it once (each costs 20 to 100 ms; this check never edits the file)"
     OPT_WARN=$((OPT_WARN + 1))
+}
+
+# ---------------------------------------------------------------------------
+# Category: shell: your own startup lines beside tuidev's block
+# ---------------------------------------------------------------------------
+
+# The list the installer printed before it wrote ~/.zshrc, again: what in
+# your zsh startup files clashes with tuidev's block and which of the two
+# wins (scripts/lib/shell_clash.sh: read with awk, never run, never edited).
+# A line that keeps the block or your own file from loading is a warning;
+# the rest are notes, left out of --brief. A second compinit is counted by
+# check_zshrc_compinit below, not here.
+check_shell_clashes() {
+    local src="$REPO_DIR/configs/zsh/.zshrc"
+    [[ -f "$src" ]] || return 0
+    tuidev_shell_report check "$src" "$BRIEF"
+    OPT_WARN=$((OPT_WARN + TUIDEV_SHELL_WARNS))
 }
 
 # ---------------------------------------------------------------------------
@@ -1416,6 +1440,7 @@ run_checks() {
     # Extras + packs are never required (excluded packs are not listed).
     check_group extras check_extras
     check_packs
+    check_shell_clashes
     check_zshrc_compinit
     check_power
     check_runtime

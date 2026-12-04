@@ -13,7 +13,7 @@ What `--profile full` puts on a machine, by what it replaces. The [tables below]
 - `fzf` is a fuzzy picker: Ctrl-T for a file with a preview, Alt-C for a directory.
 - `bat` replaces `cat`: syntax highlighting, line numbers and git change marks.
 - `eza` replaces `ls` and `tree`: a git status column, icons and a tree view (`ll`, `la`, `lt`).
-- `zoxide` replaces long `cd` paths: `z api` jumps to the directory you use most.
+- `zoxide` replaces long `cd` paths: `z api` jumps to the directory you use most and prints where it went. `cd` itself stays `cd`.
 - `broot` and `dust` replace `tree` and `du` with output you can read.
 
 **[Git and review](#git-and-review)**
@@ -84,7 +84,7 @@ So every tool here is picked for one of three roles, and the setup keeps them ap
 | [fzf](https://github.com/junegunn/fzf) | scrolling | A fuzzy picker over any list. | Yours: Ctrl-T (file, with a `bat` preview), Alt-C (directory), `fshow` (commits), `agents pick`. |
 | [bat](https://github.com/sharkdp/bat) | `cat`, `less` | Syntax highlighting, line numbers and git change marks. | Yours: `cat FILE` at a terminal runs it. |
 | [eza](https://github.com/eza-community/eza) | `ls`, `tree` | A git status column, icons, and a tree view. | Yours: `ls`, `ll`, `la`, `lt`. |
-| [zoxide](https://github.com/ajeetdsouza/zoxide) | `cd` with long paths | Jumps to the directory you use most that matches a few letters. | Yours: `z api`. Interactive shells only. |
+| [zoxide](https://github.com/ajeetdsouza/zoxide) | `cd` with long paths | Jumps to the directory you use most that matches a few letters, and prints it. | Yours: `z api`, `zi` to pick. `cd` is never zoxide: it goes where you say or fails. [How they differ](CHEATSHEET.md#moving-between-directories). |
 | [broot](https://github.com/Canop/broot), [dust](https://github.com/bootandy/dust) (extras) | `tree`, `du` | A navigable tree, and disk use you can read at a glance. | Yours. They keep their own names. |
 
 ### Git and review
@@ -154,7 +154,7 @@ Not by a long list of instructions. Every line in an instruction file is loaded 
 
 1. **The CLI does it already.** Claude Code's search tool is ripgrep, and inside its shell it replaces `grep` and `find` with versions that honor ignore files while taking the same flags. tuidev adds nothing here, on purpose.
 
-2. **The shell stays honest.** Claude Code captures your aliases and functions into the shell its commands run in. An alias that changes a command's flags is then a trap: `ls -lt`, `cat -v` and `top -l 1` are all errors under `eza`, `bat` and `btm`. So the shipped `.zshrc` makes `cat`, `ls` and `top` functions that use the modern tool only when stdout is a terminal, and the real command otherwise (an agent, a pipe, a script). `procs` and `dust` are never aliased over `ps` and `du` for the same reason, and `cd` is zoxide only in an interactive shell.
+2. **The shell stays honest.** Claude Code captures your aliases and functions into the shell its commands run in. An alias that changes a command's flags is then a trap: `ls -lt`, `cat -v` and `top -l 1` are all errors under `eza`, `bat` and `btm`. So the shipped `.zshrc` makes `cat`, `ls` and `top` functions that use the modern tool only when stdout is a terminal, and the real command otherwise (an agent, a pipe, a script). `procs` and `dust` are never aliased over `ps` and `du` for the same reason, and `cd` is the shell's own for everyone: zoxide is `z`.
 
    The rule: **replace a command for an agent only with something that takes the same flags.** Everything else keeps its own name.
 
