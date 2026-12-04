@@ -620,7 +620,14 @@ tui-update() {
   fi
 }
 
-tui-check() { tui-update --check; }
+# The health check of what is installed (tuidev update --check is the other one:
+# is a newer release out).
+tui-check() {
+  if (( $+commands[tuidev] )); then tuidev check "$@"; return; fi
+  local repo_dir="${TUIDEV_REPO:-$HOME/tuidev}"
+  if [[ -x "$repo_dir/scripts/health_check.sh" ]]; then "$repo_dir/scripts/health_check.sh" "$@"
+  else echo "tuidev not found on PATH; set TUIDEV_REPO or re-run the installer."; return 127; fi
+}
 
 # ============================================================================
 # Remote Access Functions
@@ -644,56 +651,11 @@ ts-ip() {
   fi
 }
 
-# Remote access dashboard - SSH, Tailscale, and tmux status
+# Remote access dashboard - SSH, Tailscale and tmux status, without sudo
 remote-status() {
-  echo "Remote Access Status"
-  echo "===================="
-  echo ""
-
-  # SSH status
-  echo "SSH Server:"
-  if [[ "$(uname)" == "Darwin" ]]; then
-    local ssh_status
-    ssh_status=$(sudo systemsetup -getremotelogin 2>/dev/null || echo "unknown")
-    echo "  $ssh_status"
-  else
-    if systemctl is-active sshd &>/dev/null; then
-      echo "  SSH: running"
-    else
-      echo "  SSH: not running"
-    fi
-  fi
-  echo ""
-
-  # Tailscale status
-  echo "Tailscale:"
-  if command -v tailscale &>/dev/null; then
-    local ts_ip
-    ts_ip=$(tailscale ip -4 2>/dev/null)
-    local ts_state
-    ts_state=$(tailscale status --json 2>/dev/null | jq -r '.Self.Online // "unknown"' 2>/dev/null || echo "unknown")
-    echo "  IP: ${ts_ip:-not connected}"
-    echo "  Online: $ts_state"
-  else
-    echo "  Not installed"
-  fi
-  echo ""
-
-  # tmux sessions (--pack tmux)
-  echo "tmux Sessions:"
-  if command -v tmux &>/dev/null; then
-    local sessions
-    sessions=$(tmux list-sessions 2>/dev/null)
-    if [[ -n "$sessions" ]]; then
-      echo "$sessions" | sed 's/^/  /'
-    else
-      echo "  no active sessions"
-    fi
-  else
-    echo "  tmux not installed"
-  fi
-  echo ""
-
+  if (( $+commands[tuidev] )); then tuidev remote-status "$@"; return; fi
+  echo "tuidev not found on PATH; re-run the installer, or run: ${TUIDEV_REPO:-$HOME/tuidev}/bin/tuidev remote-status"
+  return 127
 }
 
 # ============================================================================

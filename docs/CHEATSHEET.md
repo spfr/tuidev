@@ -178,8 +178,10 @@ Emacs keymap; put `bindkey -v` in `~/.zshrc.local` for vi mode (and, with `--sug
 | `fcd`, `fif TEXT`, `fshow` | fzf: cd into a directory / grep files / browse commits |
 | `mkcd DIR` | mkdir and cd |
 | `md`, `mdp FILE`, `help CMD`, `loc`, `bench CMD` | glow, tldr, tokei, hyperfine (`--extras`) |
-| `ts-status`, `ts-ip`, `remote-status` | Tailscale and SSH status |
-| `tui-update`, `tui-check` | `tuidev update` / `tuidev update --check` |
+| `ts-status`, `ts-ip` | Tailscale status and address |
+| `remote-status` | `tuidev remote-status`: SSH, Tailscale and tmux, without sudo |
+| `tui-update` | `tuidev update` |
+| `tui-check` | `tuidev check`, the health check of what is installed |
 | `reload`, `zshconfig` | Re-source / edit `~/.zshrc` |
 
 `procs` and `dust` keep their own names. Personal aliases go in `~/.zshrc.local`.

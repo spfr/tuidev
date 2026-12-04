@@ -18,7 +18,7 @@
 #   ./scripts/update.sh --all              # packages + configs + repo
 #   ./scripts/update.sh --dry-run          # preview any of the above
 #
-# The tui-update / tui-check shell helpers just exec this script, so every
+# The tui-update shell helper just execs this script, so every
 # flag combination reachable here is reachable from zsh as well.
 # ============================================================================
 

@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Menu: one click stops only what is safe to stop.** Anything `agents reap` classes as "check first", and every session, hog or duplicate stop, opens `agents kill|term|reap --all` in your terminal, which asks first ([menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)).
 - **Menu: rows that only refreshed now open their view** (`agents stale`, `hogs`, `why`, `watch`, `map`, `mcp`…) or are plain text ([menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)).
 - **`agents config --edit` opens `$VISUAL`, then `$EDITOR`**, then the system editor ([settings](docs/agent-workflows.md#settings-configagentsconf)).
+- **Shell defaults no longer change what standard commands do.** `cat` at a terminal is plain `bat` with no pager, `tree` with arguments or in a pipe is the real `tree`, `$EDITOR` and `$VISUAL` are set only while empty, and open shells no longer share history live (`INC_APPEND_HISTORY_TIME` replaces `SHARE_HISTORY`; add `setopt SHARE_HISTORY` to `~/.zshrc.local` to keep it). Every option the block sets is listed in [docs/CHEATSHEET.md](docs/CHEATSHEET.md#shell).
+- **git: tuidev no longer sets `rebase.updateRefs`.** `tuidev update` unsets it where the manifest shows tuidev set it and it is still `true` ([docs/profiles.md](docs/profiles.md#git-defaults)).
+- **`tui-check` runs `tuidev check`**, the health check of what is installed; it used to run `tuidev update --check`. `remote-status` in the shell is `tuidev remote-status` and no longer asks for sudo ([docs/CHEATSHEET.md](docs/CHEATSHEET.md#shell)).
 
 ### Fixed
 
