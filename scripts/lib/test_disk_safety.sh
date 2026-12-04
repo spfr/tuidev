@@ -79,7 +79,7 @@ done
     && "$(item "build:$(_perf_tilde "$nl/target")" why)" == *"git does not ignore it (git check-ignore)"* ]] \
     || fail "a build folder git does not ignore is not yours: $json"
 [[ "$(item "build:$(_perf_tilde "$nl/.next")" tier) $(item "build:$(_perf_tilde "$nl/.next")" needs_terminal)" == "2 true" ]] \
-    || fail "an ignored build folder of an idle repo is not tier 2 at a terminal: $json"
+    || fail "an ignored build folder of an idle repo is not CONFIRM at a terminal: $json"
 [[ "$(item "worktree:$(_perf_tilde "$W/idle")" verdict) $(item "worktree:$(_perf_tilde "$W/idle")" heavy_offered)" == "stale false" \
     && "$(item "worktree:$(_perf_tilde "$W/idle")" fix_reason)" == *"in use: pid 777"* ]] \
     || fail "the idle worktree: $(item "worktree:$(_perf_tilde "$W/idle")" why)"

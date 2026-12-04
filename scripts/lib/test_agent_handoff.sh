@@ -81,7 +81,8 @@ pass "command: CLI \"\$(cat FILE)\", which passes the prompt as one argument; no
 # 4. Printing: one line per CLI found; without any, the path and a sentence.
 out="$(agent_handoff_print "$f")"
 [[ "$out" == *"claude \"\$(cat "*"codex \"\$(cat "* && "$out" == *"it asks before it runs or changes anything"* ]] || fail "print: $out"
-out="$(PATH="$tmp/empty:$BASE_PATH" agent_handoff_print "$f")"
+# (hash -r: bash 3.2 keeps the claude it ran above in its hash table.)
+out="$(hash -r; PATH="$tmp/empty:$BASE_PATH" agent_handoff_print "$f")"
 [[ "$out" == *"No agent CLI (claude, codex) is on PATH"*"$f"* && "$out" != *'$(cat'* ]] || fail "print without a CLI: $out"
 pass "print: a line per CLI found; none found says so and gives the path"
 
