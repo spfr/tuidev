@@ -451,9 +451,11 @@ rm -f "$BIN/agents" "$BIN/herdr-core" "$BIN/herdr" "$BIN/secret"
 tuidev_words="$(awk '/^main\(\) \{/,/^}/' "$TUIDEV" | sed -n 's/^        \([-a-zA-Z_|]*\)) .*/\1/p' | tr '|' '\n')"
 agents_words="$(sed -n '/^        triage)/,/^    esac/p' "$REPO_DIR/lib/agents/cli.sh" | sed -n 's/^        \([-a-zA-Z_|]*\)) .*/\1/p' | tr '|' '\n')"
 # fn_has_branch FN WORD — does FN's body (in lib/agents) have a case branch WORD, alone or in an alternation?
+# The body goes through a variable: with pipefail, a grep -q that leaves early can kill awk and fail the pipe.
 fn_has_branch() {
-    awk -v fn="$1" '$0 ~ "^" fn "\\(\\) \\{" { on = 1 } on { print } on && /^}/ { exit }' "$REPO_DIR"/lib/agents/*.sh \
-        | grep -Eq "^ +([^)\"]*\\|)?$2(\\|[^)]*)?\\)"
+    local body
+    body="$(awk -v fn="$1" '$0 ~ "^" fn "\\(\\) \\{" { on = 1 } on { print } on && /^}/ { exit }' "$REPO_DIR"/lib/agents/*.sh)"
+    grep -Eq "^ +([^)\"]*\\|)?$2(\\|[^)]*)?\\)" <<< "$body"
 }
 # row_ok COMMAND — print what does not resolve and return 1; COMMAND may chain with ; and |
 row_ok() {
@@ -461,10 +463,10 @@ row_ok() {
     while IFS= read -r seg; do
         read -r w1 w2 w3 _ <<< "$seg"
         case "$w1" in
-            tuidev) printf '%s\n' "$tuidev_words" | grep -Fxq -- "$w2" || { echo "tuidev $w2: not in main()'s dispatch"; bad=1; } ;;
+            tuidev) grep -Fxq -- "$w2" <<< "$tuidev_words" || { echo "tuidev $w2: not in main()'s dispatch"; bad=1; } ;;
             agents)
                 [[ -n "$w2" ]] || continue
-                printf '%s\n' "$agents_words" | grep -Fxq -- "$w2" || { echo "agents $w2: not in cli.sh's command table"; bad=1; continue; }
+                grep -Fxq -- "$w2" <<< "$agents_words" || { echo "agents $w2: not in cli.sh's command table"; bad=1; continue; }
                 [[ -n "$w3" ]] || continue
                 if [[ "$w3" == -* ]]; then
                     grep -rqF -- "$w3" "$REPO_DIR/lib/agents" || { echo "agents $w2 $w3: option not found in lib/agents"; bad=1; }
@@ -543,10 +545,14 @@ export FAKE_OS=Linux
 out="$(SYSTEMD_ACTIVE=sshd rs)"; [[ "$out" == *"SSH: running"* ]] || fail "linux sshd active: $out"
 out="$(SYSTEMD_ACTIVE=ssh rs)"; [[ "$out" == *"SSH: running"* ]] || fail "linux ssh active: $out"
 out="$(rs)"; [[ "$out" == *"SSH: not running"* ]] || fail "linux ssh down: $out"
-rm -f "$BIN/systemctl"; out="$(rs)"; [[ "$out" == *"SSH: unknown (no systemctl)"* ]] || fail "linux without systemctl: $out"
+# With the stand-ins gone the machine's own tools answer, so each "absent" line is checked only where the tool is absent.
+rm -f "$BIN/systemctl"; out="$(rs)"
+command -v systemctl >/dev/null 2>&1 || [[ "$out" == *"SSH: unknown (no systemctl)"* ]] || fail "linux without systemctl: $out"
 # Tools absent
 rm -f "$BIN/tailscale" "$BIN/tmux"
-out="$(rs)"; [[ "$out" == *"Not installed"* && "$out" == *"tmux not installed"* ]] || fail "absent tailscale/tmux: $out"
+rc=0; out="$(rs)" || rc=$?; [[ "$rc" == 0 ]] || fail "absent tailscale/tmux: rc=$rc $out"
+command -v tailscale >/dev/null 2>&1 || [[ "$out" == *"Not installed"* ]] || fail "absent tailscale: $out"
+command -v tmux >/dev/null 2>&1 || [[ "$out" == *"tmux not installed"* ]] || fail "absent tmux: $out"
 # --help and unknown arguments
 rc=0; out="$(rs --help 2>&1)" || rc=$?; [[ "$rc" == 0 && "$out" == "usage: tuidev remote-status"* ]] || fail "--help: $rc $out"
 rc=0; out="$(rs -h 2>&1)" || rc=$?; [[ "$rc" == 0 && "$out" == "usage: tuidev remote-status"* ]] || fail "-h: $rc $out"

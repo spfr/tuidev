@@ -104,10 +104,15 @@ else
     [[ "$t2" == *"eza --tree --icons=auto"* ]] || fail "a bare tree on a terminal is not eza's tree: $t2"
     t3="$(tty_run "$tmp/bin" "tree -L 2 -d")"
     [[ "$t3" == *"tree -L 2 -d"* && "$t3" != *eza* ]] || fail "tree with flags did not reach the real tree: $t3"
-    t4="$(tty_run "$tmp/notree" "tree -L 2")"
-    [[ "$t4" == *"eza --tree --icons=auto -L 2"* ]] || fail "without a real tree, eza stands in: $t4"
-    t5="$(tty_run "$tmp/empty" "tree")"
-    [[ "$t5" == *"command not found"* ]] || fail "without eza or tree, tree should say so: $t5"
+    # The pty's PATH ends in /usr/bin:/bin, so "no real tree" can only be checked where the system ships none.
+    if [[ -x /usr/bin/tree || -x /bin/tree ]]; then
+        echo "SKIP: this system has its own tree: eza standing in, and tree with neither"
+    else
+        t4="$(tty_run "$tmp/notree" "tree -L 2")"
+        [[ "$t4" == *"eza --tree --icons=auto -L 2"* ]] || fail "without a real tree, eza stands in: $t4"
+        t5="$(tty_run "$tmp/empty" "tree")"
+        [[ "$t5" == *"command not found"* ]] || fail "without eza or tree, tree should say so: $t5"
+    fi
     pass "on a terminal: cat is plain bat without a pager; a bare tree is eza's; tree with flags is the real tree (eza stands in only without one)"
 fi
 pass "in a pipe: cat is byte-identical to the real cat and tree is the real tree"
