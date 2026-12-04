@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`_ZO_ECHO` goes only to `zoxide init`** and is no longer exported to child shells. [Moving between directories](docs/CHEATSHEET.md#moving-between-directories)
 - **`agents` views say when they cannot read the process table** and exit 1, instead of printing nothing and exiting 0 ([agent-workflows.md](docs/agent-workflows.md#what-runs-agents---pack-monitoring)).
 - **`tuidev check` says what does not apply here**: packs the install never chose, and, on a Mac account with no desktop login, GUI apps, LaunchAgents and the sampler or guard waiting for the next login, print one `not applicable here` line, counted apart and never a warning or failure. Rectangle is optional ([checking the install](docs/updating.md#checking-the-install-tuidev-check)).
+- **`agents doctor` no longer reports the sampler and memory guard as failed on a Mac account with no desktop login**; they are skipped with "launchd starts it at your next login" ([agents doctor](docs/agent-workflows.md#is-it-running-agents-doctor)).
 - **`tuidev mem` reads the memory guard when another `agents doctor` row failed**, and with no guard installed it names `tuidev install --pack monitoring` ([memory](docs/performance.md#memory)).
 - **Each command's `--help` names the command you typed**: `tuidev perf|disk|mem|tune|check|update --help` no longer print script paths, and `tuidev update --help` says that no mode updates tuidev itself ([updating.md](docs/updating.md)).
 - **An install's `--dry-run` no longer runs the performance check on the machine before its plan**, and a real run no longer counts performance findings as the install's warnings ([performance.md](docs/performance.md#let-tuidev-check)).
@@ -61,7 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`agents config set`: two at once no longer lose one**; a value the file already has is not rewritten, and a trailing `# comment` on the line is kept ([settings](docs/agent-workflows.md#settings-configagentsconf)).
 - **On a shared Mac, another user's SwiftBar no longer keeps yours from starting**, and with `AGENTS_BAR_LOGIN=0` the menu and `agents doctor` say tuidev does not start it at login, not that nothing does ([menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)).
 - **Memory guard: a program re-muted at a lower size is warned about once past that ceiling**, and `agents mem mute` says how many running processes the mute covers ([muting](docs/agent-workflows.md#muting-a-program-you-know-about)).
-- **A Settings switch in the menu that fails says why** in a notification (a read-only `agents.conf`, or the environment overriding it), and "Reap safe to stop (N)" checks each tree again at the click and counts what it skipped ([menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)).
+- **A Settings switch in the menu that fails says why** in a notification (a read-only `agents.conf`, or the environment overriding it), and "Reap safe to stop (N)" and the one-click "Kill tree" check each tree again at the click and leave alone what is no longer safe ([menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)).
 
 ## [3.30.1] - 2026-12-04
 
