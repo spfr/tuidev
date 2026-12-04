@@ -1,5 +1,5 @@
 #!/bin/bash
-# shellcheck disable=SC2015  # "A && B || fail" fails on either, as meant
+# shellcheck disable=SC2015,SC2034  # "A && B || fail" fails on either, as meant; FIX_TTY and DRY_RUN are read by the libs
 # Unit tests for scripts/lib/perf.sh, the performance audit.
 # Run: bash scripts/lib/test_perf.sh  -> exit 0 on pass.
 #
@@ -85,8 +85,15 @@ pass() { echo "PASS: $1"; }
 get() { git config --global --includes --get "$1" 2>/dev/null || true; }
 out=""
 audit() { perf_collect; out="$(perf_report "$@")"; }
-# shellcheck disable=SC2317,SC2329  # called by perf_apply, by name
-yes_fn() { return 0; }
+# The four ways --fix runs (scripts/lib/fix.sh). at_terminal: a person, whose
+# answers the test gives on stdin; with_yes: --fix --yes; no_terminal: --fix
+# from a script; dry: --dry-run (DRY_RUN stays set until the next mode).
+at_terminal() { DRY_RUN=false; FIX_TTY=true; fix_begin true false; }
+with_yes()    { DRY_RUN=false; FIX_TTY=false; fix_begin true true; }
+no_terminal() { DRY_RUN=false; FIX_TTY=false; fix_begin true false; }
+dry()         { DRY_RUN=true; FIX_TTY=false; fix_begin true "${1:-false}"; }
+# An agent CLI on PATH that records being started: it never may be here.
+stub claude 'echo "claude $*" >> "'"$tmp"'/state/agent.calls"'
 # shellcheck disable=SC2317,SC2329  # redefined on purpose, called by the lib
 as_macos() { is_macos() { return 0; }; is_linux() { return 1; }; }
 # shellcheck disable=SC2317,SC2329
@@ -112,8 +119,14 @@ audit
 [[ ! -s "$tmp/state/calls" ]] || fail "the audit ran pnpm or go: $(cat "$tmp/state/calls")"
 [[ "$out" == *"ℹ Spotlight indexes 98000 files in ~/workspace"* ]] || fail "repos folder not a note: $out"
 [[ "$out" != *"Spotlight indexes"*"go/pkg/mod"* ]] || fail "an unindexed store flagged: $out"
-[[ "$out" != *"fix (--fix does this): System Settings"* ]] || fail "Spotlight offered as an automatic fix: $out"
-pass "Spotlight: an indexed store is a warning, a repos folder a note, the fix is yours"
+[[ "$out" == *"fix (NEVER automated: macOS has no command for the Search Privacy list, and its file is root's): System Settings > Spotlight > Search Privacy > + > ~/Library/pnpm/store"* ]] \
+    || fail "Spotlight is not a NEVER fix with its reason: $out"
+[[ "$out" != *"--fix does this): System Settings"* && "$out" != *"--fix asks at a terminal): System Settings"* ]] || fail "Spotlight offered as a fix --fix runs: $out"
+# The folders to add, as absolute paths on their own lines, ready to paste.
+[[ "$out" == *"Spotlight, by hand"*"System Settings > Spotlight > Search Privacy > +"*"Cmd-Shift-G"*$'\n'"      $HOME/Library/pnpm/store"$'\n'*"Only if you never search code with Spotlight:"$'\n'"      $HOME/workspace"$'\n'* ]] \
+    || fail "no copy-paste list for Search Privacy: $out"
+[[ -z "$(find "$HOME" -name .metadata_never_index 2>/dev/null)" ]] || fail "the audit placed a never-index marker"
+pass "Spotlight: an indexed store is a warning, a repos folder a note; the fix is NEVER automated and the folders are listed to paste"
 
 # 2. Below the threshold, and once excluded, it reads as fine.
 echo 12 > "$tmp/state/indexed.store"; rm "$tmp/state/indexed.workspace"
@@ -134,23 +147,34 @@ audit
 [[ "$out" != *"Time Machine"* ]] || fail "Time Machine reported with no destination: $out"
 echo "Name : Backup" > "$tmp/state/tm.dest"
 audit
-[[ "$out" == *"Time Machine backs up ~/go/pkg/mod"* && "$out" == *"fix (--fix does this): tmutil addexclusion $HOME/go/pkg/mod"* ]] \
+[[ "$out" == *"Time Machine backs up ~/go/pkg/mod"* && "$out" == *"fix (SAFE, --fix does this): tmutil addexclusion $HOME/go/pkg/mod"* ]] \
     || fail "included store not flagged: $out"
 [[ "$out" == *"how: tmutil destinationinfo, then tmutil isexcluded"* && "$out" == *"undo: tmutil removeexclusion $HOME/go/pkg/mod"* ]] \
     || fail "the check does not say how it measured, or the undo: $out"
-DRY_RUN=true perf_apply > "$tmp/dry.txt"
+dry; perf_apply > "$tmp/dry.txt"
 [[ ! -f "$tmp/state/tm.excluded" && ! -f "$TUIDEV_STATE_DIR/disk.log" ]] || fail "DRY_RUN excluded a folder or logged"
-grep -q "would log: .*	perf	tm	tmutil addexclusion" "$tmp/dry.txt" || fail "DRY_RUN did not print the log line: $(cat "$tmp/dry.txt")"
-# The plan, with each undo, is printed before the first question.
-# shellcheck disable=SC2317,SC2329  # called by perf_apply, by name
-plan_first() { grep -q "Plan: the fixes --fix offers" "$tmp/apply.txt" && grep -q "undo: tmutil removeexclusion" "$tmp/apply.txt" || fail "asked before the plan"; }
-perf_apply plan_first > "$tmp/apply.txt"
-grep -qxF "$HOME/go/pkg/mod" "$tmp/state/tm.excluded" || fail "--fix did not exclude the store"
+grep -q "would log: .*	perf	tm	tmutil addexclusion" "$tmp/dry.txt" && grep -q "Dry run: nothing changed" "$tmp/dry.txt" \
+    || fail "DRY_RUN did not print the log line: $(cat "$tmp/dry.txt")"
+# Without a terminal and without --yes: the plan and the command to run; no
+# question is asked (stdin holds a yes that must not be read) and nothing runs.
+no_terminal; perf_apply > "$tmp/apply.txt" <<< "y"
+[[ ! -f "$tmp/state/tm.excluded" && ! -f "$TUIDEV_STATE_DIR/disk.log" ]] || fail "--fix without a terminal or --yes changed something"
+grep -q "Not a terminal and no --yes: nothing changed. Run 'tuidev perf --fix' in a terminal" "$tmp/apply.txt" || fail "no command to run: $(cat "$tmp/apply.txt")"
+# At a terminal: the plan, with each undo, comes before the first fix's card;
+# "a" is yes to that SAFE fix and to every SAFE fix after it.
+at_terminal; perf_apply > "$tmp/apply.txt" <<< "a"
+[[ "$(cat "$tmp/apply.txt")" == *"Plan: the fixes --fix offers"*"[SAFE] tmutil addexclusion"*"undo: tmutil removeexclusion"*"[SAFE] Time Machine backs up"*"Does:   tmutil addexclusion"*"Undo:   tmutil removeexclusion"* ]] \
+    || fail "asked before the plan, or no card: $(cat "$tmp/apply.txt")"
+grep -qxF "$HOME/go/pkg/mod" "$tmp/state/tm.excluded" && grep -qxF "$HOME/Library/pnpm/store" "$tmp/state/tm.excluded" \
+    || fail "--fix with 'all' did not exclude every store: $(cat "$tmp/state/tm.excluded")"
 grep -qE "^[0-9TZ:-]+	perf	tm	tmutil addexclusion $HOME/go/pkg/mod	0	-	-	tmutil removeexclusion $HOME/go/pkg/mod\$" "$TUIDEV_STATE_DIR/disk.log" \
     || fail "the change was not logged with its undo: $(cat "$TUIDEV_STATE_DIR/disk.log")"
+# Afterwards the checks run again: each fix, and the count before and after.
+[[ "$(cat "$tmp/apply.txt")" == *"3 of 3 applied"*"Measured again"*"no longer flagged: tmutil addexclusion $HOME/go/pkg/mod"*"To change: "*" before, "*" now"* ]] \
+    || fail "no before and after: $(cat "$tmp/apply.txt")"
 audit
 [[ "$out" == *"✓ Time Machine: package stores are excluded"* ]] || fail "excluded stores not fine: $out"
-pass "Time Machine: only with a destination; --fix excludes the stores; dry run changes nothing"
+pass "Time Machine: only with a destination; --fix asks, 'all' covers the SAFE fixes, it is logged and measured again; no terminal or a dry run changes nothing"
 
 # 5. Low Power Mode on the charger.
 echo 1 > "$tmp/state/powermode"; audit
@@ -253,21 +277,21 @@ pass "open files: the shipped .zshrc line satisfies the check"
 : > "$tmp/state/tuidev.calls"
 mv "$HOME/.zshrc" "$tmp/zshrc.keep"
 audit
-[[ "$out" == *"⚠ Open files"*"fix: add 'ulimit -n 65536' to your shell profile"* && "$out" != *"tuidev update --configs"* ]] \
+[[ "$out" == *"⚠ Open files"*"fix (NEVER automated: your shell profile is yours to edit): add 'ulimit -n 65536' to your shell profile"* && "$out" != *"tuidev update --configs"* ]] \
     || fail "open files offered a fix without tuidev's block: $out"
 printf '# >>> tuidev managed (tuidev-zshrc) >>>\nexport A=1\n# <<< tuidev managed (tuidev-zshrc) <<<\n' > "$HOME/.zshrc"
 audit
-[[ "$out" == *"fix (--fix --all does this): tuidev update --configs   (refreshes the tuidev-zshrc block"* ]] || fail "open files fix not offered with the block: $out"
+[[ "$out" == *"fix (CONFIRM, --fix asks at a terminal): tuidev update --configs   (refreshes the tuidev-zshrc block"* ]] || fail "open files fix not offered with the block: $out"
 [[ ! -s "$tmp/state/tuidev.calls" ]] || fail "the audit ran tuidev: $(cat "$tmp/state/tuidev.calls")"
-out="$(PERF_ASSUME_YES=true PERF_INTERACTIVE_TIER2=false PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
-[[ ! -s "$tmp/state/tuidev.calls" && "$out" == *"skipped: tuidev update --configs"*"(--yes does not cover it)"* ]] \
+with_yes; out="$(perf_apply 2>&1)"
+[[ ! -s "$tmp/state/tuidev.calls" && "$out" == *"skipped (CONFIRM): tuidev update --configs"*"(--yes does not cover it). Run 'tuidev perf --fix' in a terminal, without --yes."* ]] \
     || fail "--yes ran tuidev update --configs: $(cat "$tmp/state/tuidev.calls") $out"
-out="$(PERF_INTERACTIVE_TIER2=true PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
+at_terminal; out="$(perf_apply 2>&1 <<< "y")"
 [[ "$(cat "$tmp/state/tuidev.calls")" == "tuidev update --configs" && "$out" == *"could not apply"* && "$out" == *"no shell profile raises the open-files limit yet"* ]] \
     || fail "a refresh that did not clear the finding was not said: $(cat "$tmp/state/tuidev.calls") $out"
 : > "$tmp/state/tuidev.calls"; touch "$tmp/state/tuidev.adds"
-out="$(PERF_INTERACTIVE_TIER2=true PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
-[[ "$out" == *"Open files: ~/.zshrc now raises the limit"* ]] || fail "a refresh that cleared the finding: $out"
+audit; at_terminal; out="$(perf_apply 2>&1 <<< "y")"
+[[ "$out" == *"Open files: ~/.zshrc now raises the limit"*"no longer flagged: tuidev update --configs"* ]] || fail "a refresh that cleared the finding: $out"
 audit
 [[ "$out" == *"✓ Open files: your shell raises the limit (~/.zshrc)"* ]] || fail "the finding did not clear: $out"
 rm "$tmp/state/tuidev.adds"; mv "$tmp/zshrc.keep" "$HOME/.zshrc"; : > "$tmp/state/tuidev.calls"
@@ -290,27 +314,39 @@ pass "npm is asked for its cache only when ~/.npm exists; the audit creates noth
 #    it is recorded for uninstall), and a global fsmonitor is flagged.
 git config --global --unset core.untrackedCache   # test 4's --fix set it too
 audit
-[[ "$out" == *"fix (--fix does this): git config --global core.untrackedCache true"* ]] || fail "untrackedCache not offered: $out"
+[[ "$out" == *"fix (SAFE, --fix does this): git config --global core.untrackedCache true"* ]] || fail "untrackedCache not offered: $out"
 tuidev_manifest_enable
-perf_apply >/dev/null
-[[ "$(get core.untrackedCache)" == true ]] || fail "--fix did not set core.untrackedCache"
+with_yes; perf_apply >/dev/null
+[[ "$(get core.untrackedCache)" == true ]] || fail "--fix --yes did not set core.untrackedCache"
 tuidev_manifest_values gitconfig | grep -q '^core.untrackedCache true$' || fail "the fix was not recorded"
 git config --global core.fsmonitor true; audit
 [[ "$out" == *"core.fsmonitor is on globally"* && "$out" == *"✓ git: core.untrackedCache is set"* ]] || fail "fsmonitor not flagged: $out"
-perf_apply >/dev/null
-[[ -z "$(get core.fsmonitor)" ]] || fail "Tier 1 --fix did not unset global core.fsmonitor"
-pass "git: untrackedCache is set and recorded by --fix; global fsmonitor is flagged and unset by Tier 1 --fix"
+with_yes; perf_apply >/dev/null
+[[ -z "$(get core.fsmonitor)" ]] || fail "--fix --yes did not unset global core.fsmonitor"
+pass "git: untrackedCache is set and recorded by --fix; global fsmonitor is flagged and unset by --fix --yes (both SAFE)"
 
-# 9. A confirm function that says no applies nothing; the script without a
-#    terminal and without --yes prints the plan and changes nothing.
+# 9. No, an empty answer and quit apply nothing; the script without a
+#    terminal and without --yes prints the plan and changes nothing; with
+#    --dry-run it prints the command; with --fix --yes it applies the SAFE fix.
 git config --global --unset core.untrackedCache; audit
-perf_apply false >/dev/null
-[[ "$(get core.untrackedCache)" == "" ]] || fail "a declined fix was applied"
+for answer in "n" "" "q" "anything"; do
+    at_terminal; out="$(perf_apply 2>&1 <<< "$answer")"
+    [[ "$(get core.untrackedCache)" == "" ]] || fail "the answer '$answer' applied a fix"
+done
+at_terminal; out="$(perf_apply 2>&1 <<< "q")"
+[[ "$out" == *"skipped: git config --global core.untrackedCache true: you quit"* ]] || fail "quit was not said: $out"
 "$SCRIPT_DIR/../perf.sh" --fix < /dev/null > "$tmp/script.txt" 2>&1 || fail "perf.sh --fix failed: $(cat "$tmp/script.txt")"
 grep -q "Plan: the fixes --fix offers" "$tmp/script.txt" && grep -q "Not a terminal and no --yes: nothing changed" "$tmp/script.txt" \
     || fail "perf.sh --fix without a terminal: $(cat "$tmp/script.txt")"
 [[ "$(get core.untrackedCache)" == "" ]] || fail "perf.sh --fix without a terminal changed git"
-pass "a declined fix is not applied; without a terminal nothing runs without --yes"
+"$SCRIPT_DIR/../perf.sh" --dry-run < /dev/null > "$tmp/script.txt" 2>&1 || fail "perf.sh --dry-run failed: $(cat "$tmp/script.txt")"
+grep -q "Dry run: nothing changed" "$tmp/script.txt" && [[ "$(get core.untrackedCache)" == "" ]] \
+    || fail "perf.sh --dry-run changed git, or did not say what it would do: $(cat "$tmp/script.txt")"
+"$SCRIPT_DIR/../perf.sh" --fix --yes < /dev/null > "$tmp/script.txt" 2>&1 || fail "perf.sh --fix --yes failed: $(cat "$tmp/script.txt")"
+[[ "$(get core.untrackedCache)" == true ]] || fail "perf.sh --fix --yes did not apply the SAFE fix: $(cat "$tmp/script.txt")"
+grep -q "no longer flagged: git config --global core.untrackedCache true" "$tmp/script.txt" || fail "perf.sh --fix --yes did not measure again: $(cat "$tmp/script.txt")"
+git config --global --unset core.untrackedCache
+pass "no, an empty answer and quit apply nothing; without a terminal nothing runs without --yes; --dry-run changes nothing; --fix --yes applies the SAFE fix"
 
 # 10. A store on another volume than home.
 echo /dev/disk9 > "$tmp/state/pnpm.dev"; audit
@@ -341,12 +377,18 @@ printf '# PRUNENAMES=".git .bzr .hg .svn"\n' > "$PERF_ETC/updatedb.conf"
 echo 270240 > "$tmp/state/indexed.store"
 audit
 [[ "$out" == *"inotify: 128 instances and 65536 watches"* && "$out" == *"sysctl.d/zz-tuidev-inotify.conf"* ]] || fail "inotify not flagged: $out"
+# The drop-in needs sudo: the command is printed, and --fix has nothing to run.
+[[ "$out" == *"fix (NEVER automated: it needs sudo, which tuidev never runs): printf "*"| sudo tee $PERF_ETC/sysctl.d/zz-tuidev-inotify.conf && sudo sysctl --system"* ]] \
+    || fail "the inotify drop-in is not a NEVER fix with its command: $out"
+with_yes; applied="$(perf_apply 2>&1)"
+[[ "$applied" == *"Not automated (NEVER)"*"sudo tee"*"why: it needs sudo, which tuidev never runs"* && ! -e "$PERF_ETC/sysctl.d" ]] \
+    || fail "--fix --yes on Linux did not list the sudo fix as never, or wrote the drop-in: $applied"
 [[ "$out" == *"⚠ No swap"* ]] || fail "missing swap not flagged: $out"
 [[ "$out" == *"ℹ locate: the nightly updatedb walks node_modules"* ]] || fail "updatedb not noted: $out"
 [[ "$out" != *"Spotlight"* && "$out" != *"Time Machine"* ]] || fail "a macOS check ran on Linux: $out"
 in_container yes; audit
 [[ "$out" == *"inotify: 128 instances and 65536 watches"*"fix: in a container, raise fs.inotify limits on the host (sysctl)"* \
-    && "$out" != *"zz-tuidev-inotify.conf"* && "$out" != *"heavy via '--fix --all'"* ]] || fail "inotify in a container offers the drop-in: $out"
+    && "$out" != *"zz-tuidev-inotify.conf"* && "$out" != *"it needs sudo"* ]] || fail "inotify in a container offers the drop-in: $out"
 in_container no
 echo 1048576 > "$PERF_PROC/sys/fs/inotify/max_user_watches"; audit
 [[ "$out" == *"max_user_instances = 1024"* && "$out" != *"max_user_watches = "* ]] || fail "the drop-in would lower a raised watch limit: $out"
@@ -378,7 +420,8 @@ audit
 [[ "$out" == *"/tmp is tmpfs, in RAM (up to half the RAM)"* ]] || fail "tmpfs default size: $out"
 pass "Linux measured: load, swap in use and a tmpfs /tmp"
 
-# 14. iCloud repo path listing + Tier 2 heavy perf fixes (thinsnapshots, Low Power Mode).
+# 14. iCloud repo path listing; a CONFIRM fix (thinning snapshots) and a NEVER
+#     one (Low Power Mode, which needs sudo).
 echo 1 > "$tmp/state/icloud"
 echo 1 > "$tmp/state/powermode"
 echo "1000000000 950000000 50000000 95%" > "$tmp/state/df"
@@ -392,56 +435,88 @@ esac'
 as_macos
 audit
 [[ "$out" == *"found: ~/Documents/app"* ]] || fail "iCloud repo paths not listed: $out"
-[[ "$out" == *"fix (--fix --all does this): sudo pmset -c lowpowermode 0"* ]] || fail "Tier 2 Low Power Mode fix not listed: $out"
-[[ "$out" == *"fix (--fix --all does this): tmutil thinlocalsnapshots"* ]] || fail "Tier 2 thinlocalsnapshots not listed: $out"
+[[ "$out" == *"fix (NEVER automated: it needs sudo, which tuidev never runs): sudo pmset -c lowpowermode 0"* ]] || fail "Low Power Mode is not a NEVER fix: $out"
+[[ "$out" == *"fix (NEVER automated: moving your repos is yours to do): move them out of ~/Documents"* ]] || fail "moving repos is not a NEVER fix: $out"
 : > "$tmp/state/calls"
-[[ "$out" == *"fix (--fix --all does this): tmutil thinlocalsnapshots / 10000000000 4"$'\n'"    undo: none"* ]] || fail "snapshot thinning claims an undo: $out"
-plan="$(PERF_INCLUDE_HEAVY=true perf_plan all)"
-[[ "$plan" == *"tmutil thinlocalsnapshots"*"cannot be restored"*"only copy of files changed or deleted since your last backup"*"undo: none"*"asks: only at a terminal; --yes never runs it"* ]] \
+[[ "$out" == *"fix (CONFIRM, --fix asks at a terminal): tmutil thinlocalsnapshots / 10000000000 4"$'\n'"    undo: none"* ]] || fail "snapshot thinning is not CONFIRM, or claims an undo: $out"
+plan="$(perf_plan)"
+[[ "$plan" == *"[CONFIRM] tmutil thinlocalsnapshots"*"cannot be restored"*"only copy of files changed or deleted since your last backup"*"undo: none"*"asks: only at a terminal; --yes never runs it"* ]] \
     || fail "the plan does not say snapshot thinning cannot be undone: $plan"
-# sudo runs pmset (it sets the stub's state) and records it.
+[[ "$plan" == *"Not automated (NEVER)"*"sudo pmset -c lowpowermode 0"*"why: it needs sudo, which tuidev never runs"*"undo: sudo pmset -c lowpowermode 1"* ]] \
+    || fail "the plan does not list the sudo fix as never, with why: $plan"
+# A NEVER fix has no function to run, whatever a check passes; and no perf
+# fix function runs sudo.
+for i in "${!PERF_TIER[@]}"; do
+    [[ "${PERF_TIER[$i]}" != never || -z "${PERF_FIX_FN[$i]}" ]] || fail "a NEVER fix kept a function: ${PERF_FIX_FN[$i]}"
+done
+_perf_add warn "made up" "sudo rm -rf /" yes_would_run "" "" never "a test"
+[[ -z "${PERF_FIX_FN[${#PERF_FIX_FN[@]} - 1]}" && -z "$(_perf_with_tier safe | grep -x "$(( ${#PERF_FIX_FN[@]} - 1 ))" || true)" ]] || fail "_perf_add kept a function for a NEVER fix"
+! declare -F _perf_fix_power >/dev/null && ! declare -F _perf_fix_inotify >/dev/null || fail "a fix function that runs sudo is back"
+! declare -f | grep -E '^_perf_fix_[a-z_]+ \(\)' -A 30 | grep -qw sudo || fail "a perf fix function mentions sudo"
+audit
+# sudo is recorded, so a run of it shows.
 # shellcheck disable=SC2016  # expands when the stub runs
-stub sudo 'echo "sudo $*" >> "'"$tmp"'/state/calls"; if [[ "$1" == pmset ]]; then echo 0 > "'"$tmp"'/state/powermode"; fi'
-# --yes (or no terminal): snapshot thinning is skipped with its line; pmset runs.
+stub sudo 'echo "sudo $*" >> "'"$tmp"'/state/calls"'
+# --yes: the CONFIRM fix is skipped with its line, the NEVER one is not run.
 : > "$tmp/state/calls"
-out="$(PERF_ASSUME_YES=true PERF_INTERACTIVE_TIER2=false PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
-! grep -q "thinlocalsnapshots" "$tmp/state/calls" || fail "--yes thinned local snapshots: $(cat "$tmp/state/calls")"
-[[ "$out" == *"skipped: tmutil thinlocalsnapshots / 10000000000 4: it runs only after a yes typed at a terminal (--yes does not cover it)"*"tuidev perf --fix --all"* ]] \
+with_yes; out="$(perf_apply 2>&1 <<< "y")"
+[[ ! -s "$tmp/state/calls" ]] || fail "--fix --yes ran a CONFIRM or NEVER fix: $(cat "$tmp/state/calls")"
+[[ "$out" == *"skipped (CONFIRM): tmutil thinlocalsnapshots / 10000000000 4: it runs only after a yes typed at a terminal (--yes does not cover it). Run 'tuidev perf --fix' in a terminal, without --yes."* ]] \
     || fail "the skipped snapshot thinning was not said: $out"
-grep -q "sudo pmset -c lowpowermode 0" "$tmp/state/calls" || fail "--all --yes did not run pmset"
-out="$(PERF_INTERACTIVE_TIER2=false PERF_INCLUDE_HEAVY=true DRY_RUN=true perf_apply 2>&1)"
-[[ "$out" == *"skipped: tmutil thinlocalsnapshots"*"(no terminal to ask at)"* ]] || fail "a dry run without a terminal would thin snapshots: $out"
-# At a terminal, with a typed yes: both run, and pmset is checked afterwards.
-echo 1 > "$tmp/state/powermode"; audit; : > "$tmp/state/calls"
-out="$(PERF_INTERACTIVE_TIER2=true PERF_INCLUDE_HEAVY=true perf_apply yes_fn 2>&1)"
-grep -q "tmutil thinlocalsnapshots / 10000000000 4" "$tmp/state/calls" || fail "Tier 2 perf_apply did not run thinlocalsnapshots"
-grep -q "sudo pmset -c lowpowermode 0" "$tmp/state/calls" || fail "Tier 2 perf_apply did not run pmset"
-[[ "$out" == *"2 of 2 applied"* ]] || fail "tier 2 at a terminal: $out"
-# pmset that changes nothing is a failure, said so.
-echo 1 > "$tmp/state/powermode"; stub sudo 'echo "sudo $*" >> "'"$tmp"'/state/calls"'
-rc=0; out="$(_perf_fix_power 2>&1)" || rc=$?
-[[ "$rc" != 0 && "$out" == *"Low Power Mode is still on"* ]] || fail "an unchanged Low Power Mode was reported as fixed: $rc $out"
-# As root there is no sudo to go through: pmset runs as it is, and is checked.
-echo 0 > "$tmp/state/uid"; : > "$tmp/state/calls"
-rc=0; out="$(_perf_fix_power 2>&1)" || rc=$?
-[[ "$rc" != 0 && ! -s "$tmp/state/calls" && "$out" == *"Low Power Mode is still on"* ]] || fail "root went through sudo, or pmset was not checked: $rc $(cat "$tmp/state/calls") $out"
-rm "$tmp/state/uid"
-# A dry run runs nothing privileged, not even sudo -n true.
-: > "$tmp/state/calls"
-out="$(DRY_RUN=true _perf_fix_power 2>&1)"
-[[ ! -s "$tmp/state/calls" && "$out" == *"[DRY RUN] sudo pmset -c lowpowermode 0"* ]] || fail "a dry run ran sudo: $(cat "$tmp/state/calls") $out"
+# No terminal: nothing runs, nothing is read.
+no_terminal; out="$(perf_apply 2>&1 <<< "y")"
+[[ ! -s "$tmp/state/calls" && "$out" == *"Not a terminal and no --yes: nothing changed"* ]] || fail "--fix without a terminal ran something: $(cat "$tmp/state/calls") $out"
+# A dry run shows what a terminal would be asked, or with --yes what --yes
+# would skip; it runs nothing either way.
+dry; out="$(perf_apply 2>&1)"
+[[ ! -s "$tmp/state/calls" && "$out" == *"[DRY RUN] tmutil thinlocalsnapshots / 10000000000 4"*"Dry run: nothing changed"* ]] || fail "a dry run: $(cat "$tmp/state/calls") $out"
+dry true; out="$(perf_apply 2>&1)"
+[[ ! -s "$tmp/state/calls" && "$out" == *"skipped (CONFIRM): tmutil thinlocalsnapshots"*"(--yes does not cover it)"* && "$out" != *"[DRY RUN] tmutil thinlocalsnapshots"* ]] \
+    || fail "a dry run with --yes: $(cat "$tmp/state/calls") $out"
+# At a terminal "all" does not cover a CONFIRM fix; a typed yes runs it, and
+# only it: sudo never runs.
+at_terminal; out="$(perf_apply 2>&1 <<< "a")"
+[[ ! -s "$tmp/state/calls" && "$out" == *"'all' covers SAFE fixes only"* ]] || fail "'all' ran a CONFIRM fix: $(cat "$tmp/state/calls") $out"
+at_terminal; out="$(perf_apply 2>&1 <<< "y")"
+[[ "$(cat "$tmp/state/calls")" == "tmutil thinlocalsnapshots / 10000000000 4" ]] || fail "a typed yes did not run exactly the CONFIRM fix: $(cat "$tmp/state/calls")"
+[[ "$out" == *"[CONFIRM] Local Time Machine snapshots"*"Undo:   none"*"1 of 1 applied"* ]] || fail "the CONFIRM fix at a terminal: $out"
+grep -q "	perf	snapshots	tmutil thinlocalsnapshots / 10000000000 4	0	-	-	none\$" "$TUIDEV_STATE_DIR/disk.log" || fail "the CONFIRM fix was not logged: $(cat "$TUIDEV_STATE_DIR/disk.log")"
+pass "tiers: --yes and 'all' never run a CONFIRM fix, a typed yes does; what needs sudo is NEVER, with no function to run; a dry run runs nothing"
+
+# 15. --agent: the findings go to a prompt file with the rules; the command
+#     is printed and nothing is started without a terminal and a yes.
+rm -f "$tmp/state/agent.calls"
+# A token in a file the audit does read (for its ulimit line): never in the prompt.
+printf 'export API_TOKEN=tok-zzz-not-in-any-prompt\n' > "$HOME/.zshrc.local"
+audit; no_terminal
+out="$(perf_handoff 2>&1 <<< "y")"
+f="$(find "$TUIDEV_STATE_DIR/handoff" -name "perf-*.md" 2>/dev/null | head -n 1)"
+[[ -n "$f" && "$(file_mode "$f")" == 600 ]] || fail "no prompt file, or not private: $f $out"
+[[ "$out" == *"Prompt written: $f"*"claude \"\$(cat $f)\""* ]] || fail "the command to start the agent was not printed: $out"
+[[ ! -e "$tmp/state/agent.calls" ]] || fail "an agent was started without a terminal: $(cat "$tmp/state/agent.calls")"
+! printf '%s\n' "$out" | grep -Eqi -- 'dangerously|bypass|skip-permissions|yolo|--permission-mode|--full-auto|(^| )-p( |$)| exec ' || fail "the printed command has a flag: $out"
+grep -q "Ask me before each deletion" "$f" && grep -q "No sudo" "$f" && grep -q "uncommitted" "$f" && grep -q "tool's own cleanup command" "$f" \
+    || fail "the prompt lacks the safety rules: $(cat "$f")"
+grep -q "\[NEVER\] Low Power Mode is on while plugged in" "$f" && grep -q "fix: sudo pmset -c lowpowermode 0" "$f" \
+    && grep -q "\[CONFIRM\] Local Time Machine snapshots" "$f" && grep -q "not automated because: it needs sudo" "$f" \
+    || fail "the prompt lacks the findings: $(cat "$f")"
+! grep -q "tok-zzz" "$f" || fail "the prompt holds a file's contents"
+rm -f "$HOME/.zshrc.local"; rm -rf "$TUIDEV_STATE_DIR/handoff"
+dry; out="$(perf_handoff 2>&1)"; DRY_RUN=false
+[[ ! -e "$TUIDEV_STATE_DIR/handoff" && "$out" == *"[DRY RUN] would write the prompt"* ]] || fail "a dry run wrote the prompt: $out"
 echo 0 > "$tmp/state/icloud"; echo 0 > "$tmp/state/powermode"
 rm "$tmp/state/df" "$tmp/state/snapshots"
-pass "tier 2: snapshot thinning says it cannot be undone and needs a typed yes; pmset is checked after and never run in a dry run"
+pass "--agent: a private prompt file with the rules and the findings, the command printed without a flag, nothing started"
 
-# 15. The count of heavy fixes shows only when there are some.
-git config --global --unset core.untrackedCache || true   # one tier 1 warning, so the count line prints
+# 16. The count line names each tier, and only those with something in them.
+git config --global --unset core.untrackedCache || true   # one SAFE warning
 audit
-[[ "$out" == *" to change, 1 safe via 'tuidev perf --fix'. Why"* && "$out" != *"(+ 0 heavy"* ]] || fail "a zero heavy count was printed: $out"
+[[ "$out" == *" to change: 1 SAFE via 'tuidev perf --fix'"*". Why: tuidev docs performance"* && "$out" != *"CONFIRM (asked"* ]] || fail "the count line: $out"
+n="$PERF_NEVER_TOTAL"
 echo 1 > "$tmp/state/powermode"; audit
-[[ "$out" == *"(+ 1 heavy via '--fix --all')"* ]] || fail "the heavy count is missing: $out"
+[[ "$PERF_NEVER_TOTAL" == "$((n + 1))" && "$out" == *", $((n + 1)) by hand. Why"* ]] || fail "the by-hand count is missing: $out"
 echo 0 > "$tmp/state/powermode"; git config --global core.untrackedCache true
-pass "the heavy count shows only above zero"
+pass "the count line: SAFE always, CONFIRM and by hand only above zero"
 
 echo ""
 echo "All perf lib tests passed."

@@ -3,26 +3,32 @@
 # background that competes with agents, and what to change.
 #
 # perf_collect runs every check for this platform and fills the PERF_* arrays;
-# perf_report prints them; perf_apply runs the fixes. Tier 1 (--fix) needs
-# no root and can be undone; tier 2 (--fix --all, or the review --fix offers
-# at a terminal) adds sudo pmset, the inotify drop-in, tuidev update
-# --configs and thinning Time Machine's local snapshots. The last two run
-# only after a yes typed at a terminal, never on --yes (_perf_needs_terminal):
-# thinned snapshots cannot be restored, and update.sh asks its own questions.
-# Everything else is printed as the command or the setting, for you to run.
+# perf_report prints them; perf_apply runs the fixes through the shared fix
+# flow (scripts/lib/fix.sh), where each fix has one tier:
+#   safe     no root, can be undone: git config --global, tmutil
+#            addexclusion. --fix asks; --fix --yes runs them.
+#   confirm  tuidev update --configs (it runs migrations that ask their own
+#            questions) and thinning Time Machine's local snapshots (thinned
+#            snapshots cannot be restored). Only after a yes typed at a
+#            terminal; --yes never runs them.
+#   never    what needs sudo (pmset, the inotify drop-in, updatedb, swap),
+#            what has no supported command (Spotlight's Search Privacy list)
+#            and what is yours to move or edit. Printed with the reason; no
+#            function here runs one.
 # Reading is always safe: perf_collect changes nothing.
 #
 # Every finding says how it was measured (the command, and the threshold it
 # is compared against); every fix says how to undo it, or that it cannot be.
 # perf_apply prints the whole plan before it asks anything, asks once per
-# fix, and logs each change with its undo in $TUIDEV_STATE_DIR/disk.log
-# (perf_log).
+# fix, logs each change with its undo in $TUIDEV_STATE_DIR/disk.log
+# (perf_log), and then measures again: what was flagged before and after.
 #
-# Called by scripts/perf.sh (`make perf`), `update.sh --check|--perf|--all`
+# Called by scripts/perf.sh (`tuidev perf`), `update.sh --check|--perf|--all`
 # and the end of install.sh. The reasoning behind each check, with sources, is
 # in docs/performance.md.
 #
-# Source after ui.sh, manifest.sh and gitconfig.sh. Honors DRY_RUN.
+# Source after ui.sh, manifest.sh and gitconfig.sh; it sources fix.sh. Honors
+# DRY_RUN.
 #
 # Besides the settings it checks, it measures: background daemons' CPU since
 # boot, memory pressure and swap, free disk, a corporate endpoint agent, and on
@@ -33,10 +39,17 @@
 #   TUIDEV_PERF_DIRS       extra folders to check, colon-separated (your repos)
 #   TUIDEV_PERF_INDEX_MIN  indexed files in a store before it is flagged (1000)
 
+_PERF_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./fix.sh disable=SC1091
+declare -F fix_allows >/dev/null || . "$_PERF_LIB_DIR/fix.sh"
+
 # One finding per index, across parallel arrays (bash 3.2: no associative
-# arrays). LEVEL is ok, warn or note. FIX_FN, when set, is a function perf_apply
-# calls with FIX_ARG; FIX_TEXT is what the person reads either way. HOW is what
-# the check ran and compared against (from _perf_how); UNDO reverses the fix.
+# arrays). LEVEL is ok, warn or note. FIX_TEXT is what the person reads: the
+# command or the setting. TIER is the fix's tier (scripts/lib/fix.sh): safe or
+# confirm with FIX_FN, the function perf_apply calls with FIX_ARG; never with
+# no function at all and, in IMPACT, why it is not automated; empty for plain
+# advice. HOW is what the check ran and compared against (from _perf_how);
+# UNDO reverses the fix; IMPACT says what a safe or confirm fix does.
 PERF_LEVEL=()
 PERF_TITLE=()
 PERF_FIX_TEXT=()
@@ -48,9 +61,13 @@ PERF_TIER=()
 PERF_IMPACT=()
 _PERF_HOW=""
 PERF_WARN_TOTAL=0
-PERF_AUTO_TOTAL=0
-PERF_HEAVY_TOTAL=0
-PERF_INCLUDE_HEAVY=false
+PERF_AUTO_TOTAL=0       # warnings with a SAFE fix
+PERF_CONFIRM_TOTAL=0    # warnings with a CONFIRM fix
+PERF_NEVER_TOTAL=0      # warnings whose fix is never automated
+# The folders Spotlight indexes that belong in its Search Privacy list:
+# package stores (flagged) and code folders (a suggestion).
+PERF_SPOTLIGHT_STORES=()
+PERF_SPOTLIGHT_CODE=()
 
 # Where the Linux checks read kernel settings and system config; tests point
 # these at fixtures.
@@ -62,13 +79,21 @@ PERF_ETC="${PERF_ETC:-/etc}"
 _perf_how() { _PERF_HOW="$1"; }
 
 # _perf_add LEVEL TITLE [FIX_TEXT [FIX_FN [FIX_ARG [UNDO [TIER [IMPACT]]]]]]
+# TIER: safe (the default with a FIX_FN), confirm, or never (no function is
+# kept for it, whatever was passed; IMPACT is then the reason). Anything
+# else, or safe or confirm without a function, is recorded as plain advice.
 _perf_add() {
-    local tier="${7:-}"
-    [[ -n "$tier" || -z "${4:-}" ]] || tier=1
+    local tier="${7:-}" fn="${4:-}"
+    [[ -n "$tier" || -z "$fn" ]] || tier=safe
+    case "$tier" in
+        safe|confirm) [[ -n "$fn" ]] || tier="" ;;
+        never)        fn="" ;;
+        *)            tier=""; fn="" ;;
+    esac
     PERF_LEVEL+=("$1")
     PERF_TITLE+=("$2")
     PERF_FIX_TEXT+=("${3:-}")
-    PERF_FIX_FN+=("${4:-}")
+    PERF_FIX_FN+=("$fn")
     PERF_FIX_ARG+=("${5:-}")
     PERF_UNDO+=("${6:-}")
     PERF_TIER+=("$tier")
@@ -76,13 +101,11 @@ _perf_add() {
     PERF_HOW+=("$_PERF_HOW")
     if [[ "$1" == warn ]]; then
         PERF_WARN_TOTAL=$((PERF_WARN_TOTAL + 1))
-        if [[ -n "${4:-}" ]]; then
-            if [[ "$tier" == 2 ]]; then
-                PERF_HEAVY_TOTAL=$((PERF_HEAVY_TOTAL + 1))
-            else
-                PERF_AUTO_TOTAL=$((PERF_AUTO_TOTAL + 1))
-            fi
-        fi
+        case "$tier" in
+            safe)    PERF_AUTO_TOTAL=$((PERF_AUTO_TOTAL + 1)) ;;
+            confirm) PERF_CONFIRM_TOTAL=$((PERF_CONFIRM_TOTAL + 1)) ;;
+            never)   PERF_NEVER_TOTAL=$((PERF_NEVER_TOTAL + 1)) ;;
+        esac
     fi
     return 0
 }
@@ -320,12 +343,12 @@ _perf_check_nofile() {
     if command_exists tuidev && [[ -f "$HOME/.zshrc" ]] && grep -qF '# >>> tuidev managed (tuidev-zshrc) >>>' "$HOME/.zshrc" 2>/dev/null; then
         _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
             "tuidev update --configs   (refreshes the tuidev-zshrc block in ~/.zshrc, whose current version raises it to 65536)" \
-            _perf_fix_nofile "" "your previous ~/.zshrc is in $(_perf_tilde "$TUIDEV_STATE_DIR/backups")" 2 \
+            _perf_fix_nofile "" "your previous ~/.zshrc is in $(_perf_tilde "$TUIDEV_STATE_DIR/backups")" confirm \
             "runs 'tuidev update --configs': pending migrations and every tuidev config refresh, each asking at the terminal as it does on its own; your own lines are kept. Then the profiles are read again"
     else
         _perf_add warn "Open files: your shell starts at the system's soft limit (256 on macOS, 1024 on Linux)" \
             "add 'ulimit -n 65536' to your shell profile (~/.zshrc.local), or install tuidev's .zshrc, which raises it" \
-            "" "" "delete the ulimit line"
+            "" "" "delete the ulimit line" never "your shell profile is yours to edit"
     fi
 }
 
@@ -338,13 +361,13 @@ _perf_check_git() {
     if [[ "$(git config --global --includes --get core.fsmonitor 2>/dev/null)" == true ]]; then
         _perf_add warn "git: core.fsmonitor is on globally, so every worktree starts a daemon that outlives it" \
             "git config --global --unset core.fsmonitor   (set it per repo, in the large ones)" \
-            _perf_fix_git_unset core.fsmonitor "git config --global core.fsmonitor true" 1 \
+            _perf_fix_git_unset core.fsmonitor "git config --global core.fsmonitor true" safe \
             "stops spawning a background fsmonitor daemon in every small/temporary worktree"
     fi
     if [[ -z "$(git config --global --includes --get core.untrackedCache 2>/dev/null)" ]]; then
         _perf_add warn "git: core.untrackedCache is unset (about 2x faster status on a large tree)" \
             "git config --global core.untrackedCache true" _perf_fix_git core.untrackedCache \
-            "git config --global --unset core.untrackedCache" 1 \
+            "git config --global --unset core.untrackedCache" safe \
             "caches directory mtimes so 'git status' skips unchanged folders"
     else
         _perf_add ok "git: core.untrackedCache is set"
@@ -386,7 +409,7 @@ _perf_check_disk_free() {
         if is_macos && [[ "$snaps" =~ ^[1-9][0-9]*$ ]]; then
             _perf_add warn "Local Time Machine snapshots: $snaps snapshot(s) hold deleted space while disk is below 10% free" \
                 "tmutil thinlocalsnapshots / 10000000000 4" _perf_fix_snapshots "" \
-                "none" 2 \
+                "none" confirm \
                 "asks macOS to delete local Time Machine snapshots until about 10 GB is free (urgency 4). Thinned snapshots cannot be restored, and they may hold the only copy of files changed or deleted since your last backup; backups on the backup disk are not touched"
         fi
     else
@@ -578,8 +601,14 @@ _perf_indexed() {
 }
 
 # Spotlight has no supported command to exclude a folder: the Search Privacy
-# list in System Settings is the only one. So this check measures (a search
-# scoped to the folder says how much of it is indexed) and names the folder.
+# list in System Settings is the only one (mdutil turns indexing on or off
+# for a whole volume, with sudo; the list's own file is root's, inside
+# .Spotlight-V100; a .metadata_never_index file in a folder is no longer
+# honoured: docs/performance.md#1-spotlight). So this check measures (a
+# search scoped to the folder says how much of it is indexed), names the
+# folder, and keeps the list for perf_spotlight_list to print in one piece.
+_PERF_SPOTLIGHT_WHY="macOS has no command for the Search Privacy list, and its file is root's"
+
 _perf_check_spotlight() {
     command_exists mdfind || return 0
     _perf_how "mdfind -onlyin DIR -count for each package store and code folder: flags ${TUIDEV_PERF_INDEX_MIN:-1000} indexed files or more"
@@ -590,9 +619,10 @@ _perf_check_spotlight() {
         asked=1
         if (( n >= min )); then
             flagged=1
+            PERF_SPOTLIGHT_STORES+=("$d")
             _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), a package store no one searches" \
-                "System Settings > Spotlight > Search Privacy > + > $(_perf_tilde "$d")   (macOS has no command for this list)" \
-                "" "" "System Settings > Spotlight > Search Privacy > select it > -"
+                "System Settings > Spotlight > Search Privacy > + > $(_perf_tilde "$d")" \
+                "" "" "System Settings > Spotlight > Search Privacy > select it > -" never "$_PERF_SPOTLIGHT_WHY"
         fi
     done < <(perf_store_dirs)
     while IFS= read -r d; do
@@ -601,6 +631,7 @@ _perf_check_spotlight() {
         asked=1
         if (( n >= min )); then
             flagged=1
+            PERF_SPOTLIGHT_CODE+=("$d")
             _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d"). If you never search code with Spotlight, exclude it" \
                 "System Settings > Spotlight > Search Privacy > + > $(_perf_tilde "$d")"
         fi
@@ -637,29 +668,8 @@ _perf_check_time_machine() {
 # _perf_low_power_on — whether pmset says Low Power Mode is on now.
 _perf_low_power_on() { pmset -g 2>/dev/null | grep -Eq '^ *(lowpowermode|powermode) +1( |$)'; }
 
-# A dry run prints the command and runs nothing, not even `sudo -n true`.
-# After pmset, the setting is read again: unchanged is a failure.
-_perf_fix_power() {
-    if [[ "$DRY_RUN" == true ]]; then
-        run_cmd sudo pmset -c lowpowermode 0
-        return 0
-    fi
-    if [[ "$(id -u)" -eq 0 ]]; then
-        pmset -c lowpowermode 0 || return $?
-    elif sudo -n true 2>/dev/null || [[ -t 0 && -t 1 ]]; then
-        sudo pmset -c lowpowermode 0 || return $?
-    else
-        print_warning "needs sudo: run 'sudo pmset -c lowpowermode 0'"
-        return 1
-    fi
-    if _perf_low_power_on; then
-        print_warning "pmset ran, but Low Power Mode is still on (pmset -g): set it in System Settings > Battery"
-        return 1
-    fi
-    return 0
-}
-
 # Low Power Mode about halves CPU throughput. On battery that is a fair trade.
+# pmset needs sudo, so the command is printed, never run.
 _perf_check_power() {
     command_exists pmset || return 0
     _perf_how "pmset -g batt (on the charger?) and pmset -g (lowpowermode, powermode): wants it off on AC"
@@ -667,8 +677,7 @@ _perf_check_power() {
     if _perf_low_power_on; then
         _perf_add warn "Low Power Mode is on while plugged in (about half the CPU throughput)" \
             "sudo pmset -c lowpowermode 0   (or System Settings > Battery > Low Power Mode > Only on Battery)" \
-            _perf_fix_power "" "sudo pmset -c lowpowermode 1" 2 \
-            "asks for sudo once; disables Low Power Mode only while on AC power (battery keeps its setting)"
+            "" "" "sudo pmset -c lowpowermode 1" never "it needs sudo, which tuidev never runs"
     else
         _perf_add ok "Power: Low Power Mode is off on the charger"
     fi
@@ -696,7 +705,8 @@ _perf_check_icloud() {
         if (( n > 0 )); then
             (( n <= 5 )) || repos_list="$repos_list, ..."
             _perf_add warn "$n git repo(s) under ~/$key, which iCloud Drive syncs" \
-                "move them out of ~/$key (found: $repos_list), or into a folder whose name ends in .nosync"
+                "move them out of ~/$key (found: $repos_list), or into a folder whose name ends in .nosync" \
+                "" "" "move them back" never "moving your repos is yours to do"
         fi
     done
     return 0
@@ -708,25 +718,9 @@ _perf_check_icloud() {
 
 _perf_in_container() { [[ -f /.dockerenv || -f /run/.containerenv ]]; }
 
-_perf_fix_inotify() {
-    local arg="$1"
-    local conf="${arg%%|*}" lines="${arg#*|}"
-    if [[ "$DRY_RUN" == true ]]; then
-        echo -e "${YELLOW}[DRY RUN]${NC} printf '$lines' | sudo tee $conf && sudo sysctl --system"
-        return 0
-    fi
-    if [[ "$(id -u)" -eq 0 ]]; then
-        mkdir -p "$(dirname "$conf")" && printf '%b' "$lines" > "$conf" && sysctl --system
-    elif sudo -n true 2>/dev/null || [[ -t 0 && -t 1 ]]; then
-        sudo mkdir -p "$(dirname "$conf")" && printf '%b' "$lines" | sudo tee "$conf" >/dev/null && sudo sysctl --system
-    else
-        print_warning "needs sudo: printf '$lines' | sudo tee $conf && sudo sysctl --system"
-        return 1
-    fi
-}
-
 # Every file watcher draws on one per-user inotify budget; parallel agents hit
-# the 128 instances first.
+# the 128 instances first. The drop-in is written under /etc with sudo, so
+# the command is printed, never run.
 _perf_check_inotify() {
     local dir="$PERF_PROC/sys/fs/inotify" inst watches want_watches=262144 lines=""
     [[ -r "$dir/max_user_instances" ]] || return 0
@@ -750,8 +744,7 @@ _perf_check_inotify() {
         else
             _perf_add warn "inotify: $inst instances and $watches watches per user; watchers in several worktrees run out${setters:+ (set today by: ${setters% })}" \
                 "printf '$lines' | sudo tee $f && sudo sysctl --system" \
-                _perf_fix_inotify "$f|$lines" "sudo rm $f && sudo sysctl --system" 2 \
-                "asks for sudo once; writes sysctl drop-in raising per-user inotify limits"
+                "" "" "sudo rm $f && sudo sysctl --system" never "it needs sudo, which tuidev never runs"
         fi
     else
         _perf_add ok "inotify: $inst instances, $watches watches"
@@ -764,7 +757,7 @@ _perf_check_swap() {
     if (( $(wc -l < "$PERF_PROC/swaps") <= 1 )); then
         _perf_add warn "No swap: under memory pressure the kernel kills without warning" \
             "add compressed swap in RAM: zram-tools (Debian, Ubuntu) or zram-generator (Fedora, Arch)" \
-            "" "" "remove the package you installed"
+            "" "" "remove the package you installed" never "it installs a system package, with sudo"
         return 0
     fi
     local mem
@@ -827,7 +820,7 @@ _perf_check_updatedb() {
     else
         _perf_add note "locate: the nightly updatedb walks node_modules, .git and build output" \
             "in $conf: PRUNENAMES=\".git node_modules target .venv\"" \
-            "" "" "put the previous PRUNENAMES line back"
+            "" "" "put the previous PRUNENAMES line back" never "$conf is root's to edit"
     fi
 }
 
@@ -837,8 +830,8 @@ _perf_check_updatedb() {
 
 perf_collect() {
     PERF_LEVEL=(); PERF_TITLE=(); PERF_FIX_TEXT=(); PERF_FIX_FN=(); PERF_FIX_ARG=(); PERF_HOW=(); PERF_UNDO=()
-    PERF_TIER=(); PERF_IMPACT=()
-    PERF_WARN_TOTAL=0; PERF_AUTO_TOTAL=0; PERF_HEAVY_TOTAL=0
+    PERF_TIER=(); PERF_IMPACT=(); PERF_SPOTLIGHT_STORES=(); PERF_SPOTLIGHT_CODE=()
+    PERF_WARN_TOTAL=0; PERF_AUTO_TOTAL=0; PERF_CONFIRM_TOTAL=0; PERF_NEVER_TOTAL=0
     _PERF_PS="$(ps -Ao time,comm 2>/dev/null)" || _PERF_PS=""
     if is_macos; then
         _perf_check_spotlight
@@ -867,8 +860,10 @@ perf_collect() {
 }
 
 # perf_report [--brief] — print the findings. --brief leaves out what is fine.
+# A fix line names its tier: what --fix runs (SAFE), what it asks about only
+# at a terminal (CONFIRM), and what is never automated, with the reason.
 perf_report() {
-    local brief=false i
+    local brief=false i parts
     [[ "${1:-}" == --brief ]] && brief=true
     for i in ${PERF_LEVEL[@]+"${!PERF_LEVEL[@]}"}; do
         case "${PERF_LEVEL[$i]}" in
@@ -880,156 +875,208 @@ perf_report() {
             echo "    how: ${PERF_HOW[$i]}"
         fi
         if [[ "${PERF_LEVEL[$i]}" != ok && -n "${PERF_FIX_TEXT[$i]}" ]]; then
-            if [[ -n "${PERF_FIX_FN[$i]}" && "${PERF_TIER[$i]:-1}" == 2 ]]; then
-                echo "    fix (--fix --all does this): ${PERF_FIX_TEXT[$i]}"
-            elif [[ -n "${PERF_FIX_FN[$i]}" ]]; then
-                echo "    fix (--fix does this): ${PERF_FIX_TEXT[$i]}"
-            else
-                echo "    fix: ${PERF_FIX_TEXT[$i]}"
-            fi
+            case "${PERF_TIER[$i]}" in
+                safe)    echo "    fix (SAFE, --fix does this): ${PERF_FIX_TEXT[$i]}" ;;
+                confirm) echo "    fix (CONFIRM, --fix asks at a terminal): ${PERF_FIX_TEXT[$i]}" ;;
+                never)   echo "    fix (NEVER automated: ${PERF_IMPACT[$i]:-it is yours to decide}): ${PERF_FIX_TEXT[$i]}" ;;
+                *)       echo "    fix: ${PERF_FIX_TEXT[$i]}" ;;
+            esac
             [[ -z "${PERF_UNDO[$i]}" ]] || echo "    undo: ${PERF_UNDO[$i]}"
         fi
     done
     if (( PERF_WARN_TOTAL == 0 )); then
         $brief && print_success "Performance: nothing to change"
     else
-        local heavy=""
-        (( PERF_HEAVY_TOTAL > 0 )) && heavy=" (+ $PERF_HEAVY_TOTAL heavy via '--fix --all')"
-        print_info "$PERF_WARN_TOTAL to change, $PERF_AUTO_TOTAL safe via 'tuidev perf --fix'$heavy. Why: tuidev docs performance"
+        parts="$PERF_AUTO_TOTAL SAFE via 'tuidev perf --fix'"
+        (( PERF_CONFIRM_TOTAL == 0 )) || parts="$parts, $PERF_CONFIRM_TOTAL CONFIRM (asked at a terminal)"
+        (( PERF_NEVER_TOTAL == 0 )) || parts="$parts, $PERF_NEVER_TOTAL by hand"
+        print_info "$PERF_WARN_TOTAL to change: $parts. Why: tuidev docs performance"
     fi
+    $brief || perf_spotlight_list
     # Sizing the caches takes du over each, too slow for every update, so the
     # report only names the command.
     $brief || print_info "Disk: 'tuidev disk' lists what dev tools and agents left on disk, with the command to reclaim each"
     return 0
 }
 
-# _perf_tier_matches TIER_WANT I — whether finding I belongs to TIER_WANT (1, 2, or all).
-_perf_tier_matches() {
-    local want="$1" idx="$2"
-    [[ "${PERF_LEVEL[$idx]}" == warn && -n "${PERF_FIX_FN[$idx]}" ]] || return 1
-    case "$want" in
-        all) return 0 ;;
-        1)   [[ "${PERF_TIER[$idx]:-1}" == 1 ]] ;;
-        2)   [[ "${PERF_TIER[$idx]:-1}" == 2 ]] ;;
-        *)   return 1 ;;
-    esac
+# perf_spotlight_list — the folders to add to Spotlight's Search Privacy
+# list, one absolute path per line, ready to paste into the file dialog.
+# Nothing when Spotlight indexes none of them.
+perf_spotlight_list() {
+    local d n="${#PERF_SPOTLIGHT_STORES[@]}" m="${#PERF_SPOTLIGHT_CODE[@]}"
+    (( n + m > 0 )) || return 0
+    print_info "Spotlight, by hand ($_PERF_SPOTLIGHT_WHY):"
+    echo "    System Settings > Spotlight > Search Privacy > +   then Cmd-Shift-G in the file dialog, paste one path, Enter"
+    for d in ${PERF_SPOTLIGHT_STORES[@]+"${PERF_SPOTLIGHT_STORES[@]}"}; do echo "      $d"; done
+    if (( m > 0 )); then
+        echo "    Only if you never search code with Spotlight:"
+        for d in "${PERF_SPOTLIGHT_CODE[@]}"; do echo "      $d"; done
+    fi
+    echo "    Check: 'tuidev perf' counts an excluded folder as 0. Undo: select it in that list, then -"
+    return 0
 }
 
-# perf_plan [TIER] — print every fix --fix would offer, with its undo, before
-# any question is asked. Returns 1 when there is none.
-perf_plan() {
-    local want="${1:-}" i n=0 label
-    if [[ -z "$want" ]]; then
-        if [[ "$PERF_INCLUDE_HEAVY" == true ]]; then want=all; else want=1; fi
-    fi
+# _perf_with_tier TIER — the findings whose fix has TIER, in order: warnings
+# for safe and confirm, warnings and notes for never.
+_perf_with_tier() {
+    local i
     for i in ${PERF_LEVEL[@]+"${!PERF_LEVEL[@]}"}; do
-        _perf_tier_matches "$want" "$i" || continue
-        if (( n == 0 )); then
-            if [[ "$want" == 2 ]]; then
-                print_step "Tier 2 Plan (heavy / system changes), each asked separately (default No)"
-            else
-                print_step "Plan: the fixes --fix offers, each asked separately (default No)"
-            fi
-        fi
-        n=$((n + 1))
-        if [[ "${PERF_TIER[$i]:-1}" == 2 ]]; then label="Tier 2 · Heavy"; else label="Tier 1 · Safe"; fi
-        echo "  $n. [$label] ${PERF_FIX_TEXT[$i]}"
-        [[ -z "${PERF_IMPACT[$i]:-}" ]] || echo "     impact: ${PERF_IMPACT[$i]}"
-        echo "     undo: ${PERF_UNDO[$i]:-none recorded}"
-        if _perf_needs_terminal "$i"; then echo "     asks: only at a terminal; --yes never runs it"; fi
+        [[ "${PERF_TIER[$i]}" == "$1" && -n "${PERF_FIX_TEXT[$i]}" ]] || continue
+        case "$1:${PERF_LEVEL[$i]}" in
+            safe:warn|confirm:warn) [[ -n "${PERF_FIX_FN[$i]}" ]] && echo "$i" ;;
+            never:warn|never:note)  echo "$i" ;;
+        esac
+    done
+    return 0
+}
+
+# perf_plan — print every fix --fix would offer (SAFE first, then CONFIRM),
+# with what it does and its undo, then what is never automated and why, all
+# before any question is asked. Returns 1 when there is nothing to offer.
+perf_plan() {
+    local i tier n=0 m=0
+    for tier in safe confirm; do
+        for i in $(_perf_with_tier "$tier"); do
+            (( n > 0 )) || print_step "Plan: the fixes --fix offers, each asked separately (default No)"
+            n=$((n + 1))
+            echo "  $n. [$(fix_label "$tier")] ${PERF_FIX_TEXT[$i]}"
+            [[ -z "${PERF_IMPACT[$i]:-}" ]] || echo "     impact: ${PERF_IMPACT[$i]}"
+            echo "     undo: ${PERF_UNDO[$i]:-none recorded}"
+            [[ "$tier" != confirm ]] || echo "     asks: only at a terminal; --yes never runs it"
+        done
+    done
+    for i in $(_perf_with_tier never); do
+        (( m > 0 )) || print_step "Not automated (NEVER): the command or setting is yours to apply"
+        m=$((m + 1))
+        echo "  - ${PERF_FIX_TEXT[$i]}"
+        echo "     why: ${PERF_IMPACT[$i]:-it is yours to decide}"
+        [[ -z "${PERF_UNDO[$i]}" ]] || echo "     undo: ${PERF_UNDO[$i]}"
     done
     (( n > 0 ))
 }
 
-# _perf_needs_terminal I — whether fix I runs only after a yes typed at a
-# terminal, never on --yes: thinning Time Machine's local snapshots cannot be
-# undone, and `tuidev update --configs` runs migrations that ask their own
-# questions.
-_perf_needs_terminal() {
-    case "${PERF_FIX_FN[$1]}" in _perf_fix_snapshots|_perf_fix_nofile) return 0 ;; esac
-    return 1
-}
-
-_perf_run_tier() {
-    local want="$1" confirm_fn="${2:-}" i rc done_n=0 offered=0 skipped=() label why
-    perf_plan "$want" || return 1
+# perf_findings — the findings as text for an agent (fix_handoff): what was
+# found, the fix, its tier and undo. Paths and counts only.
+perf_findings() {
+    local i d
+    echo "From 'tuidev perf'. One finding each: [tier] what was found, then the fix."
+    echo "tuidev itself offers the SAFE and CONFIRM ones with: tuidev perf --fix"
+    echo ""
     for i in ${PERF_LEVEL[@]+"${!PERF_LEVEL[@]}"}; do
-        _perf_tier_matches "$want" "$i" || continue
-        offered=$((offered + 1))
-        # PERF_INTERACTIVE_TIER2 (scripts/perf.sh) is true only at a terminal
-        # without --yes; outside a dry run a question must be asked, too.
-        if _perf_needs_terminal "$i" && { [[ "${PERF_INTERACTIVE_TIER2:-false}" != true ]] \
-            || [[ "$DRY_RUN" != true && -z "$confirm_fn" ]]; }; then
-            if [[ "${PERF_ASSUME_YES:-false}" == true ]]; then why="--yes does not cover it"; else why="no terminal to ask at"; fi
-            print_info "skipped: ${PERF_FIX_TEXT[$i]}: it runs only after a yes typed at a terminal ($why). Run 'tuidev perf --fix --all' in a terminal, without --yes."
-            continue
-        fi
-        if [[ "$DRY_RUN" != true ]]; then
-            if [[ "${PERF_TIER[$i]:-1}" == 2 ]]; then label="Tier 2 · Heavy"; else label="Tier 1 · Safe"; fi
-            echo -e "  ${BOLD}[$label]${NC} ${PERF_TITLE[$i]}"
-            echo "    Does:   ${PERF_FIX_TEXT[$i]}"
-            [[ -z "${PERF_IMPACT[$i]:-}" ]] || echo "    Impact: ${PERF_IMPACT[$i]}"
-            [[ -z "${PERF_UNDO[$i]:-}" ]]   || echo "    Undo:   ${PERF_UNDO[$i]}"
-        fi
-        if [[ -n "$confirm_fn" ]] && ! "$confirm_fn" "${PERF_FIX_TEXT[$i]} ?"; then
-            skipped+=("${PERF_FIX_TEXT[$i]}: you said no")
-            continue
-        fi
-        rc=0
-        "${PERF_FIX_FN[$i]}" "${PERF_FIX_ARG[$i]}" || rc=$?
-        perf_log perf "${PERF_FIX_FN[$i]#_perf_fix_}" "${PERF_FIX_TEXT[$i]}" "$rc" - - "${PERF_UNDO[$i]}"
-        if (( rc != 0 )); then
-            print_warning "could not apply (exit $rc): ${PERF_FIX_TEXT[$i]}"
-            continue
-        fi
-        done_n=$((done_n + 1))
+        [[ "${PERF_LEVEL[$i]}" != ok && -n "${PERF_FIX_TEXT[$i]}" ]] || continue
+        if [[ -n "${PERF_TIER[$i]}" ]]; then d="$(fix_label "${PERF_TIER[$i]}")"; else d=ADVICE; fi
+        echo "- [$d] ${PERF_TITLE[$i]}"
+        echo "  fix: ${PERF_FIX_TEXT[$i]}"
+        [[ -z "${PERF_UNDO[$i]}" ]] || echo "  undo: ${PERF_UNDO[$i]}"
+        [[ "${PERF_TIER[$i]}" != never ]] || echo "  not automated because: ${PERF_IMPACT[$i]:-it is yours to decide}"
     done
-    for i in ${skipped[@]+"${skipped[@]}"}; do print_info "skipped: $i"; done
-    if (( done_n == 0 )); then
-        print_info "Nothing applied."
-    elif [[ "$DRY_RUN" != true ]]; then
-        print_success "$done_n of $offered applied; each is in $(_perf_tilde "$TUIDEV_STATE_DIR/disk.log") with its undo"
+    if (( ${#PERF_SPOTLIGHT_STORES[@]} > 0 )); then
+        echo ""
+        echo "Folders to add to System Settings > Spotlight > Search Privacy (no command exists for that list; walk me through it):"
+        for d in "${PERF_SPOTLIGHT_STORES[@]}"; do echo "  $d"; done
     fi
     return 0
 }
 
-# _perf_spotlight_flagged — count of Spotlight store warnings (macOS).
-_perf_spotlight_flagged() {
-    local i n=0
-    for i in ${PERF_LEVEL[@]+"${!PERF_LEVEL[@]}"}; do
-        [[ "${PERF_LEVEL[$i]}" == warn && "${PERF_TITLE[$i]}" == "Spotlight indexes "* ]] && n=$((n + 1))
-    done
-    echo "$n"
+# perf_handoff — the opt-in hand-off of the findings to an agent CLI.
+perf_handoff() { fix_handoff perf "performance findings" "$(perf_findings)"; }
+
+# _perf_yesno QUESTION — a plain yes or no at the terminal (ask mode only),
+# for what is not a fix: opening a Settings pane.
+_perf_yesno() {
+    [[ "$FIX_MODE" == ask && "$FIX_QUIT" != true ]] || return 1
+    local reply=""
+    read -r -p "  $1 [y/N] " reply || true
+    case "$reply" in y|Y|yes|Yes|YES) return 0 ;; esac
+    return 1
 }
 
-# perf_apply [CONFIRM_FN] — print the plan, then run Tier 1 safe fixes (plus
-# Tier 2 when PERF_INCLUDE_HEAVY=true or confirmed interactively on a TTY).
+# _perf_measure_again BEFORE COMMAND... — run the checks again and say, for
+# each fix that was applied (named by its command), whether it is still
+# flagged, and the count of things to change before and after.
+_perf_measure_again() {
+    local before="$1" cmd i still; shift
+    perf_collect
+    print_step "Measured again"
+    for cmd in "$@"; do
+        still=false
+        for i in ${PERF_LEVEL[@]+"${!PERF_LEVEL[@]}"}; do
+            [[ "${PERF_LEVEL[$i]}" == warn && "${PERF_FIX_TEXT[$i]}" == "$cmd" ]] && still=true
+        done
+        if $still; then
+            print_warning "still flagged: $cmd"
+        else
+            print_success "no longer flagged: $cmd"
+        fi
+    done
+    print_info "To change: $before before, $PERF_WARN_TOTAL now (the same checks, run again)"
+}
+
+# perf_apply — the fix flow (fix_begin sets the mode first): print the plan,
+# then for each SAFE and then each CONFIRM fix ask (or, with --yes, run the
+# SAFE ones and skip the rest with a line each), run it, log it with its
+# undo, and measure again. Without a terminal and without --yes: the plan and
+# the command to run, nothing else.
 perf_apply() {
-    local confirm_fn="${1:-}" want=1 ran=false sp
-    [[ "$PERF_INCLUDE_HEAVY" == true ]] && want=all
-    if _perf_run_tier "$want" "$confirm_fn"; then
-        ran=true
-    elif [[ "$want" == 1 && "$PERF_HEAVY_TOTAL" -eq 0 ]]; then
-        print_info "Nothing here can be fixed without you: see the fix lines above."
+    local i tier rc ans done_n=0 offered=0 left=0 before="$PERF_WARN_TOTAL" applied=() skipped=()
+    if ! perf_plan; then
+        print_info "Nothing here can be fixed for you: see the fix lines above."
+    elif [[ "$FIX_MODE" == plan ]]; then
+        print_info "Not a terminal and no --yes: nothing changed. Run 'tuidev perf --fix' in a terminal to be asked, or 'tuidev perf --fix --yes' for the SAFE fixes alone."
+        return 0
+    elif [[ "$FIX_MODE" == report ]]; then
+        return 0
+    else
+        for tier in safe confirm; do
+            for i in $(_perf_with_tier "$tier"); do
+                offered=$((offered + 1))
+                if [[ "$FIX_QUIT" == true ]]; then
+                    skipped+=("${PERF_FIX_TEXT[$i]}: you quit"); left=$((left + 1)); continue
+                fi
+                if ! fix_allows "$tier"; then
+                    print_info "skipped ($(fix_label "$tier")): ${PERF_FIX_TEXT[$i]}: $(fix_skip_hint 'tuidev perf --fix')"
+                    left=$((left + 1)); continue
+                fi
+                if [[ "$FIX_MODE" == ask ]]; then
+                    echo -e "  ${BOLD}[$(fix_label "$tier")]${NC} ${PERF_TITLE[$i]}"
+                    echo "    Does:   ${PERF_FIX_TEXT[$i]}"
+                    [[ -z "${PERF_IMPACT[$i]:-}" ]] || echo "    Impact: ${PERF_IMPACT[$i]}"
+                    echo "    Undo:   ${PERF_UNDO[$i]:-none recorded}"
+                fi
+                ans=0; fix_ask "$tier" "Apply it?" || ans=$?
+                if (( ans == 2 )); then skipped+=("${PERF_FIX_TEXT[$i]}: you quit"); left=$((left + 1)); continue; fi
+                if (( ans != 0 )); then skipped+=("${PERF_FIX_TEXT[$i]}: you said no"); left=$((left + 1)); continue; fi
+                rc=0
+                "${PERF_FIX_FN[$i]}" "${PERF_FIX_ARG[$i]}" || rc=$?
+                perf_log perf "${PERF_FIX_FN[$i]#_perf_fix_}" "${PERF_FIX_TEXT[$i]}" "$rc" - - "${PERF_UNDO[$i]}"
+                if (( rc != 0 )); then
+                    print_warning "could not apply (exit $rc): ${PERF_FIX_TEXT[$i]}"
+                    left=$((left + 1)); continue
+                fi
+                done_n=$((done_n + 1))
+                applied+=("${PERF_FIX_TEXT[$i]}")
+            done
+        done
+        for i in ${skipped[@]+"${skipped[@]}"}; do print_info "skipped: $i"; done
+        if [[ "$FIX_MODE" == dry ]]; then
+            print_info "Dry run: nothing changed."
+            return 0
+        fi
+        if (( done_n == 0 )); then
+            print_info "Nothing applied."
+        else
+            print_success "$done_n of $offered applied; each is in $(_perf_tilde "$TUIDEV_STATE_DIR/disk.log") with its undo"
+            _perf_measure_again "$before" "${applied[@]}"
+        fi
     fi
-    if [[ "$PERF_INCLUDE_HEAVY" != true && "$PERF_HEAVY_TOTAL" -gt 0 && "${PERF_INTERACTIVE_TIER2:-false}" == true && -n "$confirm_fn" && -t 0 && "$DRY_RUN" != true ]]; then
+    [[ "$FIX_MODE" != dry ]] || return 0
+    if is_macos && (( ${#PERF_SPOTLIGHT_STORES[@]} > 0 )) && command_exists open && [[ -t 0 ]]; then
         echo ""
-        print_info "Tier 2 fixes available: $PERF_HEAVY_TOTAL system-level fix(es) (e.g. sudo / config refresh / snapshots)."
-        if "$confirm_fn" "Review Tier 2 heavy fixes now (each warns about impact and undo before running)?"; then
-            _perf_run_tier 2 "$confirm_fn" || true
-            ran=true
+        print_info "Spotlight's Search Privacy list has no command, so those ${#PERF_SPOTLIGHT_STORES[@]} store(s) must be added in System Settings (the paths are listed above)."
+        if _perf_yesno "Open System Settings > Spotlight now?"; then
+            open "x-apple.systempreferences:com.apple.Spotlight-Settings.extension" 2>/dev/null || true
         fi
     fi
-    if is_macos && [[ "${PERF_INTERACTIVE_TIER2:-false}" == true && -n "$confirm_fn" && -t 0 && "$DRY_RUN" != true ]]; then
-        sp="$(_perf_spotlight_flagged)"
-        if (( sp > 0 )) && command_exists open; then
-            echo ""
-            print_info "Spotlight Privacy has no macOS CLI, so those $sp store(s) must be added in System Settings."
-            if "$confirm_fn" "Open System Settings > Spotlight Search Privacy now?"; then
-                open "x-apple.systempreferences:com.apple.Spotlight-Settings.extension" 2>/dev/null || true
-            fi
-        fi
-    fi
-    $ran || [[ "$PERF_HEAVY_TOTAL" -gt 0 ]] || return 0
+    fix_offer_handoff "$(( left + PERF_NEVER_TOTAL ))" perf_findings perf "performance findings"
     return 0
 }

@@ -1199,7 +1199,12 @@ run_perf_mode() {
     perf_report
     if (( PERF_AUTO_TOTAL > 0 )); then
         tuidev_manifest_enable
-        perf_apply confirm
+        # The shared fix flow (scripts/lib/fix.sh): a terminal is asked about
+        # each fix; --yes applies the SAFE ones and nothing else.
+        # shellcheck disable=SC2034  # read by scripts/lib/fix.sh
+        if [[ -t 0 ]]; then FIX_TTY=true; fi
+        fix_begin true "$NON_INTERACTIVE"
+        perf_apply
     fi
 }
 
