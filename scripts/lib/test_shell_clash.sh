@@ -151,7 +151,19 @@ out="$(probe)"; want name before cd function:removed
 printf '%s\n' 'eval "$(zoxide init zsh --cmd cd)"' 'function cd { z "$@" }' > "$HOME/.zshrc.local"
 out="$(probe)"; [[ -z "$out" ]] || fail "zoxide as cd after the block is a finding: $out"
 rm -f "$HOME/.zshrc.local"
-pass "cd: alias cd=z, zoxide init --cmd cd and a cd function above the block are named with what happens to them; after the block or in ~/.zshrc.local they are not findings"
+# Of these, alias cd and zoxide --cmd cd are warnings: what that line does
+# changes, and `tuidev check --brief` after an update shows only warnings.
+for form in 'alias cd=z' 'eval "$(zoxide init zsh --cmd cd)"'; do
+    printf '%s\n' "$form" "alias gl='git log'" > "$HOME/.zshrc"
+    out="$(probe)"
+    [[ "$(printf '%s\n' "$out" | awk -F'\t' '$1 == "warn" { print $6 }')" == "$(sed -n 's/^alias cd=.*/cd/p; s/.*zoxide.*/zoxide/p' <<<"$form")" ]] \
+        || fail "'$form' is not the one warning: $out"
+    out="$(tuidev_shell_report check "$SRC" true 2>&1)"
+    [[ "$out" == *"~/.zshrc:1  "*"never jumps"* && "$out" != *"alias gl"* ]] || fail "check --brief does not show '$form': $out"
+done
+printf '%s\n' 'cd() { z "$@"; }' > "$HOME/.zshrc"
+out="$(probe)"; [[ "$out" == note$'\t'* ]] || fail "a cd function is no longer a note: $out"
+pass "cd: alias cd=z, zoxide init --cmd cd and a cd function above the block are named with what happens to them (the first two as warnings); after the block or in ~/.zshrc.local they are not findings"
 
 # After the block, and ~/.zshrc.local: yours win there, so only what is done
 # twice, or what stops the file, is a finding.
@@ -186,6 +198,33 @@ want name before gl alias:alias
 wantnot name before gco; wantnot name before gs; wantnot name before ga; wantnot name before gb; wantnot name before gp
 pass "sourced files: one level deep, a plain path under HOME; a secrets file, an .env, a computed path and a file outside HOME are never opened"
 
+# A sourced file that is a link (stow, a dotfiles repo) is followed to its
+# target, which is what is read and named, under the same rules; a loop, a
+# target outside HOME or named like secrets is not.
+fresh
+mkdir -p "$HOME/dotfiles/zsh" "$HOME/.zsh"
+printf '%s\n' "alias gl='git log'" > "$HOME/dotfiles/zsh/aliases.zsh"; ln -s ../dotfiles/zsh/aliases.zsh "$HOME/.zsh/aliases.zsh"
+printf '%s\n' "alias gs='SECRET'" > "$HOME/dotfiles/zsh/secrets.zsh"; ln -s ../dotfiles/zsh/secrets.zsh "$HOME/.zsh/keys.zsh"
+printf '%s\n' "alias gp='OUTSIDE'" > "$tmp/outside.zsh"; ln -s "$tmp/outside.zsh" "$HOME/.zsh/out.zsh"
+ln -s loop2.zsh "$HOME/.zsh/loop1.zsh"; ln -s loop1.zsh "$HOME/.zsh/loop2.zsh"
+ln -s ../../../../../../../../../../../../../../../etc/hosts "$HOME/.zsh/up.zsh"
+printf '%s\n' 'source ~/.zsh/aliases.zsh' 'source ~/.zsh/keys.zsh' 'source ~/.zsh/out.zsh' 'source ~/.zsh/loop1.zsh' 'source ~/.zsh/up.zsh' > "$HOME/.zshrc"
+out="$(probe)"
+want name before gl alias:alias; wantnot name before gs; wantnot name before gp
+[[ "$(printf '%s\n' "$out" | awk -F'\t' '$6 == "gl" { print $3 ":" $4 }')" == "$(cd "$HOME/dotfiles/zsh" && pwd -P)/aliases.zsh:1" ]] || fail "a linked sourced file: the finding does not name its target: $out"
+pass "sourced files: a link is followed to its target (named in the finding); a loop, a target outside HOME and one named like secrets are not"
+
+# oh-my-zsh plugins=(...): fzf and zoxide set those tools up, on one line or several.
+fresh
+printf '%s\n' 'plugins=(git fzf zoxide)' 'source $ZSH/oh-my-zsh.sh' > "$HOME/.zshrc"
+out="$(probe)"; want init before fzf; want init before zoxide; want framework before oh-my-zsh
+printf '%s\n' 'plugins=(' '  git' '  fzf   # keys' '  zsh-autosuggestions' ')' 'alias fzfx=1' > "$HOME/.zshrc"
+out="$(probe)"; want init before fzf; want plugin before zsh-autosuggestions; wantnot init before zoxide
+[[ "$(printf '%s\n' "$out" | awk -F'\t' '$2 == "init" && $6 == "fzf" { print $4 }')" == 3 ]] || fail "plugins on several lines: the fzf finding's line: $out"
+printf '%s\n' 'plugins=(git fzf-tab zoxided)' > "$HOME/.zshrc"
+out="$(probe)"; [[ -z "$out" ]] || fail "plugins named like fzf or zoxide are findings: $out"
+pass "oh-my-zsh plugins: fzf and zoxide count as those tools set up (one line or several); fzf-tab does not"
+
 # The names are looked for below HOME: a home under /private/..., or a user
 # called token, does not stop every sourced file being read.
 (
@@ -196,8 +235,8 @@ pass "sourced files: one level deep, a plain path under HOME; a secrets file, an
     printf '%s\n' 'source ~/.zsh/aliases.zsh' 'source ~/.config/zsh/secrets.zsh' 'source $HOME/.zsh/Tokens.zsh' > "$HOME/.zshrc"
     out="$(probe)"
     want name before gl alias:alias; wantnot name before gs; wantnot name before ga
-    _tuidev_shell_follow "$HOME/.zsh/aliases.zsh" || fail "a plain file under a home called private/token is not followed"
-    ! _tuidev_shell_follow "$HOME/.config/zsh/secrets.zsh" || fail "a secrets file is followed"
+    _tuidev_shell_follow "$HOME/.zsh/aliases.zsh" >/dev/null || fail "a plain file under a home called private/token is not followed"
+    ! _tuidev_shell_follow "$HOME/.config/zsh/secrets.zsh" >/dev/null || fail "a secrets file is followed"
 ) || exit 1
 pass "sourced files: 'private', 'token' or 'history' in the home directory's own path stops nothing; in the path below it, it still does"
 
@@ -209,12 +248,27 @@ rm "$HOME/.zshrc"; ln -s dotfiles/missing "$HOME/.zshrc"
 out="$(probe)"; want target before dangling dotfiles/missing
 rm "$HOME/.zshrc"; printf '%s\n' "$B" 'half a block' > "$HOME/.zshrc"
 out="$(probe)"; want target before markers
-if [[ "$(id -u)" != 0 ]]; then
-    printf '%s\n' 'mine' > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
-    out="$(probe)"; want target before readonly
-    chmod 644 "$HOME/.zshrc"
-fi
+printf '%s\n' 'mine' > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
+out="$(probe)"; want target before readonly
+chmod 644 "$HOME/.zshrc"
 pass "the file: a link, a link to nothing, a read-only file and markers that do not pair up are findings"
+
+# Markers that do not pair up (a begin with no end, two blocks): tuidev's own
+# lines are still not the user's. Only the markers warning and the user's
+# own lines are findings, so the list (and the --agent-merge prompt) holds
+# nothing of the block's.
+for shape in no-end two-blocks trailing-space; do
+    fresh
+    case "$shape" in
+        no-end)     { printf '%s\n' "alias gl='git log'" "$B"; cat "$SRC"; } > "$HOME/.zshrc" ;;
+        two-blocks) { printf '%s\n' "alias gl='git log'" "$B"; cat "$SRC"; printf '%s\n' "$E" "$B"; cat "$SRC"; printf '%s\n' "$E"; } > "$HOME/.zshrc" ;;
+        trailing-space) { printf '%s\n' "alias gl='git log'" "$B "; cat "$SRC"; printf '%s\r\n' "$E"; } > "$HOME/.zshrc" ;;
+    esac
+    out="$(probe)"
+    want target before markers; want name before gl alias:alias
+    [[ "$(grep -c . <<<"$out")" == 2 ]] || fail "markers that do not pair up ($shape): tuidev's own lines are findings: $out"
+done
+pass "markers that do not pair up (no end, two blocks, a stray blank or CR): the markers warning and the user's lines, never the block's own"
 
 fresh
 zd() { tuidev_zsh_dir; printf '%s|%s\n' "$TUIDEV_ZSH_DIR" "$TUIDEV_ZSH_DIR_FROM"; }
@@ -255,7 +309,13 @@ mkdir -p "$HOME/.config/zsh"; printf '%s\n' "alias gl='git log'" > "$HOME/.confi
 out="$(probe)"; want target before zdotdir "$HOME/.config/zsh"; want name before gl alias:alias
 printf '%s\n' '[[ -f ~/.zshrc ]] && source ~/.zshrc' >> "$HOME/.config/zsh/.zshrc"
 out="$(probe)"; want target before zdotdir-ok; wantnot target before zdotdir
-pass "ZDOTDIR: read from the environment or a plain line in ~/.zshenv (never run); one that cannot be the user's (an editor's temporary directory, no .zshrc and not in ~/.zshenv) is passed over; its .zshrc is scanned, and warned about until it sources ~/.zshrc"
+# What a ZDOTDIR .zshrc does after it sources ~/.zshrc comes after the block:
+# its aliases and keys win there, and are not said to lose.
+printf '%s\n' "alias gl='git log'" 'source ~/.zshrc' "alias gs='git status'" 'bindkey -v' 'gc() { git commit; }' > "$HOME/.config/zsh/.zshrc"
+out="$(probe)"
+want target before zdotdir-ok; want name before gl alias:alias
+wantnot name before gs; wantnot key before "bindkey -v"; want name after gc function-paren:alias
+pass "ZDOTDIR: read from the environment or a plain line in ~/.zshenv (never run); one that cannot be the user's (an editor's temporary directory, no .zshrc and not in ~/.zshenv) is passed over; its .zshrc is scanned (after its 'source ~/.zshrc', as after the block), and warned about until it sources ~/.zshrc"
 
 # $ZDOTDIR/.zshrc and ~/.zshrc are one file (a link, either way round): the
 # home case. No zdotdir finding, no second scan (it would list tuidev's own
@@ -290,6 +350,28 @@ out="$(probe)"; want target before chezmoi private_dot_zshrc.tmpl
 rm "$HOME/.local/share/chezmoi/private_dot_zshrc.tmpl"
 out="$(probe)"; wantnot target before chezmoi
 pass "chezmoi: a ~/.zshrc it manages is a finding (its apply would drop the block); its other files are not"
+
+# --- canary: the probe only reads ------------------------------------------------------
+# Every place a line of the user's could be run, expanded or sourced holds a
+# command that leaves a file behind. None may appear: not from the probe, the
+# report, the check, the installer's dry run or the --agent-merge prompt.
+fresh
+CAN="$tmp/canary"; mkdir -p "$CAN" "$HOME/.zsh" "$HOME/dotfiles" "$HOME/.config/zsh"
+c() { printf '$(touch %s/%s)' "$CAN" "$1"; }
+bq() { printf '`touch %s/%s`' "$CAN" "$1"; }
+printf '%s\n' "alias gl=\"$(c alias)\"" "source ~/.zsh/$(c srcpath).zsh" "source $(bq srcbq)" ". \"\$HOME/.zsh/linked.zsh\"" \
+    "plugins=(git $(c plug) fzf)" "ZSH_THEME=\"$(c theme)\"" "eval \"$(c eval)\"" "HISTFILE=$(c hist)" "[[ -f $(bq test) ]] && return" > "$HOME/.zshrc"
+printf '%s\n' "alias gs=\"$(c linked)\"" "source ~/.zsh/$(c deeper)" > "$HOME/dotfiles/linked.zsh"; ln -s ../dotfiles/linked.zsh "$HOME/.zsh/linked.zsh"
+printf '%s\n' "export ZDOTDIR=\"$(c zdotdir)\"" "alias ga=$(bq zshenv)" > "$HOME/.zshenv"
+printf '%s\n' "eval \"$(c local)\"" > "$HOME/.zshrc.local"
+printf '%s\n' "$(c zprofile)" > "$HOME/.zprofile"
+mkdir -p "$TUIDEV_STATE_DIR"; : > "$TUIDEV_STATE_DIR/profile"
+probe >/dev/null
+tuidev_shell_report check "$SRC" false >/dev/null 2>&1
+( DRY_RUN=true; tuidev_shell_install "$SRC" managed-block >/dev/null 2>&1 )
+( PATH="/usr/bin:/bin"; tuidev_shell_install "$SRC" managed-block >/dev/null 2>&1; tuidev_shell_agent_merge "$SRC" >/dev/null 2>&1 )
+[[ -z "$(ls -A "$CAN")" ]] || fail "the probe ran a line of the user's: $(ls -A "$CAN")"
+pass "canary: no line of the user's is run or expanded (aliases, sourced paths, a linked sourced file, plugins, ZDOTDIR, eval, ~/.zshrc.local, .zprofile), by the probe, the check, the installer or --agent-merge"
 
 # --- 4. the installer's step: report, write, backup, idempotent ------------------------
 fresh
@@ -375,16 +457,31 @@ pass "a linked ~/.zshrc: said, the link kept, its target written with its mode, 
 
 LINE="$(tuidev_shell_source_line "$SRC")"
 [[ "$LINE" == "source \"$SRC\"" ]] || fail "the by-hand line: $LINE"
-if [[ "$(id -u)" != 0 ]]; then
+fresh
+printf '%s\n' 'mine' > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
+out="$(tuidev_shell_install "$SRC" managed-block 2>&1; print_todos)"
+[[ "$(cat "$HOME/.zshrc")" == mine && "$(file_mode "$HOME/.zshrc")" == 444 ]] || fail "a read-only ~/.zshrc was written"
+[[ "$out" == *"⚠ ~/.zshrc  is read-only: tuidev leaves it as it is."*"$LINE"* && "$out" == *"1. Load tuidev's shell setup"*"$LINE"* ]] \
+    || fail "a read-only ~/.zshrc: no warning or no to-do with the line: $out"
+[[ "$out" != *"managed block"* ]] || fail "a read-only ~/.zshrc: a write was attempted: $out"
+pass "a read-only ~/.zshrc: left byte for byte, with the one line to add as a to-do"
+
+# Read-only, and the block (or the by-hand line) already in it: kept, said
+# once as a note. No warning, no to-do (adding the line as well would load
+# the setup twice), and `tuidev check --brief` after an update says nothing.
+for kind in block line; do
     fresh
-    printf '%s\n' 'mine' > "$HOME/.zshrc"; chmod 444 "$HOME/.zshrc"
-    out="$(tuidev_shell_install "$SRC" managed-block 2>&1; print_todos)"
-    [[ "$(cat "$HOME/.zshrc")" == mine && "$(file_mode "$HOME/.zshrc")" == 444 ]] || fail "a read-only ~/.zshrc was written"
-    [[ "$out" == *"⚠ ~/.zshrc  is read-only: tuidev leaves it as it is."*"$LINE"* && "$out" == *"1. Load tuidev's shell setup"*"$LINE"* ]] \
-        || fail "a read-only ~/.zshrc: no warning or no to-do with the line: $out"
-    [[ "$out" != *"managed block"* ]] || fail "a read-only ~/.zshrc: a write was attempted: $out"
-    pass "a read-only ~/.zshrc: left byte for byte, with the one line to add as a to-do"
-fi
+    if [[ "$kind" == block ]]; then { printf '%s\n' 'mine' "$B"; cat "$SRC"; printf '%s\n' "$E"; } > "$HOME/.zshrc"
+    else printf '%s\n' 'mine' "$LINE" > "$HOME/.zshrc"; fi
+    chmod 444 "$HOME/.zshrc"; cp "$HOME/.zshrc" "$tmp/orig"
+    out="$(probe)"; want target before readonly-kept "$kind"; wantnot target before readonly
+    out="$(tuidev_shell_install "$SRC" managed-block 2>&1; echo "warns=$TUIDEV_SHELL_WARNS all=$TUIDEV_WARNINGS"; print_todos)"
+    cmp -s "$HOME/.zshrc" "$tmp/orig" && [[ "$(file_mode "$HOME/.zshrc")" == 444 ]] || fail "read-only with the $kind: the file changed"
+    [[ "$out" == *"~/.zshrc  is read-only"* && "$out" == *"warns=0 all=0"* && "$out" != *"⚠"* && "$out" != *"To do"* && "$out" != *"add this line"* ]] \
+        || fail "read-only with the $kind in place: a warning or a to-do: $out"
+    out="$(tuidev_shell_report check "$SRC" true 2>&1)"; [[ -z "$out" ]] || fail "check --brief, read-only with the $kind in place: $out"
+done
+pass "a read-only ~/.zshrc that already loads tuidev (the block or the line): a note, no warning, no to-do, nothing in check --brief"
 fresh
 ln -s nowhere/zshrc "$HOME/.zshrc"
 out="$(tuidev_shell_install "$SRC" managed-block 2>&1; print_todos)"

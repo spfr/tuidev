@@ -28,10 +28,11 @@
 # The probe reads; it never sources, evaluates or runs a line of your files.
 # It reads ~/.zshenv, .zprofile, .zshrc (outside tuidev's markers) and
 # ~/.zshrc.local with awk, and one level of the files those `source` by a
-# plain path under $HOME, except ones whose name says secrets or history
-# (_tuidev_shell_follow). It prints a file, a line number and what it knew
-# there: a name from its own lists (a framework, a tool, a key, an option) or
-# one of the block's alias and function names. Never a line, and never a
+# plain path under $HOME (through a link, to a target under $HOME), except
+# ones whose name says secrets or history (_tuidev_shell_follow). It prints a
+# file, a line number and what it knew there: a name from its own lists (a
+# framework, a tool, a key, an option) or one of the block's alias and
+# function names. Never a line, and never a
 # value on one (which theme, what an alias runs). Three things of the user's
 # are printed as they are: where a linked ~/.zshrc points, the ZDOTDIR
 # directory, and the name of chezmoi's source file for ~/.zshrc.
@@ -209,7 +210,13 @@ EOF
 # One awk program, one pass, no state kept between files. Environment:
 # TSC_F (the path to print), TSC_B / TSC_E (tuidev's marker lines, or empty),
 # TSC_WHERE (before | local), TSC_STOPS (1: also look for a top-level return,
-# exit or exec), TSC_AL / TSC_FN / TSC_UN / TSC_UF / TSC_OP (the names above).
+# exit or exec), TSC_RC (1: a line that sources ~/.zshrc, which holds the
+# block, makes the lines after it `after`: a ZDOTDIR .zshrc), TSC_AL / TSC_FN
+# / TSC_UN / TSC_UF / TSC_OP (the names above).
+# Every line from a begin marker to the next end marker is tuidev's and is
+# skipped, whether or not the markers pair up (a marker line compared without
+# trailing blanks or a CR): with two blocks, or a begin with no end, tuidev's
+# own lines are still not read as the user's. An end marker starts `after`.
 # A `src` record names a file the line sources: _tuidev_shell_scan follows it.
 # shellcheck disable=SC2016  # awk's own $0 and fields
 _TUIDEV_SHELL_SCAN_AWK='
@@ -231,7 +238,9 @@ function name(kind, nm, form) {
         }
         # A name the block only takes away (cd): an alias of yours goes, and
         # a function of yours goes when it is the kind the block removes.
-        else if (kind == "alias" && (nm in UN)) emit("note", "name", nm, "alias:removed")
+        # alias cd: what that line of yours does changes (cd stops jumping),
+        # so it is a warning, which `tuidev check --brief` after an update shows.
+        else if (kind == "alias" && (nm in UN)) emit(nm == "cd" ? "warn" : "note", "name", nm, "alias:removed")
         else if (kind == "function" && (nm in UF)) emit("note", "name", nm, "function:removed")
     } else if (kind == "function" && (nm in AL) && !(nm in UA)) emit("warn", "name", nm, form ":alias")
 }
@@ -244,10 +253,23 @@ BEGIN {
     n = split(ENVIRON["TSC_UF"], x, " "); for (i = 1; i <= n; i++) UF[x[i]] = 1
     n = split(ENVIRON["TSC_OP"], x, " ")
     for (i = 1; i <= n; i++) { k = toupper(x[i]); gsub(/_/, "", k); OP[k] = x[i] }
+    rc = ENVIRON["TSC_RC"] + 0; q = sprintf("%c", 39)
+    rcx = "^[ \t]*([^#]*(&&|;)[ \t]*)?(source|[.])[ \t]+[\"" q "]?(~|[$]HOME|[$][{]HOME[}])/[.]zshrc[\"" q "]?[ \t]*($|;|#)"
 }
-b != "" && $0 == b { inb = 1; next }
-e != "" && $0 == e { inb = 0; where = "after"; next }
+{ m = $0; sub(/[ \t\r]+$/, "", m) }
+b != "" && m == b { inb = 1; next }
+e != "" && m == e { inb = 0; where = "after"; next }
 inb { next }
+rc && where == "before" && $0 ~ rcx { where = "after"; next }
+# oh-my-zsh plugins=(...), on one line or several: a plugin that sets up a
+# tool the block sets up too counts as an init of that tool.
+inplug || /^[ \t]*plugins\+?=\(/ {
+    p = $0; sub(/#.*$/, "", p)
+    if (!inplug) sub(/^[ \t]*plugins\+?=\(/, "", p)
+    inplug = (p !~ /\)/); sub(/\).*$/, "", p)
+    k = split(p, pw, /[ \t"\047]+/)
+    for (i = 1; i <= k; i++) if (pw[i] == "fzf" || pw[i] == "zoxide") emit("note", "init", pw[i])
+}
 {
     s = $0; sub(/^[ \t]+/, "", s); ind = (s != $0)
     if (s == "" || s ~ /^#/) next
@@ -287,7 +309,7 @@ inb { next }
     # not a finding.
     if (s ~ /zoxide[ \t]+init/) {
         if (s !~ /--cmd[ \t=]+("|\047)?cd([^A-Za-z0-9_-]|$)/) emit("note", "init", "zoxide")
-        else if (bef) emit("note", "init", "zoxide", "cmd-cd")
+        else if (bef) emit("warn", "init", "zoxide", "cmd-cd")
     }
     if (s ~ /atuin[ \t]+init/) emit("note", "init", "atuin")
     if (s ~ /fzf[ \t]+--zsh|\.fzf\.zsh|fzf\/(shell|examples)\/(key-bindings|completion)\.zsh/) emit("note", "init", "fzf")
@@ -375,19 +397,37 @@ _tuidev_shell_resolve() {
     printf '%s\n' "$p"
 }
 
-# _tuidev_shell_follow PATH — may the probe read PATH, a file a startup file
-# sources? Only a regular file under $HOME, of a size a person writes, that is
-# not one of the startup files themselves, not a framework's or a tool's own
-# script (the line that sources it is already a finding), and not named like
-# secrets, credentials or history: those are not the probe's to open. The
-# names are looked for in the path below $HOME only: where the home directory
-# is (/private/..., a user called token) says nothing about the file. A path
-# outside $HOME is never followed, so it needs no name check.
+# _tuidev_shell_follow PATH — the file the probe reads for PATH, a file a
+# startup file sources, on stdout; fails where it may not. Only a regular file
+# under $HOME, of a size a person writes, that is not one of the startup files
+# themselves, not a framework's or a tool's own script (the line that sources
+# it is already a finding), and not named like secrets, credentials or
+# history: those are not the probe's to open. The names are looked for in the
+# path below $HOME only: where the home directory is (/private/..., a user
+# called token) says nothing about the file. A path outside $HOME is never
+# followed, so it needs no name check. A link (stow, a dotfiles repo) is
+# followed to its target, at most 40 links deep (a loop fails), and the
+# target must pass the same checks: it is what is read, and named.
 _tuidev_shell_follow() {
-    local p="$1" low size
-    case "$p" in "$HOME"/*) ;; *) return 1 ;; esac
-    [[ -f "$p" && -r "$p" && ! -L "$p" ]] || return 1
-    low="$(printf '/%s' "${p#"$HOME"/}" | tr '[:upper:]' '[:lower:]')"
+    local p="$1" home real dir
+    _tuidev_shell_follow_ok "$p" "$HOME" || return 1
+    if [[ -L "$p" ]]; then
+        real="$(_tuidev_real_path "$p")" || return 1
+        dir="$(cd "$(dirname "$real")" 2>/dev/null && pwd -P)" || return 1
+        home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 1
+        p="$dir/$(basename "$real")"
+        [[ ! -L "$p" ]] && _tuidev_shell_follow_ok "$p" "$home" || return 1
+    fi
+    [[ -f "$p" && -r "$p" ]] || return 1
+    printf '%s\n' "$p"
+}
+
+# _tuidev_shell_follow_ok PATH HOME — PATH's name and size, as above.
+_tuidev_shell_follow_ok() {
+    local p="$1" h="$2" low size
+    case "$p" in "$h"/*) ;; *) return 1 ;; esac
+    [[ -f "$p" && -r "$p" ]] || return 1
+    low="$(printf '/%s' "${p#"$h"/}" | tr '[:upper:]' '[:lower:]')"
     case "$low" in
         *secret*|*token*|*credential*|*passw*|*private*|*history*|*.env|*.env.*|*/.ssh/*|*/.aws/*|*/.gnupg/*|*/.netrc) return 1 ;;
         */.zshrc|*/.zshrc.local|*/.zshenv|*/.zprofile|*/.zlogin|*/.config/tuidev/*) return 1 ;;
@@ -400,19 +440,21 @@ _tuidev_shell_follow() {
 }
 
 # _tuidev_shell_scan FILE WHERE STOPS [DEPTH] — FILE's findings on stdout.
-# WHERE is before, local, or split: before and after tuidev's block when FILE
-# has one whose markers pair up, else all before. At DEPTH 0 the files FILE
-# sources are scanned too, each with the position of the line that sources it.
+# WHERE is before, local, split (before and after tuidev's block, whose lines
+# are skipped; all before when FILE has none) or zdotdir (a $ZDOTDIR/.zshrc:
+# before, and after once a line sources ~/.zshrc, where the block is). At
+# DEPTH 0 the files FILE sources are scanned too, each with the position of
+# the line that sources it.
 _tuidev_shell_scan() {
-    local file="$1" where="$2" stops="$3" depth="${4:-0}" b="" e="" out line tok path
+    local file="$1" where="$2" stops="$3" depth="${4:-0}" b="" e="" rc=0 out line tok path
     [[ -f "$file" && -r "$file" ]] || return 0
-    if [[ "$where" == split ]]; then
-        where=before
-        if [[ "$(_tuidev_block_check "$file" "$_TUIDEV_SHELL_BLOCK" 2>/dev/null)" == one ]]; then
-            b="$(tuidev_block_begin "$_TUIDEV_SHELL_BLOCK")"; e="$(tuidev_block_end "$_TUIDEV_SHELL_BLOCK")"
-        fi
-    fi
-    out="$(TSC_F="$file" TSC_B="$b" TSC_E="$e" TSC_WHERE="$where" TSC_STOPS="$stops" \
+    case "$where" in
+        split)
+            where=before
+            b="$(tuidev_block_begin "$_TUIDEV_SHELL_BLOCK")"; e="$(tuidev_block_end "$_TUIDEV_SHELL_BLOCK")" ;;
+        zdotdir) where=before rc=1 ;;
+    esac
+    out="$(TSC_F="$file" TSC_B="$b" TSC_E="$e" TSC_WHERE="$where" TSC_STOPS="$stops" TSC_RC="$rc" \
         TSC_AL="$_TSC_ALIASES" TSC_FN="$_TSC_FUNCS" TSC_UN="$_TSC_UNALIAS" TSC_UF="$_TSC_UNFUNC" TSC_OP="$_TSC_OPTS" \
         LC_ALL=C awk "$_TUIDEV_SHELL_SCAN_AWK" "$file" 2>/dev/null)" || return 0
     while IFS= read -r line; do
@@ -424,7 +466,7 @@ _tuidev_shell_scan() {
 $line
 EOF
                 path="$(_tuidev_shell_resolve "$tok")" || continue
-                _tuidev_shell_follow "$path" || continue
+                path="$(_tuidev_shell_follow "$path")" || continue
                 _tuidev_shell_scan "$path" "$where" 0 1
                 ;;
             *) printf '%s\n' "$line" ;;
@@ -447,8 +489,16 @@ _tuidev_shell_target() {
     fi
     if [[ -e "$rc" && ! -f "$rc" ]]; then
         _tsc_f warn "$rc" notfile
-    elif [[ -f "$rc" && ! -w "$rc" ]]; then
-        _tsc_f warn "$rc" readonly
+    elif tuidev_file_read_only "$rc"; then
+        # Already in place: kept, said once as a note. Not a warning and not
+        # a to-do (adding the source line as well would load it twice).
+        if [[ "$(_tuidev_block_check "$rc" "$_TUIDEV_SHELL_BLOCK" 2>/dev/null)" == one ]]; then
+            _tsc_f note "$rc" readonly-kept block
+        elif _tuidev_shell_in_place; then
+            _tsc_f note "$rc" readonly-kept line
+        else
+            _tsc_f warn "$rc" readonly
+        fi
     elif [[ -f "$rc" ]] && ! state="$(_tuidev_block_check "$rc" "$_TUIDEV_SHELL_BLOCK" 2>/dev/null)"; then
         _tsc_f warn "$rc" markers "$state"
     fi
@@ -501,7 +551,7 @@ tuidev_shell_probe() {
     if [[ "$zdir" != "$HOME" ]]; then
         [[ "$zdir/.zshenv" -ef "$HOME/.zshenv" ]] || _tuidev_shell_scan "$zdir/.zshenv" before 0
         _tuidev_shell_scan "$zdir/.zprofile" before 0
-        [[ "$zdir/.zshrc" -ef "$HOME/.zshrc" ]] || _tuidev_shell_scan "$zdir/.zshrc" before 1
+        [[ "$zdir/.zshrc" -ef "$HOME/.zshrc" ]] || _tuidev_shell_scan "$zdir/.zshrc" zdotdir 1
     else
         _tuidev_shell_scan "$HOME/.zprofile" before 0
     fi
@@ -532,6 +582,12 @@ _tuidev_shell_say() {
                 dangling) REPLY="is a link to a file that is not there ($d): tuidev writes nothing. Fix or remove the link, then run tuidev install again" ;;
                 notfile)  REPLY="is not a regular file: tuidev writes nothing to it" ;;
                 readonly) REPLY="is read-only: tuidev leaves it as it is. To load tuidev's shell setup, add this line to it yourself: $(tuidev_shell_source_line "$src")" ;;
+                readonly-kept)
+                    if [[ "$d" == line ]]; then
+                        REPLY="is read-only, and loads tuidev's shell setup with its own source line: tuidev leaves it as it is"
+                    else
+                        REPLY="is read-only: the tuidev block in it is kept, but not refreshed. To have updates refresh it: chmod u+w ~/.zshrc"
+                    fi ;;
                 markers)  REPLY="tuidev's block has $d: tuidev leaves the file as it is until one begin marker is followed by one end marker" ;;
                 zdotdir)  REPLY="zsh reads this file, not ~/.zshrc (ZDOTDIR is $(tuidev_pretty_path "$d")). tuidev's block is in ~/.zshrc and loads only once this file has the line: source ~/.zshrc" ;;
                 zdotdir-ok) REPLY="zsh reads this file (ZDOTDIR), and it sources ~/.zshrc, so tuidev's block loads" ;;
@@ -735,7 +791,8 @@ _tuidev_shell_has() {
 # asks, so it is the same with and without a terminal; DRY_RUN is honoured by
 # the writers. A ~/.zshrc tuidev must not write (read-only, a link to a
 # missing file, not a file) is left alone and the line that loads the shipped
-# file from it becomes a to-do; so does the line a ZDOTDIR .zshrc needs.
+# file from it becomes a to-do; so does the line a ZDOTDIR .zshrc needs. A
+# read-only one that already loads it (the block, or that line) is only kept.
 # WRITE_MODE adopt-existing with a ~/.zshrc already there stays what it was:
 # the file is not touched, and nothing is reported about it.
 # shellcheck disable=SC2034  # as above
@@ -749,7 +806,9 @@ tuidev_shell_install() {
     fi
     tuidev_shell_report install "$src"
     f="$TUIDEV_SHELL_FINDINGS"
-    if _tuidev_shell_has "$f" target readonly dangling notfile; then
+    if _tuidev_shell_has "$f" target readonly-kept; then
+        tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$rc")"
+    elif _tuidev_shell_has "$f" target readonly dangling notfile; then
         tuidev_record_outcome cfg_kept "$(tuidev_pretty_path "$rc")"
         print_todo "Load tuidev's shell setup (tuidev did not write your ~/.zshrc): add this line to the file zsh reads: $(tuidev_shell_source_line "$src")"
     else

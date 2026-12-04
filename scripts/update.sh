@@ -233,12 +233,14 @@ extract_source_block() {
 # directives, alias/function collisions in zshrc, etc.
 #
 # Prints:
-#   "exact-pre"    — source content appears verbatim before the block
-#   "exact-post"   — source content appears verbatim after the block
+#   "exact-pre"    — the source's lines appear verbatim, as whole lines, before the block
+#   "exact-post"   — the same, after the block
 #   "partial-pre"  — 5+ consecutive non-blank source lines appear before the block
 #   "partial-post" — same, after the block
 # (Empty output means no duplication detected.) Checks pre-block first, then
-# post-block — reports whichever it sees first.
+# post-block — reports whichever it sees first. An exact copy is what
+# config_write.sh's tuidev_outside_copy_lines finds, so what is reported is
+# exactly what remove_outside_copy removes.
 detect_outside_duplication() {
     local dest="$1" id="$2" src="$3" begin end
     begin="$(tuidev_block_begin "$id")"
@@ -251,6 +253,13 @@ detect_outside_duplication() {
     source_content="$(cat "$src")"
     [[ -z "$source_content" ]] && return 0
 
+    if [[ -n "$(tuidev_outside_copy_lines "$dest" "$id" "$src" pre)" ]]; then
+        echo "exact-pre"; return 0
+    fi
+    if [[ -n "$(tuidev_outside_copy_lines "$dest" "$id" "$src" post)" ]]; then
+        echo "exact-post"; return 0
+    fi
+
     pre="$(awk -v begin="$begin" '$0 == begin {exit} {print}' "$dest")"
     post="$(awk -v end="$end" 'p; $0 == end {p=1}' "$dest")"
 
@@ -258,12 +267,6 @@ detect_outside_duplication() {
     # extremely unlikely to appear in genuine user content by coincidence.
     signature="$(awk 'NF {print; if (++n == 5) exit}' <<< "$source_content")"
 
-    if [[ -n "$pre" && "$pre" == *"$source_content"* ]]; then
-        echo "exact-pre"; return 0
-    fi
-    if [[ -n "$post" && "$post" == *"$source_content"* ]]; then
-        echo "exact-post"; return 0
-    fi
     if [[ -n "$signature" ]]; then
         if [[ -n "$pre" && "$pre" == *"$signature"* ]]; then
             echo "partial-pre"; return 0
@@ -272,40 +275,6 @@ detect_outside_duplication() {
             echo "partial-post"; return 0
         fi
     fi
-}
-
-# Rewrites DEST in place so everything before the managed block is discarded
-# (for "exact-pre") or everything after the end marker is discarded (for
-# "exact-post"). Creates a timestamped backup via tuidev_backup. Only called
-# after detect_outside_duplication returns an "exact-*" verdict.
-clean_outside_duplication() {
-    local dest="$1" id="$2" where="$3" begin end
-    begin="$(tuidev_block_begin "$id")"
-    end="$(tuidev_block_end "$id")"
-
-    tuidev_backup "$dest" "$(basename "$dest")" >/dev/null || true
-    local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/tuidev-cleanup.XXXXXX")"
-
-    case "$where" in
-        exact-pre)
-            awk -v begin="$begin" '
-                !seen && $0 == begin { seen=1 }
-                seen { print }
-            ' "$dest" > "$tmp"
-            ;;
-        exact-post)
-            awk -v end="$end" '
-                { print }
-                $0 == end { exit }
-            ' "$dest" > "$tmp"
-            ;;
-        *)
-            print_error "clean_outside_duplication: unsupported mode: $where"
-            rm -f "$tmp"; return 2
-            ;;
-    esac
-    mv "$tmp" "$dest"
-    print_success "cleaned $where duplicate from $dest"
 }
 
 # Prints drift report for each entry in MANAGED_BLOCKS. Populates DRIFT_ITEMS
@@ -378,7 +347,7 @@ detect_drift() {
             exact-*)
                 print_warning "$dest — source content duplicated OUTSIDE managed block ($dup_kind)"
                 print_info   "  this breaks parsers that reject duplicate keys (TOML) and"
-                print_info   "  causes alias/function collisions in zsh. Safe to auto-clean."
+                print_info   "  causes alias/function collisions in zsh. Safe to auto-clean: only that copy goes."
                 DRIFT_DUPLICATE+=("${entry}|${dup_kind}")
                 ;;
             partial-*)
@@ -911,7 +880,9 @@ run_configs_mode() {
                 case "$dup_kind" in
                     exact-*)
                         IFS='|' read -r dest src id <<<"$entry_part"
-                        clean_outside_duplication "$dest" "$id" "$dup_kind"
+                        # Only the copy goes; a read-only file, or one that
+                        # changed since, is left with a warning.
+                        remove_outside_copy "$dest" "$id" "$src" "${dup_kind#exact-}" || true
                         ;;
                 esac
             done

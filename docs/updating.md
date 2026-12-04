@@ -261,6 +261,8 @@ tuidev perf --fix              # the same, then each fix, one question each (--y
 
 `tuidev update --check` and `tuidev update --all` end with the performance report, so a package store that crept back into the Spotlight index or a new backup disk shows up the next time you update. It only reports there; `tuidev perf --fix` (or `tuidev update --perf`) applies. What it checks and why is in [performance.md](performance.md#let-tuidev-check).
 
+`tuidev update --configs` also finds a copy of a block's lines outside the block, which an install from before managed blocks wrote straight into the file (`~/.zshrc`, `starship.toml`, `tmux.conf`). It removes that copy and nothing else: your lines above and below it stay, a linked file stays a link, a read-only file is left alone with a warning, and `--dry-run` names the lines it would remove.
+
 `tuidev update` with any of `update.sh`'s flags runs that mode. In a clone, a bare `./scripts/update.sh` gives an interactive menu with the same actions.
 Every mode honors `--dry-run`. `update.sh` runs under macOS's stock bash 3.2.
 

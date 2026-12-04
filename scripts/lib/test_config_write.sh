@@ -520,43 +520,127 @@ pass "--overwrite: link and mode kept, new files take the source's mode"
 )
 pass "uninstall: a failed backup removes nothing; an unpaired block is kept, and uninstall goes on"
 
-# 20. A file this user may not write is never rewritten: the block is neither
-#     added (no block yet) nor refreshed (the block is there, as on
-#     `tuidev update --configs`), in a real run or a dry one, directly or
-#     through a link, and install_config goes on. One warning, the file byte
-#     for byte with its mode, no backup, no temp file. Root may write
-#     anything, so there is nothing to check as root.
-if [[ "$(id -u)" != 0 ]]; then
-    ro="$tmp/ro"; mkdir -p "$ro/home" "$ro/dotfiles"
-    printf 'mine\n' > "$ro/plain"
-    printf 'mine\n%s\nold\n%s\nafter\n' "$B" "$E" > "$ro/block"
-    printf 'mine\n%s\nold\n%s\n' "$B" "$E" > "$ro/dotfiles/rc"; ln -s ../dotfiles/rc "$ro/home/rc"
-    echo "new" > "$ro/src"
-    for f in "$ro/plain" "$ro/block" "$ro/dotfiles/rc"; do cp "$f" "$f.orig"; chmod 444 "$f"; done
-    before="$(nfiles "$tmp/backups")"
-    for f in "$ro/plain" "$ro/block" "$ro/home/rc"; do
-        for dry in false true; do
-            TUIDEV_WARNINGS=0; rc=0
-            DRY_RUN=$dry write_managed_block "$f" um "new" > "$ro/out" 2> "$ro/err" || rc=$?
-            [[ "$rc" == 1 ]] || fail "read-only $f (dry run: $dry): returned $rc, not 1"
-            [[ "$TUIDEV_WARNINGS" == 1 && "$(grep -c 'is read-only, so it was left as it is' "$ro/err")" == 1 && ! -s "$ro/out" ]] \
-                || fail "read-only $f (dry run: $dry): not one warning: $(cat "$ro/out" "$ro/err")"
-        done
-    done
-    install_config "$ro/block" "$ro/src" --managed-block um >/dev/null 2>&1 || fail "install_config stopped at a read-only file"
-    for f in "$ro/plain" "$ro/block" "$ro/dotfiles/rc"; do
-        cmp -s "$f" "$f.orig" || fail "read-only $f was rewritten: $(cat "$f")"
-        [[ "$(file_mode "$f")" == 444 ]] || fail "read-only $f: mode is now $(file_mode "$f")"
-    done
-    [[ -L "$ro/home/rc" ]] || fail "read-only: the link was replaced"
-    [[ "$(nfiles "$tmp/backups")" == "$before" ]] || fail "read-only: a backup was made of a file that was not changed"
-    [[ -z "$(find "$ro" -name '.*tuidev*')" ]] || fail "read-only: a temp file was left: $(find "$ro" -name '.*tuidev*')"
-    # Writable again: the write goes through.
-    chmod 644 "$ro/block"
-    write_managed_block "$ro/block" um "new" >/dev/null || fail "a file made writable again was not written"
-    [[ "$(cat "$ro/block")" == mine$'\n'"$B"$'\n'new$'\n'"$E"$'\n'after ]] || fail "after chmod 644: $(cat "$ro/block")"
-    pass "a read-only file: the block is neither added nor refreshed (dry run and link included), one warning, byte for byte"
-fi
+# 20. A read-only file is never rewritten: the block is neither added (no
+#     block yet), nor refreshed (the block is there, as on `tuidev update
+#     --configs`), nor removed (an old block, as the sandbox pack drops from
+#     ~/.zshrc on every install and uninstall drops all), in a real run or a
+#     dry one, directly or through a link, and install_config goes on. One
+#     warning, the file byte for byte with its mode, no backup, no temp file.
+#     Read-only is the owner's write bit, so this holds for root too, for
+#     whom `-w` is always true: on macOS an ACL that grants this user write
+#     on a 444 file stands in for root here.
+ro="$tmp/ro"; mkdir -p "$ro/home" "$ro/dotfiles"
+printf 'mine\n' > "$ro/plain"
+printf 'mine\n%s\nold\n%s\nafter\n' "$B" "$E" > "$ro/block"
+printf '%s\nold\n%s\n' "$B" "$E" > "$ro/only"
+printf 'mine\n%s\nold\n%s\n' "$B" "$E" > "$ro/dotfiles/rc"; ln -s ../dotfiles/rc "$ro/home/rc"
+echo "new" > "$ro/src"
+for f in "$ro/plain" "$ro/block" "$ro/only" "$ro/dotfiles/rc"; do cp "$f" "$f.orig"; chmod 444 "$f"; done
+ro_acl=""
+printf 'mine\n%s\nold\n%s\n' "$B" "$E" > "$ro/acl"; cp "$ro/acl" "$ro/acl.orig"; chmod 444 "$ro/acl"
+if chmod +a "$(id -un) allow write" "$ro/acl" 2>/dev/null && [[ -w "$ro/acl" ]]; then ro_acl="$ro/acl"; fi
+before="$(nfiles "$tmp/backups")"
+# ro_once FN FILE DRY — FN (write or remove) refuses FILE with one warning.
+ro_once() {
+    local rc=0
+    TUIDEV_WARNINGS=0
+    if [[ "$1" == write ]]; then
+        DRY_RUN=$3 write_managed_block "$2" um "new" > "$ro/out" 2> "$ro/err" || rc=$?
+    else
+        DRY_RUN=$3 remove_managed_block "$2" um > "$ro/out" 2> "$ro/err" || rc=$?
+    fi
+    [[ "$rc" == 1 ]] || fail "read-only $2 ($1, dry run: $3): returned $rc, not 1"
+    [[ "$TUIDEV_WARNINGS" == 1 && "$(grep -c 'is read-only, so it was left as it is' "$ro/err")" == 1 && ! -s "$ro/out" ]] \
+        || fail "read-only $2 ($1, dry run: $3): not one warning: $(cat "$ro/out" "$ro/err")"
+}
+for dry in false true; do
+    for f in "$ro/plain" "$ro/block" "$ro/only" "$ro/home/rc" $ro_acl; do ro_once write "$f" "$dry"; done
+    for f in "$ro/block" "$ro/only" "$ro/home/rc" $ro_acl; do ro_once remove "$f" "$dry"; done
+done
+grep -qF "Remove it by hand (the lines from '$B' to '$E')" "$ro/err" || fail "read-only remove: the warning does not say how to remove the block by hand: $(cat "$ro/err")"
+install_config "$ro/block" "$ro/src" --managed-block um >/dev/null 2>&1 || fail "install_config stopped at a read-only file"
+for f in "$ro/plain" "$ro/block" "$ro/only" "$ro/dotfiles/rc" $ro_acl; do
+    [[ -f "$f" ]] || fail "read-only $f was removed"
+    cmp -s "$f" "$f.orig" || fail "read-only $f was rewritten: $(cat "$f")"
+    [[ "$(file_mode "$f")" == 444 ]] || fail "read-only $f: mode is now $(file_mode "$f")"
+done
+[[ -L "$ro/home/rc" ]] || fail "read-only: the link was replaced"
+[[ "$(nfiles "$tmp/backups")" == "$before" ]] || fail "read-only: a backup was made of a file that was not changed"
+[[ -z "$(find "$ro" -name '.*tuidev*')" ]] || fail "read-only: a temp file was left: $(find "$ro" -name '.*tuidev*')"
+{ tuidev_file_read_only "$ro/home/rc" && ! tuidev_file_read_only "$ro/src" && ! tuidev_file_read_only "$ro/missing"; } \
+    || fail "tuidev_file_read_only: a link to a 444 file, a 644 file, a missing file"
+# Writable again: the write and the removal go through.
+chmod 644 "$ro/block" "$ro/only"
+write_managed_block "$ro/block" um "new" >/dev/null || fail "a file made writable again was not written"
+[[ "$(cat "$ro/block")" == mine$'\n'"$B"$'\n'new$'\n'"$E"$'\n'after ]] || fail "after chmod 644: $(cat "$ro/block")"
+remove_managed_block "$ro/only" um >/dev/null || fail "a block in a file made writable again was not removed"
+[[ ! -e "$ro/only" ]] || fail "after chmod 644: the file that held only the block is still there"
+[[ -n "$ro_acl" ]] || echo "SKIP: read-only for root (no ACLs here to stand in for root, and not root)"
+pass "a read-only file (owner's write bit off: root too): the block is neither added, refreshed nor removed (dry run and link included), one warning, byte for byte"
+
+# 21. uninstall.sh: a read-only ~/.zshrc keeps its block, says to remove it
+#     by hand, and the uninstall goes on.
+#     The environment goes through env, not this shell, so test 19's
+#     subshell keeps its own.
+ru="$tmp/ro home"
+mkdir -p "$ru/.config/app" "$ru/.config/tuidev" "$tmp/ro-stub"
+for c in sudo brew launchctl defaults; do printf '#!/bin/sh\nexit 1\n' > "$tmp/ro-stub/$c"; done
+chmod +x "$tmp/ro-stub"/*
+printf 'mine\n' > "$ru/.config/app/cfg"
+printf 'keep\n%s\nold\n%s\n' "$B" "$E" > "$ru/.zshrc"; chmod 444 "$ru/.zshrc"
+cp "$ru/.zshrc" "$tmp/ro-zshrc"
+{ echo "file $ru/.config/app/cfg"; echo "block um $ru/.zshrc"; } > "$ru/.config/tuidev/manifest"
+out="$(env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u TUIDEV_MANIFEST_FILE -u TUIDEV_MANIFEST_ENABLED \
+    HOME="$ru" TUIDEV_STATE_DIR="$ru/.config/tuidev" TUIDEV_NO_COLOR=1 NO_COLOR=1 DRY_RUN=false \
+    PATH="$tmp/ro-stub:/usr/bin:/bin:/usr/sbin:/sbin" TUIDEV_BACKUP_DIR="$tmp/ro-backups" \
+    bash "$SCRIPT_DIR/../../uninstall.sh" --all </dev/null 2>&1)" || fail "uninstall.sh failed: $(tail -5 <<< "$out")"
+{ cmp -s "$ru/.zshrc" "$tmp/ro-zshrc" && [[ "$(file_mode "$ru/.zshrc")" == 444 ]]; } || fail "uninstall rewrote a read-only ~/.zshrc"
+[[ "$out" == *"$ru/.zshrc is read-only, so it was left as it is"*"Remove it by hand"* ]] \
+    || fail "uninstall: no 'remove it by hand' for a read-only ~/.zshrc: $out"
+[[ ! -e "$ru/.config/app/cfg" ]] || fail "uninstall stopped at the read-only ~/.zshrc"
+pass "uninstall: a read-only ~/.zshrc keeps its block with a 'remove it by hand', and the uninstall goes on"
+
+# 22. A copy of the block's lines outside it, from an install that predates
+#     managed blocks: only that copy goes. The user's lines before, between
+#     and after it stay; a link stays a link (its target written, mode kept);
+#     a read-only file, a dry run, and a copy that is not whole lines leave
+#     the file byte for byte.
+oc="$tmp/oc"; mkdir -p "$oc/dotfiles"
+printf 'alias a=1\nalias b=2\n\n' > "$oc/src"
+oc_file() {  # oc_file PATH — user lines, a legacy copy, user lines, the block, user lines, a second copy, user lines
+    printf '%s\n' 'mine-1' 'alias a=1' 'alias b=2' 'mine-2' "$B" 'alias a=1' 'alias b=2' "$E" 'mine-3' 'alias a=1' 'alias b=2' 'mine-4' > "$1"
+}
+oc_file "$oc/rc"
+[[ "$(tuidev_outside_copy_lines "$oc/rc" um "$oc/src" pre)" == 2-3 && "$(tuidev_outside_copy_lines "$oc/rc" um "$oc/src" post)" == 10-11 ]] \
+    || fail "outside copy: the spans: pre=$(tuidev_outside_copy_lines "$oc/rc" um "$oc/src" pre) post=$(tuidev_outside_copy_lines "$oc/rc" um "$oc/src" post)"
+cp "$oc/rc" "$oc/rc.orig"
+out="$(DRY_RUN=true remove_outside_copy "$oc/rc" um "$oc/src" pre 2>&1)" || fail "outside copy: a dry run failed: $out"
+cmp -s "$oc/rc" "$oc/rc.orig" && [[ "$out" == *"[DRY RUN] would remove the copy"*"(lines 2-3)"* ]] || fail "outside copy: a dry run wrote, or said nothing: $out"
+before="$(nfiles "$tmp/backups")"
+remove_outside_copy "$oc/rc" um "$oc/src" pre >/dev/null || fail "outside copy: pre failed"
+[[ "$(cat "$oc/rc")" == "$(printf '%s\n' 'mine-1' 'mine-2' "$B" 'alias a=1' 'alias b=2' "$E" 'mine-3' 'alias a=1' 'alias b=2' 'mine-4')" ]] \
+    || fail "outside copy (pre): not only the copy went: $(cat "$oc/rc")"
+remove_outside_copy "$oc/rc" um "$oc/src" post >/dev/null || fail "outside copy: post failed"
+[[ "$(cat "$oc/rc")" == "$(printf '%s\n' 'mine-1' 'mine-2' "$B" 'alias a=1' 'alias b=2' "$E" 'mine-3' 'mine-4')" ]] \
+    || fail "outside copy (post): not only the copy went: $(cat "$oc/rc")"
+[[ "$(nfiles "$tmp/backups")" -gt "$before" ]] || fail "outside copy: no backup"
+# Through a link: the link stays, its target gets the change and keeps its mode.
+oc_file "$oc/dotfiles/rc"; chmod 640 "$oc/dotfiles/rc"; ln -s dotfiles/rc "$oc/link"
+remove_outside_copy "$oc/link" um "$oc/src" pre >/dev/null || fail "outside copy: through a link failed"
+[[ -L "$oc/link" && "$(readlink "$oc/link")" == dotfiles/rc && "$(file_mode "$oc/dotfiles/rc")" == 640 ]] || fail "outside copy: the link was replaced, or the mode changed ($(file_mode "$oc/dotfiles/rc"))"
+[[ "$(head -2 "$oc/dotfiles/rc")" == mine-1$'\n'mine-2 ]] || fail "outside copy: the link's target did not change: $(cat "$oc/dotfiles/rc")"
+# Read-only: left as it is, with a warning, in a real run and a dry one.
+oc_file "$oc/ro"; chmod 444 "$oc/ro"; cp "$oc/ro" "$oc/ro.orig"
+for dry in false true; do
+    rc=0; out="$(DRY_RUN=$dry remove_outside_copy "$oc/ro" um "$oc/src" pre 2>&1)" || rc=$?
+    [[ "$rc" == 1 && "$out" == *"is read-only, so it was left as it is"*"lines 2-3"* ]] || fail "outside copy: read-only (dry run: $dry): $rc $out"
+done
+cmp -s "$oc/ro" "$oc/ro.orig" && [[ "$(file_mode "$oc/ro")" == 444 ]] || fail "outside copy: a read-only file was rewritten"
+# Not whole lines (the source's text inside a line of the user's): nothing.
+printf '%s\n' 'x alias a=1' 'alias b=2' "$B" 'alias a=1' 'alias b=2' "$E" > "$oc/part"; cp "$oc/part" "$oc/part.orig"
+rc=0; remove_outside_copy "$oc/part" um "$oc/src" pre >/dev/null 2>&1 || rc=$?
+{ [[ "$rc" == 1 ]] && cmp -s "$oc/part" "$oc/part.orig"; } || fail "outside copy: a copy that is not whole lines was cut"
+pass "a copy of the block's lines outside it: only the copy goes (pre and post), user lines kept, a link kept, read-only and dry run untouched"
 
 echo ""
 echo "All config_write tests passed."
