@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.31.1] - 2026-12-04
+
+### Fixed
+
+- **`tuidev check` and `agents doctor` on an SSH-only account no longer fail the sampler on newer macOS.** launchd there answers "is there a desktop session" with error 125 ("Domain does not support specified action"), which was not read as "no desktop login"; the sampler, memory guard and LaunchAgent rows now skip with that reason. [Health checks](docs/updating.md)
+
 ## [3.31.0] - 2026-12-04
 
 ### Added
