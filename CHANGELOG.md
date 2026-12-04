@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An update over SSH no longer reports the background jobs as failed**: with no desktop login for the account, the sampler, memory guard, link watcher and menu job are put in place and one line says they start at the next login. [Updating](docs/updating.md)
 - **`_ZO_ECHO` goes only to `zoxide init`** and is no longer exported to child shells. [Moving between directories](docs/CHEATSHEET.md#moving-between-directories)
 - **`agents` views say when they cannot read the process table** and exit 1, instead of printing nothing and exiting 0 ([agent-workflows.md](docs/agent-workflows.md#what-runs-agents---pack-monitoring)).
+- **An update no longer reopens a SwiftBar you quit**: it rewrites the login job's file instead of reloading it, and over SSH the pack no longer says SwiftBar starts now ([menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)).
+- **`agents config set`: two at once no longer lose one**; a value the file already has is not rewritten, and a trailing `# comment` on the line is kept ([settings](docs/agent-workflows.md#settings-configagentsconf)).
+- **On a shared Mac, another user's SwiftBar no longer keeps yours from starting**, and with `AGENTS_BAR_LOGIN=0` the menu and `agents doctor` say tuidev does not start it at login, not that nothing does ([menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)).
+- **Memory guard: a program re-muted at a lower size is warned about once past that ceiling**, and `agents mem mute` says how many running processes the mute covers ([muting](docs/agent-workflows.md#muting-a-program-you-know-about)).
+- **A Settings switch in the menu that fails says why** in a notification (a read-only `agents.conf`, or the environment overriding it), and "Reap safe to stop (N)" checks each tree again at the click and counts what it skipped ([menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)).
 
 ## [3.30.1] - 2026-12-04
 
