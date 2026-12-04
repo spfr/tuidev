@@ -299,11 +299,17 @@ check_na() {
 # (an SSH-only login): launchd has no gui domain, so a GUI app can't be used
 # and a LaunchAgent waits for the next login. Asked once a run. Inside a
 # sandbox launchd answers otherwise, which is not "no login".
+# no_gui_answer TEXT — is TEXT launchd's answer for a gui domain that is not
+# there? "Could not find domain", or on newer macOS "125: Domain does not
+# support specified action".
+no_gui_answer() {
+    [[ "$1" == *"Could not find domain"* || "$1" == *"Domain does not support specified action"* ]]
+}
 no_desktop_login() {
     if [[ -z "${HC_NOGUI:-}" ]]; then
         HC_NOGUI=false
         if [[ "$TUIDEV_OS" == Darwin ]] && command -v launchctl >/dev/null 2>&1 \
-            && [[ "$(launchctl print "gui/$UID" 2>&1 >/dev/null)" == *"Could not find domain"* ]]; then
+            && no_gui_answer "$(launchctl print "gui/$UID" 2>&1 >/dev/null)"; then
             HC_NOGUI=true
         fi
     fi
@@ -1147,7 +1153,7 @@ launchd_state() {
     if [[ $rc -eq 0 ]]; then REPLY=loaded
     elif [[ "$out" == *"Could not find service"* ]]; then REPLY=unloaded
     elif [[ "$out" == *"Operation not permitted"* ]]; then REPLY="skip launchd can't be asked from inside a sandbox"
-    elif [[ "$out" == *"Could not find domain"* ]]; then REPLY="skip $NO_GUI_WHY: launchd loads it at your next login"
+    elif no_gui_answer "$out"; then REPLY="skip $NO_GUI_WHY: launchd loads it at your next login"
     else REPLY="skip launchctl print said: ${out%%$'\n'*}"
     fi
 }

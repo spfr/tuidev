@@ -32,8 +32,12 @@ export CALLS="$tmp/calls"
 cat > "$tmp/stub/launchctl" <<'EOF'
 #!/bin/bash
 # GUI=0: an SSH-only account, no gui domain (print gui/UID, no label, fails).
+# GUI=125: the same account on newer macOS, which answers with error 125.
 if [[ "$*" == "print gui/"* && "$*" != *"/"*"/"* && "${GUI:-1}" == 0 ]]; then
     echo "Could not find domain for user gui: $UID" >&2; exit 113
+fi
+if [[ "$*" == "print gui/"* && "${GUI:-1}" == 125 ]]; then
+    echo "Could not print domain: 125: Domain does not support specified action" >&2; exit 125
 fi
 # The domain probe is not a call the doctor makes to repair anything: not logged.
 [[ "$*" != "print gui/"* || "$*" == *"/"*"/"* ]] || exit 0
@@ -197,6 +201,11 @@ rc=0; out="$(GUI=0 agents_main doctor --fix --tsv)" || rc=$?
 [[ $rc -eq 0 && ! -e "$CALLS" && "$out" == *$'skip\tsampler\t'* && "$out" == *$'skip\tmemory guard\t'* && "$out" != *$'fail\t'* ]] \
     || fail "no desktop login: skips, nothing run, exit 0 (rc $rc): $out / $(cat "$CALLS" 2>/dev/null)"
 rc=0; GUI=0 agents_main doctor >/dev/null || rc=$?; [[ $rc -eq 0 ]] || fail "no desktop login: exit $rc"
+unset _AGENTS_NOGUI
+# Newer macOS answers the same question with error 125: the same skips.
+rc=0; out="$(GUI=125 agents_main doctor --fix --tsv)" || rc=$?
+[[ $rc -eq 0 && ! -e "$CALLS" && "$out" == *$'skip\tsampler\t'* && "$out" == *$'skip\tmemory guard\t'* && "$out" != *$'fail\t'* ]] \
+    || fail "no desktop login (error 125): skips, nothing run, exit 0 (rc $rc): $out / $(cat "$CALLS" 2>/dev/null)"
 unset _AGENTS_NOGUI
 pass "no desktop login: the sampler and the guard skip with launchd's wording, nothing is run, exit 0"
 pass "Linux: --fix enables the sampler's timer and restarts the guard's service; without systemd it skips both and runs nothing"

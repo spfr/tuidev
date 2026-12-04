@@ -373,11 +373,15 @@ _agents_clock() { date -r "$1" +%H:%M 2>/dev/null || date -d "@$1" +%H:%M 2>/dev
 # can't be started now and waits for the next login. Asked once a run
 # (_AGENTS_NOGUI); the same test as health_check.sh's no_desktop_login.
 _agents_no_desktop_login() {
+    local out
     if [[ -z "${_AGENTS_NOGUI:-}" ]]; then
         _AGENTS_NOGUI=false
-        if [[ "${OSTYPE:-}" == darwin* ]] && command -v launchctl >/dev/null 2>&1 \
-            && [[ "$(launchctl print "gui/$UID" 2>&1 >/dev/null)" == *"Could not find domain"* ]]; then
-            _AGENTS_NOGUI=true
+        if [[ "${OSTYPE:-}" == darwin* ]] && command -v launchctl >/dev/null 2>&1; then
+            # launchd's two answers for a gui domain that is not there (the second on newer macOS).
+            out="$(launchctl print "gui/$UID" 2>&1 >/dev/null)" || true
+            case "$out" in
+                *"Could not find domain"*|*"Domain does not support specified action"*) _AGENTS_NOGUI=true ;;
+            esac
         fi
     fi
     [[ "$_AGENTS_NOGUI" == true ]]

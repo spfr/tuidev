@@ -127,13 +127,14 @@ pass "sandbox-exec refused for nesting is a skip; any other failure is still a r
 . "$LIB_DIR/packs.sh"
 # shellcheck source=brew.sh disable=SC1091
 . "$LIB_DIR/brew.sh"
-for f in check_na no_desktop_login check_gui check_ui; do
+for f in check_na no_gui_answer no_desktop_login check_gui check_ui; do
     body="$(sed -n "/^$f() [{]/,/^[}]/p" "$LIB_DIR/../health_check.sh")"
     eval "$body"
 done
 eval "$(grep '^NO_GUI_WHY=' "$LIB_DIR/../health_check.sh")"
 cat > "$STUBS/launchctl" <<'EOF'
 #!/bin/bash
+if [[ "${NOGUI:-}" == 125 ]]; then echo "Could not print domain: 125: Domain does not support specified action" >&2; exit 125; fi
 if [[ -n "${NOGUI:-}" ]]; then printf 'Bad request.\nCould not find domain for user gui: 501\n' >&2; exit 112; fi
 exit 0
 EOF
@@ -150,6 +151,8 @@ out="$(gui "")"
 out="$(NOGUI=1 gui "")"
 [[ "$out" == *"ℹ Ghostty installed: not applicable here (no desktop login for this account (SSH?))"* \
     && "$out" == *"ℹ Rectangle.app: not applicable here"* && "$out" == *"fail=0 warn=0 na=2" ]] || fail "no desktop login: missing apps are n/a: $out"
+out="$(NOGUI=125 gui "")"
+[[ "$out" == *"ℹ Ghostty installed: not applicable here"* && "$out" == *"fail=0 warn=0 na=2" ]] || fail "no desktop login (launchd's error 125): missing apps are n/a: $out"
 out="$(NOGUI=1 gui "Ghostty Rectangle")"
 [[ "$out" == *"✓ Rectangle.app"* && "$out" == *"fail=0 warn=0 na=0" ]] || fail "no desktop login, apps there: they pass: $out"
 rm -rf "$HOME/.config/ghostty"
@@ -295,6 +298,7 @@ echo "launchctl $*" >> "$RTM.calls"
 case "$1" in
     print) if [[ "${LCTL:-}" == sandbox ]]; then echo "Could not print domain: 1: Operation not permitted" >&2; exit 1; fi
            # NOGUI=1: an account with no desktop login (SSH only).
+           if [[ "${NOGUI:-}" == 125 ]]; then echo "Could not print domain: 125: Domain does not support specified action" >&2; exit 125; fi
            if [[ -n "${NOGUI:-}" ]]; then printf 'Bad request.\nCould not find domain for user gui: 501\n' >&2; exit 112; fi
            [[ "$2" == */*/* ]] || exit 0   # the gui domain itself: a desktop login
            [[ ! -e "$RTM.loaded.${2##*/}" ]] || exit 0
@@ -606,6 +610,9 @@ out="$(NOGUI=1 PRE="$tmp/dr" hc)"
 has "ℹ dev.tuidev.sample loaded: skipped: no desktop login for this account (SSH?): launchd loads it at your next login"
 has "ℹ memory guard: skipped: no desktop login for this account (SSH?): launchd starts it at your next login"
 hasnt "✗ memory guard"; hasnt "Bad request"; has "Runtime failed:    0"; has "rc=0" "no desktop login is not a failure"
+out="$(NOGUI=125 PRE="$tmp/dr" hc)"
+has "ℹ dev.tuidev.sample loaded: skipped: no desktop login for this account (SSH?): launchd loads it at your next login" "launchd's error 125 is the same answer"
+hasnt "✗ memory guard"; hasnt "launchctl print said"; has "Runtime failed:    0"; has "rc=0" "error 125: no desktop login is not a failure"
 out="$(PRE="$tmp/dr" hc)"; has "✗ memory guard: installed, but no guard runs" "with a desktop login the guard's failure stays"
 pass "no desktop login: LaunchAgents and the doctor's sampler and guard are skipped with the reason, never failed"
 
