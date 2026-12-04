@@ -532,7 +532,7 @@ Stale (7) · chrome-devtools-mcp, example-agent-mcp, … | sfimage=xmark.bin bas
 ----Copy details | bash="@TMP@/menu-agents" terminal=false param1=why param2=--copy param3=200@Wed_Oct_14_08:10:00_2026 sfimage=doc.on.doc
 ----Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=200@Wed_Oct_14_08:10:00_2026 sfimage=info.circle
 -----
---Reap safe to stop (5) | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=60829@Wed_Oct_14_08:23:56_2026 param5=60831@Wed_Oct_14_08:23:56_2026 param6=27681@Wed_Oct_14_09:13:19_2026 param7=6000@Wed_Oct_14_08:10:00_2026 param8=200@Wed_Oct_14_08:10:00_2026 sfimage=trash
+--Reap safe to stop (5) | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=60829@Wed_Oct_14_08:23:56_2026 param6=60831@Wed_Oct_14_08:23:56_2026 param7=27681@Wed_Oct_14_09:13:19_2026 param8=6000@Wed_Oct_14_08:10:00_2026 param9=200@Wed_Oct_14_08:10:00_2026 sfimage=trash
 --Reap all stale (7)… | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=reap param4=--all sfimage=trash
 Hogs (2) · Messages, yes | sfimage=flame bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=hogs symbolize=false
 --Messages · 116% now · 117% avg | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=why param4=41198@Wed_Sep_30_16:57:15_2026 symbolize=false sfimage=flame
@@ -586,13 +586,13 @@ Open agents watch | bash="@TMP@/menu-agents" param1=open-term terminal=false par
 --Full table (agents ls) | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=ls sfimage=tablecells
 Settings… | bash="@TMP@/menu-agents" terminal=false param1=config param2=--edit sfimage=slider.horizontal.3
 --Memory guard | size=11
---Stop runaway processes | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill checked=true
---Warn only | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn
---Off | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=off
+--Stop runaway processes | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill param5=--notify checked=true
+--Warn only | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn param5=--notify
+--Off | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=off param5=--notify
 -----
---Watch desktop apps (Codex, Antigravity) | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_DESKTOP param4=0 checked=true
---Clean up leftovers automatically | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_AUTO_REAP param4=1
---Start at login | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 checked=true
+--Watch desktop apps (Codex, Antigravity) | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_DESKTOP param4=0 param5=--notify checked=true
+--Clean up leftovers automatically | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_AUTO_REAP param4=1 param5=--notify
+--Start at login | bash="@TMP@/menu-agents" terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 param5=--notify checked=true
 -----
 --Edit all settings… | bash="@TMP@/menu-agents" terminal=false param1=config param2=--edit sfimage=square.and.pencil
 Guide | sfimage=book bash="@TMP@/menu-agents" terminal=false param1=bar param2=guide param3=menu

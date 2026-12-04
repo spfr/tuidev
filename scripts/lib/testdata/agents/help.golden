@@ -274,6 +274,8 @@ ACT
     -y, --yes                  don't ask (required when stdin is not a terminal)
     --confirm-gui              ask with a macOS dialog instead (Cancel is the default)
     --notify                   report the result as a macOS notification
+    --if-safe                  kill: only the listed stale trees still safe to stop
+                               now, the rest skipped and counted (the menu's reap)
     PID@START                  a PID with its start time (from json/tsv): refused if
                                the pid now names a different process
   agents cwd PID@START         that process's working directory

@@ -571,7 +571,7 @@ srv="$(awk -F '\t' '$1 == "need" && $4 == "long" && $5 == "check" { print $2 "@"
 # one-click reap takes only the safe one (what agents reap takes without
 # --all); every stale tree goes through agents reap --all, which asks.
 [[ "$menu" == *$'\n'"----Kill tree… | $VIEW param3=kill param4=6100@"*" sfimage=xmark.octagon"$'\n'* ]] || fail "stale, check first: Kill tree… in a terminal: $(printf '%s\n' "$menu" | grep 'Kill tree')"
-[[ "$menu" == *$'\n'"--Reap safe to stop (1) | bash=\"$HOME/.local/bin/agents\" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=trash"$'\n'"--Reap all stale (2)… | $VIEW param3=reap param4=--all sfimage=trash"$'\n'* ]] \
+[[ "$menu" == *$'\n'"--Reap safe to stop (1) | bash=\"$HOME/.local/bin/agents\" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=6000@Wed_Oct_14_08:10:00_2026 sfimage=trash"$'\n'"--Reap all stale (2)… | $VIEW param3=reap param4=--all sfimage=trash"$'\n'* ]] \
     || fail "the reap rows: $(printf '%s\n' "$menu" | grep 'Reap ')"
 [[ "$menu" == *$'\n'"--node vite · app · 3h0m · 78M · check first | "*$'\n'"----node /Users/NAME/work/app/node_modules/.bin/vite | symbolize=false size=11"$'\n'* ]] \
     || fail "stale server, its command as it ran in the submenu: $(printf '%s\n' "$menu" | grep 'vite')"

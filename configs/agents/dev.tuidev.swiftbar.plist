@@ -3,9 +3,10 @@
 <!--
   SwiftBar at login (`agents bar start`, with its login flag), installed by
   tuidev's monitoring pack into ~/Library/LaunchAgents: one run when you log
-  in (and when the pack loads it), which opens SwiftBar unless it runs, so the
-  agents menu is there without a step of yours. It never keeps SwiftBar
-  running: quit it and it stays quit until the next login. SwiftBar's own
+  in (and when the first install loads it), which opens SwiftBar unless it
+  runs, so the agents menu is there without a step of yours. It never keeps
+  SwiftBar running: quit it and it stays quit until the next login (an
+  update rewrites this file, read at the next login, and never reloads it). SwiftBar's own
   "Launch at login" switch is a registration with macOS that only SwiftBar
   can make, so tuidev leaves it alone and uses this job, which it can also
   remove. Off: AGENTS_BAR_LOGIN=0 in ~/.config/agents.conf (the menu's

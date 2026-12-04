@@ -7,7 +7,8 @@
 #   calls safe for it, at most once a minute from the menu).
 # Uses: config.sh, util.sh (_agents_lock, the auto-reap stamp), snapshot.sh
 #   (agents_collect), assess.sh (agents_assess), kill.sh, notify.sh.
-# Public: agents_reap, agents_reap_auto, agents_reap_items, agents_auto_tokens.
+# Public: agents_reap, agents_reap_auto, agents_reap_listed, agents_reap_items,
+#   agents_auto_tokens.
 
 # agents_reap_items STUCK ALL(true|false) < NEEDS — what `agents reap` stops,
 # read from agents_assess's verdicts: each stale tree and, with STUCK, each
@@ -68,6 +69,34 @@ agents_reap_auto() {
     _AGENTS_EV_KIND=auto _AGENTS_EV_REASONS="$reasons" _agents_kill_unattended $tokens || return $?
     [[ "${_AGENTS_EV_N:-0}" -gt 0 ]] || return 0
     AGENTS_NOTIFY="$notify" _AGENTS_NOTIFY_KIND=cleanup _agents_notify "Auto-reap stopped $_AGENTS_EV_N: $_AGENTS_EV_DONE"
+}
+
+# agents_reap_listed TOKEN... — `agents kill -y --notify --if-safe TOKEN...`,
+# the menu's "Reap safe to stop (N)": the stale trees it listed as safe to
+# stop at its last refresh, stopped only while they still are. The verdicts
+# are taken again now (agents_reap_items, as `agents reap` would), and only a
+# listed TOKEN that is still among them is stopped: never one the menu did
+# not list, never one now to "check first" or gone. The answer says how many
+# were skipped.
+agents_reap_listed() {
+    local recs kind t r s text tokens="" reasons="" safe=" " skipped=0 tell=""
+    recs="$(agents_collect)" || { _agents_notify "Nothing done: cannot read the process table"; return 1; }
+    while IFS=$'\t' read -r kind t r s text; do
+        [[ "$kind" == take ]] || continue
+        safe+="$t "; reasons+="${t%%@*}"$'\t'"$r"$'\t'"$s"$'\n'
+    done <<<"$(printf '%s\n' "$recs" | agents_assess | agents_reap_items false false)"
+    for t in "$@"; do
+        if [[ "$safe" == *" $t "* && " $tokens " != *" $t "* ]]; then tokens+=" $t"; else skipped=$((skipped + 1)); fi
+    done
+    [[ $skipped -eq 0 ]] || tell="; $skipped skipped: no longer safe to stop (agents reap --all asks about them)"
+    if [[ -z "$tokens" ]]; then
+        echo "nothing reaped: ${tell#; }"
+        _agents_notify "Nothing reaped: ${tell#; }"
+        return 0
+    fi
+    [[ $skipped -eq 0 ]] || echo "${tell#; }"
+    # shellcheck disable=SC2086  # one token per word, none has spaces
+    _AGENTS_KILL_TELL="$tell" _AGENTS_EV_KIND=reap _AGENTS_EV_REASONS="$reasons" agents_kill_tokens true $tokens
 }
 
 # _agents_reap_left N — what to say about N items left out as "check first".

@@ -655,7 +655,7 @@ agents_mem_tick() {
         fi
         if [[ $quiet == 1 ]]; then
             :
-        elif [[ $v -gt $step ]] || [[ $quiet == 2 && $mceil -gt ${said:-0} ]]; then
+        elif [[ $v -gt $step ]] || [[ $quiet == 2 && $mceil -ne ${said:-0} ]]; then
             proj="$(_agents_mem_project "$pid")"
             msg="$what in $proj holds $(_agents_mem_gb "$fp")"
             if [[ $quiet == 2 ]]; then
@@ -1005,13 +1005,18 @@ _agents_mem_stops() {
 # (one worth a mute is large). One that does not run is taken from its
 # last warning in memory.tsv, at the size warned about: the notification
 # names this command, and the process may have ended since. False when there
-# is neither.
+# is neither. REPLY_COUNT: how many processes among those 400 run as that
+# identity now (an interpreter's label is its script's basename, so one
+# identity can cover unrelated programs); 0 for one taken from memory.tsv.
 _agents_mem_mute_find() {
-    local rows pid rss name label what id="" pids="" level=0 v n=0 byname=""
+    local snap all rows pid rss name label what id="" pids="" level=0 v n=0 byname=""
+    REPLY_COUNT=0
+    snap="$(agents_snapshot)"
+    all="$(printf '%s\n' "$snap" | AGENTS_NAMES="$AGENTS_NAMES" _agents_awk "lib_proc memory" -v self=0 -v screen=0 -v max=400)"
     if [[ "$1" =~ ^[0-9]+$ ]]; then
-        rows="$(agents_snapshot | AGENTS_NAMES="$AGENTS_NAMES" _agents_awk "lib_proc memory" -v self=0 -v screen=0 -v max=1 -v pids=" $1 ")"
+        rows="$(printf '%s\n' "$snap" | AGENTS_NAMES="$AGENTS_NAMES" _agents_awk "lib_proc memory" -v self=0 -v screen=0 -v max=1 -v pids=" $1 ")"
     else
-        rows="$(agents_snapshot | AGENTS_NAMES="$AGENTS_NAMES" _agents_awk "lib_proc memory" -v self=0 -v screen=0 -v max=400)"
+        rows="$all"
     fi
     while IFS=$'\t' read -r pid _ _ _ name label _; do
         [[ "$pid" =~ ^[0-9]+$ ]] || continue
@@ -1033,6 +1038,11 @@ _agents_mem_mute_find() {
         while IFS=$'\t' read -r _ v; do
             [[ ! "$v" =~ ^[0-9]+$ || $v -le $level ]] || level="$v"
         done <<<"$(_agents_mem_fp $pids)"
+        while IFS=$'\t' read -r pid _ _ _ name label _; do
+            [[ "$pid" =~ ^[0-9]+$ ]] || continue
+            what="$name"; [[ "$label" == - || -z "$label" ]] || what="$name ($label)"
+            [[ "$what" != "$id" ]] || REPLY_COUNT=$((REPLY_COUNT + 1))
+        done <<<"$all"
     elif [[ ! "$1" =~ ^[0-9]+$ && -s "$AGENTS_DATA_DIR/memory.tsv" ]]; then
         IFS=$'\t' read -r id level <<<"$(_T="$1" LC_ALL=C awk -F '\t' '
             $2 == "warn" && $8 ~ /^[1-9][0-9]*$/ {
@@ -1103,7 +1113,7 @@ _agents_mem_told() {
 # always a name, never a PID.
 _agents_mem_mute() {
     local u="usage: agents mem mute NAME|PID [--for 7d|--forever]"
-    local target="" idle="$_AGENTS_MEM_MUTE_IDLE" til=0 span="" now id level out="" line n=0 word ends hex=""
+    local target="" idle="$_AGENTS_MEM_MUTE_IDLE" til=0 span="" now id level out="" line n=0 word ends hex="" many
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --forever) idle=0 span="" ;;
@@ -1128,7 +1138,7 @@ _agents_mem_mute() {
         else echo "agents: nothing named '$target' is among the processes holding the most memory, and the guard has not warned about it (agents mem lists them; a PID names any process)" >&2; fi
         return 1
     fi
-    id="$REPLY" level="$REPLY_LEVEL"
+    id="$REPLY" level="$REPLY_LEVEL" many="$REPLY_COUNT"
     [[ -z "$span" ]] || til=$((now + span))
     _agents_mem_mutes_lock || { _agents_mem_mutes_nolock; return 1; }
     _agents_mem_mutes_read "$now"
@@ -1153,6 +1163,7 @@ _agents_mem_mute() {
     _agents_mem_mute_ceil "$level"
     echo "muted $id at $(_agents_mem_gb "$level"): no size warning about it under $(_agents_mem_gb "$REPLY") (ends: $ends)"
     echo "still on: its stop size, the growth warning, and every warning while memory pressure is critical (agents mem unmute $word)"
+    [[ "$many" -le 1 ]] || echo "$many processes run as $id now: the mute covers each of them"
 }
 
 # _agents_mem_unmute NAME|--hex HEX|--all — `agents mem unmute`: drop the

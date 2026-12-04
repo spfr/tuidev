@@ -249,7 +249,7 @@ _agents_doctor_menu() {
     _agents_login_state
     case "$REPLY" in
         on)      _agents_doctor_row ok "menu at login" "SwiftBar starts at login ($_AGENTS_DOCTOR_LOGIN_LABEL)" ;;
-        off)     _agents_doctor_row skip "menu at login" "off (AGENTS_BAR_LOGIN=0)" ;;
+        off)     _agents_doctor_row skip "menu at login" "tuidev does not start SwiftBar at login (AGENTS_BAR_LOGIN=0)" ;;
         missing) _agents_doctor_row warn "menu at login" "nothing of tuidev's starts SwiftBar at login" "tuidev update --configs" ;;
     esac
 }

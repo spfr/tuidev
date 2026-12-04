@@ -7,8 +7,9 @@
 #   directories, and this process's own pid and uid.
 # The only module that does work when sourced: it reads agents.conf and
 #   checks what the environment set (bin/agents sources it first).
-# Uses: nothing when sourced; `agents config set` asks memory.sh where the
-#   guard's unit is (_agents_mem_unit), when that module is loaded.
+# Uses: nothing when sourced; `agents config set` takes util.sh's lock
+#   (_agents_lock, _agents_unlock) and asks memory.sh where the guard's unit
+#   is (_agents_mem_unit), when that module is loaded.
 # Public: agents_conf_load, agents_config (print, --edit, --template, get,
 #   set), _agents_is_root; the settings, and AGENTS_ORPHAN_PATTERNS (extend
 #   it here; it is not a setting).
@@ -110,6 +111,18 @@ _agents_conf_valid() {
     done
 }
 
+# _agents_conf_unquote RAW — REPLY: the value a line's RAW text after KEY=
+# stands for: inside its quotes, else up to a " #" comment, trailing blanks
+# cut. The one reading of a value, for agents_conf_load and `config set`.
+_agents_conf_unquote() {
+    REPLY="$1"
+    case "$REPLY" in
+        \"*\") REPLY="${REPLY#\"}"; REPLY="${REPLY%\"}" ;;
+        \'*\') REPLY="${REPLY#\'}"; REPLY="${REPLY%\'}" ;;
+        *)     REPLY="${REPLY%%[[:space:]]#*}"; REPLY="${REPLY%"${REPLY##*[![:space:]]}"}" ;;
+    esac
+}
+
 # agents_conf_load FILE — set each valid KEY=value the environment hasn't.
 agents_conf_load() {
     local file="$1" line key val n=0
@@ -121,12 +134,8 @@ agents_conf_load() {
         if [[ ! "$line" =~ ^([A-Z_]+)=(.*)$ ]]; then
             echo "agents: $file:$n: not KEY=value, ignored" >&2; continue
         fi
-        key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
-        case "$val" in
-            \"*\") val="${val#\"}"; val="${val%\"}" ;;
-            \'*\') val="${val#\'}"; val="${val%\'}" ;;
-            *)     val="${val%%[[:space:]]#*}"; val="${val%"${val##*[![:space:]]}"}" ;;
-        esac
+        key="${BASH_REMATCH[1]}"
+        _agents_conf_unquote "${BASH_REMATCH[2]}"; val="$REPLY"
         case " $_AGENTS_CONF_KEYS " in
             *" $key "*) ;;
             *) echo "agents: $file:$n: unknown key $key, ignored" >&2; continue ;;
@@ -541,17 +550,13 @@ _agents_conf_create() {
 
 # _agents_conf_set KEY VALUE — `agents config set`: one setting changed in
 # agents.conf, and nothing else in it. Only a key the file may set, with a
-# value of its shape. The line that sets it now is replaced; else the new
-# line goes right under the commented default that documents the key; else at
-# the end. Written beside the file (its mode kept), read back with the file's
-# own reader, and only then renamed over it: a reader never sees half a file,
-# and a line that would not read back as VALUE is never written. Then what
-# the change needs to take effect: the memory guard is restarted for an
+# value of its shape; the file is changed under a lock (_agents_conf_write),
+# so two sets at once (two clicks in the menu) never lose one. Then what the
+# change needs to take effect: the memory guard is restarted for an
 # AGENTS_MEM_* or AGENTS_NOTIFY_* key (it reads the file when it starts, and
 # its warnings follow the notification settings).
 _agents_conf_set() {
-    local key="${1:-}" val="${2-}" file line new tmp t='~' n=0 i at=-1 doc=-1
-    local lines=()
+    local key="${1:-}" val="${2-}" lock rc=0
     [[ $# -eq 2 ]] || { echo "usage: agents config set KEY VALUE" >&2; return 2; }
     case " $_AGENTS_CONF_KEYS " in
         *" $key "*) ;;
@@ -560,6 +565,68 @@ _agents_conf_set() {
     if [[ "$val" == *$'\n'* ]] || ! _agents_conf_valid "$key" "$val"; then
         echo "agents: bad value for $key ('$val')" >&2; return 2
     fi
+    lock="$AGENTS_RUN_DIR/agents.conf.lock"
+    if ! { mkdir -p "$AGENTS_RUN_DIR" 2>/dev/null && _agents_lock "$lock" 100 0.05; }; then
+        if [[ -d "$lock" ]]; then echo "agents: another agents is changing the settings; try again" >&2
+        else echo "agents: cannot write in $AGENTS_RUN_DIR (inside a sandbox? run it in your own terminal)" >&2; fi
+        return 1
+    fi
+    _agents_conf_write "$key" "$val" || rc=$?
+    _agents_unlock "$lock"
+    [[ $rc -eq 0 || $rc -eq 3 ]] || return "$rc"
+    # The environment wins over the file (agents_conf_load): without a word,
+    # the change would look lost.
+    if [[ "$(declare -p "$key" 2>/dev/null)" =~ ^declare\ -[a-zA-Z]*x && "${!key}" != "$val" ]]; then
+        echo "agents: $key=${!key} in the environment wins over the file; unset it there for this to apply" >&2
+    fi
+    [[ $rc -eq 0 ]] || return 0
+    # This process read the old file: what applies the change starts again.
+    case "$key" in
+        AGENTS_MEM_*|AGENTS_NOTIFY_*)
+            if declare -F _agents_mem_unit >/dev/null && [[ -f "$(_agents_mem_unit)" ]]; then
+                "${BASH:-bash}" "$AGENTS_PATH" mem restart >/dev/null 2>&1 \
+                    || echo "agents: the memory guard did not restart: agents mem restart" >&2
+            fi ;;
+        AGENTS_LINK|AGENTS_REMOTE_HOSTS) echo "agents link restart applies it to the link watcher" ;;
+        AGENTS_BAR_REFRESH)              echo "tuidev update --configs renames the menu plugin to match" ;;
+    esac
+    return 0
+}
+
+# _agents_conf_set_told KEY VALUE — `config set KEY VALUE --notify`, a
+# Settings switch in the menu, whose click has no terminal: what went wrong
+# (a file that cannot be written, a value the environment overrides) is also
+# one notification, an answer to the click (quiet hours never hold it back).
+# Nothing more when the change went through.
+_agents_conf_set_told() {
+    local err rc=0
+    { err="$(_agents_conf_set "$1" "$2" 2>&1 >&3 3>&-)" || rc=$?; } 3>&1
+    [[ -n "$err" || $rc -eq 0 ]] || err="agents: nothing changed"
+    [[ -n "$err" ]] || return 0
+    printf '%s\n' "$err" >&2
+    err="${err%%$'\n'*}"; err="${err#agents: }"
+    if [[ $rc -ne 0 ]]; then err="$1 not changed: $err"
+    else err="$(tr '[:lower:]' '[:upper:]' <<<"${err:0:1}")${err:1}"; fi
+    if declare -F _agents_notify >/dev/null; then
+        AGENTS_NOTIFY=true _AGENTS_NOTIFY_KIND=action _agents_notify "$err"
+    fi
+    return "$rc"
+}
+
+# _agents_conf_write KEY VALUE — the file's part of _agents_conf_set, under
+# its lock: from the read to the rename. The line that sets KEY now is
+# replaced; else the new line goes right under the commented default that
+# documents the key; else at the end. Written beside the file (its mode
+# kept), read back with the file's own reader, and only then renamed over
+# it: a reader never sees half a file, and a line that would not read back as
+# VALUE is never written. 3 when the file says VALUE already, however it is
+# written (quoted or not, with a comment after it): nothing written. A
+# trailing " # comment" on the line replaced is kept: on the line, or right
+# above it when the new value needs quotes (a comment after a quoted value
+# would not read back).
+_agents_conf_write() {
+    local key="$1" val="$2" file line new tmp t='~' n=0 i at=-1 doc=-1 old cut note=""
+    local lines=()
     _agents_conf_real; file="$REPLY"
     _agents_conf_create "$file" || return 1
     [[ -f "$file" && -r "$file" && -w "$file" && -w "${file%/*}" ]] \
@@ -571,9 +638,21 @@ _agents_conf_set() {
         elif [[ $doc -lt 0 && "$line" =~ ^[[:space:]]*#[[:space:]]*$key= ]]; then doc=$n; fi
         n=$((n + 1))
     done < "$file"
-    if [[ $at -ge 0 && "${lines[at]}" == "$new" ]]; then
-        printf '%s (already in %s)\n' "$new" "${file/#"$HOME"/$t}"
-        return 0
+    if [[ $at -ge 0 ]]; then
+        old="${lines[at]#*=}"
+        _agents_conf_unquote "$old"
+        if [[ "$REPLY" == "$val" ]]; then
+            printf '%s (already in %s)\n' "$new" "${file/#"$HOME"/$t}"
+            return 3
+        fi
+        case "$old" in
+            \"*\"|\'*\') ;;
+            *[[:space:]]#*)
+               cut="${old%%[[:space:]]#*}"; cut="${cut%"${cut##*[![:space:]]}"}"
+               note="${old#"$cut"}" ;;
+        esac
+        if [[ -n "$note" && "$new" == "$key=$val" ]]; then new+="$note"
+        elif [[ -n "$note" ]]; then new="${note#"${note%%[![:space:]]*}"}"$'\n'"$new"; fi
     fi
     tmp="$file.tmp.$$"
     # cp -p: the copy has the file's mode; then its new contents go into it.
@@ -594,17 +673,6 @@ _agents_conf_set() {
     fi
     mv -f "$tmp" "$file" || { rm -f "$tmp"; echo "agents: cannot replace ${file/#"$HOME"/$t}" >&2; return 1; }
     printf '%s (in %s)\n' "$new" "${file/#"$HOME"/$t}"
-    # This process read the old file: what applies the change starts again.
-    case "$key" in
-        AGENTS_MEM_*|AGENTS_NOTIFY_*)
-            if declare -F _agents_mem_unit >/dev/null && [[ -f "$(_agents_mem_unit)" ]]; then
-                "${BASH:-bash}" "$AGENTS_PATH" mem restart >/dev/null 2>&1 \
-                    || echo "agents: the memory guard did not restart: agents mem restart" >&2
-            fi ;;
-        AGENTS_LINK|AGENTS_REMOTE_HOSTS) echo "agents link restart applies it to the link watcher" ;;
-        AGENTS_BAR_REFRESH)              echo "tuidev update --configs renames the menu plugin to match" ;;
-    esac
-    return 0
 }
 
 # _agents_conf_edit FILE — open FILE to edit: $VISUAL, else $EDITOR (either
@@ -627,7 +695,7 @@ _agents_conf_edit() {
 # effective settings and where they came from; --edit opens the file to edit
 # (_agents_conf_edit; made from the template first when there is none);
 # --template prints that template; get prints one value; set changes one in
-# the file.
+# the file (--notify after its value: the menu's click, _agents_conf_set_told).
 agents_config() {
     local key
     case "${1:-}" in
@@ -642,7 +710,9 @@ agents_config() {
             _agents_conf_edit "$AGENTS_CONF"
             return ;;
         --template) _agents_conf_template; return ;;
-        set)        shift; _agents_conf_set "$@"; return ;;
+        set)        shift
+                    if [[ $# -eq 3 && "$3" == --notify ]]; then _agents_conf_set_told "$1" "$2"; return; fi
+                    _agents_conf_set "$@"; return ;;
         get)        key="${2:-}"
                     case " $_AGENTS_CONF_KEYS " in
                         *" $key "*) [[ $# -ne 2 ]] || { printf '%s\n' "${!key-}"; return 0; } ;;

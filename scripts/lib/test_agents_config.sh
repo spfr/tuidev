@@ -141,6 +141,21 @@ if ag config --nope >/dev/null 2>&1; then fail "config accepted an unknown optio
 [[ "$(cksum < "$CONF")" == "$sum" ]] || fail "a refused set changed the file"
 pass "config set refuses an unknown key, a value of the wrong shape and a newline, and changes nothing then; the same value twice is one write"
 
+# The value the line stands for decides "already", not how it is written; a
+# comment after an unquoted value stays with the line that replaces it.
+printf 'AGENTS_HOG_PCT=70   # mine: why 70\nAGENTS_DESKTOP="1"\nAGENTS_BAR_TITLE=triage # short\n' > "$CONF"
+sum="$(cksum < "$CONF")"
+out="$(ag config set AGENTS_HOG_PCT 70)"; out+=$'\n'"$(ag config set AGENTS_DESKTOP 1)"
+[[ "$(cksum < "$CONF")" == "$sum" ]] || fail "the value the file has, written another way, was rewritten: $(cat "$CONF")"
+[[ "$(grep -c "already in" <<<"$out")" == 2 ]] || fail "a value with a comment or quotes was not seen as already set: $out"
+ag config set AGENTS_HOG_PCT 55 >/dev/null
+grep -qxF 'AGENTS_HOG_PCT=55   # mine: why 70' "$CONF" || fail "the comment after the value was dropped: $(cat "$CONF")"
+ag config set AGENTS_BAR_TITLE "triage cpu" >/dev/null
+[[ "$(sed -n '3,4p' "$CONF")" == '# short'$'\n''AGENTS_BAR_TITLE="triage cpu"' ]] || fail "a quoted value's comment did not go above it: $(cat "$CONF")"
+[[ "$(ag config get AGENTS_HOG_PCT) $(ag config get AGENTS_BAR_TITLE)" == "55 triage cpu" ]] || fail "what set wrote with the comments kept does not read back"
+printf 'AGENTS_HOG_PCT=70\n' > "$CONF"
+pass "config set compares the value the line stands for; a trailing comment is kept"
+
 # A symlink (a file kept in your dotfiles) stays a link; its target changes.
 mkdir -p "$tmp/dot"; mv "$CONF" "$tmp/dot/agents.conf"; ln -s "$tmp/dot/agents.conf" "$CONF"
 ag config set AGENTS_HOG_PCT 60 >/dev/null
@@ -156,6 +171,57 @@ if [[ "$(id -u)" != 0 ]]; then
 fi
 rm -f "$CONF"
 pass "config set writes through a symlink and leaves a read-only file alone"
+
+# --- 4b. Sets at once: each under the lock, none lost ------------------------------------------
+# Three clicks in the menu at once (or a script and a click): each set reads,
+# writes and renames under one lock, so none overwrites another's line.
+lost=""
+for round in 1 2 3 4 5 6; do
+    printf '# round %s\n' "$round" > "$CONF"
+    ag config set AGENTS_HOG_PCT 6$round >/dev/null 2>&1 &
+    ag config set AGENTS_DESKTOP 0 >/dev/null 2>&1 &
+    ag config set AGENTS_AUTO_REAP 1 >/dev/null 2>&1 &
+    wait
+    for want in "AGENTS_HOG_PCT=6$round" AGENTS_DESKTOP=0 AGENTS_AUTO_REAP=1; do
+        grep -qx "$want" "$CONF" || lost+=" round $round: $want;"
+    done
+done
+[[ -z "$lost" ]] || fail "parallel sets lost a setting:$lost"
+[[ -z "$(find "$HOME/.config" -name 'agents.conf.tmp.*')" ]] || fail "parallel sets left a temporary file"
+rm -f "$CONF"
+pass "three sets at once keep all three settings"
+
+# --- 4c. A click in the menu (--notify): a change that fails is a notification -------------------
+# The click has no terminal: a read-only file, or a value the environment
+# overrides, is said in one notification; a change that went through says
+# nothing more.
+# shellcheck disable=SC2016  # the stub's own variables
+printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -message ] && echo "$2" >> "%s/notified"; shift; done\n' "$tmp" > "$tmp/bin/tn"
+chmod +x "$tmp/bin/tn"
+notified() { cat "$tmp/notified" 2>/dev/null || true; }
+export TUIDEV_TERMINAL_NOTIFIER="$tmp/bin/tn"
+printf 'AGENTS_DESKTOP=1\n' > "$CONF"
+rm -f "$tmp/notified"
+ag config set AGENTS_DESKTOP 0 --notify >/dev/null 2>&1 || fail "a click's set failed"
+[[ -z "$(notified)" ]] || fail "a change that went through was notified: $(notified)"
+grep -qx 'AGENTS_DESKTOP=0' "$CONF" || fail "a click's set was not written"
+if [[ "$(id -u)" != 0 ]]; then
+    chmod 400 "$CONF"
+    if ag config set AGENTS_DESKTOP 1 --notify >/dev/null 2>&1; then fail "a click's set on a read-only file succeeded"; fi
+    [[ "$(notified)" == "AGENTS_DESKTOP not changed: cannot write ~/.config/agents.conf" ]] || fail "a read-only file was not notified: '$(notified)'"
+    chmod 600 "$CONF"
+fi
+rm -f "$tmp/notified"
+AGENTS_DESKTOP=0 ag config set AGENTS_DESKTOP 1 --notify >/dev/null 2>&1 || fail "a set the environment overrides failed"
+grep -qx 'AGENTS_DESKTOP=1' "$CONF" || fail "the file was not changed under an environment value"
+[[ "$(notified)" == "AGENTS_DESKTOP=0 in the environment wins over the file; unset it there for this to apply" ]] || fail "the environment's override was not notified: '$(notified)'"
+err="$(AGENTS_DESKTOP=0 ag config set AGENTS_DESKTOP 1 2>&1 >/dev/null)"
+[[ "$err" == *"in the environment wins over the file"* ]] || fail "a set the environment overrides says nothing at a terminal: $err"
+rm -f "$tmp/notified"
+if ag config set AGENTS_DESKTOP 1 --nope >/dev/null 2>&1; then fail "config set took a third word that is not --notify"; fi
+unset TUIDEV_TERMINAL_NOTIFIER
+rm -f "$CONF"
+pass "config set --notify (a Settings click): a read-only file or an environment override is one notification; a change that went through is none"
 
 # --- 5. No file yet: set and --edit write the template first -------------------------------------
 ag config set AGENTS_AUTO_REAP 1 >/dev/null

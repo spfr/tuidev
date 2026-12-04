@@ -1253,7 +1253,7 @@ check_actions() {   # MENU
                     kill|term)
                         [[ $# -ge 1 ]] || fail "$sub without arguments"
                         for a in "$@"; do
-                            [[ "$a" =~ ^(-y|--notify|--confirm-gui)$ || "$a" =~ ^[0-9]+@[A-Za-z0-9_:]+$ ]] || fail "$sub: bad argument '$a'"
+                            [[ "$a" =~ ^(-y|--notify|--confirm-gui|--if-safe)$ || "$a" =~ ^[0-9]+@[A-Za-z0-9_:]+$ ]] || fail "$sub: bad argument '$a'"
                         done ;;
                     awake)
                         local aw=() x
@@ -1277,7 +1277,7 @@ check_actions() {   # MENU
                         [[ $# -eq 1 && "$1" =~ ^[0-9]+@[A-Za-z0-9_:]+$ ]] || fail "$sub: expects one PID@START, got '$*'" ;;
                     # Settings: the file in your editor, or one of the menu's
                     # few switches, each a fixed key with a fixed value.
-                    config) [[ "$*" == --edit || "$*" =~ ^set\ AGENTS_MEM_GUARD\ (kill|warn|off)$ || "$*" =~ ^set\ AGENTS_(DESKTOP|AUTO_REAP|BAR_LOGIN)\ [01]$ ]] \
+                    config) [[ "$*" == --edit || "$*" =~ ^set\ AGENTS_MEM_GUARD\ (kill|warn|off)\ --notify$ || "$*" =~ ^set\ AGENTS_(DESKTOP|AUTO_REAP|BAR_LOGIN)\ [01]\ --notify$ ]] \
                                 || fail "config: unexpected '$*'" ;;
                     bar)    [[ "$*" =~ ^guide\ (menu|cheatsheet)(\ --welcome)?$ ]] || fail "bar: unexpected '$*'" ;;
                     why)    [[ "$*" =~ ^--copy\ [0-9]+@[A-Za-z0-9_:]+$ ]] || fail "why: expects --copy PID@START, got '$*'" ;;
@@ -1343,7 +1343,7 @@ skipped="$(printf '%s\n' "$mine_recs" | agents_assess | agents_reap_items false 
 n_safe="$(printf '%s\n' "$safe_set" | wc -w | tr -d ' ')"
 reap_line="$(printf '%s\n' "$vmenu" | grep '^--Reap safe to stop')"
 reap_toks="$(printf '%s\n' "$reap_line" | tr ' ' '\n' | sed -n 's/^param[0-9]*=\([0-9][0-9]*@.*\)$/ \1/p' | tr -d '\n')"
-[[ "$reap_line" == "--Reap safe to stop ($n_safe) | bash=\"$HOME/.local/bin/agents\" terminal=false refresh=true param1=kill param2=-y param3=--notify param4="*" sfimage=trash" && "$reap_toks" == "$safe_set" ]] \
+[[ "$reap_line" == "--Reap safe to stop ($n_safe) | bash=\"$HOME/.local/bin/agents\" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5="*" sfimage=trash" && "$reap_toks" == "$safe_set" ]] \
     || fail "the one-click reap is not exactly agents reap's safe set ($safe_set): $reap_line"
 [[ "$(printf '%s\n' "$vmenu" | grep -A1 '^--Reap safe to stop' | tail -1)" == "--Reap all stale (4)… | $VIEW param3=reap param4=--all sfimage=trash" ]] \
     || fail "Reap all stale… does not ask in a terminal: $(printf '%s\n' "$vmenu" | grep '^--Reap ')"

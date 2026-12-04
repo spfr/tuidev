@@ -346,9 +346,12 @@ _monitoring_link() {
 #     switch) makes each run do nothing. It lives in your agents.conf, which
 #     no install or update overwrites, so an update never turns it back on.
 #   - Loading the job runs it once: that is what starts SwiftBar at the end
-#     of an install. It needs a desktop login to load into; over SSH on a
-#     Mac nobody is logged in to, the plist is placed and launchd loads it at
-#     the next login.
+#     of the first install. It needs a desktop login to load into; over SSH
+#     on a Mac nobody is logged in to, the plist is placed and launchd loads
+#     it at the next login.
+#   - Loaded once, never again: an update finds the job loaded and only
+#     rewrites its plist, which launchd reads at the next login. Booting it
+#     out and in would run it, and open a SwiftBar you quit.
 # Not in MONITORING_JOBS: a job there fails `tuidev check` on a Mac where
 # SwiftBar was never installed. `agents doctor` has its row (menu at login).
 MONITORING_LOGIN_LABEL="dev.tuidev.swiftbar"
@@ -357,11 +360,19 @@ _monitoring_login() {
         print_info "SwiftBar is not installed: nothing to start at login (once it is: tuidev install --pack monitoring)."
         return 0
     fi
-    _monitoring_launchagent "$MONITORING_LOGIN_LABEL" tuidev-swiftbar "SwiftBar at login" "agents bar start"
+    local when="now and at every login"
+    if [[ "$DRY_RUN" != true ]] && launchctl print "gui/$(id -u)/$MONITORING_LOGIN_LABEL" >/dev/null 2>&1; then
+        _monitoring_launchagent_file "$MONITORING_LOGIN_LABEL" tuidev-swiftbar "SwiftBar at login"
+        when="at every login"
+    else
+        _monitoring_launchagent "$MONITORING_LOGIN_LABEL" tuidev-swiftbar "SwiftBar at login" "agents bar start"
+        # No desktop login: nothing was loaded, so nothing starts now.
+        [[ "$DRY_RUN" == true ]] || launchctl print "gui/$(id -u)" >/dev/null 2>&1 || when="at every login"
+    fi
     if [[ "$(AGENTS_CONF="$MONITORING_CONF" bash "$MONITORING_REPO/bin/agents" config get AGENTS_BAR_LOGIN 2>/dev/null)" == 0 ]]; then
         print_info "menu bar: you turned SwiftBar at login off (AGENTS_BAR_LOGIN=0 in $MONITORING_CONF): the job is in place and does nothing until you turn it on."
     else
-        print_info "menu bar: SwiftBar starts now and at every login; 'Start at login' in the menu's Settings (AGENTS_BAR_LOGIN=0 in $MONITORING_CONF) turns that off."
+        print_info "menu bar: SwiftBar starts $when; 'Start at login' in the menu's Settings (AGENTS_BAR_LOGIN=0 in $MONITORING_CONF) turns that off."
     fi
 }
 

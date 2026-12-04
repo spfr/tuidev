@@ -33,8 +33,16 @@ mkdir -p "$HOME/.local/bin" "$HOME/.claude" "$HOME/Library/LaunchAgents" "$STATE
 # What would have been opened, and by whom. pgrep says whether SwiftBar runs.
 printf '#!/bin/sh\necho "open $*" >> "%s/calls"\n' "$tmp" > "$tmp/bin/open"
 printf '#!/bin/sh\necho "xdg-open $*" >> "%s/calls"\n' "$tmp" > "$tmp/bin/xdg-open"
-# shellcheck disable=SC2016  # the stub's own variable
-printf '#!/bin/sh\n[ "${SB_RUNNING:-0}" = 1 ]\n' > "$tmp/bin/pgrep"
+# SB_OTHER=1: only another user's SwiftBar runs (a shared Mac), which a
+# pgrep without -U and this uid finds.
+cat > "$tmp/bin/pgrep" <<'EOF2'
+#!/bin/sh
+mine="" prev=""
+for a; do [ "$prev" = -U ] && [ "$a" = "$(id -u)" ] && mine=1; prev="$a"; done
+[ "${SB_RUNNING:-0}" = 1 ] && exit 0
+[ "${SB_OTHER:-0}" = 1 ] && [ -z "$mine" ] && exit 0
+exit 1
+EOF2
 for n in osascript terminal-notifier notify-send; do printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/$n"; done
 chmod +x "$tmp/bin"/*
 export PATH="$tmp/bin:$PATH"
@@ -61,6 +69,9 @@ agents_bar_start --login
 reset_calls
 SB_RUNNING=1 agents_bar_start --login; SB_RUNNING=1 agents_bar_start
 [[ -z "$(calls)" ]] || fail "bar start opened a SwiftBar that runs already: $(calls)"
+SB_OTHER=1 agents_bar_start --login
+[[ "$(calls)" == "open -g -a SwiftBar" ]] || fail "another user's SwiftBar kept bar start from opening yours: $(calls)"
+reset_calls
 ( AGENTS_BAR_LOGIN=0; agents_bar_start --login )
 [[ -z "$(calls)" ]] || fail "bar start --login ran under AGENTS_BAR_LOGIN=0: $(calls)"
 ( AGENTS_BAR_LOGIN=0; agents_bar_start )
@@ -70,7 +81,7 @@ reset_calls
 [[ -z "$(calls)" ]] || fail "bar start opened something off macOS: $(calls)"
 rc=0; agents_bar_start --nope 2>/dev/null || rc=$?
 [[ $rc == 2 ]] || fail "bar start --nope: exit $rc"
-pass "bar start opens SwiftBar only when it is installed and not running; --login is silent without it and does nothing under AGENTS_BAR_LOGIN=0; nothing off macOS"
+pass "bar start opens SwiftBar only when it is installed and not running (yours: another user's does not count); --login is silent without it and does nothing under AGENTS_BAR_LOGIN=0; nothing off macOS"
 
 # --- 2. agents bar guide, check, fix -----------------------------------------------------------------
 # The guide's section is where the code says it is.
@@ -153,7 +164,7 @@ AGENTS_BAR_SELF="$tmp/plugins/other.sh" menu_rows
 AGENTS_BAR_SELF="$P" menu_rows
 [[ "$(row "menu plugin")" == ok$'\t'* ]] || fail "the recorded copy under SwiftBar: $(row "menu plugin")"
 rm -f "$PLIST"; AGENTS_BAR_LOGIN=0 menu_rows
-[[ "$(row "menu at login")" == skip$'\t'"menu at login"$'\t'"off (AGENTS_BAR_LOGIN=0)"* ]] || fail "login turned off is a choice: $(row "menu at login")"
+[[ "$(row "menu at login")" == skip$'\t'"menu at login"$'\t'"tuidev does not start SwiftBar at login (AGENTS_BAR_LOGIN=0)"* ]] || fail "login turned off is a choice: $(row "menu at login")"
 ( OSTYPE=linux-gnu; menu_rows; [[ -z "$_AGENTS_DOCTOR_ROWS" ]] ) || fail "menu rows off macOS"
 : > "$PLIST"
 pass "doctor: the menu plugin (gone, older, another copy, in place) and SwiftBar at login (job, no job, turned off); nothing off macOS"
@@ -240,22 +251,22 @@ pass "the plugin: Settings… and Guide are always at the top level, with an age
 m="$(menu "$SYS" "$MEMG_ON" $'health\tversion\t9.9.9\ton' "$CONFS")"
 has "tuidev 9.9.9 · all good · starts at login | size=12 sfimage=checkmark.seal" "all good"
 has "param2=--hold param3=bar param4=check symbolize=false" "all good opens the check"
-has "--Stop runaway processes | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill checked=true" "the guard's mode"
-has "--Warn only | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn"$'\n' "the guard's other modes are not checked"
-has "--Off | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=off"$'\n' "the guard's other modes are not checked"
-has "--Watch desktop apps (Codex, Antigravity) | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_DESKTOP param4=0 checked=true" "desktop on"
-has "--Clean up leftovers automatically | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_AUTO_REAP param4=1"$'\n' "auto-reap off"
-has "--Start at login | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 checked=true" "login on"
+has "--Stop runaway processes | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill param5=--notify checked=true" "the guard's mode"
+has "--Warn only | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn param5=--notify"$'\n' "the guard's other modes are not checked"
+has "--Off | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_MEM_GUARD param4=off param5=--notify"$'\n' "the guard's other modes are not checked"
+has "--Watch desktop apps (Codex, Antigravity) | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_DESKTOP param4=0 param5=--notify checked=true" "desktop on"
+has "--Clean up leftovers automatically | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_AUTO_REAP param4=1 param5=--notify"$'\n' "auto-reap off"
+has "--Start at login | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 param5=--notify checked=true" "login on"
 [[ "$(printf '%s\n' "$m" | grep -c 'param2=set')" == 6 ]] || fail "not the six switches: $(printf '%s\n' "$m" | grep 'param2=set')"
 [[ "$(top | tail -5 | tr '\n' '/')" == "tuidev 9.9.9 · all good · starts at login/Open agents watch/Settings…/Guide/Refresh/" ]] || fail "the footer with the health line: $(top | tail -6 | tr '\n' '/')"
 # The other way round: each switch shows what is in effect, and a click flips it.
 m="$(menu "$SYS" $'memg\toff\t-\t8388608\t25165824\t0\t-\t-\t-\t0' $'health\tversion\t9.9.9\toff' $'conf\tAGENTS_AUTO_REAP\t1\nconf\tAGENTS_MEM_GUARD\toff\nconf\tAGENTS_DESKTOP\t0\nconf\tAGENTS_BAR_LOGIN\t0')"
-has "tuidev 9.9.9 · all good · not started at login |" "login off is said, and is not a problem"
-has "param3=AGENTS_MEM_GUARD param4=off checked=true" "guard off"
-has "param3=AGENTS_MEM_GUARD param4=kill"$'\n' "guard off"
-has "param3=AGENTS_DESKTOP param4=1"$'\n' "desktop off"
-has "param3=AGENTS_AUTO_REAP param4=0 checked=true" "auto-reap on"
-has "param3=AGENTS_BAR_LOGIN param4=1"$'\n' "login off"
+has "tuidev 9.9.9 · all good · not started at login by tuidev |" "login off is said, and is not a problem"
+has "param3=AGENTS_MEM_GUARD param4=off param5=--notify checked=true" "guard off"
+has "param3=AGENTS_MEM_GUARD param4=kill param5=--notify"$'\n' "guard off"
+has "param3=AGENTS_DESKTOP param4=1 param5=--notify"$'\n' "desktop off"
+has "param3=AGENTS_AUTO_REAP param4=0 param5=--notify checked=true" "auto-reap on"
+has "param3=AGENTS_BAR_LOGIN param4=1 param5=--notify"$'\n' "login off"
 m="$(menu "$SYS" "$MEMG_ON" $'health\tversion\t-\t-' "$CONFS")"
 has "tuidev · all good | size=12" "no recorded version, no SwiftBar state"
 pass "the plugin: all good with the version and the login state; each switch shows what is in effect and flips it with a fixed agents config set"
@@ -410,7 +421,7 @@ safe="$(reap_set "$tmp/big.tsv")"
 [[ "$safe" == " 60829@Wed_Oct_14_08:23:56_2026 60831@Wed_Oct_14_08:23:56_2026 27681@Wed_Oct_14_09:13:19_2026 6000@Wed_Oct_14_08:10:00_2026 200@Wed_Oct_14_08:10:00_2026" ]] \
     || fail "the recorded snapshot's safe set changed: $safe"
 reap="$(printf '%s\n' "$m" | grep '^--Reap safe to stop')"
-[[ "$reap" == "--Reap safe to stop (5) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4="*" sfimage=trash" && "$(row_tokens "$reap")" == "$safe" ]] \
+[[ "$reap" == "--Reap safe to stop (5) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5="*" sfimage=trash" && "$(row_tokens "$reap")" == "$safe" ]] \
     || fail "the one-click reap is not exactly the safe set ($safe): $reap"
 has $'\n'"--Reap all stale (7)… | $VIEW param3=reap param4=--all sfimage=trash"$'\n' "every stale tree: agents reap --all, in a terminal"
 [[ "$(printf '%s\n' "$m" | grep -c '^--Reap ')" == 2 ]] || fail "not the two reap rows: $(printf '%s\n' "$m" | grep '^--Reap ')"
@@ -451,7 +462,7 @@ for p in 31 32 33 34; do has "--Kill tree… | $VIEW param3=kill param4=$p@S$p s
 # All safe: the one click takes them all, and there is nothing left to ask about.
 m="$(menu_v "$(need_row 41 stop 'safe to stop')" "$(need_row 42 stop 'safe to stop')" "$(stale_row 41)" "$(stale_row 42)" "$SYS")"
 [[ -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")" ]] || fail "all safe: $(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")"
-has $'\n'"--Reap safe to stop (2) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=41@S41 param5=42@S42 sfimage=trash"$'\n' "all safe"
+has $'\n'"--Reap safe to stop (2) | $A terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=41@S41 param6=42@S42 sfimage=trash"$'\n' "all safe"
 hasnt "Reap all stale" "all safe: no second row"
 # A verdict for another process of the same pid cannot lend its "stop": the
 # first need row of a pid is its verdict, and a stale tree whose verdict is
@@ -459,6 +470,36 @@ hasnt "Reap all stale" "all safe: no second row"
 m="$(menu_v "$(need_row 51 check 'check first')" "$(need_row 51 stop 'safe to stop')" $'need\t52\tS52\tstuck\tstop\thigh\tx\t0\t-\tsafe to stop\tsafe to stop — x\t-\t-\t1\t0\t-\t-\t-\t-\t-' "$(stale_row 51)" "$(stale_row 52)" "$SYS")"
 [[ -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")" ]] || fail "a later or foreign verdict made a tree one click: $(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")"
 pass "stopping from the menu: check first, leave it, informational and no verdict are never one click; all safe is one row; a later verdict for the same pid changes nothing"
+
+# The one-click reap at the click (kill -y --if-safe): the verdicts are taken
+# again, and only a listed tree still safe to stop is stopped. One now to
+# check first, or gone, is skipped and counted; one safe now that the menu
+# did not list is never touched.
+# reap_click TOKEN... — the click over the verdicts in $verdicts: what was
+# stopped (killed) and said (notified).
+reap_click() {
+    rm -f "$tmp/killed" "$tmp/notified"
+    (
+        agents_collect() { echo "recs"; }
+        agents_assess() { cat >/dev/null; printf '%s\n' "$verdicts"; }
+        agents_kill_tokens() { echo "$* |${_AGENTS_KILL_TELL:-}" > "$tmp/killed"; }
+        _agents_notify() { echo "$1" >> "$tmp/notified"; }
+        agents_main kill -y --notify --if-safe "$@" >/dev/null 2>&1
+    )
+}
+verdicts="$(need_row 41 stop 'safe to stop')"$'\n'"$(need_row 42 check 'check first')"$'\n'"$(need_row 44 stop 'safe to stop')"
+reap_click 41@S41 42@S42 43@S43
+[[ "$(cat "$tmp/killed" 2>/dev/null)" == "true 41@S41 |; 2 skipped: no longer safe to stop (agents reap --all asks about them)" ]] \
+    || fail "the click did not stop only the listed tree still safe to stop: $(cat "$tmp/killed" 2>/dev/null)"
+reap_click 42@S42
+[[ ! -e "$tmp/killed" ]] || fail "a tree now to check first was stopped: $(cat "$tmp/killed")"
+[[ "$(cat "$tmp/notified" 2>/dev/null)" == "Nothing reaped: 1 skipped: no longer safe to stop (agents reap --all asks about them)" ]] \
+    || fail "skipping every listed tree is not said: $(cat "$tmp/notified" 2>/dev/null)"
+reap_click 41@S41
+[[ "$(cat "$tmp/killed" 2>/dev/null)" == "true 41@S41 |" ]] || fail "a click whose trees are all still safe: $(cat "$tmp/killed" 2>/dev/null)"
+rc=0; ( agents_main reap --if-safe 41@S41 >/dev/null 2>&1 ) || rc=$?
+[[ $rc == 2 ]] || fail "--if-safe is taken by reap: exit $rc"
+pass "the one-click reap takes the verdicts again at the click: a listed tree now to check first or gone is skipped and counted; one not listed is never stopped"
 
 # --- 7. No row only redraws the menu ---------------------------------------------------------------------------
 # A row with refresh=true and no action of its own looks like a button and
@@ -599,7 +640,7 @@ hasnt "Mute warnings" "the last warning, an agents that sends no mutes row"
 # Settings…: the mutes, each with the size it is quiet up to and Unmute;
 # nothing while there are none, and no switch is displaced.
 m="$(menu "$SYS" "$MEMG_ON" $'mutes\t2\nmute\tidea\t9437184\t14155776\t100\nmute\t'"$NODE"$'\t3145728\t5242880\t200' $'health\tversion\t9.9.9\ton' "$CONFS")"
-has $'\n'"--Start at login | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 checked=true"$'\n'"-----"$'\n'"--Muted memory warnings | size=11"$'\n'"--idea · quiet up to 13.5G | symbolize=false"$'\n'"----Unmute | $UNMUTE param4=\"idea\" sfimage=bell"$'\n'"--$NODE · quiet up to 5.0G | symbolize=false"$'\n'"----Unmute | $UNMUTE param4=--hex param5=$(hexof "$NODE") sfimage=bell"$'\n'"-----"$'\n'"--Edit all settings… | " "the mutes under Settings"
+has $'\n'"--Start at login | $A terminal=false refresh=true param1=config param2=set param3=AGENTS_BAR_LOGIN param4=0 param5=--notify checked=true"$'\n'"-----"$'\n'"--Muted memory warnings | size=11"$'\n'"--idea · quiet up to 13.5G | symbolize=false"$'\n'"----Unmute | $UNMUTE param4=\"idea\" sfimage=bell"$'\n'"--$NODE · quiet up to 5.0G | symbolize=false"$'\n'"----Unmute | $UNMUTE param4=--hex param5=$(hexof "$NODE") sfimage=bell"$'\n'"-----"$'\n'"--Edit all settings… | " "the mutes under Settings"
 [[ "$(printf '%s\n' "$m" | grep -c 'param2=set')" == 6 && "$(printf '%s\n' "$m" | grep -c 'param2=unmute')" == 2 ]] || fail "the six switches and the two Unmute rows: $(printf '%s\n' "$m" | grep -e 'param2=set' -e 'param2=unmute')"
 hasnt "param3=--all" "Unmute is one program's"
 [[ -z "$(printf '%s\n' "$m" | dead_rows)" && -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/none.tsv")" ]] || fail "the mutes list broke a rule of the menu"

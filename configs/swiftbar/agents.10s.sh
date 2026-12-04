@@ -1935,18 +1935,20 @@ section_limits() {
 # Stale: one row that names them (`Stale (3) · web.test, vite`), which opens
 # `agents stale`; its submenu the processes, each as it has always read, then
 # the two ways to reap:
-#   Reap safe to stop (N)   one click, no question: `agents kill -y` with
-#                           exactly the listed trees flagged "safe to stop"
-#                           (stale_safe), which is what `agents reap` takes
-#                           without --all. Never one flagged "check first",
-#                           and not whatever is stale at click time.
+#   Reap safe to stop (N)   one click, no question: `agents kill -y
+#                           --if-safe` with exactly the listed trees flagged
+#                           "safe to stop" (stale_safe), which is what `agents
+#                           reap` takes without --all. Verdicts are taken
+#                           again at the click: a listed tree that is now to
+#                           "check first" (or gone) is skipped, and the answer
+#                           says how many. Never one the menu did not list.
 #   Reap all stale (M)…     only while some are not safe to stop: `agents reap
 #                           --all` in your terminal, which prints every tree
 #                           with its verdict and asks y/N.
 section_stale() {
     [[ $n_stale -gt 0 ]] || return 0
     OUT+="$stale_menu"
-    local params="param1=kill param2=-y param3=--notify" i=4 tk
+    local params="param1=kill param2=-y param3=--notify param4=--if-safe" i=5 tk
     put "---"
     if [[ $n_stale_safe -gt 0 ]]; then
         for tk in $stale_safe; do params+=" param$i=$tk"; i=$((i + 1)); done
@@ -2464,7 +2466,7 @@ if [[ -n "$health_have" ]]; then
     else
         case "$health_login" in
             on)  t=" · starts at login" ;;
-            off) t=" · not started at login" ;;
+            off) t=" · not started at login by tuidev" ;;
         esac
         echo "$v · all good$t | size=12 sfimage=checkmark.seal $TINT_IDLE $TERM_OPEN param2=--hold param3=bar param4=check symbolize=false"
     fi
@@ -2474,11 +2476,13 @@ echo "--Full table (agents ls) | $TERM_OPEN param2=--hold param3=ls sfimage=tabl
 # Settings: a click opens agents.conf in your editor (`agents config --edit`
 # writes a commented one first when there is none). Its submenu has the few
 # switches people flip, each showing what is in effect and changing it through
-# `agents config set`, which edits that one line of the file.
+# `agents config set`, which edits that one line of the file; --notify: a
+# change that fails (a read-only file, the environment overriding it) says
+# so in a notification, as the click has no terminal.
 # sw LABEL KEY NOW — a switch for a 0/1 setting: checked at 1, a click flips it.
 sw() {
-    if [[ "$3" == 1 ]]; then echo "--$1 | $ACT param1=config param2=set param3=$2 param4=0 checked=true"
-    else echo "--$1 | $ACT param1=config param2=set param3=$2 param4=1"; fi
+    if [[ "$3" == 1 ]]; then echo "--$1 | $ACT param1=config param2=set param3=$2 param4=0 param5=--notify checked=true"
+    else echo "--$1 | $ACT param1=config param2=set param3=$2 param4=1 param5=--notify"; fi
 }
 # guard_ck MODE — REPLY: the check mark of the memory guard's mode in effect.
 guard_ck() { REPLY=""; [[ "$BAR_GUARD" == "$1" ]] && REPLY=" checked=true"; return 0; }
@@ -2486,9 +2490,9 @@ echo "Settings… | $NOREF param1=config param2=--edit sfimage=slider.horizontal
 if [[ -n "$health_have" ]]; then
     if [[ -n "$BAR_GUARD" ]]; then
         echo "--Memory guard | size=11"
-        guard_ck kill; echo "--Stop runaway processes | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill$REPLY"
-        guard_ck warn; echo "--Warn only | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn$REPLY"
-        guard_ck off;  echo "--Off | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=off$REPLY"
+        guard_ck kill; echo "--Stop runaway processes | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=kill param5=--notify$REPLY"
+        guard_ck warn; echo "--Warn only | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=warn param5=--notify$REPLY"
+        guard_ck off;  echo "--Off | $ACT param1=config param2=set param3=AGENTS_MEM_GUARD param4=off param5=--notify$REPLY"
         echo "-----"
     fi
     [[ -z "$BAR_DESKTOP" ]] || sw "Watch desktop apps (Codex, Antigravity)" AGENTS_DESKTOP "$BAR_DESKTOP"
