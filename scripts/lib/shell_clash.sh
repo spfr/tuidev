@@ -898,8 +898,8 @@ EOF
 # for each agent CLI on PATH (`CLI "$(cat FILE)"`, no flag), or the file's
 # path when there is none. The installer only prints: it never calls
 # agent_handoff_offer or agent_handoff_start, so it starts nothing and sends
-# nothing. The agent the person starts is in its usual mode, where it asks
-# before it edits, and the prompt tells it to show each diff and wait.
+# nothing. The agent the person starts follows its own permission settings;
+# the prompt tells it to show each diff and wait.
 #
 # TUIDEV_SHELL_MERGE_CMD is the first command printed (empty without an agent
 # CLI) and TUIDEV_SHELL_MERGE_FILE the prompt file, for install.sh's Next
@@ -933,6 +933,6 @@ tuidev_shell_agent_merge() {
     [[ -z "$first" ]] || TUIDEV_SHELL_MERGE_CMD="$(agent_handoff_command "$first" "$f")"
     print_success "--agent-merge: the prompt is in $(tuidev_pretty_path "$f") (the clashes above, and the rules: outside tuidev's markers only, a copy first, comment out, no secrets, a diff and your yes before each edit)"
     agent_handoff_print "$f"
-    print_info "tuidev starts nothing and sends nothing. The agent starts in its usual mode, where it asks before it edits, and the prompt has it show each change as a diff and wait for your yes"
+    print_info "tuidev starts nothing and sends nothing. The agent follows its own permission settings; the prompt has it show each change as a diff and wait for your yes"
     return 0
 }
