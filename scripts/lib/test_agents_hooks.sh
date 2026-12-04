@@ -403,6 +403,31 @@ run_hook wait-start "$(wait_json permission_prompt)"; IFS=$'\t' read -r _ wst _ 
 run_hook wait-start "$(wait_json idle_prompt)"; IFS=$'\t' read -r _ wst _ < "$W/$sess"
 [[ "$wst" == blocked ]] || fail "done replaced blocked: $wst"
 wclear
+# A turn that ended with a background command of the session's own still
+# running: it waits for that, not on you, and Claude Code wakes it when the
+# command ends. notify.sh --turn-end (the Stop hook) notes it, "until" first;
+# the idle prompt then opens no wait. A permission prompt still does, another
+# session is not affected, and a note whose time has passed, or that is no
+# note, counts for nothing.
+BG="$AGENTS_RUN_DIR/bgwait"; now="$(date +%s)"
+[[ "$BG" == "$HOME/.config/tuidev/run/bgwait" ]] || fail "the run directory is not this test's: $BG"
+mkdir -p "$BG"; printf '%s\t%s\nb1task001\t%s\n' "$((now + 240))" "$((now - 60))" "$((now - 60))" > "$BG/$sess"
+run_hook wait-start "$(wait_json idle_prompt)"; quiet_ok "wait-start, the session waits for its own command"
+[[ ! -e "$W/$sess" ]] || fail "an idle prompt opened a wait while the session waits for its own command: $(cat "$W/$sess")"
+run_hook wait-start "$(wait_json idle_prompt)" -n
+[[ "$(cat "$tmp/err")" == "agents hook: it waits for a background command of its own, not on you: Claude Code wakes it when that ends" && ! -s "$tmp/out" ]] \
+    || fail "dry wait-start, waiting for its own command: $(cat "$tmp/out" "$tmp/err")"
+run_hook wait-start "$(wait_json idle_prompt other-session)"
+[[ "$(cut -f2 "$W/other-session" 2>/dev/null)" == "done" && ! -e "$W/$sess" ]] || fail "another session's idle prompt: $(ls "$W" 2>/dev/null)"
+run_hook wait-start "$(wait_json permission_prompt)"
+[[ "$(cut -f2 "$W/$sess" 2>/dev/null)" == blocked ]] || fail "a permission prompt while the session waits for its own command opened no blocked wait"
+for bad in "$((now - 1))"$'\t'"$((now - 301))" "soon" "" "-5"; do
+    wclear; printf '%s\nb1task001\t%s\n' "$bad" "$now" > "$BG/$sess"
+    run_hook wait-start "$(wait_json idle_prompt)"
+    [[ "$(cut -f2 "$W/$sess" 2>/dev/null)" == "done" ]] || fail "a note reading '$bad' kept the idle prompt from opening a wait"
+done
+rm -rf "$BG"; wclear
+pass "wait-start opens no done wait while the session waits for a background command of its own (notify.sh --turn-end's note); a permission prompt still opens one, a stale note counts for nothing"
 pass "wait-start opens one wait per session (permission and elicitation blocked, idle done, the first start stands, but blocked replaces done); wait-end moves it to waited/, dated by the approved tool's start"
 
 # The menu bar hears of what changed from the hook itself, in the same

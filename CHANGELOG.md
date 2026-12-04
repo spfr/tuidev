@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A test's port is not a preview**: `agents map` and the menu's Machines row listed what a test run listens on (the `httptest` servers of a `go test -race ./...`, six rows of `PKG.test` on ports that live for seconds) under Previews and dev servers. A listener that belongs to a test run (`go test`'s and `cargo test`'s binaries, `node --test`, what they start) is no longer one; `agents ports` still lists it. [What counts as a preview](docs/remote.md#the-map-what-runs-where-and-one-key-to-stop-it).
 
+- **No "waiting for your input" while a session waits for its own command**: Claude Code sends its idle notification a minute after every turn end, also while a background command the session started still runs and will wake it. New `Stop` and `StopFailure` hooks (`notify.sh --turn-end`) note those commands, and the banner, the toast and the `done` wait are held back for up to 10 minutes of a command's run (`TUIDEV_NOTIFY_BG_WAIT`; `0` for the old behaviour); permission prompts and questions always show. [A session that waits for its own command](docs/agent-workflows.md#a-session-that-waits-for-its-own-command)
+
 ## [3.29.3] - 2026-12-04
 
 3.29.2 was tagged but never published (a test failed on Linux); this is that release.

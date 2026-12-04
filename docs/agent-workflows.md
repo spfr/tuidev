@@ -840,6 +840,7 @@ The shipped `~/.claude/settings.json` (`--pack ai-clis`) runs these. Every `agen
 | Event | Runs | For |
 |-------|------|-----|
 | `Notification` (permission, idle, question), `TeammateIdle` | `notify.sh` | [Notifications](#notifications) |
+| `Stop`, `StopFailure` | `notify.sh --turn-end`, which notes the background commands a turn left running | [no "waiting for your input" while a session waits for its own command](#a-session-that-waits-for-its-own-command) |
 | `Notification`, `PermissionRequest` | `agents hook wait-start` | [Waits outside Herdr](#waits-outside-herdr) |
 | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` | `agents hook wait-end`, only while this session has a wait open | the same |
 | `UserPromptSubmit`, `Stop`, `SessionEnd` | `agents bar poke`, only while SwiftBar runs the plugin and no refresh went out in the last 2 s | the [menu bar](#menu-bar-swiftbar-macos) |
@@ -882,7 +883,7 @@ One tab-separated line per hook run, never a command line: `epoch event agent_id
 
 Herdr's status says when a session in one of its panes waits on you. For a Claude Code session anywhere else (tmux, a plain tab), the hooks do:
 
-- A permission dialog opens a `blocked` wait the moment it shows (`PermissionRequest`, which Claude Code runs only when it is about to ask you). An MCP question or a sandboxed command's network request opens one from the Notification hook instead. The idle prompt opens a `done` wait.
+- A permission dialog opens a `blocked` wait the moment it shows (`PermissionRequest`, which Claude Code runs only when it is about to ask you). An MCP question or a sandboxed command's network request opens one from the Notification hook instead. The idle prompt opens a `done` wait, unless the session [waits for a background command of its own](#a-session-that-waits-for-its-own-command).
 - The session's next prompt, tool call or turn end closes it, as does `/clear` or `/resume`. No hook fires when you answer a prompt, so the approved tool dates the end: a 10-minute `make test` you approved after 30 s counts 30 s.
 - Each wait is a small file under the history directory, which `agents sample` counts into `waits.tsv` and then removes.
 
@@ -890,7 +891,7 @@ The `PermissionRequest` hook prints nothing and exits 0, so it never answers the
 
 ## Notifications
 
-Don't watch panes. `~/.local/bin/notify.sh` (from `scripts/notify.sh`) is called by the Claude Code hooks, and optionally by Codex's `notify`. Claude Code notifies when it needs your approval, waits for your input, or a teammate goes idle. A tool call auto mode denies raises nothing: the agent carries on, and `agents report --view denials` lists them. Its channels:
+Don't watch panes. `~/.local/bin/notify.sh` (from `scripts/notify.sh`) is called by the Claude Code hooks, and optionally by Codex's `notify`. Claude Code notifies when it needs your approval, waits for your input, or a teammate goes idle. A tool call auto mode denies raises nothing: the agent carries on, and `agents report --view denials` lists them. Nor does a session that ended its turn [waiting for a background command of its own](#a-session-that-waits-for-its-own-command). Its channels:
 
 1. A Herdr toast, inside a Herdr pane
 2. The tmux status line, inside tmux
@@ -915,6 +916,22 @@ What a click runs is fixed: `agents` by its absolute path and the checked `PID@S
 A terminal-notifier that is installed and fails (macOS has its notifications turned off: it exits 3 and says so) would otherwise hide behind the fallback, so `notify.sh` records the failure in `~/.config/tuidev/run/notifier.fail`: when, its exit status and the first line it wrote to stderr and to stdout, never the notification's message. The next banner it posts removes the file. [`tuidev check`](updating.md#checking-the-install-tuidev-check) reads it and warns for 7 days, with what terminal-notifier said; it posts no test banner. The fix is System Settings › Notifications › terminal-notifier › Allow notifications; if terminal-notifier is not listed there, `brew reinstall terminal-notifier`, then let one banner fire so macOS asks.
 
 The menu bar's own notifications (kills, reaps, lid mode, a failed jump) use terminal-notifier too, titled "agents". The cleanup hooks' "Stopped N background commands" jumps to its session and never replaces that session's "Needs your approval" banner. tmux also flags any window whose agent rings the bell.
+
+### A session that waits for its own command
+
+Claude Code sends "Claude is waiting for your input" a minute after every turn end. It holds that back itself while a background subagent runs or a `/loop` wake-up is pending, but not while a background command the session started (the Bash tool's `run_in_background`: a build, a test run, an `until …; do sleep 30; done` loop) still runs. That session is waiting for its command, not for you: Claude Code wakes it when the command ends, it takes another turn by itself, and a minute after *that* turn the notification comes again. With several commands or a long orchestration, that is a banner for every step in between.
+
+So the shipped `Stop` hook runs `notify.sh --turn-end`, which reads what Claude Code lists as in flight at the turn end (`background_tasks` in the hook's input, the `shell` ones) and notes it per session in `~/.config/tuidev/run/bgwait/`. The idle notification that follows such a turn end shows nothing, and outside Herdr no `done` wait opens for it. It needs `jq`. The notification still comes when:
+
+- the turn ends with no command of the session's own running: the work is done, or only a subagent, a monitor or a workflow is left (Claude Code decides those itself);
+- every command still running was first seen running more than 10 minutes ago: a dev server or a watcher never ends, so it holds nothing back after that. `TUIDEV_NOTIFY_BG_WAIT` sets the limit in seconds (600); `0` turns the whole rule off;
+- the session's last message ends in a question;
+- the turn failed (`StopFailure`: a rate limit, an API error);
+- it is a permission prompt or an MCP question. Those are never held back.
+
+A note counts for 5 minutes after its turn end at most, so one left by an earlier turn (a turn you interrupt runs no `Stop` hook) soon counts for nothing.
+
+Measured on the test Mac over a month of transcripts: 43% of the idle banners (502 of 1,159) came while a background command of the session's own was still running, and after 9 in 10 of those the session went on by itself. Of the 1,522 background commands, 97% of those that ended did so within 30 minutes; most of the 103 that never did had run for over 2 hours. The rule errs towards showing: once a command has run past the limit, the banner is back for the turns that end after it.
 
 ## Machine-readable output: `agents json`
 

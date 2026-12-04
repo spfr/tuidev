@@ -35,7 +35,7 @@ mkdir -p "$tmp/bin" "$tmp/log" "$tmp/home"
 unset TMUX HERDR_ENV SSH_CONNECTION NTFY_URL TN TN_FAIL TN_HANG TN_RC TN_OUT TN_ERR AGENTS_OUT STUB_UNAME \
     STUB_LOCKED STUB_IDLE STUB_FRONT STUB_PROBE_FAIL TUIDEV_NOTIFY_BANNER TUIDEV_NOTIFY_PRESENT_IDLE STDIN CLAUDE_PROJECT_DIR \
     AGENTS_DATA_DIR XDG_STATE_HOME AGENTS_HISTORY AGENTS_CONF HERDR_PANE_ID STUB_FOCUS STUB_HERDR \
-    TUIDEV_STATE_DIR XDG_CONFIG_HOME
+    TUIDEV_STATE_DIR XDG_CONFIG_HOME TUIDEV_NOTIFY_BG_WAIT AGENTS_RUN_DIR
 # The pane a Herdr session runs in (Herdr sets HERDR_PANE_ID in each pane):
 # run passes it on, and it is the herdr stub's focused pane unless a test
 # says otherwise.
@@ -135,6 +135,7 @@ run() {
         ${CLAUDE_PROJECT_DIR:+CLAUDE_PROJECT_DIR="$CLAUDE_PROJECT_DIR"} \
         ${AGENTS_DATA_DIR:+AGENTS_DATA_DIR="$AGENTS_DATA_DIR"} ${XDG_STATE_HOME:+XDG_STATE_HOME="$XDG_STATE_HOME"} \
         ${AGENTS_HISTORY+AGENTS_HISTORY="$AGENTS_HISTORY"} ${AGENTS_CONF:+AGENTS_CONF="$AGENTS_CONF"} \
+        ${TUIDEV_NOTIFY_BG_WAIT+TUIDEV_NOTIFY_BG_WAIT="$TUIDEV_NOTIFY_BG_WAIT"} ${AGENTS_RUN_DIR:+AGENTS_RUN_DIR="$AGENTS_RUN_DIR"} \
         /bin/bash "$NOTIFY" "$@" < "${STDIN:-/dev/null}" > "$tmp/out" 2>&1
     echo $? > "$tmp/rc"
     set -e
@@ -564,6 +565,214 @@ for d in /Users/NAME/code/app /Users/NAME/code/app/ /x/repo/.claude/worktrees/fe
     [[ "$(HOME="$tmp/home" project_of "$d")" == "$want" ]] || fail "project of '$d': $(HOME="$tmp/home" project_of "$d"), agents says $want"
 done
 pass "notify.sh names a project as agents does (a worktree as REPO/NAME, \$HOME as ~)"
+
+# --- A session that waits for its own background command (--turn-end) --------------------
+# Claude Code's idle notification comes a minute after every turn end, also
+# while a background command the session started still runs. The Stop hook
+# (`notify.sh --turn-end`) notes those from its background_tasks; the idle
+# notification is then held back: nothing shown, nothing logged.
+if [[ -n "$JQ" ]]; then
+    stub terminal-notifier "$TN_BODY"; stub osascript 'exit 0'; herdr_stub
+    bs="$tmp/bgstate"; mkdir -p "$bs"
+    SID=11111111-2222-3333-4444-555555555555
+    note="$bs/run/bgwait/$SID"
+    # stop_json LAST_MESSAGE [TYPE:ID...] — a Stop hook's JSON with those tasks in flight.
+    stop_json() {
+        local msg="$1" t tasks="[]"; shift
+        for t in "$@"; do
+            tasks="$(jq -c --arg t "${t%%:*}" --arg i "${t#*:}" '. + [{id: $i, type: $t, status: "running", description: "x", command: "make test"}]' <<<"$tasks")"
+        done
+        jq -nc --arg s "${STOP_SID-$SID}" --arg m "$msg" --argjson t "$tasks" \
+            '{session_id: $s, transcript_path: "/x.jsonl", cwd: "/p", permission_mode: "auto", hook_event_name: "Stop",
+              stop_hook_active: false, last_assistant_message: $m, background_tasks: $t, session_crons: []}' > "$tmp/stop.json"
+    }
+    # note_json TYPE [SESSION_ID] — a Notification hook's JSON.
+    note_json() {
+        jq -nc --arg t "$1" --arg s "${2-$SID}" '{session_id: $s, cwd: "/p", hook_event_name: "Notification",
+            message: "Claude is waiting for your input", notification_type: $t}' > "$tmp/hook.json"
+    }
+    turn_end() { STDIN="$tmp/stop.json" TUIDEV_STATE_DIR="$bs" run --turn-end; }
+    # idle [VAR=VALUE...] — the shipped idle hook's call, in Herdr and tmux, away from the Mac.
+    idle() { STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/Users/NAME/code/billing TUIDEV_STATE_DIR="$bs" AGENTS_DATA_DIR="$tmp/bgdata" \
+        HERDR_ENV=1 AGENTS_OUT="$GHOSTTY" run "Claude Code" "Waiting for your input" "Idle"; }
+    # blines — the lines notify.sh logged (a data directory of this test's own).
+    mkdir -p "$tmp/bgdata"
+    blines() { if [[ -f "$tmp/bgdata/notify.tsv" ]]; then grep -c . "$tmp/bgdata/notify.tsv"; else echo 0; fi; }
+    shown() { called terminal-notifier || called osascript || called herdr || called tmux || called notify-send || called curl; }
+
+    stop_json "Started the build; I will report when it ends." shell:b1task001
+    t0="$(date +%s)"; turn_end; t1="$(date +%s)"
+    quiet "--turn-end"
+    ! shown || fail "--turn-end notified: $(ls "$tmp/log")"
+    [[ -f "$note" ]] || fail "--turn-end wrote no note: $(find "$bs" | tr '\n' ' ')"
+    { IFS=$'\t' read -r upto at extra; IFS=$'\t' read -r id first; } < "$note"
+    [[ "$at" =~ ^[0-9]+$ && $at -ge $t0 && $at -le $t1 && "$upto" == $((at + 300)) && -z "${extra:-}" && "$id|$first" == "b1task001|$at" && "$(grep -c . "$note")" == 2 ]] \
+        || fail "the note: $(cat "$note")"
+    if [[ "$(uname)" == Darwin ]]; then m="$(stat -f %Lp "$note")"; else m="$(stat -c %a "$note")"; fi
+    [[ "$m" == 600 ]] || fail "note mode $m"
+    note_json permission_prompt; idle
+    [[ "$(blines)" == 1 ]] || fail "a shown notification was not logged: $(blines) lines"
+    note_json idle_prompt; idle
+    quiet "a held idle notification"
+    ! shown || fail "an idle notification shown while the session waits for its own command: $(ls "$tmp/log")"
+    [[ "$(blines)" == 1 ]] || fail "a held idle notification was logged: $(tail -1 "$tmp/bgdata/notify.tsv")"
+    # Only the idle prompt, only that session: a permission prompt, a
+    # question (the same hook entry, the same subtitle), another session's
+    # idle prompt and one with no session id all show.
+    for t in permission_prompt elicitation_dialog; do
+        note_json "$t"; idle
+        [[ "$(arg -message)" == "Claude is waiting for your input" && -f "$tmp/log/herdr" ]] || fail "$t held back: $(ls "$tmp/log")"
+    done
+    note_json idle_prompt 99999999-2222-3333-4444-555555555555; idle
+    called terminal-notifier || fail "another session's idle notification held back"
+    note_json idle_prompt ""; idle
+    called terminal-notifier || fail "an idle notification with no session id held back"
+    note_json idle_prompt; STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/p TUIDEV_STATE_DIR="$tmp/elsewhere" run "Claude Code" "Waiting for your input" "Idle"
+    called terminal-notifier || fail "an idle notification held back by another state directory's note"
+    [[ "$(blines)" == 5 ]] || fail "the shown ones were not all logged: $(blines) lines"
+    pass "--turn-end notes the shell tasks in flight; that session's idle notification is held back (nothing shown, nothing logged), never a permission prompt, a question or another session's"
+
+    # The next turn end with nothing of its own in flight removes the note:
+    # none, or only what Claude Code already waits for itself (a subagent) or
+    # what streams (a monitor); so does a failed turn (StopFailure).
+    stop_json "All done." ; turn_end; quiet "--turn-end, nothing in flight"
+    [[ ! -e "$note" ]] || fail "a turn end with nothing in flight kept the note"
+    note_json idle_prompt; idle
+    [[ "$(arg -message)" == "Claude is waiting for your input" && "$(arg -subtitle)" == Idle ]] || fail "the idle notification after the command ended: $(log terminal-notifier)"
+    stop_json "Waiting for the reviewer." subagent:a1 monitor:b2mon0001 workflow:w1; turn_end
+    [[ ! -e "$note" ]] || fail "a subagent, a monitor or a workflow counted as the session's own command: $(cat "$note")"
+    stop_json "Started it." shell:b1task001; turn_end; [[ -f "$note" ]] || fail "no note to remove"
+    jq -nc --arg s "$SID" '{session_id: $s, hook_event_name: "StopFailure", error: "rate_limit"}' > "$tmp/stop.json"; turn_end
+    quiet "--turn-end, StopFailure"
+    [[ ! -e "$note" ]] || fail "a failed turn kept the note"
+    # A last message that asks you something is a request, whatever runs.
+    for q in "The build runs. Should I also update the docs?" $'Started it.\n\n**Which one: A or B?**\n'; do
+        stop_json "Started it." shell:b1task001; turn_end; [[ -f "$note" ]] || fail "no note to remove"
+        stop_json "$q" shell:b1task001; turn_end
+        [[ ! -e "$note" ]] || fail "a last message that ends in a question kept the note: $q"
+    done
+    stop_json "Is it done? Not yet: the build runs." shell:b1task001; turn_end
+    [[ -f "$note" ]] || fail "a question mid-message counted as asking"
+    pass "the note goes when a turn ends with no shell task in flight (a subagent, a monitor and a workflow are not one), when the turn failed, or when the last message ends in a question"
+
+    # A command that has run longer than TUIDEV_NOTIFY_BG_WAIT (a dev server)
+    # holds nothing back: a task keeps the turn end that first saw it.
+    now="$(date +%s)"
+    printf '%s\t%s\nb1task001\t%s\n' "$((now - 400))" "$((now - 700))" "$((now - 700))" > "$note"
+    stop_json "Fixed the bug." shell:b1task001; turn_end
+    { IFS=$'\t' read -r upto at; IFS=$'\t' read -r id first; } < "$note"
+    [[ "$id|$first" == "b1task001|$((now - 700))" && "$upto" == $((now - 100)) ]] || fail "an old task's first-seen time or until: $(cat "$note")"
+    note_json idle_prompt; idle
+    called terminal-notifier || fail "a 12-minute-old background command held back the idle notification"
+    # ... while a new one beside it does, for 5 minutes at most after the turn end.
+    stop_json "Started the tests." shell:b1task001 shell:b2task002; turn_end
+    { IFS=$'\t' read -r upto at; } < "$note"
+    [[ "$upto" == $((at + 300)) && "$(sed -n 2,3p "$note" | cut -f1 | tr '\n' ' ')" == "b1task001 b2task002 " && "$(sed -n 2p "$note" | cut -f2)" == $((now - 700)) ]] \
+        || fail "an old and a new task: $(cat "$note")"
+    note_json idle_prompt; idle
+    ! shown || fail "a new command beside an old one did not hold the idle notification back"
+    # The limit is TUIDEV_NOTIFY_BG_WAIT seconds; 0 turns it off.
+    rm -f "$note"; stop_json "Started it." shell:b3task003
+    TUIDEV_NOTIFY_BG_WAIT=40 turn_end
+    { IFS=$'\t' read -r upto at; } < "$note"
+    [[ "$upto" == $((at + 40)) ]] || fail "TUIDEV_NOTIFY_BG_WAIT=40: $(cat "$note")"
+    TUIDEV_NOTIFY_BG_WAIT=0 turn_end
+    [[ ! -e "$note" ]] || fail "TUIDEV_NOTIFY_BG_WAIT=0 kept a note"
+    TUIDEV_NOTIFY_BG_WAIT=soon turn_end
+    [[ ! -e "$note" ]] || fail "a TUIDEV_NOTIFY_BG_WAIT that is no number wrote a note"
+    # A note whose time has passed, or that can't be read as one, holds nothing.
+    for bad in "$((now - 1))"$'\t'"$((now - 301))" "soon" ""; do
+        printf '%s\nb1task001\t%s\n' "$bad" "$now" > "$note"
+        note_json idle_prompt; idle
+        called terminal-notifier || fail "a note reading '$bad' held the idle notification back"
+    done
+    rm -f "$note"
+    pass "a command first seen running over TUIDEV_NOTIFY_BG_WAIT seconds ago (600) holds nothing back, a new one does for at most 5 minutes after its turn end; 0 turns it off; a stale or unreadable note counts for nothing"
+
+    # Where the note lives, and what it never does: AGENTS_RUN_DIR, else
+    # TUIDEV_STATE_DIR/run, else ~/.config/tuidev/run, only under a state
+    # directory that is already there; an id unfit for a file name, no JSON
+    # and an empty stdin write nothing. Always quiet, exit 0.
+    stop_json "Started it." shell:b1task001
+    STDIN="$tmp/stop.json" AGENTS_RUN_DIR="$bs/own/run" run --turn-end; quiet "--turn-end, no state directory"
+    [[ ! -e "$bs/own" ]] || fail "--turn-end created a state directory: $(find "$bs/own" | tr '\n' ' ')"
+    mkdir -p "$bs/own"
+    STDIN="$tmp/stop.json" AGENTS_RUN_DIR="$bs/own/run" TUIDEV_STATE_DIR="$bs" run --turn-end
+    [[ -f "$bs/own/run/bgwait/$SID" && ! -e "$note" ]] || fail "AGENTS_RUN_DIR not followed: $(find "$bs" -type f | tr '\n' ' ')"
+    note_json idle_prompt; STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/p AGENTS_RUN_DIR="$bs/own/run" run "Claude Code" "Waiting for your input" "Idle"
+    ! shown || fail "the note under AGENTS_RUN_DIR did not hold the idle notification back"
+    rm -rf "$tmp/home/.config"; STDIN="$tmp/stop.json" run --turn-end
+    [[ ! -e "$tmp/home/.config" ]] || fail "--turn-end created ~/.config/tuidev"
+    mkdir -p "$tmp/home/.config/tuidev"; STDIN="$tmp/stop.json" run --turn-end
+    [[ -f "$tmp/home/.config/tuidev/run/bgwait/$SID" ]] || fail "the default place: $(find "$tmp/home/.config" | tr '\n' ' ')"
+    STDIN="$tmp/stop.json" XDG_CONFIG_HOME="$bs/xdg" run --turn-end
+    [[ ! -e "$bs/xdg" ]] || fail "XDG_CONFIG_HOME: a state directory created"
+    rm -rf "$tmp/home/.config" "$bs/own"
+    STOP_SID="../../x" stop_json "Started it." shell:b1task001; turn_end; quiet "--turn-end, a path as session id"
+    STOP_SID="" stop_json "Started it." shell:b1task001; turn_end; quiet "--turn-end, no session id"
+    printf 'not json "session_id":"%s" "background_tasks":[{' "$SID" > "$tmp/stop.json"; turn_end; quiet "--turn-end, not JSON"
+    : > "$tmp/stop.json"; turn_end; quiet "--turn-end, empty stdin"
+    [[ -z "$(find "$bs" -type f)" && ! -e "$tmp/x" ]] || fail "a note written where none should be: $(find "$bs" -type f | tr '\n' ' ')"
+    # A task id unfit for a line is left out; a payload of 300 kB is not parsed.
+    stop_json "Started it." "shell:bad id" shell:b1task001; turn_end
+    [[ "$(sed 1d "$note" | cut -f1)" == b1task001 ]] || fail "task ids: $(cat "$note")"
+    printf '{"session_id":"%s","hook_event_name":"Stop","last_assistant_message":"%s","background_tasks":[{"id":"b1task001","type":"shell"}]}' \
+        "$SID" "$(head -c 300000 /dev/zero | tr '\0' a)" > "$tmp/stop.json"   # printf: no argv limit
+    turn_end; quiet "--turn-end, a 300 kB payload"
+    [[ ! -e "$note" ]] || fail "a 300 kB payload was parsed"
+    # Notes of sessions long gone are removed when one is written.
+    mkdir -p "$bs/run/bgwait"; : > "$bs/run/bgwait/old-session"; : > "$bs/run/bgwait/yesterday"
+    perl -e 'utime(time - 200000, time - 200000, $ARGV[0]); utime(time - 3600, time - 3600, $ARGV[1])' "$bs/run/bgwait/old-session" "$bs/run/bgwait/yesterday"
+    stop_json "Started it." shell:b1task001; turn_end
+    [[ -f "$note" && ! -e "$bs/run/bgwait/old-session" && -e "$bs/run/bgwait/yesterday" ]] || fail "old notes: $(ls "$bs/run/bgwait")"
+    pass "the note follows AGENTS_RUN_DIR, TUIDEV_STATE_DIR, then ~/.config/tuidev, only under a state directory already there; bad ids, no JSON, a huge payload: nothing written, quiet, exit 0; day-old notes go"
+
+    # agents hook wait-start reads the note as notify.sh does (lib/agents/hooks.sh).
+    bgw() { HOME="$tmp/home" AGENTS_CONF=/nonexistent AGENTS_RUN_DIR="$bs/run" bash -c '. "$1"; _agents_hook_bg_wait "$2"' _ "$REPO_DIR/bin/agents" "$1"; }
+    bgw "$SID" || fail "agents does not read notify.sh's note as waiting: $(cat "$note")"
+    ! bgw other-session || fail "agents: a session without a note waits"
+    printf '%s\t%s\nb1task001\t%s\n' "$((now - 1))" "$((now - 301))" "$now" > "$note"
+    ! bgw "$SID" || fail "agents: a note whose time has passed still counts"
+    rm -f "$note"
+    pass "lib/agents reads the note the same way (agents hook wait-start opens no done wait for it)"
+
+    # The shipped hooks, end to end: Stop's and StopFailure's second and only
+    # entries run notify.sh --turn-end, the idle entry holds back.
+    for f in "$REPO_DIR/configs/claude/settings.json" "$REPO_DIR/configs/claude/settings.linux.json"; do
+        [[ "$(jq -c '[.hooks.Stop[1], .hooks.StopFailure[0]] | map([(.matcher // ""), (.hooks | length), .hooks[0].type, .hooks[0].command, .hooks[0].timeout])' "$f")" \
+            == '[["",1,"command","\"$HOME/.local/bin/notify.sh\" --turn-end",10],["",1,"command","\"$HOME/.local/bin/notify.sh\" --turn-end",10]]' ]] \
+            || fail "${f##*/}: Stop and StopFailure do not run notify.sh --turn-end: $(jq -c '[.hooks.Stop[1], .hooks.StopFailure]' "$f")"
+        [[ "$(jq -c '.hooks.StopFailure | length' "$f")" == 1 && "$(jq -c '.hooks.Stop | length' "$f")" == 2 ]] || fail "${f##*/}: another Stop or StopFailure hook"
+        [[ "$(jq -r '.hooks.Notification[1] | .matcher + " " + .hooks[0].command' "$f")" == "idle_prompt|elicitation_dialog \"\$HOME/.local/bin/notify.sh\" 'Claude Code' 'Waiting for your input' 'Idle'" ]] \
+            || fail "${f##*/}: the idle notification entry: $(jq -c '.hooks.Notification[1]' "$f")"
+    done
+    S="$REPO_DIR/configs/claude/settings.json"
+    mkdir -p "$tmp/home/.local/bin" "$tmp/home/.config/tuidev"; cp "$NOTIFY" "$tmp/home/.local/bin/notify.sh"; chmod +x "$tmp/home/.local/bin/notify.sh"
+    # ship COMMAND JSON_FILE — a shipped hook command as Claude Code runs it.
+    ship() {
+        rm -f "$tmp/log/"*
+        set +e
+        env -i HOME="$tmp/home" PATH="$tmp/bin:/usr/bin:/bin" TUIDEV_TERMINAL_NOTIFIER="$tmp/bin/terminal-notifier" CLAUDE_PROJECT_DIR=/p \
+            /bin/sh -c "$1" < "$2" > "$tmp/out" 2>&1
+        echo $? > "$tmp/rc"
+        set -e
+    }
+    stop_json "Started the build." shell:b1task001; ship "$(jq -r '.hooks.Stop[1].hooks[0].command' "$S")" "$tmp/stop.json"; quiet "the shipped Stop hook"
+    [[ -f "$tmp/home/.config/tuidev/run/bgwait/$SID" ]] || fail "the shipped Stop hook wrote no note"
+    note_json idle_prompt; ship "$(jq -r '.hooks.Notification[1].hooks[0].command' "$S")" "$tmp/hook.json"; quiet "the shipped idle hook, held"
+    ! shown || fail "the shipped idle hook showed a notification while the session waits for its command"
+    note_json permission_prompt; ship "$(jq -r '.hooks.Notification[0].hooks[0].command' "$S")" "$tmp/hook.json"
+    [[ "$(arg -subtitle)" == Permission ]] || fail "the shipped permission hook: $(log terminal-notifier)"
+    jq -nc --arg s "$SID" '{session_id: $s, hook_event_name: "StopFailure", error: "server_error"}' > "$tmp/stop.json"
+    ship "$(jq -r '.hooks.StopFailure[0].hooks[0].command' "$S")" "$tmp/stop.json"; quiet "the shipped StopFailure hook"
+    [[ ! -e "$tmp/home/.config/tuidev/run/bgwait/$SID" ]] || fail "the shipped StopFailure hook kept the note"
+    note_json idle_prompt; ship "$(jq -r '.hooks.Notification[1].hooks[0].command' "$S")" "$tmp/hook.json"
+    [[ "$(arg -subtitle)" == Idle && "$(arg -message)" == "Claude is waiting for your input" ]] || fail "the shipped idle hook after a failed turn: $(log terminal-notifier)"
+    rm -rf "$tmp/home/.local/bin" "$tmp/home/.config"
+    pass "shipped settings (macOS and Linux): Stop and StopFailure run notify.sh --turn-end; the idle hook holds back after a turn end with a command running, and shows after a failed turn"
+else
+    echo "SKIP: no jq: the --turn-end tests not run"
+fi
 
 # --- Live: the real agents under a fake claude -------------------------------------------
 if ps -o lstart= -p $$ >/dev/null 2>&1; then

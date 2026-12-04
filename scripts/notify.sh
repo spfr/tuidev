@@ -67,12 +67,40 @@
 # Never the message. AGENTS_HISTORY=0, in the environment or agents.conf,
 # logs nothing; `agents sample` drops lines older than AGENTS_HISTORY_DAYS.
 #
+# A session that waits for a command of its own is not waiting for you.
+# Claude Code sends its idle notification ("Claude is waiting for your
+# input") a minute after every turn end, also when the turn ended with a
+# background command the session started (the Bash tool's
+# run_in_background) still running: Claude Code wakes the session by
+# itself when that command ends, and the next turn end brings the
+# notification that counts. So `notify.sh --turn-end`, from the Stop and
+# StopFailure hooks, notes what the hook's JSON lists as in flight
+# (background_tasks, type "shell"), one file per session,
+# run/bgwait/SESSION_ID under tuidev's state directory (AGENTS_RUN_DIR,
+# else TUIDEV_STATE_DIR/run; only when its parent already exists):
+#   until turn_end        epochs: the idle notification is held back before
+#                         `until`
+#   task_id first_seen    one line per shell task, with the turn end that
+#                         first found it in flight
+# `until` is TUIDEV_NOTIFY_BG_WAIT seconds (600) after the youngest task
+# was first seen, and at most 5 minutes after this turn end: a command
+# that has run longer (a dev server) holds nothing back, and a note left by
+# an earlier turn (a turn you interrupted runs no Stop hook) soon counts
+# for nothing. A turn end with no shell task in flight, a last message that
+# ends in a question, a failed turn (StopFailure), no jq or
+# TUIDEV_NOTIFY_BG_WAIT=0 removes the note: the notification shows. An
+# idle_prompt that arrives before `until` shows nothing and logs nothing;
+# `agents hook wait-start` reads the same file and opens no wait for it
+# (lib/agents/hooks.sh). Permission prompts and questions are never held
+# back.
+#
 # It never prints and always exits 0: hook stdout is parsed by the calling CLI,
 # and a failed notification must not surface as a hook error. Every outside
 # command it waits for is bounded by a timeout, with every process it starts.
 #
 # Usage:
 #   notify.sh <title> <message> [subtitle] [sound]
+#   notify.sh --turn-end      (a Stop or StopFailure hook's JSON on stdin)
 #
 # Under a Claude Code hook (CLAUDE_PROJECT_DIR is set), the hook's JSON on
 # stdin replaces <message> with its own "message" when jq can read one, so
@@ -92,7 +120,9 @@
 # TUIDEV_NOTIFY_PRESENT_IDLE (seconds, default 120) is how long since the
 # last key or mouse move you still count as at the Mac; 0 or
 # TUIDEV_NOTIFY_BANNER=always shows the banner inside Herdr whether you are
-# there or not.
+# there or not. TUIDEV_NOTIFY_BG_WAIT (seconds, default 600) is how long
+# after a background command was first seen running the idle notification
+# is held back for it; 0 never holds one back.
 # ============================================================================
 
 TITLE="${1:-}"
@@ -100,7 +130,7 @@ MESSAGE="${2:-}"
 SUBTITLE="${3:-}"
 SOUND="${4:-Glass}"
 
-[[ -n "$TITLE" && -n "$MESSAGE" ]] || exit 0
+[[ "$TITLE" == --turn-end || ( -n "$TITLE" && -n "$MESSAGE" ) ]] || exit 0
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -134,17 +164,97 @@ with_timeout() {
     )
 }
 
-# hook_message — the "message" of a Claude Code hook's JSON on stdin, when
-# there is one (read for at most 2 s) and jq can read it, cut to 200
-# characters.
-hook_message() {
-    local input="" msg
+# hook_read — a Claude Code hook's JSON on stdin, when there is one (read
+# for at most 2 s) and jq can read it: HOOK_MESSAGE its "message", cut to
+# 200 characters, HOOK_TYPE its notification_type and HOOK_SID its
+# session_id (each "" when absent or not a plain name).
+HOOK_MESSAGE="" HOOK_TYPE="" HOOK_SID=""
+hook_read() {
+    local input="" out rest
     [[ -n "${CLAUDE_PROJECT_DIR:-}" && ! -t 0 ]] && have jq || return 0
     IFS= read -r -d '' -t 2 input || true
-    [[ "$input" == *'"message"'* ]] || return 0
+    [[ "$input" == *'"message"'* || "$input" == *'"notification_type"'* ]] || return 0
+    # Two marked lines, then the message: a blank value can't be lost.
     # shellcheck disable=SC2016  # jq's own $in
-    msg="$(with_timeout 2 jq -rn --arg in "$input" '$in | fromjson? | .message? | strings' 2>/dev/null)"
-    [[ -n "$msg" ]] && printf '%s' "${msg:0:200}"
+    out="$(with_timeout 2 jq -rn --arg in "$input" '$in | fromjson? | objects
+        | "t:" + ((.notification_type | strings) // ""), "s:" + ((.session_id | strings) // ""), (.message | strings)' 2>/dev/null)"
+    [[ "$out" == t:*$'\n's:* ]] || return 0
+    HOOK_TYPE="${out%%$'\n'*}"; HOOK_TYPE="${HOOK_TYPE#t:}"
+    rest="${out#*$'\n'}"
+    HOOK_SID="${rest%%$'\n'*}"; HOOK_SID="${HOOK_SID#s:}"
+    [[ "$rest" != *$'\n'* ]] || { rest="${rest#*$'\n'}"; HOOK_MESSAGE="${rest:0:200}"; }
+    [[ "$HOOK_TYPE" =~ ^[a-z_]{1,64}$ ]] || HOOK_TYPE=""
+    [[ "$HOOK_SID" =~ ^[A-Za-z0-9_-]{1,128}$ ]] || HOOK_SID=""
+}
+
+# bgwait_file VAR SID — set VAR to the file that notes the background
+# commands session SID waits for (see the top); false for an id unfit to
+# name a file, or when the run directory's parent (tuidev's state
+# directory) is not there.
+bgwait_file() {
+    local run="${AGENTS_RUN_DIR:-${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}/run}"
+    [[ "$2" =~ ^[A-Za-z0-9_-]{1,128}$ && -d "${run%/*}" ]] || return 1
+    printf -v "$1" '%s' "$run/bgwait/$2"
+}
+
+# bg_waiting SID — true while session SID waits for a background command of
+# its own: its note's `until` (the first field) is still ahead.
+bg_waiting() {
+    local f upto="" now
+    bgwait_file f "$1" && [[ -f "$f" ]] || return 1
+    IFS=$'\t' read -r upto _ < "$f" 2>/dev/null
+    now="$(date +%s)"
+    [[ "$upto" =~ ^[0-9]{1,12}$ && "$now" =~ ^[0-9]+$ && $now -lt $upto ]]
+}
+
+# How long after a turn end its note still counts for the idle notification
+# that follows it (Claude Code sends that one a minute later).
+BG_TURN=300
+
+# turn_end — `notify.sh --turn-end`: note the shell tasks the Stop hook's
+# JSON on stdin lists as in flight, or remove the session's note (see the
+# top). A task keeps the time it was first seen at, so one that outlasts
+# TUIDEV_NOTIFY_BG_WAIT stops counting; payloads over 200 kB are not parsed.
+turn_end() {
+    local input="" sid f out ids="" id a b first now upto=0 old="" lines="" max="${TUIDEV_NOTIFY_BG_WAIT:-600}"
+    [[ ! -t 0 ]] || return 0
+    IFS= read -r -d '' -t 2 input || true
+    [[ "$input" =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9_-]+)\" ]] || return 0
+    sid="${BASH_REMATCH[1]}"
+    bgwait_file f "$sid" || return 0
+    if [[ "$max" =~ ^[0-9]{1,9}$ && $max -gt 0 && ${#input} -le 200000 && "$input" == *'"background_tasks"'*'{'* ]] && have jq; then
+        # "ask" for a last message that ends in a question (nothing but
+        # punctuation after its last "?"), else "wait"; then the shell tasks.
+        # shellcheck disable=SC2016  # jq's own $in
+        out="$(with_timeout 2 jq -rn --arg in "$input" '$in | fromjson? | objects
+            | (if (((.last_assistant_message | strings) // "") | test("\\?[^\\p{L}\\p{N}]*$")) then "ask" else "wait" end),
+              (.background_tasks | arrays | .[] | objects | select(.type == "shell") | .id | strings
+               | select(test("^[A-Za-z0-9_-]{1,64}$")))' 2>/dev/null)"
+        [[ "$out" != wait$'\n'* ]] || ids="${out#*$'\n'}"
+    fi
+    now="$(date +%s)"
+    if [[ -z "$ids" || ! "$now" =~ ^[0-9]+$ ]]; then
+        [[ ! -e "$f" ]] || rm -f "$f"
+        return 0
+    fi
+    [[ ! -r "$f" ]] || old="$(< "$f")"
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        first="$now"
+        while IFS=$'\t' read -r a b; do
+            [[ "$a" != "$id" || ! "$b" =~ ^[0-9]{1,12}$ || $b -gt $now ]] || first="$b"
+        done <<<"${old#*$'\n'}"
+        [[ $((first + max)) -le $upto ]] || upto=$((first + max))
+        lines+="$id"$'\t'"$first"$'\n'
+    done <<<"$ids"
+    [[ $upto -le $((now + BG_TURN)) ]] || upto=$((now + BG_TURN))
+    umask 077
+    mkdir -p "${f%/*}" || return 0
+    # Notes of sessions long gone (none ends a turn for a day with one open).
+    with_timeout 2 find "${f%/*}" -type f -mtime +1 -delete
+    if ! { printf '%s\t%s\n%s' "$upto" "$now" "$lines" > "$f.$$" && mv -f "$f.$$" "$f"; }; then
+        rm -f "$f.$$" "$f"
+    fi
 }
 
 notify_herdr() {
@@ -364,12 +474,15 @@ notify_ntfy() {
 }
 
 # What main did, for the log: the channels that showed it (comma list) and
-# why the banner was skipped (present, remote, or -).
-CHANNELS="" SKIPPED="-"
+# why the banner was skipped (present, remote, or -). HELD: an idle
+# notification held back for a session that waits for its own command;
+# nothing is shown or logged.
+CHANNELS="" SKIPPED="-" HELD=""
 used() { CHANNELS="${CHANNELS:+$CHANNELS,}$1"; }
 
 main() {
     local in_term=false in_herdr=false
+    if [[ "$HOOK_TYPE" == idle_prompt ]] && bg_waiting "$HOOK_SID"; then HELD=1; return 0; fi
     [[ -z "$HOOK_MESSAGE" ]] || MESSAGE="$HOOK_MESSAGE"
     BODY="$MESSAGE"
     [[ -z "$SUBTITLE" ]] || BODY="$SUBTITLE: $MESSAGE"
@@ -440,7 +553,11 @@ log_notify() {
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$now" "$tok" "$proj" "$kind" "${CHANNELS:-none}" "$SKIPPED" >> "$dir/notify.tsv"
 }
 
-HOOK_MESSAGE="$(hook_message 2>/dev/null)"
+if [[ "$TITLE" == --turn-end ]]; then
+    turn_end >/dev/null 2>&1
+    exit 0
+fi
+hook_read 2>/dev/null
 main >/dev/null 2>&1 </dev/null
-log_notify >/dev/null 2>&1 </dev/null
+[[ -n "$HELD" ]] || log_notify >/dev/null 2>&1 </dev/null
 exit 0

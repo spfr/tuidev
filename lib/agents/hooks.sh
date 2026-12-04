@@ -33,7 +33,7 @@
 # permission outcome: it prints nothing, so it never returns a decision.
 #
 # Uses: config.sh (AGENTS_HOOK_REAP, AGENTS_HOOK_LOG, _AGENTS_HOOK_DRY,
-#   AGENTS_HISTORY, AGENTS_DATA_DIR), util.sh, snapshot.sh, classify.sh
+#   AGENTS_HISTORY, AGENTS_DATA_DIR, AGENTS_RUN_DIR), util.sh, snapshot.sh, classify.sh
 #   (agents_project), kill.sh (agents_kill_tokens), events.sh
 #   (agents_event, _agents_data_dir), notify.sh, bar.sh (agents_bar_poke),
 #   where.sh (agents_root_of:
@@ -242,7 +242,9 @@ _agents_hook_log() {
 # PermissionRequest hook, which Claude Code runs as it is about to show a
 # permission dialog, and from the Notification hook for permission_prompt
 # and elicitation_dialog (it waits for your answer); done for idle_prompt
-# (finished, waiting for your next prompt). permission_prompt comes only
+# (finished, waiting for your next prompt), unless the turn ended with a
+# background command of the session's own still running: it waits for
+# that, and Claude Code wakes it (_agents_hook_bg_wait). permission_prompt comes only
 # once a dialog has waited about six seconds, so after a tool's dialog it
 # finds the wait PermissionRequest opened, and the earlier start stands; it
 # still opens one for the dialogs PermissionRequest skips (a sandboxed
@@ -273,9 +275,25 @@ _AGENTS_WAIT_FRESH=3600
 # _agents_hook_sid_ok ID — a session_id fit to name a file.
 _agents_hook_sid_ok() { [[ "${1:-}" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; }
 
+# _agents_hook_bg_wait SESSION_ID — true while the session waits for a
+# background command of its own, not on you: its last turn ended with one
+# still running, which scripts/notify.sh --turn-end (the Stop hook) noted in
+# $AGENTS_RUN_DIR/bgwait/SESSION_ID. The file's first field is the epoch the
+# note counts until (notify.sh's header has the rest); Claude Code wakes
+# the session when the command ends.
+_agents_hook_bg_wait() {
+    local f="$AGENTS_RUN_DIR/bgwait/$1" upto="" now
+    [[ -f "$f" ]] || return 1
+    IFS=$'\t' read -r upto _ < "$f" 2>/dev/null
+    now="$(date +%s)"
+    [[ "$upto" =~ ^[0-9]{1,12}$ && $now -lt $upto ]]
+}
+
 # _agents_hook_wait_start SESSION_ID TYPE CWD [PERMISSION_MODE] — open a
 # wait. TYPE: the notification type, or PermissionRequest for that hook.
-# Unless: it is no wait (another notification type), no dialog shows (a
+# Unless: it is no wait (another notification type, or an idle prompt while
+# the session waits for a background command of its own:
+# _agents_hook_bg_wait), no dialog shows (a
 # PermissionRequest in dontAsk mode or claude -p), the session runs in
 # Herdr (HERDR_ENV=1: Herdr's status counts it, so nothing is counted
 # twice), history is off, one is open already (the earlier start stands, but
@@ -296,6 +314,9 @@ _agents_hook_wait_start() {
     [[ "${HERDR_ENV:-}" != 1 ]] || { _agents_hook_say "in a Herdr pane: Herdr's status counts this wait"; return 0; }
     [[ "$AGENTS_HISTORY" == 1 ]] || { _agents_hook_say "AGENTS_HISTORY=$AGENTS_HISTORY: no waits recorded"; return 0; }
     _agents_hook_sid_ok "$sid" || { _agents_hook_say "no usable session_id"; return 0; }
+    if [[ "$type" == idle_prompt ]] && _agents_hook_bg_wait "$sid"; then
+        _agents_hook_say "it waits for a background command of its own, not on you: Claude Code wakes it when that ends"; return 0
+    fi
     # A wait already open stands, unless this one outranks it: a background task
     # woke a finished session and now it asks you something.
     if [[ -e "$dir/waiting/$sid" ]]; then

@@ -282,6 +282,26 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/notify.sh\" --turn-end",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.local/bin/notify.sh\" --turn-end",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "SubagentStop": [
