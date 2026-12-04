@@ -238,8 +238,10 @@ agents_bar_start() {
         [[ "$login" == true ]] || { echo "agents: SwiftBar is not installed: tuidev install --pack monitoring" >&2; return 1; }
         return 0
     fi
-    # Running already: nothing to open (an `open` would only ask it to come forward).
-    ! pgrep -xq SwiftBar 2>/dev/null || return 0
+    # Running already: nothing to open (an `open` would only ask it to come
+    # forward). Yours only: on a shared Mac another user's SwiftBar runs in
+    # their login, not this one.
+    ! pgrep -xq -U "$AGENTS_UID" SwiftBar 2>/dev/null || return 0
     open -g -a SwiftBar
 }
 

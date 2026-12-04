@@ -33,8 +33,16 @@ mkdir -p "$HOME/.local/bin" "$HOME/.claude" "$HOME/Library/LaunchAgents" "$STATE
 # What would have been opened, and by whom. pgrep says whether SwiftBar runs.
 printf '#!/bin/sh\necho "open $*" >> "%s/calls"\n' "$tmp" > "$tmp/bin/open"
 printf '#!/bin/sh\necho "xdg-open $*" >> "%s/calls"\n' "$tmp" > "$tmp/bin/xdg-open"
-# shellcheck disable=SC2016  # the stub's own variable
-printf '#!/bin/sh\n[ "${SB_RUNNING:-0}" = 1 ]\n' > "$tmp/bin/pgrep"
+# SB_OTHER=1: only another user's SwiftBar runs (a shared Mac), which a
+# pgrep without -U and this uid finds.
+cat > "$tmp/bin/pgrep" <<'EOF2'
+#!/bin/sh
+mine="" prev=""
+for a; do [ "$prev" = -U ] && [ "$a" = "$(id -u)" ] && mine=1; prev="$a"; done
+[ "${SB_RUNNING:-0}" = 1 ] && exit 0
+[ "${SB_OTHER:-0}" = 1 ] && [ -z "$mine" ] && exit 0
+exit 1
+EOF2
 for n in osascript terminal-notifier notify-send; do printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/$n"; done
 chmod +x "$tmp/bin"/*
 export PATH="$tmp/bin:$PATH"
@@ -61,6 +69,9 @@ agents_bar_start --login
 reset_calls
 SB_RUNNING=1 agents_bar_start --login; SB_RUNNING=1 agents_bar_start
 [[ -z "$(calls)" ]] || fail "bar start opened a SwiftBar that runs already: $(calls)"
+SB_OTHER=1 agents_bar_start --login
+[[ "$(calls)" == "open -g -a SwiftBar" ]] || fail "another user's SwiftBar kept bar start from opening yours: $(calls)"
+reset_calls
 ( AGENTS_BAR_LOGIN=0; agents_bar_start --login )
 [[ -z "$(calls)" ]] || fail "bar start --login ran under AGENTS_BAR_LOGIN=0: $(calls)"
 ( AGENTS_BAR_LOGIN=0; agents_bar_start )
@@ -70,7 +81,7 @@ reset_calls
 [[ -z "$(calls)" ]] || fail "bar start opened something off macOS: $(calls)"
 rc=0; agents_bar_start --nope 2>/dev/null || rc=$?
 [[ $rc == 2 ]] || fail "bar start --nope: exit $rc"
-pass "bar start opens SwiftBar only when it is installed and not running; --login is silent without it and does nothing under AGENTS_BAR_LOGIN=0; nothing off macOS"
+pass "bar start opens SwiftBar only when it is installed and not running (yours: another user's does not count); --login is silent without it and does nothing under AGENTS_BAR_LOGIN=0; nothing off macOS"
 
 # --- 2. agents bar guide, check, fix -----------------------------------------------------------------
 # The guide's section is where the code says it is.
