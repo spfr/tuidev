@@ -290,7 +290,7 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 ----app · stale · 3% · 146M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=200@Wed_Oct_14_08:10:00_2026 symbolize=false
 ------browsers · 1 process · stale: its session ended | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=200@Wed_Oct_14_08:10:00_2026 sfimage=info.circle
-------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=200@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
+------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=200@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
 --agents · 21% · 3.3G | sfimage=sparkles symbolize=false
 ----repo · claude · 7% · 878M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
@@ -366,11 +366,11 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 ------~ · stale · 0% · 210M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=60829@Wed_Oct_14_08:23:56_2026 symbolize=false
 --------MCP server chrome-devtools · 2 processes · stale: its session ended | symbolize=false
 --------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=60829@Wed_Oct_14_08:23:56_2026 sfimage=info.circle
---------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=60829@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon
+--------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=60829@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon
 ------~ · stale · 0% · 210M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=6000@Wed_Oct_14_08:10:00_2026 symbolize=false
 --------MCP server chrome-devtools · 2 processes · stale: its session ended | symbolize=false
 --------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=info.circle
---------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
+--------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
 ------app · claude · 0% · 200M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
 --------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 sfimage=arrow.up.forward.app
 --------MCP server chrome-devtools · 2 processes · claude 90419 · in tmux pane main:2.1 | symbolize=false
@@ -381,14 +381,14 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 ------project scope (~/work/app/.mcp.json) — starts in sessions in ~/work/app | symbolize=false
 ------via npx (adds an npm wrapper process) | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=200@Wed_Oct_14_08:10:00_2026 sfimage=info.circle
-------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=200@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
+------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=200@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
 ----example-agent · 2 copies, 1 stale · 0% · 103M | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=mcp symbolize=false
 ------local scope (~/.claude.json) — starts in sessions in /Users/NAME/repo | symbolize=false
 ---------
 ------~ · stale · 0% · 54M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=60831@Wed_Oct_14_08:23:56_2026 symbolize=false
 --------MCP server example-agent · 1 process · stale: its session ended | symbolize=false
 --------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=60831@Wed_Oct_14_08:23:56_2026 sfimage=info.circle
---------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=60831@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon
+--------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=60831@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon
 ------repo · claude · 0% · 48M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 symbolize=false
 --------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=1000@Wed_Oct_14_08:00:00_2026 sfimage=arrow.up.forward.app
 --------MCP server example-agent · 1 process · claude 1000 · in tmux pane work:1.0 | symbolize=false
@@ -417,7 +417,7 @@ Today: 1.5 CPU-h · tests 56% | sfimage=chart.bar.xaxis bash="@TMP@/menu-agents"
 ----~ · stale · 0% · 1M | bash="@TMP@/menu-agents" terminal=false param1=reveal param2=27681@Wed_Oct_14_09:13:19_2026 symbolize=false
 ------other · 1 process · stale: its session ended | symbolize=false
 ------Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=27681@Wed_Oct_14_09:13:19_2026 sfimage=info.circle
-------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=27681@Wed_Oct_14_09:13:19_2026 sfimage=xmark.octagon
+------Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=27681@Wed_Oct_14_09:13:19_2026 sfimage=xmark.octagon
 ----app · claude · 0% · 1M | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false
 ------Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 sfimage=arrow.up.forward.app
 ------other · 1 process · claude 90419 · in tmux pane main:2.1 | symbolize=false
@@ -434,7 +434,7 @@ Stale (7) · chrome-devtools-mcp, example-agent-mcp, … | sfimage=xmark.bin bas
 ----in @TMP@/home | symbolize=false
 ----auto-reap never stops this: no sample saw it under an agent, so it may be yours | symbolize=false
 -------
-----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=60829@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon
+----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=60829@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon
 ----Copy details | bash="@TMP@/menu-agents" terminal=false param1=why param2=--copy param3=60829@Wed_Oct_14_08:23:56_2026 sfimage=doc.on.doc
 ----Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=60829@Wed_Oct_14_08:23:56_2026 sfimage=info.circle
 --node example-agent-mcp.cjs · 50m · 54M · safe to stop | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=why param4=60831@Wed_Oct_14_08:23:56_2026 symbolize=false sfimage=puzzlepiece.extension
@@ -446,7 +446,7 @@ Stale (7) · chrome-devtools-mcp, example-agent-mcp, … | sfimage=xmark.bin bas
 ----in @TMP@/home | symbolize=false
 ----auto-reap never stops this: no sample saw it under an agent, so it may be yours | symbolize=false
 -------
-----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=60831@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon
+----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=60831@Wed_Oct_14_08:23:56_2026 sfimage=xmark.octagon
 ----Copy details | bash="@TMP@/menu-agents" terminal=false param1=why param2=--copy param3=60831@Wed_Oct_14_08:23:56_2026 sfimage=doc.on.doc
 ----Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=60831@Wed_Oct_14_08:23:56_2026 sfimage=info.circle
 --caffeinate -i -t 300 · 0m · 1M · safe to stop | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=why param4=27681@Wed_Oct_14_09:13:19_2026 symbolize=false sfimage=puzzlepiece.extension
@@ -457,7 +457,7 @@ Stale (7) · chrome-devtools-mcp, example-agent-mcp, … | sfimage=xmark.bin bas
 ----in @TMP@/home | symbolize=false
 ----auto-reap never stops this: no sample saw it under an agent, so it may be yours | symbolize=false
 -------
-----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=27681@Wed_Oct_14_09:13:19_2026 sfimage=xmark.octagon
+----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=27681@Wed_Oct_14_09:13:19_2026 sfimage=xmark.octagon
 ----Copy details | bash="@TMP@/menu-agents" terminal=false param1=why param2=--copy param3=27681@Wed_Oct_14_09:13:19_2026 sfimage=doc.on.doc
 ----Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=27681@Wed_Oct_14_09:13:19_2026 sfimage=info.circle
 --node vite · app · 3h0m · 78M · check first | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=why param4=4100@Wed_Oct_14_06:00:00_2026 symbolize=false sfimage=network
@@ -482,7 +482,7 @@ Stale (7) · chrome-devtools-mcp, example-agent-mcp, … | sfimage=xmark.bin bas
 ----ran under an agent session before it ended (agents sample saw it) | symbolize=false
 ----auto-reap (AGENTS_AUTO_REAP=1) would stop this on its own | symbolize=false
 -------
-----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
+----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
 ----Copy details | bash="@TMP@/menu-agents" terminal=false param1=why param2=--copy param3=6000@Wed_Oct_14_08:10:00_2026 sfimage=doc.on.doc
 ----Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=info.circle
 --node vite --port 5174 · app · 3h0m · 78M · check first | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=why param4=6100@Wed_Oct_14_06:00:00_2026 symbolize=false sfimage=network
@@ -506,7 +506,7 @@ Stale (7) · chrome-devtools-mcp, example-agent-mcp, … | sfimage=xmark.bin bas
 ----in ~/work/app | symbolize=false
 ----auto-reap never stops this: no sample saw it under an agent, so it may be yours | symbolize=false
 -------
-----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=200@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
+----Kill tree | bash="@TMP@/menu-agents" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=200@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon
 ----Copy details | bash="@TMP@/menu-agents" terminal=false param1=why param2=--copy param3=200@Wed_Oct_14_08:10:00_2026 sfimage=doc.on.doc
 ----Details | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=show param3=--watch param4=200@Wed_Oct_14_08:10:00_2026 sfimage=info.circle
 -----

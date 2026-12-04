@@ -495,7 +495,7 @@ stop_cmd() {
 # kill_tree TOKEN — REPLY: a stale tree's Kill tree line, without its depth:
 # "Kill tree" stops it at once, "Kill tree…" asks in a terminal first.
 kill_tree() {
-    if safe_tok "$1" stale; then REPLY="Kill tree | $ACT param1=kill param2=-y param3=--notify param4=$1 sfimage=xmark.octagon"
+    if safe_tok "$1" stale; then REPLY="Kill tree | $ACT param1=kill param2=-y param3=--notify param4=--if-safe param5=$1 sfimage=xmark.octagon"
     else REPLY="Kill tree… | $ASK_KILL param4=$1 sfimage=xmark.octagon"; fi
 }
 

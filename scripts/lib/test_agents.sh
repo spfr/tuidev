@@ -1348,7 +1348,7 @@ reap_toks="$(printf '%s\n' "$reap_line" | tr ' ' '\n' | sed -n 's/^param[0-9]*=\
 [[ "$(printf '%s\n' "$vmenu" | grep -A1 '^--Reap safe to stop' | tail -1)" == "--Reap all stale (4)… | $VIEW param3=reap param4=--all sfimage=trash" ]] \
     || fail "Reap all stale… does not ask in a terminal: $(printf '%s\n' "$vmenu" | grep '^--Reap ')"
 for t in $safe_set; do
-    [[ "$vmenu" == *$'\n'"----Kill tree | bash=\"$HOME/.local/bin/agents\" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=$t sfimage=xmark.octagon"$'\n'* ]] \
+    [[ "$vmenu" == *$'\n'"----Kill tree | bash=\"$HOME/.local/bin/agents\" terminal=false refresh=true param1=kill param2=-y param3=--notify param4=--if-safe param5=$t sfimage=xmark.octagon"$'\n'* ]] \
         || fail "a safe-to-stop stale tree is not one click with a notification ($t): $(printf '%s\n' "$vmenu" | grep 'Kill tree')"
 done
 for t in $skipped; do

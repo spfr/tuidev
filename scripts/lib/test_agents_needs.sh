@@ -552,8 +552,8 @@ unasked() {
 [[ -z "$(unasked "$tmp/tsv" "$menu")" ]] || fail "a click stops, unasked, what is not safe to stop: $(unasked "$tmp/tsv" "$menu")"
 stops="$(printf '%s\n' "$menu" | grep -e 'Stop command… | ' -e 'Stop duplicates' -e 'Kill session… | ' -e 'Kill tree')"
 [[ "$stops" == *"Stop command… | "*"param2=--confirm-gui param3=--notify param4=$T5010 "* ]] || fail "the safe-to-stop loop's dialog: $stops"
-bad="$(printf '%s\n' "$stops" | grep 'param2=-y' | grep -v 'Kill tree | .* param1=kill param2=-y param3=--notify param4=6000@' || true)"
-[[ -z "$bad" && "$stops" == *$'\n'"----Kill tree | "*" param1=kill param2=-y param3=--notify param4=6000@"* ]] \
+bad="$(printf '%s\n' "$stops" | grep 'param2=-y' | grep -v 'Kill tree | .* param1=kill param2=-y param3=--notify param4=--if-safe param5=6000@' || true)"
+[[ -z "$bad" && "$stops" == *$'\n'"----Kill tree | "*" param1=kill param2=-y param3=--notify param4=--if-safe param5=6000@"* ]] \
     || fail "one click for anything but the safe-to-stop stale tree: $(printf '%s\n' "$stops" | grep -e 'param2=-y')"
 bad="$(printf '%s\n' "$stops" | grep -v -e 'param2=--confirm-gui' -e 'param2=-y' | grep -v -F "| $VIEW param3=kill param4=" || true)"
 [[ -z "$bad" ]] || fail "a stop that neither follows a safe verdict nor asks in a terminal: $bad"
@@ -565,7 +565,7 @@ srv="$(awk -F '\t' '$1 == "need" && $4 == "long" && $5 == "check" { print $2 "@"
 [[ "$menu" == *$'\n'"--myapp · wait-loop stuck 3h0m · check first | "* ]] || fail "age-only stuck: $(printf '%s\n' "$menu" | grep 'kill -0')"
 [[ "$menu" == *$'\n'"--npm exec chrome-devtools-mcp@latest · 50m · 210M · safe to stop | "*$'\n'"----orphan · pid 6000 | symbolize=false"$'\n'"----safe to stop — its session ended | "* ]] \
     || fail "stale helper with its verdict: $(printf '%s\n' "$menu" | grep -A2 '^--npm exec')"
-[[ "$menu" == *$'\n'"----Kill tree | bash="*" param1=kill param2=-y param3=--notify param4=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon"$'\n'"----Copy details | "*"param3=6000@Wed_Oct_14_08:10:00_2026 "* ]] \
+[[ "$menu" == *$'\n'"----Kill tree | bash="*" param1=kill param2=-y param3=--notify param4=--if-safe param5=6000@Wed_Oct_14_08:10:00_2026 sfimage=xmark.octagon"$'\n'"----Copy details | "*"param3=6000@Wed_Oct_14_08:10:00_2026 "* ]] \
     || fail "stale, safe to stop: Kill tree at once, then Copy details"
 # The stale server is "check first": Kill tree… asks in a terminal, and the
 # one-click reap takes only the safe one (what agents reap takes without
