@@ -879,7 +879,8 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
         thermal) thermal="$pid"; thermal_name="$kind" ;;
         power)   power="$pid" ;;
         lid)     lid_state="$pid"; lid_until="$age_s"; lid_max="$pcpu" ;;   # lid STATE PID UNTIL MAX
-        # cool STATE MODE SOC CONTROL RPMS LOW HIGH PRESSURE ERROR (fan control)
+        # cool STATE MODE SOC CONTROL RPMS LOW HIGH PRESSURE ERROR (fan control;
+        # ERROR: "-", the daemon's own words, or old-daemon: lib/agents/tsv.sh)
         cool)    cool_state="$pid"; cool_mode="$kind"; cool_soc="$age_s"; cool_ctl="$pcpu"
                  cool_rpms="$avg"; cool_low="$rss"; cool_high="$kids"; cool_err="${ports:--}" ;;
         # job ROOT JOB 0 CPU 0 RSS PROCS START own|sub UNIT KIND CWD NAME PROJECT VIA
@@ -1932,7 +1933,7 @@ section_system() {
         stalled) line+=" · guard stalled"; look="sfimage=shield.slash $TINT_WARN" ;;
     esac
     if [[ "$cool_state" == stale ]]; then line+=" · fan control stopped"; look="sfimage=fan $TINT_WARN"
-    elif [[ "$cool_state" == on && "$cool_err" != - ]]; then line+=" · fan control failing"; look="sfimage=fan $TINT_WARN"; fi
+    elif [[ "$cool_state" == on && "$cool_err" != - && "$cool_err" != old-daemon ]]; then line+=" · fan control failing"; look="sfimage=fan $TINT_WARN"; fi
     put "$line | $look $TERM_OPEN param2=watch"
     put "--Load $load/$cores | size=11"
     if [[ -n "$top_menu" ]]; then
@@ -2009,8 +2010,10 @@ section_fans() {
     for m in ${r[@]+"${r[@]}"}; do num "$m" && { [[ -z "$rpm" || $m -gt $rpm ]] && rpm="$m"; }; done
     line="Fans ${rpm:-?} rpm"
     num "$cool_soc" && line+=" · SoC ${cool_soc} °C"
-    # The daemon's own error: the mode is set, and not applied.
-    [[ "$cool_err" != - ]] && failing=true
+    # The daemon's own error: the mode is set, and not applied. An older
+    # daemon's error line is never read (old-daemon): nothing fails, a plain
+    # row says how to rebuild it.
+    [[ "$cool_err" != - && "$cool_err" != old-daemon ]] && failing=true
     local name
     case "$cool_mode" in
         cool|auto|quiet)
@@ -2028,6 +2031,7 @@ section_fans() {
         cl "${cool_err:0:200}"
         put "--$REPLY | symbolize=false size=11"
     fi
+    [[ "$cool_err" == old-daemon ]] && put "--Update the fan daemon (older than this tuidev): tuidev install --pack cooling | size=11"
     # checked=true is a parameter (after the |): SwiftBar draws the checkmark.
     cool_ck cool;  put "--Cool: palms first (from 55 °C) | $ACT param1=cool param2=cool param3=--notify$REPLY"
     cool_ck auto;  put "--Balanced (from 60 °C) | $ACT param1=cool param2=auto param3=--notify$REPLY"

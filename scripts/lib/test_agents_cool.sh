@@ -36,9 +36,16 @@ T=$'\t'
 
 # status UPDATED CONTROL — the daemon's status file, as tuidev-fan writes it.
 status() {
-    printf '%s\n' "updated${T}$1${T}2" "mode${T}auto${T}60${T}95" "soc${T}78.6${T}83.0" "pressure${T}0" \
+    printf '%s\n' "updated${T}$1${T}2" "proto${T}2" "mode${T}auto${T}60${T}95" "soc${T}78.6${T}83.0" "pressure${T}0" \
         "control${T}$2${T}0" "fan${T}0${T}3502${T}3500${T}1350${T}5777${T}manual" \
         "fan${T}1${T}3484${T}3500${T}1350${T}5777${T}manual" > "$AGENTS_FAN_DIR/status"
+}
+# old_status UPDATED CONTROL — the same, as a daemon built before the proto
+# line wrote it.
+old_status() {
+    status "$@"
+    grep -v "^proto${T}" "$AGENTS_FAN_DIR/status" > "$AGENTS_FAN_DIR/status.old"
+    mv "$AGENTS_FAN_DIR/status.old" "$AGENTS_FAN_DIR/status"
 }
 
 # --- 1. Not installed ------------------------------------------------------------------
@@ -82,6 +89,30 @@ rc=0; out="$(agents_cool status)" || rc=$?
 [[ "$out" == *"tuidev holds them"* && "$out" == *"the daemon can't hand the fans back to macOS: $STUCK"* && "$out" != *"can't run the fans"* ]] \
     || fail "hand-back error text: $out"
 pass "refused: agents cool says why the daemon doesn't hold the fans (or can't hand them back), and fails"
+
+# --- 2c. A daemon older than this agents ------------------------------------------------------
+# Its status file has no proto line, and it never cleared its error line
+# after one failure: the line is not read. agents cool says the daemon is old
+# and how to rebuild it, once, and a healthy one doesn't fail.
+old_status $((NOW - 3)) macos
+printf '%s\n' "error${T}$REFUSED" >> "$AGENTS_FAN_DIR/status"
+[[ "$(agents_cool_state)" == "on${T}auto${T}78${T}macos${T}3502,3484${T}60${T}95${T}0${T}old-daemon" ]] || fail "old daemon state: $(agents_cool_state)"
+rc=0; out="$(agents_cool status 2>&1)" || rc=$?
+[[ $rc -eq 0 ]] || fail "an old daemon's stale error fails agents cool ($rc): $out"
+[[ "$out" == *"macOS runs them · mode auto"* && "$out" != *"can't run the fans"* && "$out" != *"SMC took the write"* && "$out" != *"not applied"* ]] \
+    || fail "an old daemon's stale error is shown: $out"
+[[ "$(printf '%s\n' "$out" | grep -c 'older than this tuidev')" == 1 && "$out" == *"tuidev install --pack cooling"* ]] || fail "old daemon: no rebuild hint, or more than one: $out"
+[[ "$(_agents_cool_row)" == "cool${T}on${T}auto${T}"*"${T}0${T}old-daemon" ]] || fail "old daemon not in the tsv row: $(_agents_cool_row)"
+old_status $((NOW - 3)) tuidev
+rc=0; out="$(agents_cool status 2>&1)" || rc=$?
+[[ $rc -eq 0 && "$out" == *"tuidev holds them"* && "$out" == *"older than this tuidev"* ]] || fail "a healthy old daemon ($rc): $out"
+# A proto below 2, or one that is no number, is an old daemon's too.
+status $((NOW - 3)) macos
+sed "s/^proto${T}2\$/proto${T}1/" "$AGENTS_FAN_DIR/status" > "$AGENTS_FAN_DIR/status.old" && mv "$AGENTS_FAN_DIR/status.old" "$AGENTS_FAN_DIR/status"
+[[ "$(agents_cool_state)" == *"${T}old-daemon" ]] || fail "proto 1 is not old: $(agents_cool_state)"
+status $((NOW - 3)) macos
+[[ "$(agents_cool_state)" == *"${T}-" ]] || fail "a current daemon reads as old: $(agents_cool_state)"
+pass "old daemon: its error line is not read, agents cool says how to rebuild it and exits 0, the tsv row says old-daemon"
 
 # --- 3. Switching the mode -------------------------------------------------------------------
 printf 'auto\n' > "$AGENTS_FAN_DIR/mode"
@@ -149,12 +180,23 @@ m="$(menu)"
 [[ "$m" == *"Fans 3500 rpm · SoC 48 °C · macOS · not applied | sfimage=fan"* && "$m" == *"--The daemon can't hand the fans back to macOS | size=11"* \
     && "$m" == *"--$STUCK | symbolize=false size=11"* && "$m" != *"can't run the fans"* ]] \
     || fail "hand-back failure in the menu: $(printf '%s\n' "$m" | grep -i -A3 'not applied')"
+# An old daemon: nothing is said to fail, and a plain row says how to rebuild it.
+printf '%s\n' "$sys" "cool${T}on${T}max${T}72${T}macos${T}1521,1642${T}60${T}95${T}0${T}old-daemon" > "$tmp/tsv"
+m="$(menu)"
+[[ "$m" == *"Fans 1642 rpm · SoC 72 °C · max | sfimage=fan refresh=true"* && "$m" != *"not applied"* && "$m" != *"fan control failing"* && "$m" != *"can't run the fans"* ]] \
+    || fail "old daemon: the Fans line warns: $(printf '%s\n' "$m" | grep -i fan)"
+[[ "$m" == *"--Update the fan daemon (older than this tuidev): tuidev install --pack cooling | size=11"* && "$m" == *"--Max: full speed | "*"checked=true"* ]] \
+    || fail "old daemon: no hint row: $(printf '%s\n' "$m" | grep -i -A3 '^Fans')"
+printf '%s\n' "$sys" "cool${T}on${T}auto${T}55${T}macos${T}1350,1458${T}60${T}95${T}0${T}old-daemon" > "$tmp/tsv"
+[[ "$(menu)" == *"· balanced (macOS below 60 °C) | sfimage=fan refresh=true"* ]] || fail "old daemon in auto: $(menu | grep -i '^Fans')"
+printf '%s\n' "$sys" "cool${T}on${T}auto${T}55${T}macos${T}1350,1458${T}60${T}95${T}0${T}-" > "$tmp/tsv"
+[[ "$(menu)" != *"Update the fan daemon"* ]] || fail "a current daemon gets the update hint"
 printf '%s\n' "$sys" "cool${T}stale${T}auto${T}-${T}-${T}-${T}60${T}95${T}-" > "$tmp/tsv"
 m="$(menu)"
 [[ "$m" == *"Fan control stopped"* && "$m" != *"--Balanced"* ]] || fail "stale menu: $m"
 printf '%s\n' "$sys" "cool${T}absent${T}-${T}-${T}-${T}-${T}-${T}-${T}-" > "$tmp/tsv"
 [[ "$(menu)" != *Fan* ]] || fail "a Fans line without the cooling pack"
-pass "menu: Fans line with Cool/Balanced/Quiet/Max/Off under System, not applied (with why) when the daemon can't take them or hand them back, stopped when stale, none without the pack; temp token"
+pass "menu: Fans line with Cool/Balanced/Quiet/Max/Off under System, not applied (with why) when the daemon can't take them or hand them back, an update hint for an old daemon, stopped when stale, none without the pack; temp token"
 
 # --- 5. The curve (tuidev-fan curve) --------------------------------------------------------
 # The module cache goes to the temp dir: a sandbox denies the default one.

@@ -768,6 +768,11 @@ final class Daemon {
         timer.schedule(deadline: .now() + next, repeating: next, leeway: .milliseconds(500))
     }
 
+    /// The status file's version, its `proto` line. 2: the `error` line is
+    /// there only while it holds. `agents cool` reads it from 2 on; a file
+    /// without the line is an older daemon's, whose error could be stale.
+    static let proto = 2
+
     /// The menu's view: one KEY<TAB>VALUE… line each, replaced atomically.
     /// soc holds the smoothed temperature the curve uses, then the raw one.
     /// control reads tuidev while the fans are ours, or were and could not
@@ -776,6 +781,7 @@ final class Daemon {
         let s = settings
         var lines = [
             "updated\t\(Int(Date().timeIntervalSince1970))\t\(Int(interval))",
+            "proto\t\(Daemon.proto)",
             "mode\t\(s.mode.rawValue)\t\(Int(s.low))\t\(Int(s.high))",
             "soc\t\(temp.map { String(format: "%.1f", $0) } ?? "-")\t\(raw.map { String(format: "%.1f", $0) } ?? "-")",
             "pressure\t\(pressure.map(String.init) ?? "-")",

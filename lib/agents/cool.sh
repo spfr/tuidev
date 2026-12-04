@@ -29,9 +29,13 @@ fi
 # macos otherwise. RPMS: each fan's speed, comma-separated. SOC: the hottest
 # CPU/GPU core, smoothed as the curve reads it, °C. ERROR: why the mode isn't
 # applied (the SMC refused the fans, no temperature, a hand-back that
-# failed), in the daemon's own words; "-" while all is well.
+# failed), in the daemon's own words; "-" while all is well; old-daemon when
+# the status file has no `proto` line of 2 or more. Such a daemon predates
+# this tuidev and never cleared its `error` line after one failure, so the
+# line is not read: nothing is said to fail, only that the daemon is old.
+_AGENTS_COOL_OLD="old-daemon"
 agents_cool_state() {
-    local file="$_AGENTS_FAN_DIR/status" key a b c now updated=0
+    local file="$_AGENTS_FAN_DIR/status" key a b c now updated=0 proto=0
     local mode=- low=- high=- soc=- control=- pressure=- rpms="" error=-
     if [[ ! -f "$_AGENTS_FAN_PLIST" ]]; then
         printf 'absent\t-\t-\t-\t-\t-\t-\t-\t-\n'; return 0
@@ -40,6 +44,7 @@ agents_cool_state() {
         while IFS=$'\t' read -r key a b c _; do
             case "$key" in
                 updated)  [[ "$a" =~ ^[0-9]+$ ]] && updated="$a" ;;
+                proto)    [[ "$a" =~ ^[0-9]+$ ]] && proto="$a" ;;
                 mode)     mode="$a" low="$b" high="$c" ;;
                 soc)      soc="${a%.*}" ;;
                 pressure) pressure="$a" ;;
@@ -53,6 +58,7 @@ agents_cool_state() {
     if [[ $updated -eq 0 || $((now - updated)) -gt 30 ]]; then
         printf 'stale\t%s\t-\t-\t-\t%s\t%s\t-\t-\n' "$mode" "$low" "$high"; return 0
     fi
+    [[ $proto -ge 2 ]] || error="$_AGENTS_COOL_OLD"
     printf 'on\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$mode" "${soc:--}" "$control" "${rpms:--}" "$low" "$high" "$pressure" "$error"
 }
 
@@ -119,6 +125,12 @@ _agents_cool_print() {
     echo "SoC: ${soc} °C (hottest CPU/GPU core) · thermal pressure: $(agents_thermal_name "$pressure")"
     IFS=, read -r -a r <<<"$rpms"
     for rpm in ${r[@]+"${r[@]}"}; do echo "fan $i: $rpm rpm"; i=$((i + 1)); done
+    # An older daemon can't say whether the mode is applied: say how to
+    # rebuild it (root's, so sudo asks once), and don't fail a healthy one.
+    if [[ "$error" == "$_AGENTS_COOL_OLD" ]]; then
+        echo "the fan daemon is older than this tuidev and can't say whether the mode is applied; rebuild it: tuidev install --pack cooling (asks for your password once)"
+        return 0
+    fi
     # The mode is set and not applied: say why, and fail. With CONTROL still
     # tuidev, what failed is handing the fans back.
     if [[ -n "$error" && "$error" != - ]]; then
