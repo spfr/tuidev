@@ -655,7 +655,7 @@ agents_mem_tick() {
         fi
         if [[ $quiet == 1 ]]; then
             :
-        elif [[ $v -gt $step ]] || [[ $quiet == 2 && $mceil -gt ${said:-0} ]]; then
+        elif [[ $v -gt $step ]] || [[ $quiet == 2 && $mceil -ne ${said:-0} ]]; then
             proj="$(_agents_mem_project "$pid")"
             msg="$what in $proj holds $(_agents_mem_gb "$fp")"
             if [[ $quiet == 2 ]]; then

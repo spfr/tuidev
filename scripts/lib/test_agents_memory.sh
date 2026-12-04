@@ -778,7 +778,18 @@ psfix="$(ideafix 640 09:10:00 $((20 * G)))"; out="$(loud 26200)"
 [[ -z "$out" ]] || fail "muted again at 14 GB, 20 GB is quiet (a doubling of the warning too): $out"
 psfix="$(ideafix 640 09:10:00 $((22 * G)))"; out="$(loud 26800)$(loud 26805)"
 [[ "$out" == "idea in store holds 22.0G: it grew past what you muted (14.0G, quiet up to 21.0G); stopped at 24.0G" ]] || fail "past the second ceiling: $out"
-pass "mute: by pid it is the program's; quiet under 1.5x its size for that process and a restart; past it one warning that says so"
+# Muted again at a lower size (it shrank): past that lower ceiling it is said
+# once, though a higher one was said before.
+reset; rm -f "$tmp/notified"
+psfix="$(ideafix 640 09:10:00 $((9 * G)))"; loud 30000 >/dev/null
+mem 30005 mute idea >/dev/null
+psfix="$(ideafix 640 09:10:00 $((14 * G)))"; loud 30600 >/dev/null
+psfix="$(ideafix 640 09:10:00 $((7 * G)))"; out="$(loud 31200)"
+[[ -z "$out" ]] || fail "shrunk under the warning: $out"
+mem 31205 mute idea >/dev/null
+psfix="$(ideafix 640 09:10:00 $((11 * G)))"; out="$(loud 31800)$(loud 31805)"
+[[ "$out" == "idea in store holds 11.0G: it grew past what you muted (7.0G, quiet up to 10.5G); stopped at 24.0G" ]] || fail "past a lower ceiling than the one said before: '$out'"
+pass "mute: by pid it is the program's; quiet under 1.5x its size for that process and a restart; past it one warning that says so, a lower ceiling too"
 
 # (b) What a mute never touches: the stop, the growth warning, critical
 #     pressure; another program; a dry run writes nothing.
