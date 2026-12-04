@@ -202,6 +202,26 @@ command_exists() { command -v "$1" >/dev/null 2>&1; }
 is_macos() { [[ "$(uname)" == "Darwin" ]]; }
 is_linux() { [[ "$(uname)" == "Linux" ]]; }
 
+# tuidev_login_shell — this user's login shell as the account database has
+# it, which is what chsh changes: Directory Services on macOS, getent
+# elsewhere. $SHELL (the shell this session started from, which a parent
+# process may have set) only when neither answers. Prints one line, empty
+# when it cannot tell. Read-only.
+tuidev_login_shell() {
+    local user="" shell=""
+    user="$(id -un 2>/dev/null)" || user="${USER:-}"
+    if [[ -n "$user" ]]; then
+        if is_macos; then
+            # "UserShell: /bin/zsh"
+            shell="$(dscl . -read "/Users/$user" UserShell 2>/dev/null \
+                | awk '$1 == "UserShell:" { print $2; exit }')" || shell=""
+        elif command_exists getent; then
+            shell="$(getent passwd "$user" 2>/dev/null | awk -F: '{ print $7; exit }')" || shell=""
+        fi
+    fi
+    printf '%s\n' "${shell:-${SHELL:-}}"
+}
+
 # tuidev_ensure_path [--with-brew] — ensure ~/.local/bin is on PATH (prepended,
 # so PATH precedence matches the shipped .zshrc where ~/.local/bin wins over
 # older Homebrew or system copies). With --with-brew (used by install.sh and

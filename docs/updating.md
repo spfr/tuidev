@@ -178,7 +178,8 @@ as they are.
 which is the question the uninstaller needs answered. The shared libs write it
 as a side effect: every package `pkg_install` or `brew_install_*` actually
 installed, every managed block, every file `install_config` placed, and every
-git default the installer set gets a line.
+git default the installer set gets a line. So does the login shell you had,
+once, when the installer's `chsh` changed it to zsh.
 
 ```
 # tuidev install manifest — one record per line: <kind> <value>
@@ -190,6 +191,8 @@ block tuidev-zshrc /Users/NAME/.zshrc
 file /Users/NAME/.local/bin/notify.sh
 tool /Users/NAME/.local/bin/herdr
 dir /Users/NAME/.config/nvim
+gitconfig fetch.prune true
+shell /bin/bash
 ```
 
 The file is line-oriented and greppable on purpose: `grep '^formula ' ~/.config/tuidev/manifest`
@@ -231,6 +234,14 @@ It removes only what the manifest records:
   uninstall runs from, `~/.local/share/tuidev` unless you set `TUIDEV_HOME`)
   and the update check's cache. A git clone is yours and stays;
 - the [agents history](agent-workflows.md#history-and-agents-report) (`~/.local/state/tuidev/agents`, or under `$XDG_STATE_HOME`), only when you say so. In a terminal, uninstall asks and the default is to keep it (no answer is no). `--purge-history` deletes it without asking; `--all` keeps it and never asks. It never asks when stdin isn't a terminal. Only that one directory goes, only inside `$HOME`, and never through a symlink. `--dry-run` shows the removal.
+
+One change is only reported, never undone for you: the login shell. Where the
+installer's `chsh` made it zsh, it recorded the shell you had (the first time
+only, so a re-install never replaces it). Uninstall's last lines then print
+the command that puts it back, `chsh -s /bin/bash` say, as long as your login
+shell is still zsh; `chsh` asks for your password, so it is yours to run. An
+install made before tuidev kept that record has nothing to print: `chsh -s
+/bin/bash`, or another shell `/etc/shells` lists, does the same.
 
 An install that predates the manifest gets only the safe subset: managed blocks,
 and helpers still byte-identical to the repo copy. Everything else is listed for

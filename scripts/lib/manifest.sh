@@ -63,6 +63,9 @@ _TUIDEV_MANIFEST_LOADED=1
 #   dir      a directory tree we placed (nvim config, …)
 #   gitconfig  a global git key we set: `gitconfig <key> <value>`; uninstall
 #            unsets it only while it still holds that value
+#   shell    the login shell this user had before install.sh's chsh to zsh:
+#            `shell <path>`, kept once (tuidev_manifest_record_login_shell);
+#            uninstall prints the chsh that puts it back, and never runs it
 
 tuidev_manifest_enable() { TUIDEV_MANIFEST_ENABLED=1; export TUIDEV_MANIFEST_ENABLED; }
 tuidev_manifest_disable() { TUIDEV_MANIFEST_ENABLED=0; export TUIDEV_MANIFEST_ENABLED; }
@@ -95,12 +98,26 @@ tuidev_manifest_record() {
         {
             echo "# tuidev install manifest — one record per line: <kind> <value>"
             echo "# Written by install.sh; read by uninstall.sh. Append-only."
-            echo "# Kinds: profile pack formula cask apt dnf pacman block file tool dir gitconfig"
+            echo "# Kinds: profile pack formula cask apt dnf pacman block file tool dir gitconfig shell"
         } > "$TUIDEV_MANIFEST_FILE"
     fi
 
     grep -qxF -- "$line" "$TUIDEV_MANIFEST_FILE" 2>/dev/null && return 0
     printf '%s\n' "$line" >> "$TUIDEV_MANIFEST_FILE"
+}
+
+# tuidev_manifest_record_login_shell PREVIOUS [NEW]
+# Records `shell PREVIOUS`: the login shell from before install.sh's chsh to
+# NEW, for uninstall.sh. Call it only after a chsh that succeeded. Kept once:
+# the first record is the shell from before tuidev, and a later run (a
+# re-install after a chsh by hand) never replaces or adds to it. Nothing is
+# recorded when PREVIOUS is not an absolute path (unknown) or already is NEW.
+tuidev_manifest_record_login_shell() {
+    local prev="${1:-}" new="${2:-}"
+    case "$prev" in /*) ;; *) return 0 ;; esac
+    [[ "$prev" != "$new" ]] || return 0
+    [[ -z "$(tuidev_manifest_values shell)" ]] || return 0
+    tuidev_manifest_record shell "$prev"
 }
 
 # tuidev_manifest_values KIND [FILE]

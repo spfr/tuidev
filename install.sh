@@ -1394,11 +1394,15 @@ if [[ "$SHELL" != *zsh ]] && command_exists zsh; then
     elif [[ "$(id -u)" -eq 0 ]] || [[ -t 0 ]]; then
         # root is never prompted; anyone else needs a terminal to answer PAM.
         print_step "setting default shell to zsh"
+        login_shell_was="$(tuidev_login_shell)"
         if ! chsh -s "$zsh_path"; then
             print_warning "could not change default shell (chsh failed)."
             print_info "Run this yourself when convenient:"
             print_info "    chsh -s $zsh_path"
             print_todo "Make zsh your login shell: chsh -s $zsh_path"
+        else
+            # Recorded once, so uninstall.sh can print the command that puts it back.
+            tuidev_manifest_record_login_shell "$login_shell_was" "$zsh_path"
         fi
     else
         print_info "not changing your login shell: chsh needs a terminal for its password prompt."

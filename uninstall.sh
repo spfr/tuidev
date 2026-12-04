@@ -22,6 +22,9 @@
 #   - the agents history (${XDG_STATE_HOME:-~/.local/state}/tuidev/agents)
 #     only when you say so: a prompt that defaults to keep (never asked with
 #     --all or when stdin is not a terminal), or --purge-history.
+# One thing is only said, never done: where install.sh changed the login shell
+# to zsh, the last lines print the chsh that puts the recorded one back (chsh
+# asks for your password, so it is yours to run).
 #
 # Installs predating the manifest get only the safe subset: managed blocks,
 # and helpers still byte-identical to the repo copy. Everything else is listed
@@ -118,6 +121,9 @@ M_CASKS="$(tuidev_manifest_values cask)"
 M_TOOLS="$(printf '%s\n%s\n' "$(tuidev_manifest_values tool)" \
     "$(printf '%s\n' "$M_FILES" | grep -x '.*/bin/herdr' || true)" | awk 'NF && !seen[$0]++')"
 M_FILES="$(printf '%s\n' "$M_FILES" | grep -vx '.*/bin/herdr' || true)"
+# The login shell from before install.sh's chsh (one record; the first counts).
+M_SHELL="$(tuidev_manifest_values shell)"
+M_SHELL="${M_SHELL%%$'\n'*}"
 
 ask "continue?"
 [[ "$ANSWER" == "y" ]] || { echo "cancelled."; exit 0; }
@@ -550,4 +556,26 @@ ${CYAN}What was preserved:${NC}
   - Backups of everything removed or overwritten: $TUIDEV_BACKUP_DIR
   - Your own edits outside the managed blocks, and any config tuidev adopted
   - CLI auth and session state, your git config, ssh keys, shell history
-  - The agents history, unless you chose to delete it"
+  - The agents history, unless you chose to delete it
+  - Your login shell: uninstall never runs chsh (if the install changed it,
+    the command that puts it back follows)"
+
+# The login shell: install.sh made it zsh and recorded what it was. Said last,
+# so it is not lost in the scroll, and only said: chsh asks for a password.
+# Nothing while the login shell is no longer a zsh (a shell you chose since is
+# yours) or is the recorded one again.
+_login_shell_hint() {
+    local prev="$1" now
+    case "$prev" in /*) ;; *) return 0 ;; esac
+    now="$(tuidev_login_shell)"
+    [[ "${now##*/}" == zsh && "$now" != "$prev" ]] || return 0
+    echo ""
+    if [[ -x "$prev" ]]; then
+        print_info "Your login shell is still zsh ($now): the install changed it from $prev. To put it back:"
+        print_info "    chsh -s $prev"
+    else
+        print_info "Your login shell is still zsh ($now): the install changed it from $prev, which is no longer on this machine."
+        print_info "    chsh -s PATH sets another one from /etc/shells"
+    fi
+}
+_login_shell_hint "$M_SHELL"
