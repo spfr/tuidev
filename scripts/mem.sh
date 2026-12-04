@@ -273,6 +273,9 @@ if $FIX; then
     echo ""
     mem_apply
 fi
+# The audit's exit status is its own: the hand-off's (an agent's exit, a
+# prompt that could not be written, which it says) is not.
 if $AGENT; then
-    fix_handoff mem "memory and process findings" "$(mem_findings)"
+    fix_handoff mem "memory and process findings" "$(mem_findings)" || true
 fi
+exit 0

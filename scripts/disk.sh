@@ -136,6 +136,9 @@ elif $FIX; then
     echo ""
     disk_apply
 fi
+# The audit's exit status is its own: the hand-off's (an agent's exit, a
+# prompt that could not be written, which it says) is not.
 if $AGENT; then
-    disk_handoff
+    disk_handoff || true
 fi
+exit 0

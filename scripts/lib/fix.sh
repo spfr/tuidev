@@ -195,8 +195,11 @@ _fix_handoff_emit() {
     echo ""
     print_step "Hand-off to an agent (nothing starts unless you say so)"
     # The writer runs at the end of a pipe, so its answer is what it prints.
-    f="$({ fix_handoff_rules; printf '\n%s\n' "$3"; } \
-        | agent_handoff_write "$name" "tuidev: $title")" || return 1
+    if ! f="$({ fix_handoff_rules; printf '\n%s\n' "$3"; } \
+        | agent_handoff_write "$name" "tuidev: $title" 2>/dev/null)"; then
+        print_warning "The prompt could not be written under $(tuidev_pretty_path "${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}/handoff"): nothing was handed off."
+        return 1
+    fi
     if [[ "${DRY_RUN:-false}" == true || -z "$f" ]]; then
         echo "  ${f:-nothing written}"
         echo "  [DRY RUN] it would hold the cleanup rules and the audit's findings: paths, sizes and commands, no file contents"
@@ -228,7 +231,9 @@ fix_offer_handoff() {
     tuidev_drain_input
     read -r -p "  $1 item(s) are left to your judgement. Write a prompt for an agent CLI to go through them with you? [y/N] " reply || true
     case "$reply" in
-        y|Y|yes|Yes|YES) fix_handoff "$3" "$4" "$("$2")" ;;
+        # The audit's outcome is its own: an agent's exit, or a prompt that
+        # could not be written (said above), is not.
+        y|Y|yes|Yes|YES) fix_handoff "$3" "$4" "$("$2")" || true ;;
     esac
     return 0
 }

@@ -164,6 +164,35 @@ grep -q "\[CONFIRM\] agents reap -y" "$f" && grep -q "\[NEVER\] 1 leftover proce
 rm -rf "$TUIDEV_STATE_DIR/handoff"
 pass "--agent: a prompt with the findings and the rules, the command printed, nothing started or fixed"
 
+# 7b. The audit's exit is its own: a prompt that cannot be written is one
+#     line, and an agent that exits non-zero is the agent's outcome.
+touch "$tmp/not-a-dir"
+rc=0; out="$(TUIDEV_STATE_DIR="$tmp/not-a-dir" mem --agent 2>&1 < /dev/null)" || rc=$?
+[[ "$rc" == 0 && "$out" == *"The prompt could not be written under"*"nothing was handed off."* && "$out" != *"agent_handoff:"* ]] \
+    || fail "an unwritable handoff folder: exit $rc: $out"
+printf '#!/bin/bash\necho started >> "%s/state/agent.calls"\nexit 7\n' "$tmp" > "$tmp/bin/claude"
+cat > "$tmp/agent-tty.sh" <<EOF
+export HOME="$HOME" TUIDEV_NO_COLOR=1 TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR" PATH="$PATH" AGENT_HANDOFF_CLI=claude
+if [[ -t 0 && -t 1 ]]; then touch "$tmp/tty.ok"; fi
+rc=0; "$SCRIPT_DIR/../mem.sh" --agent || rc=\$?
+echo "\$rc" > "$tmp/agent.rc"
+EOF
+rm -f "$tmp/tty.ok" "$tmp/agent.rc" "$tmp/state/agent.calls"
+if script -q /dev/null true >/dev/null 2>&1 < /dev/null; then
+    { sleep 1.5; printf 'y\n'; sleep 1.5; } | script -q /dev/null bash "$tmp/agent-tty.sh" >/dev/null 2>&1 || true
+else
+    { sleep 1.5; printf 'y\n'; sleep 1.5; } | script -qec "bash '$tmp/agent-tty.sh'" /dev/null >/dev/null 2>&1 || true
+fi
+if [[ ! -e "$tmp/tty.ok" ]]; then
+    pass "the audit's exit is its own: an unwritable folder is one line, exit 0 (the agent's exit: skipped, script(1) gives no pty here)"
+else
+    [[ -e "$tmp/state/agent.calls" && "$(cat "$tmp/agent.rc" 2>/dev/null)" == 0 ]] \
+        || fail "an agent that exits 7 changed mem's exit: $(cat "$tmp/agent.rc" 2>/dev/null) $(cat "$tmp/state/agent.calls" 2>/dev/null)"
+    pass "the audit's exit is its own: an unwritable folder is one line, an agent that exits 7 leaves exit 0"
+fi
+rm -rf "$TUIDEV_STATE_DIR/handoff" "$tmp/state/agent.calls"
+printf '#!/bin/bash\necho started >> "%s/state/agent.calls"\n' "$tmp" > "$tmp/bin/claude"
+
 # 8. Without the monitoring pack: said, exit 0, nothing run.
 mkdir -p "$tmp/copy"; cp -R "$SCRIPT_DIR/.." "$tmp/copy/scripts"
 rc=0; out="$(PATH="/usr/bin:/bin" "$tmp/copy/scripts/mem.sh" --fix --yes < /dev/null 2>&1)" || rc=$?
@@ -211,6 +240,9 @@ f="$(find "$TUIDEV_STATE_DIR/handoff" -name 'tune-*.md' 2>/dev/null | head -n 1)
 [[ "$(grep -c '^## .* findings$' "$f")" == 3 ]] && grep -q "No sudo" "$f" && [[ "$(grep -c 'Ask me before each deletion or change' "$f")" == 1 ]] \
     || fail "tune's prompt is not the rules once and three sections: $(cat "$f")"
 [[ ! -e "$tmp/state/agent.calls" ]] || fail "tune --agent started an agent"
+: > "$tmp/state/tune.calls"; rc=0
+out="$(TUIDEV_STATE_DIR="$tmp/not-a-dir" "$T/tune.sh" --agent 2>&1 < /dev/null)" || rc=$?
+[[ "$rc" == 0 && "$out" == *"nothing was handed off."* ]] || fail "tune --agent with an unwritable handoff folder: exit $rc: $out"
 rc=0; "$T/tune.sh" --bogus >/dev/null 2>&1 || rc=$?
 [[ "$rc" == 2 ]] || fail "tune: a bad option exit $rc"
 [[ -z "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'tuidev-tune.*' -newer "$tmp/bin/agents" 2>/dev/null)" ]] || fail "tune left its work folder behind"

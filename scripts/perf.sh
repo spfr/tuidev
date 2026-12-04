@@ -80,6 +80,9 @@ if $FIX; then
     tuidev_manifest_enable
     perf_apply
 fi
+# The audit's exit status is its own: the hand-off's (an agent's exit, a
+# prompt that could not be written, which it says) is not.
 if $AGENT; then
-    perf_handoff
+    perf_handoff || true
 fi
+exit 0
