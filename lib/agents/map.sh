@@ -20,7 +20,8 @@
 # Owns: `agents map`, its rows, list, actions and preview, and the menu
 #   bar's copy of the board (map.tsv).
 # Uses: config.sh, util.sh, glyph.sh (_agents_glyph_map), awk/lib_maprows.awk
-#   (the checks for a row from another machine), snapshot.sh (agents_collect), pick.sh
+#   (the checks for a row from another machine), snapshot.sh (agents_collect,
+#   agents_snapshot), classify.sh (_agents_test_pids), pick.sh
 #   (_agents_pick_list, _agents_fzf), remote.sh (machines, ssh, ports),
 #   forward.sh, link.sh (agents_link_click), system.sh (agents_system),
 #   kill.sh/reap.sh/where.sh through agents_main.
@@ -67,8 +68,8 @@ _agents_map_files() {
 # _agents_map_rows — this machine, as rows another machine can read:
 #   sys<TAB>SUMMARY
 #   proc<TAB>PID@START<TAB>LINE          (agents pick's rows, in its order)
-#   port<TAB>PORT<TAB>PID<TAB>COMMAND<TAB>CWD   (listeners with a project
-#       directory: a dev server, not a system service at /)
+#   port<TAB>PORT<TAB>PID<TAB>COMMAND<TAB>CWD   (the previews and dev
+#       servers: _agents_map_ports)
 #   file<TAB>PATH<TAB>SESSION            (_agents_map_files)
 _agents_map_rows() {
     local r list _load cores memfree _level _batt _state na=0 ns=0 cpu line pid tok
@@ -101,23 +102,44 @@ _agents_map_rows() {
         printf 'proc\t%s\t%s\n' "$tok" "$line"
     done <<<"$list"
     printf '%s\n' "$r" | _agents_map_files
-    # A dev server: not a session's own port (the agent CLIs listen for
-    # their tools), not an app or a system service (AGENTS_SYSTEM_PATTERN, by
-    # its binary's path), and started in a project directory (not / and not
-    # your home directory, where daemons live).
-    local ports pids paths
+    printf '%s\n' "$r" | _agents_map_ports "${root%/}"
+}
+
+# _agents_map_ports [ROOT] < RECORDS — this machine's previews and dev
+# servers, as "port" rows (_agents_map_rows). The one place that says what
+# is one: the list, the menu bar's board and another machine's map all read
+# these rows. A TCP listener of yours (_agents_ports_local) is one when it is
+#   - not a session's own port (the agent CLIs listen for their tools),
+#   - not an app or a system service (AGENTS_SYSTEM_PATTERN, by its binary's
+#     path),
+#   - started in a project directory (not / and not your home directory,
+#     where daemons live; under ROOT when one is given),
+#   - not a test run's: a test binary or runner, or what one started
+#     (_agents_test_pids), listens for its own test and is gone with it.
+#     Nobody opens that, so it stays what it was: a command of its session,
+#     and a line of `agents ports`.
+# A port's number and a process's age decide nothing: an agent's dev server
+# may be seconds old and on a port the system picked.
+# The process table is read (agents_snapshot) only when a listener got as
+# far as the last check.
+_agents_map_ports() {
+    local root="${1:-}" r ports pids paths cand tests
+    r="$(cat)"
     ports="$(_agents_ports_local)"
     [[ -n "$ports" ]] || return 0
     pids="$(printf '%s\n' "$ports" | cut -f2 | LC_ALL=C sort -un | tr '\n' ',')"
     paths="$(LC_ALL=C ps -o pid=,comm= -p "${pids%,}" 2>/dev/null)"
-    { printf '%s\n' "$r" | awk -F '\t' '$1 == "agent" { print "A\t" $2 }'
+    cand="$({ printf '%s\n' "$r" | awk -F '\t' '$1 == "agent" { print "A\t" $2 }'
       printf '%s\n' "$paths" | sed 's/^ *\([0-9][0-9]*\) */B\t\1\t/'
       printf '%s\n' "$ports" | sed 's/^/P\t/'
-    } | _AGENTS_SYS="$AGENTS_SYSTEM_PATTERN" _AGENTS_ROOT="${root%/}" LC_ALL=C awk -F '\t' '
+    } | _AGENTS_SYS="$AGENTS_SYSTEM_PATTERN" _AGENTS_ROOT="$root" LC_ALL=C awk -F '\t' '
         $1 == "A" { agent[$2] = 1; next }
         $1 == "B" { if ($3 ~ ENVIRON["_AGENTS_SYS"]) sys[$2] = 1; next }
         $1 == "P" && ENVIRON["_AGENTS_ROOT"] != "" && $5 != ENVIRON["_AGENTS_ROOT"] && index($5, ENVIRON["_AGENTS_ROOT"] "/") != 1 { next }
-        $1 == "P" && !agent[$3] && !sys[$3] && $5 != "/" && $5 != "-" && $5 != ENVIRON["HOME"] { print "port\t" $2 "\t" $3 "\t" $4 "\t" $5 }'
+        $1 == "P" && !agent[$3] && !sys[$3] && $5 != "/" && $5 != "-" && $5 != ENVIRON["HOME"] { print "port\t" $2 "\t" $3 "\t" $4 "\t" $5 }')"
+    [[ -n "$cand" ]] || return 0
+    tests="$(agents_snapshot | _agents_test_pids "$(printf '%s\n' "$cand" | cut -f3 | tr '\n' ' ')" | tr '\n' ' ')"
+    printf '%s\n' "$cand" | LC_ALL=C awk -F '\t' -v t=" $tests" '!index(t, " " $3 " ")'
 }
 
 # _agents_map_all [--cached] [MACHINE|local] — every machine's rows, each

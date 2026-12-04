@@ -926,6 +926,54 @@ rows="$(_agents_map_rows)"
 [[ "$(printf '%s\n' "$rows" | grep -c '^port')" -eq 1 && "$rows" == *"port${T}5173${T}$$${T}node${T}$HOME/proj"* ]] || fail "map rows: only the dev server is a server: $rows"
 pass "map: every machine's sessions, leftovers and servers in one list; stop and sweep run on the row's machine, on checked ids only"
 
+# What a test run listens on is no preview: a Go test binary (its httptest
+# server), a cargo test binary, a worker of node's test runner, and a helper
+# server a test binary starts. What stays: a server `go run` built into a
+# go-build temp directory, one a session's tool shell started seconds ago on
+# a port the system picked, and one under a session that a test started (a
+# session's tree is its own).
+prec() { printf '%s %s 501 me 0.0 1000 0:00.01 00:05 Mon Oct 12 08:00:00 2026 %s\n' "$1" "$2" "$3"; }
+agents_snapshot() {
+    prec 900 1 "claude"
+    prec 5000 900 "/bin/zsh -c go test -race ./..."
+    prec 5001 5000 "go test -race ./..."
+    prec 5002 5001 "/var/folders/xx/T/go-build381/b901/api.test -test.testlogfile=/var/folders/xx/T/go-build381/b901/testlog.txt -test.paniconexit0 -test.timeout=20m0s"
+    prec 5003 5002 "$HOME/api/bin/stub-upstream --port 0"
+    prec 5004 1 "$HOME/shop/target/debug/deps/shop-754cc3c5d872f4af"
+    prec 5005 1 "node --test"
+    prec 5006 5005 "/usr/local/bin/node --test-timeout=0 $HOME/web/a.test.js"
+    prec 5007 900 "go run ./cmd/server"
+    prec 5008 5007 "/var/folders/xx/T/go-build382/b001/exe/server"
+    prec 5009 900 "/bin/zsh -c python3 -m http.server 0"
+    prec 5010 5009 "python3 -m http.server 0"
+    prec 5011 5002 "claude -p check"
+    prec 5012 5011 "node $HOME/e2e/node_modules/.bin/vite"
+}
+_agents_listeners() { printf '900 5000\n%s 5173\n4242 7000\n5002 57674\n5003 57675\n5004 57676\n5006 57677\n5008 8080\n5010 57678\n5012 5174\n' "$$"; }
+_agents_cwds() {
+    printf '900\t%s/app\n%s\t%s/proj\n4242\t%s/x\n' "$HOME" "$$" "$HOME" "$HOME"
+    printf '5002\t%s/api\n5003\t%s/api\n5004\t%s/shop\n5006\t%s/web\n5008\t%s/api\n5010\t%s/site\n5012\t%s/e2e\n' "$HOME" "$HOME" "$HOME" "$HOME" "$HOME" "$HOME" "$HOME"
+}
+ps() {
+    printf '  900 /usr/local/bin/claude\n%6s /usr/local/bin/node\n 4242 /Applications/Thing.app/Contents/MacOS/Thing\n' "$$"
+    printf ' 5002 /var/folders/xx/T/go-build381/b901/api.test\n 5003 %s/api/bin/stub-upstream\n 5004 %s/shop/target/debug/deps/shop-754cc3c5d872f4af\n' "$HOME" "$HOME"
+    printf ' 5006 /usr/local/bin/node\n 5008 /var/folders/xx/T/go-build382/b001/exe/server\n 5010 /usr/local/bin/python3\n 5012 /usr/local/bin/node\n'
+}
+rows="$(_agents_map_rows)"
+got="$(printf '%s\n' "$rows" | awk -F '\t' '$1 == "port" { printf "%s:%s ", $2, $4 }')"
+[[ "$got" == "5173:node 5174:node 8080:server 57678:python3 " ]] || fail "map rows: a test run's listener is a preview, or a real server is not: $got"
+# `agents ports` is what listens, not what to look at: the tests' ports stay there.
+[[ "$(agents_ports --tsv | grep -cE 'api[.]test|shop-754cc3c5d872f4af')" -eq 2 ]] || fail "agents ports dropped a test's listener: $(agents_ports --tsv)"
+# The list and the menu bar's board read those rows: neither names the test.
+t="$(_agents_map_list local)"
+[[ "$t" == *":8080 "*"server"* && "$t" != *"api.test"* && "$t" != *":57674"* ]] || fail "map list: the test binary is a preview: $t"
+b="$(_agents_map_bar)"
+[[ "$b" == *"port${T}local${T}8080${T}server${T}api"* && "$b" != *"api.test"* && "$b" != *57674* ]] || fail "menu bar board: the test binary is a dev server: $b"
+# A process table that can't be read hides nothing.
+( agents_snapshot() { :; }
+  [[ "$(_agents_map_rows | grep -c '^port')" -eq 8 ]] ) || fail "map rows: no process table, and a listener was dropped"
+pass "map: a test run's listeners (go test, cargo test, node --test, what a test starts) are not previews; a go run server and a seconds-old one are"
+
 # --- 9. The Herdr plugin ---------------------------------------------------------------------
 plugin="$REPO_DIR/configs/herdr/plugins/tuidev-link"
 [[ -f "$plugin/herdr-plugin.toml" && -f "$plugin/run.sh" ]] || fail "the plugin's files are missing"

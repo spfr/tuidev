@@ -624,6 +624,35 @@ tmp_recs="$(printf '%s\n' "$sup_recs" | agents_enrich $'400\t/var/empty' "")"
 [[ -z "$(printf '%s\n' "$tmp_recs" | awk -F '\t' '$2 == 400 && $1 != "hog"')" ]] || fail "a listener in /var/empty flagged"
 pass "dev-server cwd scope: \$HOME, \$TMPDIR and /private/tmp/claude-UID"
 
+# A test run's own process, by its command line (awk/lib_proc.awk's test_run,
+# what keeps a test's listener out of the map's previews): the binaries `go
+# test` and `cargo test` build, and node's test runner. A name, a temp
+# directory or a word ending in .test is not enough.
+trun() { printf '%s\n' "$1" | _agents_awk_eval lib_proc '{ print test_run($0) }'; }
+for c in "/var/folders/xx/T/go-build381/b901/api.test -test.testlogfile=/var/folders/xx/T/go-build381/b901/testlog.txt -test.paniconexit0 -test.timeout=20m0s" \
+         "./api.test -test.run ^TestServe\$ -test.v" \
+         "/Users/NAME/code/shop/target/debug/deps/shop-754cc3c5d872f4af" \
+         "/Users/NAME/code/shop/target/aarch64-apple-darwin/release/deps/it_works-0123456789abcdef --nocapture" \
+         "/srv/cargo-target/debug/deps/shop-754cc3c5d872f4af listens" \
+         "node --test" "/usr/local/bin/node --experimental-strip-types --test test/"; do
+    [[ "$(trun "$c")" == 1 ]] || fail "test_run missed: $c"
+done
+for c in "/var/folders/xx/T/go-build381/b001/exe/server -addr :8080" \
+         "/Users/NAME/code/shop/tmp/main" \
+         "/Users/NAME/code/shop/bin/api.test" \
+         "node_modules/.bin/vite --host shop.test" \
+         "caddy reverse-proxy --from shop.test --to :3000 -test.x" \
+         "/Users/NAME/code/shop/target/debug/shop --port 3000" \
+         "/Users/NAME/code/shop/target/debug/deps/shop" \
+         "/Users/NAME/code/shop/target/debug/deps/shop-754cc3c5d872f4a" \
+         "/Users/NAME/code/shop/target/debug/deps/shop-754CC3C5D872F4AF" \
+         "/Users/NAME/code/shop/target/debug/examples/demo-754cc3c5d872f4af" \
+         "node server.js --test" "node --test-reporter=spec server.js" "node --require ./hook.js server.js" \
+         "python3 -m http.server 8000" "go test ./..." "cargo test"; do
+    [[ "$(trun "$c")" == 0 ]] || fail "test_run took a server for a test: $c"
+done
+pass "a test run's process: Go's PKG.test with -test flags, cargo's deps/NAME-HASH, node --test; never a name, a temp dir or a .test host alone"
+
 # Killing: no phantom entry from a trailing newline; processes that joined a
 # targeted tree after the plan are found (start-time guarded).
 [[ -z "$(_agents_alive $'\n\n')" ]] || fail "an empty plan line counted as alive"

@@ -2,8 +2,8 @@
 # program that reads an agents_snapshot record (pid ppid uid user %cpu rss
 # time etime lstart(5 words) args):
 #   secs, base, pname, critical, agent_kind, interactive_shell, supervisor,
-#   hosts, argv, lstart, ancestors; and, from a cwd, projname and printable;
-#   for display text, clip.
+#   hosts, argv, lstart, ancestors, test_run, in_test_run; and, from a cwd,
+#   projname and printable; for display text, clip.
 # Reads ENVIRON: AGENTS_NAMES, AGENTS_SUPERVISOR_NAMES, AGENTS_SHELL_NAMES,
 # AGENTS_DAEMON_PATTERN, AGENTS_CRITICAL_NAMES, AGENTS_CRITICAL_PATH, HOME.
 
@@ -95,6 +95,40 @@ function lstart() { return $9 "_" $10 "_" $11 "_" $12 "_" $13 }
 function ancestors(p,   d) {
     p += 0; d = 0
     while (p > 0 && (p in pp) && d++ < 64) { anc[p] = 1; p = pp[p] }
+}
+# test_run(a): a is a process a test run started to run its tests, by its own
+# command line:
+#   Go      PKG.test with a -test.* flag, as `go test` runs what it builds
+#           (the name alone is not enough, and neither is a go-build temp
+#           directory: `go run` builds its server into one too);
+#   cargo   …/debug|release/deps/NAME-HASH (16 hex digits), where `cargo test`
+#           and `cargo bench` put theirs (`cargo run` runs …/debug/NAME);
+#   node    `node --test`, its own test runner (--test among its leading
+#           options, not an argument of a script).
+# Never by a word that merely ends in .test (a dev server's --host app.test).
+function test_run(a,   i, x, b, h) {
+    i = index(a, " "); x = i ? substr(a, 1, i - 1) : a
+    b = x; sub(/.*\//, "", b)
+    if (b ~ /[.]test$/) return index(a, " -test.") > 0
+    if (b == "node" || b == "nodejs") return a ~ /^[^ ]+( -[^ ]+)* --test( |$)/
+    if (x ~ /\/(debug|release)\/deps\/[^\/]+$/) {
+        h = b; sub(/.*-/, "", h)
+        return h != b && length(h) == 16 && h ~ /^[0-9a-f]+$/
+    }
+    return 0
+}
+# in_test_run(p): p belongs to a test run: it is a test_run process, or one
+# above it is (a server a test starts for itself), by the program's tables
+# pp[] and av[]. A process that hosts a session ends the walk: what an agent
+# or a shell runs is its own, whatever started that agent.
+function in_test_run(p,   d) {
+    p += 0; d = 0
+    while (p > 1 && (p in pp) && d++ < 64) {
+        if (test_run(av[p])) return 1
+        p = pp[p] + 0
+        if ((p in av) && hosts(av[p])) return 0
+    }
+    return 0
 }
 # printable(s): s without control characters (a terminal escape, a tab in a
 # directory's name), so a name never moves the cursor or breaks a TSV row.

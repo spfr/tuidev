@@ -90,6 +90,15 @@ Your machines are the ones saved in Herdr (`herdr machine list`) plus any ssh ho
 
 The other machines answer over one shared ssh connection each, so the list comes up in a second or two. `agents map workbox` or `agents map local` narrows it to one machine; piped, it prints the list.
 
+**What counts as a preview or dev server**, here and in the menu bar's Machines row: a TCP port one of your processes listens on, when that process
+
+- is not an agent session itself (the CLIs listen for their own tools),
+- is not an app, a system service or a packaged daemon (by its binary's path),
+- was started in a project directory, not `/` or your home directory, where daemons live, and
+- does not belong to a test run.
+
+A test's listener is there for the test and gone with it, sometimes seconds later, so it is not listed: the binary `go test` builds (`PKG.test` run with `-test.*` flags; its `httptest` servers), the one `cargo test` builds (`…/debug/deps/NAME-HASH`), `node --test`, and anything one of those starts. The test stays a command of its session (ctrl-e) and a line in `agents ports`, which lists every port of yours. What a command is called decides nothing else: a server `go run` builds into a temp directory is listed, and so is one started seconds ago on a port the system picked. Each machine decides for its own rows, so one on an older tuidev still lists its tests.
+
 | Key | On a preview or dev server | On something left behind | On a session | On a machine |
 |---|---|---|---|---|
 | `enter` | open it in your browser, forwarding first when it is remote | | go to its pane (here) or peek at it (elsewhere) | |

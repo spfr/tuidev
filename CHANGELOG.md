@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A click on a session in the menu goes to the session**: a session's row, and its share of a job, ran Open in Finder; it now runs Jump to session. The folder stays in the submenu (Copy path, Open in Finder). [The menu bar](docs/agent-workflows.md#what-runs-agents---pack-monitoring)
 
+### Fixed
+
+- **A test's port is not a preview**: `agents map` and the menu's Machines row listed what a test run listens on (the `httptest` servers of a `go test -race ./...`, six rows of `PKG.test` on ports that live for seconds) under Previews and dev servers. A listener that belongs to a test run (`go test`'s and `cargo test`'s binaries, `node --test`, what they start) is no longer one; `agents ports` still lists it. [What counts as a preview](docs/remote.md#the-map-what-runs-where-and-one-key-to-stop-it).
+
 ## [3.29.3] - 2026-12-04
 
 3.29.2 was tagged but never published (a test failed on Linux); this is that release.

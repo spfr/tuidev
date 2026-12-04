@@ -3,12 +3,12 @@
 #
 # Owns: agents_classify (one awk pass over a snapshot: agent trees, stale
 #   helpers, dev-server candidates, hogs, what each session runs, jobs) and
-#   agents_enrich (cwds, Herdr status, projects, flags), and the rule for a
-#   session's project name.
+#   agents_enrich (cwds, Herdr status, projects, flags), the rule for a
+#   session's project name, and which processes belong to a test run.
 # Uses: config.sh (the patterns), util.sh (_agents_awk, _agents_now), mcp.sh
 #   (_agents_mcp_needles: which MCP server is which); awk/classify.awk,
 #   awk/enrich.awk and the lib_*.awk they need.
-# Public: agents_classify, agents_enrich, agents_project.
+# Public: agents_classify, agents_enrich, agents_project, _agents_test_pids.
 
 # agents_classify LISTENERS KEEP_PIDS [PANES] < SNAPSHOT
 # LISTENERS: "pid port" lines. KEEP_PIDS: pids never flagged (our own
@@ -45,6 +45,21 @@ agents_classify() {
     AGENTS_HOG_TOP="$AGENTS_HOG_TOP" AGENTS_BAR_TOP="$AGENTS_BAR_TOP" \
     AGENTS_MEM_WARN_KIB=$((AGENTS_MEM_WARN * 1048576)) \
     _agents_awk "lib_proc lib_activity lib_jobs lib_where classify"
+}
+
+# _agents_test_pids "PID…" < SNAPSHOT — of those processes, the ones that
+# belong to a test run, one a line: a test binary or runner, or what one
+# started (awk/lib_proc.awk's test_run and in_test_run, the one rule). What
+# such a process listens on is its test's, not a preview (map.sh). A
+# snapshot that is empty names none.
+_agents_test_pids() {
+    # shellcheck disable=SC2016  # awk, not the shell, reads the program
+    _AGENTS_PIDS="$1" AGENTS_NAMES="$AGENTS_NAMES" _agents_awk_eval lib_proc '
+        $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { pp[$1 + 0] = $2 + 0; av[$1 + 0] = argv($0) }
+        END {
+            n = split(ENVIRON["_AGENTS_PIDS"], w, " ")
+            for (i = 1; i <= n; i++) if (w[i] ~ /^[0-9]+$/ && !(w[i] in said) && in_test_run(w[i])) { said[w[i]] = 1; print w[i] }
+        }'
 }
 
 # Where a dev server's cwd must be for it to count as one an agent left: a
