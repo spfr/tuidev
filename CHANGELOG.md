@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.31.4] - 2026-12-05
+
+### Fixed
+
+- **Notifications skip the banner where there is no desktop session.** On a Mac account with no desktop login, `notify.sh` waited 5 s for terminal-notifier and counted the timeout as a banner, so ntfy never pushed; a headless Linux box tried `notify-send` the same way. Both now go straight to ntfy ([Notifications](docs/agent-workflows.md#notifications)).
+
 ## [3.31.3] - 2026-12-04
 
 ### Fixed
