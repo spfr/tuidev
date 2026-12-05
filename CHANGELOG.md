@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.31.3] - 2026-12-04
+
 ### Fixed
 
 - **`tuidev theme NAME` no longer leaves its staging folder in the temp directory.** The cleanup ran after the folder's name was gone. [Themes](docs/CHEATSHEET.md)
