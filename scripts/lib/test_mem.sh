@@ -88,14 +88,14 @@ pass "report: a list of 50 leftovers is shown whole, the count line included"
 out="$(mem --fix 2>&1 <<< "y")"
 [[ "$out" == *"Plan: the fixes --fix offers"*"[SAFE] agents mem restart"*"[CONFIRM] agents reap -y"*"asks: only at a terminal; --yes never runs it"*"Not a terminal and no --yes: nothing changed. Run 'tuidev mem --fix' in a terminal"* ]] \
     || fail "--fix without a terminal: $out"
-! calls | grep -qx "mem restart\|reap -y" || fail "--fix without a terminal ran a fix: $(calls)"
+! grep -qx "mem restart\|reap -y" <<<"$(calls)" || fail "--fix without a terminal ran a fix: $(calls)"
 pass "no terminal, no --yes: the plan and the command to run; nothing runs"
 
 # 3. --dry-run: what would run; nothing runs, nothing is logged.
 : > "$tmp/state/calls"
 out="$(mem --dry-run < /dev/null 2>&1)"
 [[ "$out" == *"[DRY RUN] agents mem restart"*"[DRY RUN] agents reap -y"*"Dry run: nothing changed"* ]] || fail "--dry-run: $out"
-! calls | grep -qx "mem restart\|reap -y" && [[ ! -e "$TUIDEV_STATE_DIR/disk.log" ]] || fail "--dry-run ran or logged: $(calls)"
+! grep -qx "mem restart\|reap -y" <<<"$(calls)" && [[ ! -e "$TUIDEV_STATE_DIR/disk.log" ]] || fail "--dry-run ran or logged: $(calls)"
 out="$(mem --dry-run --yes < /dev/null 2>&1)"
 [[ "$out" == *"[DRY RUN] agents mem restart"*"skipped (CONFIRM): agents reap -y"* && "$out" != *"[DRY RUN] agents reap -y"* ]] || fail "--dry-run --yes: $out"
 pass "--dry-run: the commands are printed, nothing runs or is logged; with --yes it shows what --yes would skip"
@@ -104,8 +104,8 @@ pass "--dry-run: the commands are printed, nothing runs or is logged; with --yes
 #    line, the change is logged with its undo, and the checks run again.
 : > "$tmp/state/calls"
 out="$(mem --fix --yes 2>&1 <<< "y")"
-calls | grep -qx "mem restart" || fail "--fix --yes did not restart the guard: $(calls)"
-! calls | grep -q "reap -y\|reap --all\|unexpected\|stdin is a terminal" || fail "--fix --yes ran a CONFIRM fix, or something else: $(calls)"
+grep -qx "mem restart" <<<"$(calls)" || fail "--fix --yes did not restart the guard: $(calls)"
+! grep -q "reap -y\|reap --all\|unexpected\|stdin is a terminal" <<<"$(calls)" || fail "--fix --yes ran a CONFIRM fix, or something else: $(calls)"
 [[ "$out" == *"skipped (CONFIRM): agents reap -y: it runs only after a yes typed at a terminal (--yes does not cover it). Run 'tuidev mem --fix' in a terminal, without --yes."* ]] \
     || fail "the skipped reap was not said: $out"
 [[ "$out" == *"1 of 2 applied"*"Measured again"*"memory guard: fail before, ok now"*"leftover processes safe to stop: 2 before, 2 now"* ]] || fail "no before and after: $out"
@@ -146,12 +146,12 @@ with_tty 'n\n'
 if [[ ! -e "$tmp/tty.ok" ]]; then
     pass "at a terminal: skipped, script(1) gives no pty here"
 else
-    ! calls | grep -qx "reap -y" || fail "a no ran the reap: $(calls)"
+    ! grep -qx "reap -y" <<<"$(calls)" || fail "a no ran the reap: $(calls)"
     with_tty 'a\n'
-    ! calls | grep -qx "reap -y" || fail "'all' ran a CONFIRM fix: $(calls)"
+    ! grep -qx "reap -y" <<<"$(calls)" || fail "'all' ran a CONFIRM fix: $(calls)"
     with_tty 'y\n'
-    calls | grep -qx "reap -y" || fail "a typed yes did not run the reap: $(calls)"
-    ! calls | grep -q "stdin is a terminal: reap -y\|unexpected" || fail "agents was given the terminal: $(calls)"
+    grep -qx "reap -y" <<<"$(calls)" || fail "a typed yes did not run the reap: $(calls)"
+    ! grep -q "stdin is a terminal: reap -y\|unexpected" <<<"$(calls)" || fail "agents was given the terminal: $(calls)"
     pass "at a terminal: no and 'all' leave the leftovers; a typed yes runs agents reap -y, with no terminal of its own"
     # The yes was for the list shown: when agents would stop other processes
     # by the time it is typed, nothing is stopped.
@@ -173,7 +173,7 @@ f="$(find "$TUIDEV_STATE_DIR/handoff" -name 'mem-*.md' 2>/dev/null | head -n 1)"
 [[ -n "$f" && "$out" == *"Prompt written: $f"*'claude "$(cat '* && ! -e "$tmp/state/agent.calls" ]] || fail "--agent: $out"
 grep -q "\[CONFIRM\] agents reap -y" "$f" && grep -q "\[NEVER\] 1 leftover process(es) flagged" "$f" && grep -q "Ask me before each deletion or change" "$f" \
     || fail "the prompt lacks the findings or the rules: $(cat "$f")"
-! calls | grep -qx "mem restart\|reap -y" || fail "--agent ran a fix: $(calls)"
+! grep -qx "mem restart\|reap -y" <<<"$(calls)" || fail "--agent ran a fix: $(calls)"
 rm -rf "$TUIDEV_STATE_DIR/handoff"
 pass "--agent: a prompt with the findings and the rules, the command printed, nothing started or fixed"
 

@@ -73,9 +73,9 @@ _agent_handoff_argv codex "$f"
 # mode, no bypass, no non-interactive run.
 flags='dangerously|bypass|skip-permissions|yolo|--permission-mode|--full-auto|--sandbox|--ask-for-approval|[[:space:]]-p[[:space:]]|[[:space:]]exec[[:space:]]|--print'
 for c in claude codex; do
-    ! agent_handoff_command "$c" "$f" | grep -Eq -- "$flags" || fail "the command for $c has a flag: $(agent_handoff_command "$c" "$f")"
+    ! grep -Eq -- "$flags" <<<"$(agent_handoff_command "$c" "$f")" || fail "the command for $c has a flag: $(agent_handoff_command "$c" "$f")"
 done
-! grep -v "^[[:space:]]*#" "$SCRIPT_DIR/agent_handoff.sh" | grep -v "mkdir -p" | grep -Eq -- "$flags" || fail "agent_handoff.sh names a bypass or non-interactive flag in its code"
+! grep -Eq -- "$flags" <<<"$(grep -v "^[[:space:]]*#" "$SCRIPT_DIR/agent_handoff.sh" | grep -v "mkdir -p")" || fail "agent_handoff.sh names a bypass or non-interactive flag in its code"
 # With the handoff folder: pasted, it starts the agent there, whatever the
 # shell's own directory, and leaves that shell where it was.
 hdir="$(dirname "$f")"
@@ -179,7 +179,7 @@ keep ~/Library/pnpm/store 7 GB
 EOF
 out="$(agent_handoff_scrub < "$tmp/in.txt")"
 [[ "$(printf '%s\n' "$out" | grep -c '^keep ')" == 5 ]] || fail "the scrub withheld a line it should keep: $out"
-! printf '%s\n' "$out" | grep -q '^drop ' || fail "the scrub let a credential, history or .env path through: $out"
+! grep -q '^drop ' <<<"$out" || fail "the scrub let a credential, history or .env path through: $out"
 [[ "$(printf '%s\n' "$out" | grep -c 'a line was withheld')" == 9 ]] || fail "withheld lines are not said: $out"
 pass "scrub: credential, history and .env paths are withheld, each said; lookalikes stay"
 

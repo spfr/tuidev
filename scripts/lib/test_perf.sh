@@ -350,7 +350,7 @@ audit
 tuidev_manifest_enable
 with_yes; perf_apply >/dev/null
 [[ "$(get core.untrackedCache)" == true ]] || fail "--fix --yes did not set core.untrackedCache"
-tuidev_manifest_values gitconfig | grep -q '^core.untrackedCache true$' || fail "the fix was not recorded"
+grep -q '^core.untrackedCache true$' <<<"$(tuidev_manifest_values gitconfig)" || fail "the fix was not recorded"
 # A git that cannot write its global config (here: its folder is missing):
 # the fix fails, is said and logged as failed, is not counted as applied,
 # and nothing is recorded for uninstall.
@@ -503,7 +503,7 @@ done
 _perf_add warn "made up" "sudo rm -rf /" yes_would_run "" "" never "a test"
 [[ -z "${PERF_FIX_FN[${#PERF_FIX_FN[@]} - 1]}" && -z "$(_perf_with_tier safe | grep -x "$(( ${#PERF_FIX_FN[@]} - 1 ))" || true)" ]] || fail "_perf_add kept a function for a NEVER fix"
 ! declare -F _perf_fix_power >/dev/null && ! declare -F _perf_fix_inotify >/dev/null || fail "a fix function that runs sudo is back"
-! declare -f | grep -E '^_perf_fix_[a-z_]+ \(\)' -A 30 | grep -qw sudo || fail "a perf fix function mentions sudo"
+! grep -qw sudo <<<"$(declare -f | grep -E '^_perf_fix_[a-z_]+ \(\)' -A 30)" || fail "a perf fix function mentions sudo"
 audit
 # sudo is recorded, so a run of it shows.
 # shellcheck disable=SC2016  # expands when the stub runs
@@ -545,7 +545,7 @@ f="$(find "$TUIDEV_STATE_DIR/handoff" -name "perf-*.md" 2>/dev/null | head -n 1)
 [[ -n "$f" && "$(file_mode "$f")" == 600 ]] || fail "no prompt file, or not private: $f $out"
 [[ "$out" == *"Prompt written: $f"*"claude \"\$(cat $f)\""* ]] || fail "the command to start the agent was not printed: $out"
 [[ ! -e "$tmp/state/agent.calls" ]] || fail "an agent was started without a terminal: $(cat "$tmp/state/agent.calls")"
-! printf '%s\n' "$out" | grep -Eqi -- 'dangerously|bypass|skip-permissions|yolo|--permission-mode|--full-auto|(^| )-p( |$)| exec ' || fail "the printed command has a flag: $out"
+! grep -Eqi -- 'dangerously|bypass|skip-permissions|yolo|--permission-mode|--full-auto|(^| )-p( |$)| exec ' <<<"$out" || fail "the printed command has a flag: $out"
 grep -q "Ask me before each deletion" "$f" && grep -q "No sudo" "$f" && grep -q "uncommitted" "$f" && grep -q "tool's own cleanup command" "$f" \
     || fail "the prompt lacks the safety rules: $(cat "$f")"
 grep -q "\[NEVER\] Low Power Mode is on while plugged in" "$f" && grep -q "fix: sudo pmset -c lowpowermode 0" "$f" \

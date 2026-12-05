@@ -336,7 +336,7 @@ for d in /opt/homebrew/share /usr/local/share /home/linuxbrew/.linuxbrew/share /
 done
 
 # --- 7. zoxide itself, where it is installed ------------------------------------------------
-if [[ -z "$REAL_ZOXIDE" ]] || ! "$REAL_ZOXIDE" query --help 2>&1 | grep -q -- '--exclude'; then
+if [[ -z "$REAL_ZOXIDE" ]] || ! grep -q -- '--exclude' <<<"$("$REAL_ZOXIDE" query --help 2>&1)"; then
     echo "SKIP: no zoxide with 'query --exclude' (the checks against zoxide itself)"
 else
     ln -s "$REAL_ZOXIDE" "$tmp/realbin/zoxide"

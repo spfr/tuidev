@@ -175,7 +175,7 @@ rm -rf "$tmp/build/extra"
 new_home; tree 1.0.0; mkdir -p "$tmp/build/dd"; echo x > "$tmp/build/dd/file"
 TAR_FLAGS=-P pack "$REL/latest/download" "$tmp/build/dd" ../dd/file 2>/dev/null || true
 # The member must really be named with ..; tar variants differ, so build it by hand when -P did not keep it.
-if ! tar -tzf "$REL/latest/download/tuidev.tar.gz" | grep -q '\.\.'; then
+if ! grep -q '\.\.' <<<"$(tar -tzf "$REL/latest/download/tuidev.tar.gz")"; then
     echo "SKIP: this tar will not write a .. member (checked by the layout test only)"
 else
     refused --fetch; [[ ! -e "$TUIDEV_HOME/current" ]] || fail ".. member installed: $ERR"
@@ -185,7 +185,7 @@ new_home; tree 1.0.0
 # a .. below the top dir: tuidev-1.0.0/../../escape, written with -P and a transform-free path
 mkdir -p "$tmp/build/tuidev-1.0.0/sub"; echo x > "$tmp/build/tuidev-1.0.0/sub/f"
 if TAR_FLAGS=-P pack "$REL/latest/download" "$tmp/build" "tuidev-1.0.0" "tuidev-1.0.0/sub/../sub/f" 2>/dev/null \
-   && tar -tzf "$REL/latest/download/tuidev.tar.gz" | grep -q '/\.\./'; then
+   && grep -q '/\.\./' <<<"$(tar -tzf "$REL/latest/download/tuidev.tar.gz")"; then
     refused --fetch; [[ "$ERR" == *"outside"* && ! -e "$TUIDEV_HOME/current" ]] || fail "inner .. member: $ERR"
     no_leftovers
 fi

@@ -192,7 +192,7 @@ print_step "Vim script (vim -es)"
 # Ex mode exits non-zero when sourcing the vimrc raised any error. State goes
 # to a scratch dir so the check never touches ~/.local/state/vim.
 vimrc="$REPO_DIR/configs/vim/vimrc"
-if command -v vim >/dev/null 2>&1 && vim --version 2>/dev/null | head -1 | grep -q '^VIM'; then
+if command -v vim >/dev/null 2>&1 && grep -q '^VIM' <<<"$(vim --version 2>/dev/null | head -1)"; then
     vim_state="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-vim.XXXXXX")"
     if err=$(XDG_STATE_HOME="$vim_state" vim -Nu "$vimrc" -i NONE -es +q </dev/null 2>&1); then
         pass "$(rel "$vimrc")"

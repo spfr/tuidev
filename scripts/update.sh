@@ -205,7 +205,7 @@ MANAGED_BLOCKS=(
 managed_block_applies() {
     local dest="$1" id="$2"
     case "$id" in
-        tuidev-tmux) tuidev_active_packs | grep -qx tmux && return 0 ;;
+        tuidev-tmux) grep -qx tmux <<<"$(tuidev_active_packs)" && return 0 ;;
         tuidev-keys) ;;
         tuidev-sidebar) ! herdr_has_own_sidebar "$dest" || return 1 ;;
         *)           return 0 ;;

@@ -611,7 +611,7 @@ _disk_scan_containers() {
         fi
     fi
     # Docker's own, when docker is not podman under another name.
-    if command_exists docker && ! docker --version 2>/dev/null | grep -qi podman; then
+    if command_exists docker && ! grep -qi podman <<<"$(docker --version 2>/dev/null)"; then
         _disk_say "Docker: asked 'docker system df' for its size and what is reclaimable, and 'docker context inspect' where it runs"
         df="$(_disk_engine_df docker)"
         if [[ -n "$df" ]]; then
@@ -1296,7 +1296,7 @@ _disk_scan_repo() {
     tracked="$(_disk_git -C "$repo" ls-files -- node_modules target .next .turbo dist .venv 2>/dev/null | cut -d/ -f1 | sort -u)" || true
     for art in node_modules target .next .turbo dist .venv; do
         [[ -d "$repo/$art" && ! -L "$repo/$art" ]] || continue
-        printf '%s\n' "$tracked" | grep -Fxq -- "$art" && continue
+        grep -Fxq -- "$art" <<<"$tracked" && continue
         id="build:$(_perf_tilde "$repo/$art")"
         if (( age >= days )); then
             risk="$(_disk_build_risk "$repo" "$art")"
@@ -1990,7 +1990,7 @@ disk_report() {
     done <<< "$order"
     for i in ${DISK_ID[@]+"${!DISK_ID[@]}"}; do
         [[ "${DISK_VERDICT[$i]}" == active ]] && continue
-        printf '%s\n' "$order" | grep -Fxq -- "$i" || hidden=$((hidden + 1))
+        grep -Fxq -- "$i" <<<"$order" || hidden=$((hidden + 1))
     done
     regen="$(disk_sum regenerable)"; stale="$(disk_sum stale)"; active="$(disk_sum active)"
     echo ""
@@ -2127,7 +2127,7 @@ disk_summary() {
     done
     for i in ${DISK_ID[@]+"${!DISK_ID[@]}"}; do
         [[ "${DISK_VERDICT[$i]}" == active ]] && continue
-        printf '%s\n' "$order" | grep -Fxq -- "$i" || hidden=$((hidden + 1))
+        grep -Fxq -- "$i" <<<"$order" || hidden=$((hidden + 1))
     done
     echo ""
     if (( printed == 0 )); then

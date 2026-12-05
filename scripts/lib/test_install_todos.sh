@@ -38,9 +38,9 @@ print_todo "first step: run one"
 print_todo ""
 out="$(print_todos | strip)"
 [[ "$(printf '%s\n' "$out" | grep -c '^  [0-9]\. ')" == 2 ]] || fail "expected 2 steps, got: $out"
-printf '%s\n' "$out" | grep -qx '  1\. first step: run one'   || fail "step 1 missing: $out"
-printf '%s\n' "$out" | grep -qx '  2\. second step: run two'  || fail "step 2 missing: $out"
-printf '%s\n' "$out" | head -1 | grep -q 'To do by hand' || fail "no heading: $out"
+grep -qx '  1\. first step: run one' <<<"$out" || fail "step 1 missing: $out"
+grep -qx '  2\. second step: run two' <<<"$out" || fail "step 2 missing: $out"
+grep -q 'To do by hand' <<<"$(printf '%s\n' "$out" | head -1)" || fail "no heading: $out"
 pass "numbered, de-duplicated, empty lines skipped"
 
 print_todo "first step: run on"   # a prefix of another line is not a duplicate
@@ -48,7 +48,7 @@ print_todo "first step: run on"   # a prefix of another line is not a duplicate
 pass "a near-duplicate line is kept"
 
 DRY_RUN=true
-print_todos | strip | head -1 | grep -q 'dry run' || fail "dry-run heading not worded as would-be"
+grep -q 'dry run' <<<"$(print_todos | strip | head -1)" || fail "dry-run heading not worded as would-be"
 DRY_RUN=false
 pass "dry-run wording"
 
@@ -65,27 +65,27 @@ tail_of() {  # tail_of ARGS... -> the text after the closing header
 }
 
 min="$(tail_of --profile minimal)"
-printf '%s\n' "$min" | grep -q 'What would happen' || fail "minimal: outcome summary missing: $min"
-printf '%s\n' "$min" | grep -q 'What to expect after a real run (the plan):' || fail "minimal: What to expect (as a plan) missing: $min"
-printf '%s\n' "$min" | grep -q 'Next, after a real run (Quick-Start Guide):' || fail "minimal: the quick-start is not worded as a plan: $min"
-printf '%s\n' "$min" | grep -q 'Restart your shell' || fail "minimal: the always-steps are gone"
-printf '%s\n' "$min" | grep -q 'Agent multiplexer:' && fail "minimal: quick-start showed herdr without pack: $min"
-printf '%s\n' "$min" | grep -qE '^  - Agents, sandboxed: +tuidev install --pack ai-clis' \
+grep -q 'What would happen' <<<"$min" || fail "minimal: outcome summary missing: $min"
+grep -q 'What to expect after a real run (the plan):' <<<"$min" || fail "minimal: What to expect (as a plan) missing: $min"
+grep -q 'Next, after a real run (Quick-Start Guide):' <<<"$min" || fail "minimal: the quick-start is not worded as a plan: $min"
+grep -q 'Restart your shell' <<<"$min" || fail "minimal: the always-steps are gone"
+grep -q 'Agent multiplexer:' <<<"$min" && fail "minimal: quick-start showed herdr without pack: $min"
+grep -qE '^  - Agents, sandboxed: +tuidev install --pack ai-clis' <<<"$min" \
     || fail "minimal: the ai-clis offer is missing: $min"
-printf '%s\n' "$min" | grep -qE '^ +[0-9]+\. .*--pack ai-clis' && fail "minimal: the ai-clis offer is a numbered step: $min"
+grep -qE '^ +[0-9]+\. .*--pack ai-clis' <<<"$min" && fail "minimal: the ai-clis offer is a numbered step: $min"
 pass "minimal dry run prints summary, What to expect, quick-start, and ai-clis offer"
 
 with="$(tail_of --profile minimal --pack ai-clis)"
-printf '%s\n' "$with" | grep -q 'tuidev install --pack ai-clis' && fail "ai-clis installed, but still asked for: $with"
+grep -q 'tuidev install --pack ai-clis' <<<"$with" && fail "ai-clis installed, but still asked for: $with"
 pass "a run that installs ai-clis does not ask for it"
 
 if [[ "$(uname)" == Darwin ]]; then
     full="$(tail_of --profile full)"
-    printf '%s\n' "$full" | grep -q 'Click the terminal icon in the menu bar' || fail "full: the menu bar step is missing: $full"
+    grep -q 'Click the terminal icon in the menu bar' <<<"$full" || fail "full: the menu bar step is missing: $full"
     # SwiftBar starts by itself (the pack's login job): no manual step for it.
-    printf '%s\n' "$full" | grep -qi 'Launch at login' && fail "full: still asks you to turn on Launch at login: $full"
-    printf '%s\n' "$full" | grep -q 'Agent multiplexer:' || fail "full: tailored herdr quick-start missing: $full"
-    printf '%s\n' "$full" | grep -q 'Monitor agents:' || fail "full: tailored agents quick-start missing: $full"
+    grep -qi 'Launch at login' <<<"$full" && fail "full: still asks you to turn on Launch at login: $full"
+    grep -q 'Agent multiplexer:' <<<"$full" || fail "full: tailored herdr quick-start missing: $full"
+    grep -q 'Monitor agents:' <<<"$full" || fail "full: tailored agents quick-start missing: $full"
     [[ "$full" != "$min" ]] || fail "minimal and full ended with the same text"
     pass "full lists the steps and tailored quick-start guide of its packs, not minimal's"
 fi

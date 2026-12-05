@@ -80,14 +80,14 @@ for f in VERSION get.sh install.sh bin/tuidev scripts/dist.sh CHANGELOG.md confi
     grep -qxE "$top/$f" "$tmp/list" || fail "the archive lacks $f"
 done
 for f in get.sh install.sh bin/tuidev scripts/update.sh; do
-    grep -E " $top/$f\$" "$tmp/verbose" | grep -q '^-..x' || fail "$f is not executable in the archive: $(grep " $top/$f\$" "$tmp/verbose")"
+    grep -q '^-..x' <<<"$(grep -E " $top/$f\$" "$tmp/verbose")" || fail "$f is not executable in the archive: $(grep " $top/$f\$" "$tmp/verbose")"
 done
 # Owned by root (or numeric 0), never by whoever built it.
 me="$(id -un)"
 if [[ "$me" != root ]]; then
     ! grep -qw -- "$me" "$tmp/verbose" || fail "an entry is owned by $me: $(grep -w -- "$me" "$tmp/verbose" | head -2)"
 fi
-if grep -vE '(^|[ /])(root|0)[ /]+(root|wheel|0)( |$)' "$tmp/verbose" | grep -q .; then
+if grep -q . <<<"$(grep -vE '(^|[ /])(root|0)[ /]+(root|wheel|0)( |$)' "$tmp/verbose")"; then
     fail "entries not owned by root/0: $(grep -vE '(^|[ /])(root|0)[ /]+(root|wheel|0)( |$)' "$tmp/verbose" | head -3)"
 fi
 pass "the archive: one tuidev-$version/ top, only committed files, executable bits, owned by root; no docs/assets, .github, ignored files"
@@ -167,7 +167,7 @@ done
 pass "--release finds the section at the top of a changelog larger than a pipe buffer"
 
 # make dist builds with --release.
-grep -A2 '^dist:' "$REPO_DIR/Makefile" | grep -q 'dist.sh --release' || fail "make dist does not run dist.sh --release"
+grep -q 'dist.sh --release' <<<"$(grep -A2 '^dist:' "$REPO_DIR/Makefile")" || fail "make dist does not run dist.sh --release"
 pass "make dist runs dist.sh --release"
 
 echo ""

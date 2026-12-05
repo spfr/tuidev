@@ -69,7 +69,7 @@ _release_age_write() {
         print_info "skipped $tool: not installed (re-run the pack after installing it)"
         return 0
     fi
-    if _release_age_outside "$file" | grep -qE "$clash"; then
+    if grep -qE "$clash" <<<"$(_release_age_outside "$file")"; then
         print_info "$tool: $file already has its own setting here; left as it is"
         return 0
     fi
