@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.31.2] - 2026-12-04
+
+### Fixed
+
+- **Fans: an update with no terminal to ask for the password names `tuidev install --pack cooling`** instead of a raw sudo line, and a daemon installed by hand from the same build counts as current in `tuidev check`. [Fans](docs/agent-workflows.md#fans---pack-cooling)
+- **Completion dirs: `tuidev check --fix` no longer reports a failed repair when the only dirs left are root's**; their `sudo chmod go-w` stays as the Fix. [Checking the install](docs/updating.md#checking-the-install-tuidev-check)
+- **A missing `tuidev`, `secret` or `sbx` is one failure in `tuidev check`, not two.** When the file this install put in `~/.local/bin` is gone, Runtime reports it with its repair and the group's "on PATH" row becomes a note. [Checking the install](docs/updating.md#checking-the-install-tuidev-check)
+- **`tuidev check` notes a Ghostty `theme = NAME` of yours that tuidev's colours override.** tuidev's block sets the colours itself, and Ghostty lets those win over a theme; the note is not counted. [Checking the install](docs/updating.md#checking-the-install-tuidev-check)
+
+### Changed
+
+- The menu-bar pictures and clip (`docs/assets/menu*.webp`, `menu.gif`, `clips/menu.*`) are re-rendered from the current menu.
+
 ## [3.31.1] - 2026-12-04
 
 ### Fixed
