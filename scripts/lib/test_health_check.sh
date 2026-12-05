@@ -576,7 +576,7 @@ has "⚠ ~/.claude/settings.json: the statusLine hook runs /opt/nowhere/status, 
 has "⚠ ~/.codex/hooks.json: the SessionStart hook runs /opt/codex-hook.sh, which is not there (not tuidev's"
 has "⚠ ~/.codex/config.toml: the notify hook runs /opt/notifier, which is not there (not tuidev's"
 hasnt "ok-hook" "a hook whose program is there"; hasnt "/ignored" "notify under another table"
-hasnt "My" "a path with an escaped space can't be told, so it is skipped"
+hasnt "/Applications/My" "a path with an escaped space can't be told, so it is skipped"
 out="$(hc --fix)"
 has "✓ notify.sh: ~/.local/bin/notify.sh is the one in these files"; hasnt "✗ ~/.claude/settings.json" "the tuidev hook after --fix"
 has "the Stop hook runs ~/bin/their-hook.sh, which is not there (not tuidev's"
