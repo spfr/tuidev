@@ -222,6 +222,43 @@ cooling cooling_outdated || fail "a daemon built from another source is not outd
 file_sha256 "$FAN/tuidev-fan.swift" > "$STAMP"; cooling cooling_check || fail "cooling after a rebuild"
 rm -f "$STAMP"
 cooling cooling_outdated || fail "a daemon with no stamp (the root step never finished) is not outdated"
+# The root step done by hand (sudo …/tuidev-fan install) writes no source
+# stamp: the daemon being this source's build, byte for byte, counts.
+BUILT="$FAN/lib/fan/tuidev-fan.built.sha256"
+cp "$FAN/bin" "$FAN/lib/fan/tuidev-fan"; chmod +x "$FAN/lib/fan/tuidev-fan"
+cooling cooling_outdated || fail "a build of unknown source is not proof the daemon is current"
+file_sha256 "$FAN/tuidev-fan.swift" > "$BUILT"
+! cooling cooling_outdated || fail "the daemon is this source's build, installed by hand: still outdated"
+cooling cooling_check || fail "the daemon is this source's build, installed by hand: the probe fails"
+printf '#!/bin/sh\n# older\n' > "$FAN/bin"
+cooling cooling_outdated || fail "a daemon that differs from this source's build is not outdated"
+cp "$FAN/lib/fan/tuidev-fan" "$FAN/bin"; echo other > "$BUILT"
+cooling cooling_outdated || fail "a build of another source proves nothing"
+# cooling_install with that by-hand daemon: records the source stamp, builds nothing, asks nothing.
+file_sha256 "$FAN/tuidev-fan.swift" > "$BUILT"
+# shellcheck disable=SC2329  # called by cooling_install in the subshell
+cooling_run() {
+    _cooling_have_swiftc() { return 0; }
+    swiftc() { printf '%s\n' '#!/bin/sh' "printf 'updated\\nfan\\t0\\n'" '# a new build' > "${*: -1}"; chmod +x "${*: -1}"; }
+    sudo() { echo "sudo $*" >> "$FAN/sudo.log"; return 1; }
+    DRY_RUN=false HOME="$FAN/home" TUIDEV_STATE_DIR="$FAN/home/.config/tuidev" cooling_install < /dev/null 2>&1
+}
+mkdir -p "$FAN/home/.config/tuidev"; : > "$FAN/sudo.log"
+out="$(cooling cooling_run)"
+[[ "$out" == *"the fan daemon is current"* && "$out" == *"✓ cooling pack complete"* && ! -s "$FAN/sudo.log" ]] || fail "a by-hand daemon of this build: $out $(cat "$FAN/sudo.log")"
+[[ "$(cat "$STAMP")" == "$(file_sha256 "$FAN/tuidev-fan.swift")" ]] || fail "the source stamp was not recorded for a by-hand daemon"
+# A new source and no terminal for sudo: the command is tuidev's (it writes
+# the stamp), never the raw sudo line, and the pack does not claim success.
+printf 'three\n' > "$FAN/tuidev-fan.swift"
+out="$(cooling cooling_run)"
+[[ "$out" == *"no terminal here to ask for your password; run: tuidev install --pack cooling"* ]] || fail "no terminal: the command to run: $out"
+[[ "$out" != *"sudo '"* && "$out" != *"✓ cooling pack complete"* && "$out" == *"cooling pack done, with the follow-up above"* ]] || fail "no terminal: a raw sudo line or a false success: $out"
+[[ "$(cat "$BUILT")" == "$(file_sha256 "$FAN/tuidev-fan.swift")" ]] || fail "the build stamp was not written"
+cooling cooling_outdated || fail "after a root step that did not happen the daemon is still outdated"
+# That build installed by hand after all: current, with no further step.
+cp "$FAN/lib/fan/tuidev-fan" "$FAN/bin"
+! cooling cooling_outdated || fail "the new build installed by hand still reads as outdated"
+rm -f "$STAMP" "$BUILT" "$FAN/lib/fan/tuidev-fan"; printf '#!/bin/sh\n' > "$FAN/bin"; printf 'two\n' > "$FAN/tuidev-fan.swift"
 # tuidev check says what to run (check_cooling_daemon), and nothing otherwise.
 body="$(sed -n '/^check_cooling_daemon() [{]/,/^[}]/p' "$LIB_DIR/../health_check.sh")"
 [[ -n "$body" ]] || fail "health_check.sh has no check_cooling_daemon"

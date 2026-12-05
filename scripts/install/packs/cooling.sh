@@ -56,16 +56,27 @@ _cooling_root_install() {
         print_step "installing the fan daemon as root (sudo asks for your password)"
         run_cmd sudo "$bin" install || rc=$?
     else
-        print_warning "cooling: the fan daemon needs root; run: sudo '$bin' install"
+        print_warning "cooling: the fan daemon needs root, and there is no terminal here to ask for your password; run: tuidev install --pack cooling"
         rc=1
     fi
     return "$rc"
 }
 
+# _cooling_root_is_build — the daemon root runs is, byte for byte, the build
+# in ~/.local/lib of this tuidev's source (the build stamp says which source
+# that build is of). So a root step done by hand (sudo …/tuidev-fan install)
+# counts, although only cooling_install writes the source stamp.
+_cooling_root_is_build() {
+    local dir="$TUIDEV_LIB_DIR/fan"
+    [[ -f "$COOLING_PLIST" && -x "$COOLING_ROOT_BIN" && -x "$dir/tuidev-fan" ]] || return 1
+    [[ -f "$dir/tuidev-fan.built.sha256" && "$(cat "$dir/tuidev-fan.built.sha256")" == "$(_cooling_src_sum)" ]] || return 1
+    cmp -s "$dir/tuidev-fan" "$COOLING_ROOT_BIN"
+}
+
 cooling_install() {
     print_header "Pack: cooling"
-    local dir="$TUIDEV_LIB_DIR/fan" bin stamp sum tmp
-    bin="$dir/tuidev-fan" stamp="$dir/tuidev-fan.source.sha256"
+    local dir="$TUIDEV_LIB_DIR/fan" bin stamp built sum tmp
+    bin="$dir/tuidev-fan" stamp="$dir/tuidev-fan.source.sha256" built="$dir/tuidev-fan.built.sha256"
 
     if ! _cooling_apple_silicon; then
         print_info "cooling: fan control is for Apple Silicon Macs; nothing to do here"
@@ -83,9 +94,20 @@ cooling_install() {
         print_success "cooling pack complete"
         return 0
     fi
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-fan.XXXXXX")"
+    # The root step was done by hand with this build: record it, ask nothing.
+    if _cooling_root_is_build; then
+        if [[ "$DRY_RUN" != true ]]; then
+            printf '%s\n' "$sum" > "$tmp/stamp"
+            install_config "$stamp" "$tmp/stamp" --overwrite
+        fi
+        rm -rf "$tmp"
+        print_info "cooling: the fan daemon is current (agents cool shows it)"
+        print_success "cooling pack complete"
+        return 0
+    fi
 
     print_step "building tuidev-fan -> $bin"
-    tmp="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-fan.XXXXXX")"
     if ! run_cmd swiftc -O -swift-version 5 "$COOLING_SRC" -o "$tmp/tuidev-fan"; then
         rm -rf "$tmp"
         print_warning "cooling: tuidev-fan did not build (continuing without fan control)"
@@ -111,6 +133,9 @@ cooling_install() {
         return 0
     fi
     chmod 0755 "$bin"
+    # Which source this build is of (_cooling_root_is_build).
+    printf '%s\n' "$sum" > "$tmp/built"
+    install_config "$built" "$tmp/built" --overwrite
 
     local rc=0
     _cooling_root_install "$bin" || rc=$?
@@ -120,12 +145,15 @@ cooling_install() {
             print_info "cooling: fans follow the SoC's temperature now; 'agents cool' shows them, 'agents cool cool|auto|quiet|max|off' switches"
             print_info "cooling: the curve lives in /Library/Application Support/tuidev/fan/fan.conf (balanced: low=60, high=95 °C)" ;;
         3)  print_info "cooling: this Mac has no fans; nothing to run" ;;
-        *)  print_todo "Install the fan daemon as root: sudo '$bin' install"
+        *)  print_todo "Install the fan daemon as root (it asks for your password once): tuidev install --pack cooling"
             if [[ -f "$COOLING_PLIST" ]]; then
                 print_warning "cooling: the new build is not installed; 'agents cool' says whether the previous fan daemon still runs"
             else
                 print_warning "cooling: fan control is built but not running yet"
-            fi ;;
+            fi
+            rm -rf "$tmp"
+            print_info "cooling pack done, with the follow-up above (listed again at the end)"
+            return 0 ;;
     esac
     rm -rf "$tmp"
     print_success "cooling pack complete"
@@ -134,13 +162,14 @@ cooling_install() {
 # cooling_outdated — the daemon that runs was built from another source than
 # this tuidev's: the stamp cooling_install writes after the root step is
 # missing or differs (an update that could not ask for a password leaves the
-# previous build running). False where no daemon is installed.
+# previous build running), and the daemon is not this source's build either
+# (_cooling_root_is_build). False where no daemon is installed.
 cooling_outdated() {
     local stamp="$TUIDEV_LIB_DIR/fan/tuidev-fan.source.sha256"
     _cooling_apple_silicon || return 1
     [[ -f "$COOLING_PLIST" && -x "$COOLING_ROOT_BIN" ]] || return 1
     [[ -f "$stamp" && "$(cat "$stamp")" == "$(_cooling_src_sum)" ]] && return 1
-    return 0
+    ! _cooling_root_is_build
 }
 
 # The health check's probe (pack_check): the fan daemon is installed and
