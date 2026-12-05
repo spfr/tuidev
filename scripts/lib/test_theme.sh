@@ -500,5 +500,13 @@ else
     pass "tmux loads theme.conf via the shipped tmux.conf"
 fi
 
+# apply stages its snippets in a temp folder: gone when it ends, a dry run's too.
+mkdir -p "$tmp/stage-tmp"
+HOME="$(new_home stage)" TMPDIR="$tmp/stage-tmp" "$THEME" apply tokyo-night >/dev/null
+HOME="$(new_home stage2)" TMPDIR="$tmp/stage-tmp" "$THEME" apply tokyo-night --dry-run >/dev/null
+left="$(find "$tmp/stage-tmp" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+[[ "$left" == 0 ]] || fail "theme.sh apply left $left folder(s) in TMPDIR: $(ls "$tmp/stage-tmp")"
+pass "apply leaves no staging folder behind"
+
 echo ""
 echo "All theme tests passed."

@@ -584,7 +584,10 @@ cmd_apply() {
     # never leave the user's configs half-themed (omarchy's stage-then-swap,
     # scaled down to three snippets).
     stage="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-theme.XXXXXX")"
-    trap 'rm -rf "$stage"' EXIT
+    # The path is written into the trap now: stage is a local, gone by the
+    # time EXIT runs, and the folder used to stay behind.
+    # shellcheck disable=SC2064
+    trap "rm -rf '$stage'" EXIT
 
     render_tmux     "$name" > "$stage/tmux.conf"
     render_ghostty  "$name" > "$stage/ghostty.conf"
