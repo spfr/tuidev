@@ -304,6 +304,11 @@ completions_repair() {
     completions_plan ${left[@]+"${left[@]}"}
     completions_pending || return 0
     COMPL_LEFT_CMD="$REPLY"
+    # --no-sudo with only root's left: that was the whole job, and the
+    # caller (tuidev check) prints their sudo command as its Fix.
+    if $nosudo && (( ${#_COMPL_MINE[@]} == 0 && ${#_COMPL_SUDO[@]} )); then
+        return 1
+    fi
     if [[ -n "$COMPL_LEFT_CMD" ]]; then
         paths="${_COMPL_MINE[*]-} ${_COMPL_SUDO[*]-}"
         paths="${paths# }"; paths="${paths% }"

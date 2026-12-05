@@ -126,6 +126,10 @@ rc=0; out="$(completions_repair < /dev/null 2>&1)" || rc=$?
 mode "$D/rootdir" 775 || fail "a root-owned dir was changed without sudo"
 [[ "$out" == *"still insecure: $D/rootdir"$'\n'"ℹ Run: sudo chmod go-w $D/rootdir"* ]] || fail "the command for a root-owned dir is not named: $out"
 [[ "$(cat "$SUDO_LOG")" == "sudo -n true" ]] || fail "sudo ran more than its -n probe: $(cat "$SUDO_LOG")"
+# --no-sudo (tuidev check --fix): root's dirs are the caller's Fix line, so
+# nothing here calls the repair of yours a failure.
+rc=0; out="$(completions_repair --no-sudo < /dev/null 2>&1)" || rc=$?
+[[ $rc -eq 1 && "$out" != *"still insecure"* ]] || fail "--no-sudo with only root's left: rc $rc: $out"
 completions_repair < /dev/null >/dev/null 2>&1 || true
 [[ "$COMPL_LEFT_CMD" == "sudo chmod go-w $D/rootdir" ]] || fail "COMPL_LEFT_CMD: $COMPL_LEFT_CMD"
 TUIDEV_TODOS=""; completions_install_step < /dev/null > "$tmp/step.out" 2>&1
