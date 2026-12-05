@@ -107,7 +107,9 @@ EOF
 chmod +x "$STUBS/sandbox-exec"
 # shellcheck disable=SC2034  # read by print_fix
 FIX_SEEN=$'\n' TUIDEV_REACH_SHOWN=true   # the reach line has its own tests; not here, whatever this machine's PATH
-for f in section print_fix check_required check_optional have_cmd check_sandbox; do
+# shellcheck disable=SC2034  # read by runtime_has_missing
+TUIDEV_PROFILE_FOUND=false   # no recorded install: every group row is its own
+for f in section print_fix check_required check_optional have_cmd runtime_has_missing check_bin check_sandbox; do
     body="$(sed -n "/^$f() [{]/,/^[}]/p" "$LIB_DIR/../health_check.sh")"   # in a variable first: bash 3.2
     eval "$body"
 done
@@ -127,7 +129,7 @@ pass "sandbox-exec refused for nesting is a skip; any other failure is still a r
 . "$LIB_DIR/packs.sh"
 # shellcheck source=brew.sh disable=SC1091
 . "$LIB_DIR/brew.sh"
-for f in check_na no_gui_answer no_desktop_login check_gui check_ui; do
+for f in check_na no_gui_answer no_desktop_login check_gui check_ghostty_theme check_ui; do
     body="$(sed -n "/^$f() [{]/,/^[}]/p" "$LIB_DIR/../health_check.sh")"
     eval "$body"
 done
@@ -153,6 +155,14 @@ out="$(NOGUI=1 gui "")"
     && "$out" == *"ℹ Rectangle.app: not applicable here"* && "$out" == *"fail=0 warn=0 na=2" ]] || fail "no desktop login: missing apps are n/a: $out"
 out="$(NOGUI=125 gui "")"
 [[ "$out" == *"ℹ Ghostty installed: not applicable here"* && "$out" == *"fail=0 warn=0 na=2" ]] || fail "no desktop login (launchd's error 125): missing apps are n/a: $out"
+# A theme line of yours beside tuidev's block: a note, never counted; not for tuidev's own lines, nor in a config tuidev does not manage.
+printf 'theme = dracula\n# >>> tuidev managed (tuidev-ghostty) >>>\nbackground = 1a1b26\nwindow-theme = dark\n# <<< tuidev managed (tuidev-ghostty) <<<\n' > "$HOME/.config/ghostty/config"
+out="$(gui "Ghostty Rectangle")"
+[[ "$out" == *"ℹ Ghostty: your theme = dracula in ~/.config/ghostty/config is not what you see"* && "$out" == *"fail=0 warn=0 na=0" ]] || fail "a theme of yours beside tuidev's block is noted, not counted: $out"
+printf '# >>> tuidev managed (tuidev-ghostty) >>>\ntheme = inside\n# <<< tuidev managed (tuidev-ghostty) <<<\n' > "$HOME/.config/ghostty/config"
+out="$(gui "Ghostty Rectangle")"; [[ "$out" != *"your theme ="* ]] || fail "a theme line inside tuidev's block is not yours: $out"
+printf 'theme = dracula\n' > "$HOME/.config/ghostty/config"
+out="$(gui "Ghostty Rectangle")"; [[ "$out" != *"your theme ="* ]] || fail "a config tuidev does not manage: no note: $out"
 out="$(NOGUI=1 gui "Ghostty Rectangle")"
 [[ "$out" == *"✓ Rectangle.app"* && "$out" == *"fail=0 warn=0 na=0" ]] || fail "no desktop login, apps there: they pass: $out"
 rm -rf "$HOME/.config/ghostty"
@@ -577,6 +587,24 @@ RT_SANDBOX=true rt_fixture ""
 out="$(hc)"; has "✗ sbx: ~/.local/bin/sbx is not installed" "an install that recorded the sandbox pack"
 pass "--fix repairs only the packs the install recorded: no secret without core, no sbx for a forced --profile desktop"
 
+# A command this install puts in ~/.local/bin and that is gone is one failure, in Runtime: its group's
+# "on PATH" row is a note. One that is not this install's keeps its group's row.
+RT_SANDBOX=true rt_fixture ""; rm "$H/.local/bin/secret"
+out="$(PROFILE=desktop hc)"
+has "✗ secret: ~/.local/bin/secret is not installed" "the missing secret is Runtime's failure"
+has "ℹ secret on PATH: ~/.local/bin/secret is gone; Runtime below reports it, with the fix"
+hasnt "⚠ secret on PATH"; hasnt "✗ secret on PATH"
+has "✗ sbx: ~/.local/bin/sbx is not installed"; has "ℹ sbx wrapper on PATH: ~/.local/bin/sbx is gone; Runtime below reports it, with the fix"
+hasnt "✗ sbx wrapper on PATH" "the missing sbx failed twice"
+rm "$H/.local/bin/tuidev"; out="$(PROFILE=desktop hc)"
+has "✗ tuidev: ~/.local/bin/tuidev is not installed"; hasnt "⚠ tuidev on PATH" "the missing tuidev was reported twice"
+has "it puts the tuidev command back in ~/.local/bin" "the way back to a tuidev command is still shown"
+rt_fixture ""; out="$(PROFILE=desktop hc)"
+has "✗ sbx wrapper on PATH (required)" "sbx is not this install's: its group still says it is missing"
+RT_CORE=false rt_fixture ""; rm "$H/.local/bin/secret"; out="$(hc)"
+has "⚠ secret on PATH (optional)" "secret is not this install's: its group still says it is missing"
+pass "a missing command this install owns is reported once, in Runtime; one it does not own keeps its group's row"
+
 # 6. agents doctor's rows are counted here: one implementation.
 rt_fixture monitoring
 mkdir -p "$tmp/dr"
@@ -921,7 +949,8 @@ pass "herdr: another herdr first on PATH warns with the PATH line"
 # that starts with tuidev; it names this checkout when tuidev is gone.
 rt_fixture ""; rm "$H/.local/bin/tuidev"
 out="$(PRE="" hc --brief)"
-has "⚠ tuidev on PATH (optional)"
+has "ℹ tuidev on PATH: ~/.local/bin/tuidev is gone; Runtime below reports it, with the fix"
+has "✗ tuidev: ~/.local/bin/tuidev is not installed"
 has "Fix: $(printf '%q' "$REPO/scripts/update.sh") --configs && export PATH=\"\$HOME/.local/bin:\$PATH\""
 [[ "$(grep -n 'Fix: ' <<< "$out" | head -n 1)" == *"update.sh"* ]] || fail "the Fix that brings tuidev back is not the first: $out"
 # In ~/.local/bin, which this shell's PATH lacks: the PATH line comes first.

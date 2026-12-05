@@ -362,7 +362,7 @@ check_core() {
 
     # Every hint the scripts print runs through it: first, so the Fix that
     # makes it runnable comes before the tuidev commands below.
-    if ! check_optional "tuidev on PATH" "have_cmd tuidev"; then
+    if ! check_bin check_optional tuidev "tuidev on PATH"; then
         TUIDEV_REACH_SHOWN=true
         tuidev_reach_fix
     fi
@@ -408,7 +408,7 @@ check_core() {
 
     # API tokens belong in the secret store, not in shell startup files
     # (docs/secrets.md). `secret scan` prints FILE:LINE: NAME, never a value.
-    check_optional "secret on PATH" "have_cmd secret" "tuidev install --core"
+    check_bin check_optional secret "secret on PATH" "tuidev install --core"
     if have_cmd secret; then
         local hits hit
         hits="$(secret scan 2>/dev/null)" || true
@@ -516,7 +516,7 @@ check_sandbox() {
         "[[ -f \"$TUIDEV_STATE_DIR/sandbox/strict.sb\" ]]" "tuidev install --sandbox"
 
     # Is the `sbx` wrapper on PATH?
-    "$fn" "sbx wrapper on PATH" "have_cmd sbx" "tuidev install --sandbox"
+    check_bin "$fn" sbx "sbx wrapper on PATH" "tuidev install --sandbox"
 }
 
 # ---------------------------------------------------------------------------
@@ -541,6 +541,7 @@ check_ui() {
         "have_app Ghostty || have_cmd ghostty" "tuidev install --core"
     "$fn" "Ghostty config (~/.config/ghostty/config)" \
         "[[ -f \"$HOME/.config/ghostty/config\" ]]" "tuidev install --ui"
+    check_ghostty_theme
 
     # The ui pack's other apps (Rectangle) are conveniences beside the
     # terminal: optional in every profile.
@@ -866,6 +867,27 @@ herdr_own_palette_key() {
         END { judge(); exit !found }' "$1"
 }
 
+# check_ghostty_theme — a `theme = NAME` of yours in a Ghostty config tuidev
+# manages does nothing: tuidev's blocks set background, foreground and the
+# palette themselves, and in Ghostty a colour set in the config wins over the
+# theme's, wherever the theme line stands. A note, not counted: nothing is
+# broken, but the theme you chose is not the one you see.
+check_ghostty_theme() {
+    local conf="$HOME/.config/ghostty/config" theme tilde='~'
+    [[ -f "$conf" ]] || return 0
+    grep -qxF "$(tuidev_block_begin tuidev-ghostty)" "$conf" 2>/dev/null || return 0
+    theme="$(awk '
+        /^# >>> tuidev managed \(/ { own = 1; next }
+        /^# <<< tuidev managed \(/ { own = 0; next }
+        !own && /^[[:space:]]*theme[[:space:]]*=/ {
+            v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v); t = v
+        }
+        END { print t }' "$conf" 2>/dev/null)"
+    [[ -n "$theme" ]] || return 0
+    print_info "Ghostty: your theme = $theme in ${conf/#"$HOME"/$tilde} is not what you see: tuidev's block sets the colours itself, and Ghostty lets those win over a theme"
+    print_info "         tuidev theme list shows the themes tuidev can apply (tuidev theme NAME)"
+}
+
 # check_ghostty_palette_bind [PALETTE_OK] — on a Mac, Cmd+P in Ghostty is the
 # palette in one press: the herdr pack's tuidev-ghostty-herdr block binds it
 # to send prefix+a (keybind = cmd+p=text:\x02a). Looks for that line in
@@ -1044,6 +1066,42 @@ FIX_DONE=" "         # the repairs --fix already ran
 _p() { P_STATUS="$1" P_DETAIL="${2:-}" P_FIX="${3:-}" P_ACTION="${4:-}"; }
 
 pack_active() { [[ "$RT_ACTIVE" == *" $1 "* ]]; }
+
+# rt_active_init — RT_ACTIVE: the packs the install recorded (the profile
+# file), never a forced --profile: --fix repairs only what was chosen here.
+# Empty without a recorded install. Once a run.
+rt_active_init() {
+    local p
+    [[ -z "${RT_ACTIVE_SET:-}" ]] || return 0
+    RT_ACTIVE=" " RT_ACTIVE_SET=1
+    $TUIDEV_PROFILE_FOUND || return 0
+    for p in $(tuidev_active_packs); do
+        [[ "$RT_ACTIVE" == *" $p "* ]] || RT_ACTIVE+="$p "
+    done
+}
+
+# runtime_has_missing NAME — ~/.local/bin/NAME is a file this install puts
+# there and it is gone: Runtime reports that, with the repair, so the group's
+# "NAME on PATH" row would be the same failure a second time.
+runtime_has_missing() {
+    $TUIDEV_PROFILE_FOUND || return 1
+    [[ ! -e "$HOME/.local/bin/$1" ]] || return 1
+    rt_active_init
+    bin_source "$1"; [[ -f "$REPLY" ]] || return 1
+    bin_owner "$1"
+}
+
+# check_bin FN NAME LABEL [FIX] — FN LABEL "have_cmd NAME" FIX, unless Runtime
+# reports the missing file (runtime_has_missing): then one note (in --brief
+# too: it stands where the failure used to) and false, nothing counted.
+check_bin() {
+    local fn="$1" name="$2" label="$3" fix="${4:-}"
+    if ! have_cmd "$name" && runtime_has_missing "$name"; then
+        print_info "$label: ~/.local/bin/$name is gone; Runtime below reports it, with the fix"
+        return 1
+    fi
+    if [[ -n "$fix" ]]; then "$fn" "$label" "have_cmd $name" "$fix"; else "$fn" "$label" "have_cmd $name"; fi
+}
 
 runtime_row() {
     "$@"
@@ -1769,12 +1827,7 @@ check_runtime() {
         [[ "$BRIEF" == true ]] || print_info "runtime: skipped: no install is recorded here ($TUIDEV_PROFILE_FILE_DEFAULT)"
         return 0
     fi
-    # The packs the install recorded (the profile file), never a forced
-    # --profile: --fix repairs only what was chosen here.
-    RT_ACTIVE=" "
-    for p in $(tuidev_active_packs); do
-        [[ "$RT_ACTIVE" == *" $p "* ]] || RT_ACTIVE+="$p "
-    done
+    rt_active_init
     RT_JOBS="$(active_jobs)"
     RT_JOB_FILES=$'\n'
     while read -r _ kind name _; do
