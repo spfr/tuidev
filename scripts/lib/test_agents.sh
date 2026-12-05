@@ -2062,6 +2062,12 @@ grep -q 'Killed node (pid 1)' "$tmp/osa.log" || fail "notification text"
 : > "$tmp/osa.log"
 ( PATH="$tmp/osa:$PATH"; AGENTS_NOTIFY=false _agents_notify "quiet" )
 [[ ! -s "$tmp/osa.log" ]] || fail "notification sent without --notify"
+# No desktop session for this account: no banner, nothing waited for.
+( PATH="$tmp/osa:$PATH"; _AGENTS_NOGUI=true; AGENTS_NOTIFY=true _agents_notify "nobody to show" )
+[[ ! -s "$tmp/osa.log" ]] || fail "a banner with no desktop session: $(cat "$tmp/osa.log")"
+( PATH="$tmp/osa:$PATH"; _AGENTS_NOGUI=false; AGENTS_NOTIFY=true _agents_notify "somebody to show" )
+grep -q 'somebody to show' "$tmp/osa.log" || fail "no banner with a desktop session"
+: > "$tmp/osa.log"
 # Volume (AGENTS_NOTIFY_OFF, AGENTS_NOTIFY_QUIET): a cleanup's or a memory
 # warning's banner can be silenced; a critical one and the answer to a click
 # (a caller that names no kind) never. The window holds the clock in any

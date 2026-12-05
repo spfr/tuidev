@@ -13,6 +13,9 @@
 #   5. ntfy push            only when NTFY_URL is set (e.g. https://ntfy.sh/topic)
 #   6. nothing              silent no-op
 #
+# 3 and 4 need a desktop session: without one (an SSH-only account on a
+# Mac, a headless Linux box) they are skipped at once (no_desktop).
+#
 # The first of 1 and 2 that works shows it in the terminal. On a Mac the
 # banner (3) shows it too, because a toast or a status line can't be seen
 # from another app, unless the session is one you reach over ssh
@@ -63,7 +66,8 @@
 # else the working directory); kind: the subtitle (Permission, Idle…) or
 # "-"; channels: those that showed it (herdr, tmux, banner, osascript,
 # notify-send, ntfy) or none; banner_skipped: present (you were at the Mac,
-# in front of the session) or remote (a session reached over ssh), else "-".
+# in front of the session), remote (a session reached over ssh) or nodesktop
+# (this account has no desktop session), else "-".
 # Never the message. AGENTS_HISTORY=0, in the environment or agents.conf,
 # logs nothing; `agents sample` drops lines older than AGENTS_HISTORY_DAYS.
 #
@@ -484,8 +488,35 @@ notify_macos() {
     notify_osascript && used osascript
 }
 
+# no_desktop — true when this account has no desktop session, so a banner
+# has no screen to show on: on macOS launchd has no gui domain for it (an
+# SSH-only login; the same test as lib/agents/util.sh's
+# _agents_no_desktop_login), elsewhere neither DISPLAY nor WAYLAND_DISPLAY
+# is set (a headless box, a session over ssh). terminal-notifier would wait
+# out its timeout there and pass for a banner, and ntfy would never push.
+# Asked once a run (NO_DESKTOP).
+NO_DESKTOP=""
+no_desktop() {
+    local out
+    if [[ -z "$NO_DESKTOP" ]]; then
+        NO_DESKTOP=false
+        if is_macos; then
+            if have launchctl; then
+                out="$(with_timeout 2 launchctl print "gui/${UID:-$(id -u)}" 2>&1 >/dev/null)" || true
+                case "$out" in
+                    *"Could not find domain"*|*"Domain does not support specified action"*) NO_DESKTOP=true ;;
+                esac
+            fi
+        elif [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+            NO_DESKTOP=true
+        fi
+    fi
+    [[ "$NO_DESKTOP" == true ]]
+}
+
 notify_linux_desktop() {
     have notify-send || return 1
+    if no_desktop; then SKIPPED=nodesktop; return 1; fi
     with_timeout 5 notify-send --app-name="$TITLE" "$TITLE" "$BODY"
 }
 
@@ -495,7 +526,7 @@ notify_ntfy() {
 }
 
 # What main did, for the log: the channels that showed it (comma list) and
-# why the banner was skipped (present, remote, or -). HELD: an idle
+# why the banner was skipped (present, remote, nodesktop, or -). HELD: an idle
 # notification held back for a session that waits for its own command;
 # nothing is shown or logged now (held_later). LATE: this is that
 # notification, shown after all.
@@ -518,7 +549,9 @@ main() {
         # Shown in the terminal: the banner is for when you can't see it.
         if [[ "$in_term" == true ]] && is_remote; then SKIPPED=remote; return 0; fi
         if [[ "$in_herdr" == true ]] && at_terminal; then SKIPPED=present; return 0; fi
-        notify_macos && return 0
+        # No desktop session: no banner (and no wait for one); ntfy is next.
+        if no_desktop; then SKIPPED=nodesktop
+        else notify_macos && return 0; fi
     fi
     [[ "$in_term" != true ]] || return 0
     if notify_linux_desktop; then used notify-send; elif notify_ntfy; then used ntfy; fi

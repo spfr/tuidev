@@ -124,6 +124,9 @@ _agents_notify_muted() {
 _agents_notify() {
     [[ "${AGENTS_NOTIFY:-false}" == true ]] || return 0
     ! _agents_notify_muted "${_AGENTS_NOTIFY_KIND:-}" || return 0
+    # No desktop session: no screen for a banner, and terminal-notifier would
+    # wait out its timeout. Under the test harness only when a test says so.
+    if [[ -z "${AGENTS_TESTING:-}" || -n "${_AGENTS_NOGUI:-}" ]] && _agents_no_desktop_login; then return 0; fi
     local tn tok _app bundle _click cmd args rc
     tn="$(_agents_notifier)"
     if [[ -n "$tn" ]]; then

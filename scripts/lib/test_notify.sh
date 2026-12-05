@@ -96,6 +96,10 @@ herdr_stub
 stub tmux 'exit 0'
 stub notify-send 'exit 0'
 stub curl 'exit 0'
+# launchctl: this account has a desktop session, unless STUB_NOGUI (launchd's
+# answer for a gui domain that is not there). Logged, so a test can tell it
+# was asked. Linux runs get a DISPLAY, unless STUB_DISPLAY is empty.
+stub launchctl '[[ -z "$STUB_NOGUI" ]] || { echo "Bootstrap failed: 125: Domain does not support specified action" >&2; exit 125; }'
 # ioreg: the lock state (STUB_LOCKED, default No) and the seconds since the
 # last input (STUB_IDLE, default 600: away). lsappinfo: the app in front
 # (STUB_FRONT, a bundle id). STUB_PROBE_FAIL makes both fail.
@@ -143,6 +147,7 @@ run() {
         ${TUIDEV_NOTIFY_BG_WAIT+TUIDEV_NOTIFY_BG_WAIT="$TUIDEV_NOTIFY_BG_WAIT"} ${AGENTS_RUN_DIR:+AGENTS_RUN_DIR="$AGENTS_RUN_DIR"} \
         ${AGENTS_NOTIFY_QUIET+AGENTS_NOTIFY_QUIET="$AGENTS_NOTIFY_QUIET"} ${AGENTS_NOTIFY_OFF+AGENTS_NOTIFY_OFF="$AGENTS_NOTIFY_OFF"} \
         ${STUB_HHMM:+STUB_HHMM="$STUB_HHMM"} ${NAMED+TUIDEV_NOTIFY_PROJECT="$NAMED"} \
+        ${STUB_NOGUI:+STUB_NOGUI=1} DISPLAY="${STUB_DISPLAY-:0}" \
         /bin/bash "$NOTIFY" "$@" < "${STDIN:-/dev/null}" > "$tmp/out" 2>&1
     echo $? > "$tmp/rc"
     set -e
@@ -336,6 +341,32 @@ STUB_UNAME=Linux NTFY_URL=https://ntfy.example/topic run "T" "M"
 [[ "$(log curl)" == *"Title: T"$'\n--data-raw\nM\n'"https://ntfy.example/topic" ]] || fail "ntfy: $(log curl)"
 stub notify-send 'exit 0'
 pass "Linux unchanged: Herdr or tmux, else notify-send, else ntfy"
+
+# --- No desktop session: no banner, no wait for one, ntfy next ----------------------------
+# An SSH-only account on a Mac: terminal-notifier would wait out its timeout
+# and pass for a banner, so ntfy never pushed.
+STUB_NOGUI=1 NTFY_URL=https://ntfy.example/topic run "T" "M"
+if called terminal-notifier || called osascript; then fail "a banner tried on a Mac with no desktop session"; fi
+[[ "$(log curl)" == *"https://ntfy.example/topic" ]] || fail "no desktop session on a Mac: no ntfy push: $(log curl)"
+[[ "$(log launchctl)" == print$'\n'gui/* ]] || fail "launchctl asked: $(log launchctl)"
+STUB_NOGUI=1 run "T" "M"
+if called terminal-notifier || called osascript || called curl; then fail "no desktop session, no ntfy: something shown"; fi
+[[ "$(cat "$tmp/rc")" == 0 && ! -s "$tmp/out" ]] || fail "no desktop session: not silent"
+STUB_NOGUI=1 TMUX=/tmp/x,1,0 NTFY_URL=https://ntfy.example/topic run "T" "M"
+if ! called tmux || called terminal-notifier || called osascript || called curl; then fail "no desktop session in tmux: tmux alone"; fi
+run "T" "M"
+called terminal-notifier || fail "a desktop session: no banner"
+state_nd="$tmp/nd-state"; mkdir -p "$state_nd/tuidev/agents"
+STUB_NOGUI=1 XDG_STATE_HOME="$state_nd" run "T" "M" "S"
+[[ "$(tail -1 "$state_nd/tuidev/agents/notify.tsv" | cut -f4-6)" == $'S\tnone\tnodesktop' ]] || fail "no desktop session: logged as $(tail -1 "$state_nd/tuidev/agents/notify.tsv")"
+pass "a Mac account with no desktop session: no terminal-notifier or osascript, ntfy when set, tmux alone in tmux, logged as nodesktop"
+
+STUB_UNAME=Linux STUB_DISPLAY="" NTFY_URL=https://ntfy.example/topic run "T" "M"
+if called notify-send || called launchctl; then fail "notify-send on a headless Linux box"; fi
+[[ "$(log curl)" == *"https://ntfy.example/topic" ]] || fail "headless Linux: no ntfy push: $(log curl)"
+STUB_UNAME=Linux STUB_DISPLAY="" run "T" "M"
+if called notify-send || called curl; then fail "headless Linux, no ntfy: something shown"; fi
+pass "a Linux box with no DISPLAY or WAYLAND_DISPLAY: no notify-send, ntfy when set"
 
 # --- Silent, exit 0, bounded --------------------------------------------------------------
 for s in terminal-notifier osascript agents herdr tmux notify-send curl; do
