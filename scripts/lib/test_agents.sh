@@ -2006,14 +2006,14 @@ _agents_path_is_minimal "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin
 _agents_path_is_minimal ":" || fail "colon-only PATH rejected"
 ! _agents_path_is_minimal "/custom/bin:/usr/bin:/bin" || fail "custom PATH treated as minimal"
 ! _agents_path_is_minimal "/opt/homebrew/bin:/usr/bin:/bin" || fail "homebrew PATH treated as minimal"
-[[ "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin; unset AGENTS_TESTING; _agents_ensure_path; printf '%s\n' "$PATH")" == "$HOME/.local/bin:"*":/usr/bin:/bin:/usr/sbin:/sbin" ]] \
+[[ "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin; unset AGENTS_TESTING; _agents_ensure_path; printf '%s\n' "$PATH")" == "$HOME/.local/bin:"*"/usr/bin:/bin:/usr/sbin:/sbin" ]] \
     || fail "_agents_ensure_path under minimal PATH"
 [[ "$(PATH="/custom/bin:/usr/bin:/bin"; unset AGENTS_TESTING; _agents_ensure_path; printf '%s\n' "$PATH")" == "/custom/bin:/usr/bin:/bin" ]] \
     || fail "_agents_ensure_path altered custom PATH"
 [[ "$(PATH=/usr/bin:/bin; AGENTS_TESTING=1 _agents_ensure_path; printf '%s\n' "$PATH")" == "/usr/bin:/bin" ]] \
     || fail "_agents_ensure_path altered PATH under AGENTS_TESTING"
 sl_out="$(printf '{}' | env -u AGENTS_TESTING PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" AGENTS_CONF="$tmp/none.conf" AGENTS_RUN_DIR="$tmp/slrun" AGENTS_DATA_DIR="$tmp/sldata" AGENTS_STATUSLINE_CMD='printf "%s\n" "$PATH"' bash "$REPO_DIR/bin/agents" statusline)"
-[[ "$sl_out" == "$HOME/.local/bin:"*":/usr/bin:/bin:/usr/sbin:/sbin" ]] || fail "direct bin/agents minimal PATH: $sl_out"
+[[ "$sl_out" == "$HOME/.local/bin:"*"/usr/bin:/bin:/usr/sbin:/sbin" ]] || fail "direct bin/agents minimal PATH: $sl_out"
 sl_out="$(printf '{}' | env -u AGENTS_TESTING PATH=/custom/bin:/usr/bin:/bin HOME="$HOME" AGENTS_CONF="$tmp/none.conf" AGENTS_RUN_DIR="$tmp/slrun" AGENTS_DATA_DIR="$tmp/sldata" AGENTS_STATUSLINE_CMD='printf "%s\n" "$PATH"' bash "$REPO_DIR/bin/agents" statusline)"
 [[ "$sl_out" == "/custom/bin:/usr/bin:/bin" ]] || fail "direct bin/agents altered custom PATH: $sl_out"
 [[ "$(argv kitty watch)" == "open|-na|kitty|--args|/usr/bin/env|"* ]] || fail "kitty command"
