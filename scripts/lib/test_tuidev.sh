@@ -603,7 +603,7 @@ printf '#!/bin/bash\nprintf "%%s\\n" "$PATH" > "%s/update.path"\n' "$tmp" > "$tm
 chmod +x "$tmp/clone/scripts/update.sh"
 PATH=/usr/bin:/bin:/usr/sbin:/sbin "$SH" "$TUIDEV" update >/dev/null
 up_p="$(cat "$tmp/update.path")"
-[[ "$up_p" == "$HOME/.local/bin:"*":/usr/bin:/bin:/usr/sbin:/sbin" ]] || fail "update minimal PATH: $up_p"
+[[ "$up_p" == "$HOME/.local/bin:"*"/usr/bin:/bin:/usr/sbin:/sbin" ]] || fail "update minimal PATH: $up_p"
 [[ ! -d /opt/homebrew/bin || ":$up_p:" == *":/opt/homebrew/bin:"* ]] || fail "update minimal PATH missed /opt/homebrew/bin: $up_p"
 PATH="/custom/bin:/usr/bin:/bin" "$SH" "$TUIDEV" update >/dev/null
 up_p="$(cat "$tmp/update.path")"
