@@ -452,6 +452,18 @@ AGENTS_BIN="$tmp/nope" TUIDEV_BIN="$tmp/tuidev-stub" sh "$plugin/run.sh" startup
 for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$tmp/tuidev.rec" ]] && break; sleep 0.1; done
 [[ "$(cat "$tmp/tuidev.rec" 2>&1)" == "latest --if-due --notify" ]] || fail "startup without agents: $(cat "$tmp/tuidev.rec" 2>&1)"
 rm -f "$tmp/stub" "$tmp/tuidev.rec"
+# Under a launchd/systemd minimal PATH, run.sh adds ~/.local/bin (and any
+# existing Homebrew/local prefixes) ahead of /usr/bin, preserving caller prefixes.
+printf '#!/bin/sh\nprintf "%%s\\n" "$PATH" > "%s/seen.path"\n' "$tmp" > "$tmp/tuidev-path"; chmod +x "$tmp/tuidev-path"
+PATH=/usr/bin:/bin TUIDEV_BIN="$tmp/tuidev-path" sh "$plugin/run.sh" update-pane </dev/null >/dev/null || fail "run.sh update-pane failed"
+seen_p="$(cat "$tmp/seen.path")"
+[[ "$seen_p" == "$HOME/.local/bin:"*":/usr/bin:/bin" ]] || fail "run.sh update-pane minimal PATH: $seen_p"
+[[ ! -d /opt/homebrew/bin || ":$seen_p:" == *":/opt/homebrew/bin:"* ]] || fail "run.sh update-pane missed /opt/homebrew/bin: $seen_p"
+[[ ! -d /usr/local/bin || ":$seen_p:" == *":/usr/local/bin:"* ]] || fail "run.sh update-pane missed /usr/local/bin: $seen_p"
+PATH="/custom/bin:/usr/bin:/bin" TUIDEV_BIN="$tmp/tuidev-path" sh "$plugin/run.sh" update-pane </dev/null >/dev/null || fail "run.sh update-pane caller prefix failed"
+seen_p="$(cat "$tmp/seen.path")"
+[[ "$seen_p" == "/custom/bin:$HOME/.local/bin:"*":/usr/bin:/bin" ]] || fail "run.sh update-pane moved caller prefix: $seen_p"
+rm -f "$tmp/tuidev-path" "$tmp/seen.path"
 pass "the plugin: hooks only events Herdr runs hooks for (not tab.renamed), each runs agents herdr sync -q, an agent's with --poke; quiet without agents"
 
 # --poke: where the menu bar would refresh (bar.alive names a live SwiftBar),

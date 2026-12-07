@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Updates and views opened from the menu bar (or Herdr's plugin) include `~/.local/bin` and Homebrew on `PATH`.** SwiftBar clicks and Herdr plugin panes run with launchd's minimal `PATH`, so the post-update health check reported Homebrew and every Homebrew-installed core tool missing. [Menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)
+
 ## [3.31.4] - 2026-12-05
 
 ### Fixed

@@ -1965,8 +1965,23 @@ printf '#!/bin/bash\necho "error: SentryInitFailed" >&2\necho "Ghostty 1.3.2-mai
 [[ "$(pick)" == ghostty ]] || fail "auto: Ghostty first (in ~/Applications too)"
 [[ "$(pick terminal)" == terminal ]] || fail "AGENTS_TERMINAL=terminal ignored"
 argv() { _agents_term_argv "$@" | tr '\n' '|'; }
-[[ "$(argv ghostty watch)" == "open|-na|Ghostty|--args|-e|/usr/bin/env|PATH=$PATH|/bin/bash|-c|$(printf '%q ' "$AGENTS_PATH" watch)|" ]] \
+[[ "$(argv ghostty watch)" == "open|-na|Ghostty|--args|-e|/usr/bin/env|PATH=$(_agents_term_path)|/bin/bash|-c|$(printf '%q ' "$AGENTS_PATH" watch)|" ]] \
     || fail "ghostty command: $(argv ghostty watch)"
+# SwiftBar clicks run with launchd's minimal PATH; open-term inserts ~/.local/bin
+# and Homebrew ahead of the system dirs while keeping caller prefixes and order.
+[[ "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" ]] \
+    || fail "term path (launchd): $(PATH=/usr/bin:/bin:/usr/sbin:/sbin _agents_term_path)"
+[[ "$(PATH=/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin" ]] \
+    || fail "term path (/etc/paths): $(PATH=/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin _agents_term_path)"
+[[ "$(PATH=/custom/bin:/usr/bin:/bin _agents_term_path)" == "/custom/bin:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin" ]] \
+    || fail "term path (caller prefix): $(PATH=/custom/bin:/usr/bin:/bin _agents_term_path)"
+[[ "$(PATH="$HOME/.local/bin:/usr/bin:/bin" _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin" ]] \
+    || fail "term path (partial): $(PATH="$HOME/.local/bin:/usr/bin:/bin" _agents_term_path)"
+full_path="$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin"
+[[ "$(PATH="$full_path" _agents_term_path)" == "$full_path" ]] \
+    || fail "term path (idempotent): $(PATH="$full_path" _agents_term_path)"
+[[ "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin argv ghostty --hold tuidev update --ask)" == *"|PATH=$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin|"* ]] \
+    || fail "open-term tuidev update under launchd PATH"
 [[ "$(argv kitty watch)" == "open|-na|kitty|--args|/usr/bin/env|"* ]] || fail "kitty command"
 [[ "$(argv wezterm watch)" == "open|-na|WezTerm|--args|start|--|/usr/bin/env|"* ]] || fail "wezterm command"
 [[ "$(argv terminal watch)" == "osascript|"*"do script (item 1 of argv)"*"/usr/bin/env PATH="* ]] || fail "Terminal command"
