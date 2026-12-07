@@ -24,6 +24,46 @@
 #               back (agents hc mirror fit -q). Nothing, and no agents
 #               started, unless the focused pane (HERDR_PANE_ID) has a mirror
 #               a sync started (its start time in the run dir).
+# A Herdr server started by launchd or systemd may run with a minimal PATH
+# without ~/.local/bin or Homebrew, so plugin panes (`tuidev update`,
+# `tuidev check`, `agents board`/`map`/`ports`) and hooks (`herdr`, `jq`)
+# would miss them. Insert any missing standard prefixes ahead of system dirs,
+# keeping existing caller entries and order (POSIX sh, zero forks).
+_tuidev_path_before() {
+    case ":$PATH:" in *":$1:"*) return 0 ;; esac
+    _tp_rest="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" _tp_pre="" _tp_post="" _tp_split=0
+    while :; do
+        case "$_tp_rest" in
+            *:*) _tp_part="${_tp_rest%%:*}"; _tp_rest="${_tp_rest#*:}" ;;
+            *)   _tp_part="$_tp_rest"; _tp_rest="" ;;
+        esac
+        if [ "$_tp_split" = 0 ]; then
+            case "$_tp_part" in
+                /opt/homebrew/bin|/opt/homebrew/sbin|/home/linuxbrew/.linuxbrew/bin|/home/linuxbrew/.linuxbrew/sbin)
+                    [ "$2" = local ] && _tp_split=1 ;;
+                /usr/local/bin)
+                    [ "$2" != sys ] && _tp_split=1 ;;
+                /System/Cryptexes/App/usr/bin|/usr/bin|/bin|/usr/sbin|/sbin)
+                    _tp_split=1 ;;
+            esac
+        fi
+        if [ "$_tp_split" = 0 ]; then _tp_pre="${_tp_pre:+$_tp_pre:}$_tp_part"
+        else _tp_post="${_tp_post:+$_tp_post:}$_tp_part"; fi
+        [ -n "$_tp_rest" ] || break
+    done
+    if [ -n "$_tp_pre" ] && [ -n "$_tp_post" ]; then PATH="$_tp_pre:$1:$_tp_post"
+    elif [ -n "$_tp_post" ]; then PATH="$1:$_tp_post"
+    else PATH="$_tp_pre:$1"
+    fi
+}
+_tuidev_path_before "$HOME/.local/bin" local
+for _tp_d in /opt/homebrew/bin /opt/homebrew/sbin /home/linuxbrew/.linuxbrew/bin /home/linuxbrew/.linuxbrew/sbin; do
+    [ -d "$_tp_d" ] && _tuidev_path_before "$_tp_d" brew
+done
+[ -d /usr/local/bin ] && _tuidev_path_before /usr/local/bin sys
+export PATH
+unset _tp_d _tp_rest _tp_part _tp_pre _tp_post _tp_split
+
 agents="${AGENTS_BIN:-$HOME/.local/bin/agents}"
 tuidev="${TUIDEV_BIN:-$HOME/.local/bin/tuidev}"
 herdr="${HERDR_BIN_PATH:-herdr}"

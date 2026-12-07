@@ -54,17 +54,63 @@ _agents_ghostty_ok() {
     [[ ${BASH_REMATCH[1]} -gt 1 || ( ${BASH_REMATCH[1]} -eq 1 && ${BASH_REMATCH[2]} -ge 2 ) ]]
 }
 
+# _agents_path_before PATH ADD TIER — insert ADD into PATH right before the
+# first entry at or below TIER (`local` stops at Homebrew or system dirs;
+# `brew` stops at /usr/local/bin or system dirs; `sys` stops at system dirs),
+# or at the end when none is present. Keeps every caller entry ahead of it.
+_agents_path_before() {
+    local rest="$1" add="$2" tier="$3" part pre="" post="" split=0
+    [[ -n "$add" ]] || { printf '%s\n' "$rest"; return 0; }
+    while :; do
+        case "$rest" in
+            *:*) part="${rest%%:*}"; rest="${rest#*:}" ;;
+            *)   part="$rest"; rest="" ;;
+        esac
+        if [[ $split -eq 0 ]]; then
+            case "$part" in
+                /opt/homebrew/bin|/opt/homebrew/sbin) [[ "$tier" == local ]] && split=1 ;;
+                /usr/local/bin) [[ "$tier" != sys ]] && split=1 ;;
+                /System/Cryptexes/App/usr/bin|/usr/bin|/bin|/usr/sbin|/sbin) split=1 ;;
+            esac
+        fi
+        if [[ $split -eq 0 ]]; then pre+="${pre:+:}$part"; else post+="${post:+:}$part"; fi
+        [[ -n "$rest" ]] || break
+    done
+    if [[ -n "$pre" && -n "$post" ]]; then printf '%s:%s:%s\n' "$pre" "$add" "$post"
+    elif [[ -n "$post" ]]; then printf '%s:%s\n' "$add" "$post"
+    else printf '%s:%s\n' "$pre" "$add"
+    fi
+}
+
+# _agents_term_path — PATH for the window open-term opens. SwiftBar runs menu
+# clicks with macOS's minimal launchd PATH (/usr/bin:/bin:/usr/sbin:/sbin),
+# without ~/.local/bin or Homebrew, so `tuidev update`, `tuidev check`,
+# `agents map` and `agents bar guide` would miss brew, fzf, glow and every
+# Homebrew tool. Keep the caller's existing PATH and order, inserting any
+# missing standard prefixes ahead of the system dirs (~/.local/bin ->
+# /opt/homebrew -> /usr/local -> /usr/bin), matching .zshrc.
+_agents_term_path() {
+    local p="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" add=""
+    case ":$p:" in *":$HOME/.local/bin:"*) ;; *) p="$(_agents_path_before "$p" "$HOME/.local/bin" local)" ;; esac
+    case ":$p:" in *":/opt/homebrew/bin:"*) ;; *) add="/opt/homebrew/bin" ;; esac
+    case ":$p:" in *":/opt/homebrew/sbin:"*) ;; *) add+="${add:+:}/opt/homebrew/sbin" ;; esac
+    p="$(_agents_path_before "$p" "$add" brew)"
+    case ":$p:" in *":/usr/local/bin:"*) ;; *) p="$(_agents_path_before "$p" /usr/local/bin sys)" ;; esac
+    printf '%s\n' "$p"
+}
+
 # _agents_term_argv TERMINAL [--hold] ARGS... — the command (one word per line)
-# that opens a window running `agents ARGS…`. The window gets this PATH and
-# the absolute path of agents, so a login shell's PATH doesn't matter; --hold
-# keeps it open after a one-shot command until a key is pressed. TERMINAL
-# ghostty-window is Ghostty 1.3+'s AppleScript: a window of the instance that
-# runs, printing ok, or down when none runs; its command is /bin/sh words in
-# single quotes, which no character in them can end. Ghostty keeps that
-# window after any command until a key is pressed (wait after command, which
-# it forces for a scripted command anyway), so --hold adds nothing there.
+# that opens a window running `agents ARGS…`. The window gets _agents_term_path
+# and the absolute path of agents, so a login shell's or SwiftBar's minimal
+# PATH doesn't matter; --hold keeps it open after a one-shot command until a
+# key is pressed. TERMINAL ghostty-window is Ghostty 1.3+'s AppleScript: a
+# window of the instance that runs, printing ok, or down when none runs; its
+# command is /bin/sh words in single quotes, which no character in them can
+# end. Ghostty keeps that window after any command until a key is pressed (wait
+# after command, which it forces for a scripted command anyway), so --hold adds
+# nothing there.
 _agents_term_argv() {
-    local term="$1" hold="" inner run cmdline shline="" w; shift
+    local term="$1" hold="" inner tpath run cmdline shline="" w; shift
     [[ "${1:-}" == --hold ]] && { hold=1; shift; }
     if [[ "${1:-}" == tuidev ]]; then
         # The one command that is not `agents ...`: the update the menu offers.
@@ -74,7 +120,8 @@ _agents_term_argv() {
         inner="$(printf '%q ' "$AGENTS_PATH" "$@")"
     fi
     [[ -z "$hold" || "$term" == ghostty-window ]] || inner+="; printf '\\n[press any key to close] '; read -r -s -n 1"
-    run=(/usr/bin/env "PATH=$PATH" /bin/bash -c "$inner")
+    tpath="$(_agents_term_path)"
+    run=(/usr/bin/env "PATH=$tpath" /bin/bash -c "$inner")
     cmdline="$(printf '%q ' "${run[@]}")"
     for w in "${run[@]}"; do shline+="${shline:+ }$(_agents_quote "$w")"; done
     case "$term" in
