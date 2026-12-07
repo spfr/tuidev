@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.31.5] - 2026-12-07
+
 ### Fixed
 
 - **Menu bar views and clicks, Herdr's plugin, `tuidev palette`, and `agents` background jobs include `~/.local/bin` and Homebrew on `PATH`.** SwiftBar, Herdr launched by launchd/systemd, and non-login SSH inherit minimal `PATH`s, breaking post-update health checks, `Jump to session` (`tmux`/`herdr`/`jq`), and `fzf`/`glow` views. [Menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)
