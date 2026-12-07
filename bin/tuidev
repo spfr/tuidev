@@ -428,6 +428,7 @@ _tuidev_rollback() {
 
 cmd_update() {
     local repo reply a what=self
+    _tuidev_ensure_minimal_path
     _tuidev_repo || return 1; repo="$REPLY"
     # --yes, --dry-run and --no-check say how, not what: alone they still mean
     # tuidev itself (update.sh without a what would open its menu).
@@ -691,10 +692,92 @@ _tuidev_palette_rows() {
     _tuidev_row "Cheatsheet" "every key and command" 0 "$cmd"
 }
 
+_tuidev_path_is_minimal() {
+    local _tp_rest="$1" _tp_part _tp_norm
+    while [[ -n "$_tp_rest" ]]; do
+        case "$_tp_rest" in
+            *:*) _tp_part="${_tp_rest%%:*}"; _tp_rest="${_tp_rest#*:}" ;;
+            *)   _tp_part="$_tp_rest"; _tp_rest="" ;;
+        esac
+        [[ -n "$_tp_part" ]] || continue
+        _tp_norm="$_tp_part"
+        while [[ "$_tp_norm" == ?*/ ]]; do _tp_norm="${_tp_norm%/}"; done
+        case "$_tp_norm" in
+            /System/Cryptexes/App/usr/bin|/usr/local/bin|/usr/local/sbin|/usr/bin|/bin|/usr/sbin|/sbin|/usr/local/games|/usr/games) ;;
+            *) return 1 ;;
+        esac
+    done
+    return 0
+}
+
+_tuidev_path_insert() {
+    local _tp_v="$1" _tp_add="$2" _tp_tier="$3" _tp_rest _tp_part _tp_norm _tp_an _tp_pre="" _tp_post="" _tp_split=0
+    _tp_rest="${!_tp_v:-}"
+    [[ -n "$_tp_add" ]] || return 0
+    _tp_an="$_tp_add"
+    while [[ "$_tp_an" == ?*/ ]]; do _tp_an="${_tp_an%/}"; done
+    while [[ -n "$_tp_rest" ]]; do
+        case "$_tp_rest" in
+            *:*) _tp_part="${_tp_rest%%:*}"; _tp_rest="${_tp_rest#*:}" ;;
+            *)   _tp_part="$_tp_rest"; _tp_rest="" ;;
+        esac
+        [[ -n "$_tp_part" ]] || continue
+        _tp_norm="$_tp_part"
+        while [[ "$_tp_norm" == ?*/ ]]; do _tp_norm="${_tp_norm%/}"; done
+        [[ "$_tp_norm" != "$_tp_an" ]] || return 0
+        if [[ $_tp_split -eq 0 ]]; then
+            case "$_tp_norm" in
+                "$HOME/.cargo/bin")
+                    [[ "$_tp_tier" == local ]] && _tp_split=1 ;;
+                /opt/homebrew/bin|/home/linuxbrew/.linuxbrew/bin|"$HOME/.linuxbrew/bin")
+                    case "$_tp_tier" in local|cargo) _tp_split=1 ;; esac ;;
+                /opt/homebrew/sbin|/home/linuxbrew/.linuxbrew/sbin|"$HOME/.linuxbrew/sbin")
+                    case "$_tp_tier" in local|cargo|brew-bin) _tp_split=1 ;; esac ;;
+                /usr/local/bin)
+                    case "$_tp_tier" in local|cargo|brew-bin|brew-sbin) _tp_split=1 ;; esac ;;
+                /usr/local/sbin)
+                    case "$_tp_tier" in local|cargo|brew-bin|brew-sbin|usr-local) _tp_split=1 ;; esac ;;
+                /System/Cryptexes/App/usr/bin|/usr/bin|/bin|/usr/sbin|/sbin)
+                    _tp_split=1 ;;
+            esac
+        fi
+        if [[ $_tp_split -eq 0 ]]; then _tp_pre+="${_tp_pre:+:}$_tp_part"
+        else _tp_post+="${_tp_post:+:}$_tp_part"; fi
+    done
+    if [[ -n "$_tp_pre" && -n "$_tp_post" ]]; then printf -v "$_tp_v" '%s:%s:%s' "$_tp_pre" "$_tp_add" "$_tp_post"
+    elif [[ -n "$_tp_post" ]]; then printf -v "$_tp_v" '%s:%s' "$_tp_add" "$_tp_post"
+    elif [[ -n "$_tp_pre" ]]; then printf -v "$_tp_v" '%s:%s' "$_tp_pre" "$_tp_add"
+    else printf -v "$_tp_v" '%s' "$_tp_add"
+    fi
+}
+
+_tuidev_ensure_minimal_path() {
+    _tuidev_path_is_minimal "${PATH:-}" || return 0
+    local p="${PATH:-}" d
+    [[ -n "${p//:/}" ]] || p="/usr/bin:/bin:/usr/sbin:/sbin"
+    _tuidev_path_insert p "$HOME/.local/bin" local
+    [[ ! -d "$HOME/.cargo/bin" ]] || _tuidev_path_insert p "$HOME/.cargo/bin" cargo
+    for d in /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin "$HOME/.linuxbrew/bin"; do
+        [[ ! -d "$d" ]] || _tuidev_path_insert p "$d" brew-bin
+    done
+    for d in /opt/homebrew/sbin /home/linuxbrew/.linuxbrew/sbin "$HOME/.linuxbrew/sbin"; do
+        [[ ! -d "$d" ]] || _tuidev_path_insert p "$d" brew-sbin
+    done
+    [[ ! -d /usr/local/bin ]] || _tuidev_path_insert p /usr/local/bin usr-local
+    [[ ! -d /usr/local/sbin ]] || _tuidev_path_insert p /usr/local/sbin usr-sbin
+    export PATH="$p"
+}
+
 cmd_palette() {
-    local rows pick="" cmd pause reply list=()
-    # A Herdr server started by launchd or systemd may not have it on PATH.
-    case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
+    local rows pick="" cmd pause reply list=() p="${PATH:-}"
+    if _tuidev_path_is_minimal "$p"; then
+        _tuidev_ensure_minimal_path
+    else
+        # A Herdr server started by launchd or systemd may not have ~/.local/bin
+        # on PATH; keep custom/test PATHs isolated otherwise.
+        _tuidev_path_insert p "$HOME/.local/bin" local
+        export PATH="$p"
+    fi
     rows="$(_tuidev_palette_rows)"
     [[ -n "$rows" ]] || _tuidev_die "nothing to show"
     if [[ "${1:-}" == --list ]]; then printf '%s\n' "$rows"; return 0; fi

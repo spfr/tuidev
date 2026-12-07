@@ -397,11 +397,19 @@ printf '# t\n' > "$tmp/t.md"
 if tuidev md "$tmp/none.md" 2>/dev/null; then fail "md read a missing file"; fi
 rm -f "$BIN/glow" "$tmp/t.md"
 rm -rf "$weird" "$BIN/rec" "$BIN/tuidev"
-# ~/.local/bin is searched even when PATH lacks it (a Herdr server started by launchd).
+# ~/.local/bin is searched even when PATH lacks it (a Herdr server started by launchd),
+# and under a minimal system PATH palette --list also finds Homebrew tools without
+# breaking custom/isolated PATH behavior.
 printf '#!/bin/bash\n' > "$HOME/.local/bin/agents"; chmod +x "$HOME/.local/bin/agents"
 rows="$(tuidev palette --list)"; [[ "$rows" == *"Who needs me"* ]] || fail "palette did not look in ~/.local/bin"
+rows_min="$(PATH=/usr/bin:/bin:/usr/sbin:/sbin tuidev palette --list)"; [[ "$rows_min" == *"Who needs me"* ]] || fail "palette minimal PATH missed ~/.local/bin"
+if [[ -x /opt/homebrew/bin/fzf ]]; then
+    out_fzf="$(FZF_DEFAULT_OPTS="--filter=nonexistent_xyz" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$SH" "$TUIDEV" palette </dev/null 2>&1)" \
+        || fail "palette minimal PATH failed with fzf: $out_fzf"
+    [[ "$out_fzf" != *"Number (enter quits):"* ]] || fail "palette minimal PATH did not find /opt/homebrew/bin/fzf"
+fi
 rm -f "$HOME/.local/bin/agents"
-pass "palette: theme rows only for safe names, a quoted Cheatsheet command, ~/.local/bin on PATH"
+pass "palette: theme rows only for safe names, a quoted Cheatsheet command, ~/.local/bin and minimal PATH enrichment"
 # No repo and nothing else on PATH: nothing to show.
 reset; rc=0; err="$(tuidev palette --list 2>&1)" || rc=$?
 [[ "$rc" == 1 && "$err" == *"nothing to show"* ]] || fail "empty palette: $rc $err"
@@ -590,7 +598,19 @@ out="$(CURL_OUT="$TAG/v3.10.0" tuidev update --ask <<< n)"
 : > "$CALLS"; setcache "3.10.0 99999999 1"
 out="$(CURL_RC=7 tuidev update --ask <<< n 2>&1)"
 [[ "$out" == *"could not reach"* && "$out" == *"3.10.0 is out"* ]] || fail "--ask offline: $out"
-pass "update: no args is --self, flags pass through, --ask asks and only y updates"
+# Non-login SSH `tuidev update` enriches minimal PATHs while leaving custom PATHs alone.
+printf '#!/bin/bash\nprintf "%%s\\n" "$PATH" > "%s/update.path"\n' "$tmp" > "$tmp/clone/scripts/update.sh"
+chmod +x "$tmp/clone/scripts/update.sh"
+PATH=/usr/bin:/bin:/usr/sbin:/sbin "$SH" "$TUIDEV" update >/dev/null
+up_p="$(cat "$tmp/update.path")"
+[[ "$up_p" == "$HOME/.local/bin:"*":/usr/bin:/bin:/usr/sbin:/sbin" ]] || fail "update minimal PATH: $up_p"
+[[ ! -d /opt/homebrew/bin || ":$up_p:" == *":/opt/homebrew/bin:"* ]] || fail "update minimal PATH missed /opt/homebrew/bin: $up_p"
+PATH="/custom/bin:/usr/bin:/bin" "$SH" "$TUIDEV" update >/dev/null
+up_p="$(cat "$tmp/update.path")"
+[[ "$up_p" == "/custom/bin:/usr/bin:/bin" ]] || fail "update altered custom PATH: $up_p"
+rm -f "$tmp/update.path"
+fixture "$tmp/clone" 3.9.0
+pass "update: no args is --self, flags pass through, --ask asks and only y updates, minimal PATH enriched"
 
 # --rollback
 reset

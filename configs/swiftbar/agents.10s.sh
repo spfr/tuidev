@@ -65,7 +65,54 @@
 # Each run under SwiftBar leaves bar.alive in the run directory (SwiftBar's
 # pid), so a poke never launches a SwiftBar that is not running.
 
-export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+_bar_path_insert() {
+    local _bp_add="$1" _bp_tier="$2" _bp_rest="$PATH" _bp_part _bp_norm _bp_an _bp_pre="" _bp_post="" _bp_split=0
+    [[ -n "$_bp_add" ]] || return 0
+    _bp_an="$_bp_add"
+    while [[ "$_bp_an" == ?*/ ]]; do _bp_an="${_bp_an%/}"; done
+    while [[ -n "$_bp_rest" ]]; do
+        case "$_bp_rest" in
+            *:*) _bp_part="${_bp_rest%%:*}"; _bp_rest="${_bp_rest#*:}" ;;
+            *)   _bp_part="$_bp_rest"; _bp_rest="" ;;
+        esac
+        [[ -n "$_bp_part" ]] || continue
+        _bp_norm="$_bp_part"
+        while [[ "$_bp_norm" == ?*/ ]]; do _bp_norm="${_bp_norm%/}"; done
+        [[ "$_bp_norm" != "$_bp_an" ]] || return 0
+        if [[ $_bp_split -eq 0 ]]; then
+            case "$_bp_tier:$_bp_norm" in
+                first:*)
+                    _bp_split=1 ;;
+                cargo:/opt/homebrew/bin)
+                    _bp_split=1 ;;
+                cargo:/opt/homebrew/sbin|brew-bin:/opt/homebrew/sbin)
+                    _bp_split=1 ;;
+                cargo:/usr/local/bin|brew-bin:/usr/local/bin|brew-sbin:/usr/local/bin)
+                    _bp_split=1 ;;
+                cargo:/usr/local/sbin|brew-bin:/usr/local/sbin|brew-sbin:/usr/local/sbin|usr-local:/usr/local/sbin)
+                    _bp_split=1 ;;
+                *:/System/Cryptexes/App/usr/bin|*:/usr/bin|*:/bin|*:/usr/sbin|*:/sbin)
+                    _bp_split=1 ;;
+            esac
+        fi
+        if [[ $_bp_split -eq 0 ]]; then _bp_pre+="${_bp_pre:+:}$_bp_part"
+        else _bp_post+="${_bp_post:+:}$_bp_part"; fi
+    done
+    if [[ -n "$_bp_pre" && -n "$_bp_post" ]]; then PATH="$_bp_pre:$_bp_add:$_bp_post"
+    elif [[ -n "$_bp_post" ]]; then PATH="$_bp_add:$_bp_post"
+    elif [[ -n "$_bp_pre" ]]; then PATH="$_bp_pre:$_bp_add"
+    else PATH="$_bp_add"
+    fi
+}
+[[ -n "${PATH//:/}" ]] || PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+_bar_path_insert "$HOME/.local/bin" first
+[[ ! -d "$HOME/.cargo/bin" ]] || _bar_path_insert "$HOME/.cargo/bin" cargo
+_bar_path_insert /opt/homebrew/bin brew-bin
+_bar_path_insert /opt/homebrew/sbin brew-sbin
+_bar_path_insert /usr/local/bin usr-local
+_bar_path_insert /usr/local/sbin usr-sbin
+export PATH
+unset -f _bar_path_insert
 # A refresh can come every few seconds, so the plugin forks as little as it
 # can: one `agents tsv`, one awk for the jobs, a clock read, and one `mv` that
 # keeps the output for the next open. Everything else is bash builtins

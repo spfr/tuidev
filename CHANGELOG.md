@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Updates and views opened from the menu bar (or Herdr's plugin) include `~/.local/bin` and Homebrew on `PATH`.** SwiftBar clicks and Herdr plugin panes run with launchd's minimal `PATH`, so the post-update health check reported Homebrew and every Homebrew-installed core tool missing. [Menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)
+- **Menu bar views and clicks, Herdr's plugin, `tuidev palette`, and `agents` background jobs include `~/.local/bin` and Homebrew on `PATH`.** SwiftBar, Herdr launched by launchd/systemd, and non-login SSH inherit minimal `PATH`s, breaking post-update health checks, `Jump to session` (`tmux`/`herdr`/`jq`), and `fzf`/`glow` views. [Menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)
 
 ## [3.31.4] - 2026-12-05
 

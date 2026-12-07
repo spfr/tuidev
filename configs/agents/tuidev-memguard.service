@@ -14,7 +14,7 @@ Description=The memory guard (agents mem guard)
 
 [Service]
 ExecStart=/bin/bash %h/.local/bin/agents mem guard
-Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin
 # Restarted when it fails (a second guard waits a minute, then fails, and
 # is tried again); not after AGENTS_MEM_GUARD=off, which exits 0.
 Restart=on-failure

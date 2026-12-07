@@ -201,7 +201,7 @@ _monitoring_swiftbar() {
 _monitoring_launchagent_file() {
     local label="$1" plist="$HOME/Library/LaunchAgents/$1.plist" tmp
     local log="$HOME/Library/Logs/$2.log"
-    local path="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    local path="$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
     print_step "installing $3 (LaunchAgent) -> $plist"
     tmp="$(mktemp "${TMPDIR:-/tmp}/tuidev-launchagent.XXXXXX")"
     sed -e "s|@AGENTS@|$HOME/.local/bin/agents|" -e "s|@PATH@|$path|" -e "s|@LOG@|$log|" \

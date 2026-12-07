@@ -30,39 +30,59 @@
 # would miss them. Insert any missing standard prefixes ahead of system dirs,
 # keeping existing caller entries and order (POSIX sh, zero forks).
 _tuidev_path_before() {
-    case ":$PATH:" in *":$1:"*) return 0 ;; esac
-    _tp_rest="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" _tp_pre="" _tp_post="" _tp_split=0
-    while :; do
+    [ -n "$1" ] || return 0
+    _tp_an="$1"
+    while :; do case "$_tp_an" in ?*/) _tp_an="${_tp_an%/}" ;; *) break ;; esac; done
+    _tp_rest="$PATH" _tp_pre="" _tp_post="" _tp_split=0
+    while [ -n "$_tp_rest" ]; do
         case "$_tp_rest" in
             *:*) _tp_part="${_tp_rest%%:*}"; _tp_rest="${_tp_rest#*:}" ;;
             *)   _tp_part="$_tp_rest"; _tp_rest="" ;;
         esac
+        [ -n "$_tp_part" ] || continue
+        _tp_norm="$_tp_part"
+        while :; do case "$_tp_norm" in ?*/) _tp_norm="${_tp_norm%/}" ;; *) break ;; esac; done
+        [ "$_tp_norm" != "$_tp_an" ] || return 0
         if [ "$_tp_split" = 0 ]; then
-            case "$_tp_part" in
-                /opt/homebrew/bin|/opt/homebrew/sbin|/home/linuxbrew/.linuxbrew/bin|/home/linuxbrew/.linuxbrew/sbin)
+            case "$_tp_norm" in
+                "$HOME/.cargo/bin")
                     [ "$2" = local ] && _tp_split=1 ;;
+                /opt/homebrew/bin|/home/linuxbrew/.linuxbrew/bin|"$HOME/.linuxbrew/bin")
+                    case "$2" in local|cargo) _tp_split=1 ;; esac ;;
+                /opt/homebrew/sbin|/home/linuxbrew/.linuxbrew/sbin|"$HOME/.linuxbrew/sbin")
+                    case "$2" in local|cargo|brew-bin) _tp_split=1 ;; esac ;;
                 /usr/local/bin)
-                    [ "$2" != sys ] && _tp_split=1 ;;
+                    case "$2" in local|cargo|brew-bin|brew-sbin) _tp_split=1 ;; esac ;;
+                /usr/local/sbin)
+                    case "$2" in local|cargo|brew-bin|brew-sbin|usr-local) _tp_split=1 ;; esac ;;
                 /System/Cryptexes/App/usr/bin|/usr/bin|/bin|/usr/sbin|/sbin)
                     _tp_split=1 ;;
             esac
         fi
         if [ "$_tp_split" = 0 ]; then _tp_pre="${_tp_pre:+$_tp_pre:}$_tp_part"
         else _tp_post="${_tp_post:+$_tp_post:}$_tp_part"; fi
-        [ -n "$_tp_rest" ] || break
     done
     if [ -n "$_tp_pre" ] && [ -n "$_tp_post" ]; then PATH="$_tp_pre:$1:$_tp_post"
     elif [ -n "$_tp_post" ]; then PATH="$1:$_tp_post"
-    else PATH="$_tp_pre:$1"
+    elif [ -n "$_tp_pre" ]; then PATH="$_tp_pre:$1"
+    else PATH="$1"
     fi
 }
-_tuidev_path_before "$HOME/.local/bin" local
-for _tp_d in /opt/homebrew/bin /opt/homebrew/sbin /home/linuxbrew/.linuxbrew/bin /home/linuxbrew/.linuxbrew/sbin; do
-    [ -d "$_tp_d" ] && _tuidev_path_before "$_tp_d" brew
-done
-[ -d /usr/local/bin ] && _tuidev_path_before /usr/local/bin sys
-export PATH
-unset _tp_d _tp_rest _tp_part _tp_pre _tp_post _tp_split
+_tuidev_enrich_path() {
+    case "${PATH:-}" in *[!:]*) ;; *) PATH="/usr/bin:/bin:/usr/sbin:/sbin" ;; esac
+    _tuidev_path_before "$HOME/.local/bin" local
+    [ ! -d "$HOME/.cargo/bin" ] || _tuidev_path_before "$HOME/.cargo/bin" cargo
+    for _tp_d in /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin "$HOME/.linuxbrew/bin"; do
+        [ -d "$_tp_d" ] && _tuidev_path_before "$_tp_d" brew-bin
+    done
+    for _tp_d in /opt/homebrew/sbin /home/linuxbrew/.linuxbrew/sbin "$HOME/.linuxbrew/sbin"; do
+        [ -d "$_tp_d" ] && _tuidev_path_before "$_tp_d" brew-sbin
+    done
+    [ ! -d /usr/local/bin ] || _tuidev_path_before /usr/local/bin usr-local
+    [ ! -d /usr/local/sbin ] || _tuidev_path_before /usr/local/sbin usr-sbin
+    export PATH
+    unset _tp_d _tp_rest _tp_part _tp_norm _tp_an _tp_pre _tp_post _tp_split
+}
 
 agents="${AGENTS_BIN:-$HOME/.local/bin/agents}"
 tuidev="${TUIDEV_BIN:-$HOME/.local/bin/tuidev}"
@@ -70,16 +90,19 @@ herdr="${HERDR_BIN_PATH:-herdr}"
 plugin="${HERDR_PLUGIN_ID:-tuidev.link}"
 case "${1:-}" in
     startup)
+        _tuidev_enrich_path
         # The sync starts the check itself when it is due (lib/agents/release.sh).
         [ ! -x "$agents" ] || exec "$agents" herdr sync -q </dev/null
         [ ! -x "$tuidev" ] || "$tuidev" latest --if-due --notify </dev/null >/dev/null 2>&1 &
         exit 0 ;;
     palette|update)
+        _tuidev_enrich_path
         exec "$herdr" plugin pane open --plugin "$plugin" --entrypoint "$1" ;;
     palette-pane|update-pane)
         if [ ! -x "$tuidev" ]; then
             echo "tuidev.link: $tuidev is missing (re-run the installer)" >&2; exit 1
         fi
+        _tuidev_enrich_path
         # An update re-links this plugin; a hangup from that must not stop it
         # halfway (an ignored signal stays ignored in what this starts).
         trap '' HUP
@@ -92,6 +115,7 @@ esac
 case "${1:-}" in
     sync|sync-poke)
         [ -x "$agents" ] || exit 0
+        _tuidev_enrich_path
         # An open board reloads now: one listens while its record is in the
         # run dir's board/ (config.sh's AGENTS_RUN_DIR default). No record, no
         # process; the poke runs beside the sync, so a hook never waits on it.
@@ -107,12 +131,14 @@ case "${1:-}" in
         [ -x "$agents" ] || exit 0
         f="$(printf '%s' "$HERDR_PANE_ID" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')"
         [ -e "${AGENTS_RUN_DIR:-${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}/run}/hc-mirror.started/$f" ] || exit 0
+        _tuidev_enrich_path
         exec "$agents" hc mirror fit -q </dev/null ;;
 esac
 if [ ! -x "$agents" ]; then
     echo "tuidev.link: $agents is missing (tuidev install --pack monitoring)" >&2
     exit 1
 fi
+_tuidev_enrich_path
 case "${1:-}" in
     click)
         [ -n "${HERDR_PLUGIN_CLICKED_URL:-}" ] || { echo "tuidev.link: no clicked link" >&2; exit 1; }

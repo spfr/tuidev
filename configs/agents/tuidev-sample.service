@@ -15,7 +15,7 @@ Description=agents sample, once a minute (history, tokens, waits, limits)
 [Service]
 Type=oneshot
 ExecStart=/bin/bash %h/.local/bin/agents sample --scheduled
-Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin
 Nice=10
 IOSchedulingClass=idle
 # What agents writes is a warning; systemd's own lines about each run
