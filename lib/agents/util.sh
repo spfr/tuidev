@@ -13,7 +13,7 @@
 #   _agents_strftime, _agents_field, _agents_quote, _agents_timeout, _agents_bg,
 #   _agents_bg_wait, _agents_detach, _agents_lock, _agents_unlock,
 #   _agents_holder_check, _agents_mypid, _AGENTS_MINUTE_DUE, _agents_stamp_age, _agents_replace,
-#   _agents_rm_if_same.
+#   _agents_rm_if_same, _agents_path_insert, _agents_path_is_minimal, _agents_ensure_path.
 
 # A process named across time: PID@START, START being its start time as
 # snapshot.sh records it (ps's lstart, spaces as underscores), so a pid
@@ -387,3 +387,93 @@ _agents_no_desktop_login() {
     [[ "$_AGENTS_NOGUI" == true ]]
 }
 _AGENTS_NO_GUI_WHY="no desktop login for this account (SSH?): launchd starts it at your next login"
+
+# _agents_path_insert VAR ADD TIER — insert ADD into the colon-separated PATH
+# held in variable VAR right before the first entry at or below TIER
+# (`local` > `cargo` > `brew-bin` > `brew-sbin` > `usr-local` > `usr-sbin` >
+# system dirs), or at the end when none is present. No-op if ADD (ignoring
+# trailing slashes) is already present; skips empty segments and never emits a
+# leading colon. Zero forks, bash 3.2-safe.
+_agents_path_insert() {
+    local _ap_v="$1" _ap_add="$2" _ap_tier="$3" _ap_rest _ap_part _ap_norm _ap_an _ap_pre="" _ap_post="" _ap_split=0
+    _ap_rest="${!_ap_v:-}"
+    [[ -n "$_ap_add" ]] || return 0
+    _ap_an="$_ap_add"
+    while [[ "$_ap_an" == ?*/ ]]; do _ap_an="${_ap_an%/}"; done
+    while [[ -n "$_ap_rest" ]]; do
+        case "$_ap_rest" in
+            *:*) _ap_part="${_ap_rest%%:*}"; _ap_rest="${_ap_rest#*:}" ;;
+            *)   _ap_part="$_ap_rest"; _ap_rest="" ;;
+        esac
+        [[ -n "$_ap_part" ]] || continue
+        _ap_norm="$_ap_part"
+        while [[ "$_ap_norm" == ?*/ ]]; do _ap_norm="${_ap_norm%/}"; done
+        [[ "$_ap_norm" != "$_ap_an" ]] || return 0
+        if [[ $_ap_split -eq 0 ]]; then
+            case "$_ap_norm" in
+                "$HOME/.cargo/bin")
+                    [[ "$_ap_tier" == local ]] && _ap_split=1 ;;
+                /opt/homebrew/bin|/home/linuxbrew/.linuxbrew/bin|"$HOME/.linuxbrew/bin")
+                    case "$_ap_tier" in local|cargo) _ap_split=1 ;; esac ;;
+                /opt/homebrew/sbin|/home/linuxbrew/.linuxbrew/sbin|"$HOME/.linuxbrew/sbin")
+                    case "$_ap_tier" in local|cargo|brew-bin) _ap_split=1 ;; esac ;;
+                /usr/local/bin)
+                    case "$_ap_tier" in local|cargo|brew-bin|brew-sbin) _ap_split=1 ;; esac ;;
+                /usr/local/sbin)
+                    case "$_ap_tier" in local|cargo|brew-bin|brew-sbin|usr-local) _ap_split=1 ;; esac ;;
+                /System/Cryptexes/App/usr/bin|/usr/bin|/bin|/usr/sbin|/sbin)
+                    _ap_split=1 ;;
+            esac
+        fi
+        if [[ $_ap_split -eq 0 ]]; then _ap_pre+="${_ap_pre:+:}$_ap_part"
+        else _ap_post+="${_ap_post:+:}$_ap_part"; fi
+    done
+    if [[ -n "$_ap_pre" && -n "$_ap_post" ]]; then printf -v "$_ap_v" '%s:%s:%s' "$_ap_pre" "$_ap_add" "$_ap_post"
+    elif [[ -n "$_ap_post" ]]; then printf -v "$_ap_v" '%s:%s' "$_ap_add" "$_ap_post"
+    elif [[ -n "$_ap_pre" ]]; then printf -v "$_ap_v" '%s:%s' "$_ap_pre" "$_ap_add"
+    else printf -v "$_ap_v" '%s' "$_ap_add"
+    fi
+}
+
+# _agents_path_is_minimal PATH — true when every non-empty segment of PATH is
+# a stock OS/system directory (launchd, systemd, non-login sshd, /etc/paths),
+# or when PATH is empty.
+_agents_path_is_minimal() {
+    local _ap_rest="$1" _ap_part _ap_norm
+    while [[ -n "$_ap_rest" ]]; do
+        case "$_ap_rest" in
+            *:*) _ap_part="${_ap_rest%%:*}"; _ap_rest="${_ap_rest#*:}" ;;
+            *)   _ap_part="$_ap_rest"; _ap_rest="" ;;
+        esac
+        [[ -n "$_ap_part" ]] || continue
+        _ap_norm="$_ap_part"
+        while [[ "$_ap_norm" == ?*/ ]]; do _ap_norm="${_ap_norm%/}"; done
+        case "$_ap_norm" in
+            /System/Cryptexes/App/usr/bin|/usr/local/bin|/usr/local/sbin|/usr/bin|/bin|/usr/sbin|/sbin|/usr/local/games|/usr/games) ;;
+            *) return 1 ;;
+        esac
+    done
+    return 0
+}
+
+# _agents_ensure_path — when `agents` runs directly under a minimal system
+# PATH (SwiftBar menu clicks, non-login SSH from `map`/`board`, launchd/systemd),
+# insert ~/.local/bin and existing user/Homebrew prefixes ahead of system dirs.
+# Leaves custom/caller/test PATHs and AGENTS_TESTING runs untouched.
+_agents_ensure_path() {
+    [[ -z "${AGENTS_TESTING:-}" ]] || return 0
+    _agents_path_is_minimal "${PATH:-}" || return 0
+    local p="${PATH:-}" d
+    [[ -n "${p//:/}" ]] || p="/usr/bin:/bin:/usr/sbin:/sbin"
+    _agents_path_insert p "$HOME/.local/bin" local
+    [[ ! -d "$HOME/.cargo/bin" ]] || _agents_path_insert p "$HOME/.cargo/bin" cargo
+    for d in /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin "$HOME/.linuxbrew/bin"; do
+        [[ ! -d "$d" ]] || _agents_path_insert p "$d" brew-bin
+    done
+    for d in /opt/homebrew/sbin /home/linuxbrew/.linuxbrew/sbin "$HOME/.linuxbrew/sbin"; do
+        [[ ! -d "$d" ]] || _agents_path_insert p "$d" brew-sbin
+    done
+    [[ ! -d /usr/local/bin ]] || _agents_path_insert p /usr/local/bin usr-local
+    [[ ! -d /usr/local/sbin ]] || _agents_path_insert p /usr/local/sbin usr-sbin
+    export PATH="$p"
+}

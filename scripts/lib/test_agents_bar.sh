@@ -399,4 +399,20 @@ pass "a working session nothing reports on (Codex or agy outside Herdr) brings t
 ) || exit 1
 pass "agents sample and auto-reap are due 55 s after the last: a 60 s timer whose clock reads land a second early runs them every minute, not every other"
 
+# SwiftBar plugin PATH enrichment: under launchd minimal PATH, inserts
+# ~/.local/bin and Homebrew bin/sbin ahead of system dirs while preserving
+# caller prefixes (like test stubs in $tmp/bin) ahead of Homebrew/system dirs.
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nprintf "%%s\\n" "$PATH" > "%s/bar.seen.path"\nexit 1\n' "$tmp" > "$tmp/bar-agents-path"; chmod +x "$tmp/bar-agents-path"
+PATH="/usr/bin:/bin:/usr/sbin:/sbin" AGENTS_BIN="$tmp/bar-agents-path" bash "$PLUGIN" >/dev/null || fail "plugin minimal PATH run failed"
+bar_p="$(cat "$tmp/bar.seen.path")"
+[[ "$bar_p" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin" ]] \
+    || fail "plugin minimal PATH: $bar_p"
+PATH="$tmp/bin:/usr/bin:/bin" AGENTS_BIN="$tmp/bar-agents-path" bash "$PLUGIN" >/dev/null || fail "plugin caller prefix run failed"
+bar_p="$(cat "$tmp/bar.seen.path")"
+[[ "$bar_p" == "$HOME/.local/bin:$tmp/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin" ]] \
+    || fail "plugin caller prefix moved: $bar_p"
+rm -f "$tmp/bar-agents-path" "$tmp/bar.seen.path"
+pass "the SwiftBar plugin enriches minimal PATH with ~/.local/bin and Homebrew while preserving caller prefixes"
+
 echo "All agents bar tests passed."

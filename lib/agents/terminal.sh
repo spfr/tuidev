@@ -10,7 +10,7 @@
 # tty) and can be the one a notification's click brings forward.
 #
 # Uses: config.sh (AGENTS_TERMINAL, AGENTS_PATH), util.sh (_agents_quote,
-#   _agents_timeout).
+#   _agents_timeout, _agents_path_insert).
 # Public: agents_open_term, agents_terminal.
 
 # _agents_app_dirs — where .app bundles are looked for (a test may override).
@@ -54,48 +54,22 @@ _agents_ghostty_ok() {
     [[ ${BASH_REMATCH[1]} -gt 1 || ( ${BASH_REMATCH[1]} -eq 1 && ${BASH_REMATCH[2]} -ge 2 ) ]]
 }
 
-# _agents_path_before PATH ADD TIER — insert ADD into PATH right before the
-# first entry at or below TIER (`local` stops at Homebrew or system dirs;
-# `brew` stops at /usr/local/bin or system dirs; `sys` stops at system dirs),
-# or at the end when none is present. Keeps every caller entry ahead of it.
-_agents_path_before() {
-    local rest="$1" add="$2" tier="$3" part pre="" post="" split=0
-    [[ -n "$add" ]] || { printf '%s\n' "$rest"; return 0; }
-    while :; do
-        case "$rest" in
-            *:*) part="${rest%%:*}"; rest="${rest#*:}" ;;
-            *)   part="$rest"; rest="" ;;
-        esac
-        if [[ $split -eq 0 ]]; then
-            case "$part" in
-                /opt/homebrew/bin|/opt/homebrew/sbin) [[ "$tier" == local ]] && split=1 ;;
-                /usr/local/bin) [[ "$tier" != sys ]] && split=1 ;;
-                /System/Cryptexes/App/usr/bin|/usr/bin|/bin|/usr/sbin|/sbin) split=1 ;;
-            esac
-        fi
-        if [[ $split -eq 0 ]]; then pre+="${pre:+:}$part"; else post+="${post:+:}$part"; fi
-        [[ -n "$rest" ]] || break
-    done
-    if [[ -n "$pre" && -n "$post" ]]; then printf '%s:%s:%s\n' "$pre" "$add" "$post"
-    elif [[ -n "$post" ]]; then printf '%s:%s\n' "$add" "$post"
-    else printf '%s:%s\n' "$pre" "$add"
-    fi
-}
-
 # _agents_term_path — PATH for the window open-term opens. SwiftBar runs menu
 # clicks with macOS's minimal launchd PATH (/usr/bin:/bin:/usr/sbin:/sbin),
 # without ~/.local/bin or Homebrew, so `tuidev update`, `tuidev check`,
 # `agents map` and `agents bar guide` would miss brew, fzf, glow and every
 # Homebrew tool. Keep the caller's existing PATH and order, inserting any
 # missing standard prefixes ahead of the system dirs (~/.local/bin ->
-# /opt/homebrew -> /usr/local -> /usr/bin), matching .zshrc.
+# ~/.cargo/bin -> /opt/homebrew -> /usr/local -> /usr/bin), matching .zshrc.
 _agents_term_path() {
-    local p="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" add=""
-    case ":$p:" in *":$HOME/.local/bin:"*) ;; *) p="$(_agents_path_before "$p" "$HOME/.local/bin" local)" ;; esac
-    case ":$p:" in *":/opt/homebrew/bin:"*) ;; *) add="/opt/homebrew/bin" ;; esac
-    case ":$p:" in *":/opt/homebrew/sbin:"*) ;; *) add+="${add:+:}/opt/homebrew/sbin" ;; esac
-    p="$(_agents_path_before "$p" "$add" brew)"
-    case ":$p:" in *":/usr/local/bin:"*) ;; *) p="$(_agents_path_before "$p" /usr/local/bin sys)" ;; esac
+    local p="${PATH:-}"
+    [[ -n "${p//:/}" ]] || p="/usr/bin:/bin:/usr/sbin:/sbin"
+    _agents_path_insert p "$HOME/.local/bin" local
+    [[ ! -d "$HOME/.cargo/bin" ]] || _agents_path_insert p "$HOME/.cargo/bin" cargo
+    _agents_path_insert p /opt/homebrew/bin brew-bin
+    _agents_path_insert p /opt/homebrew/sbin brew-sbin
+    _agents_path_insert p /usr/local/bin usr-local
+    _agents_path_insert p /usr/local/sbin usr-sbin
     printf '%s\n' "$p"
 }
 

@@ -162,10 +162,12 @@ unset _agents_m _agents_missing _agents_load
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     if [[ -n "$_AGENTS_FAST_CALL" ]]; then
+        [[ "$_AGENTS_FAST_CALL" == agents_hc_auto ]] || _agents_ensure_path
         shift "$_AGENTS_FAST_N"
         # The function's name, then any word the row gives it.
         $_AGENTS_FAST_CALL "$@"
         exit
     fi
+    [[ "${1:-}" == hc && "${2:-}" == auto ]] || _agents_ensure_path
     agents_main "$@"
 fi

@@ -453,16 +453,39 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$tmp/tuidev.rec" ]] && break; sleep 0.1
 [[ "$(cat "$tmp/tuidev.rec" 2>&1)" == "latest --if-due --notify" ]] || fail "startup without agents: $(cat "$tmp/tuidev.rec" 2>&1)"
 rm -f "$tmp/stub" "$tmp/tuidev.rec"
 # Under a launchd/systemd minimal PATH, run.sh adds ~/.local/bin (and any
-# existing Homebrew/local prefixes) ahead of /usr/bin, preserving caller prefixes.
+# existing Homebrew/local/cargo prefixes) ahead of /usr/bin, preserving caller
+# prefixes, avoiding duplicates on trailing slashes, and skipping enrichment on
+# fast `fit` bailouts.
 printf '#!/bin/sh\nprintf "%%s\\n" "$PATH" > "%s/seen.path"\n' "$tmp" > "$tmp/tuidev-path"; chmod +x "$tmp/tuidev-path"
 PATH=/usr/bin:/bin TUIDEV_BIN="$tmp/tuidev-path" sh "$plugin/run.sh" update-pane </dev/null >/dev/null || fail "run.sh update-pane failed"
 seen_p="$(cat "$tmp/seen.path")"
 [[ "$seen_p" == "$HOME/.local/bin:"*":/usr/bin:/bin" ]] || fail "run.sh update-pane minimal PATH: $seen_p"
 [[ ! -d /opt/homebrew/bin || ":$seen_p:" == *":/opt/homebrew/bin:"* ]] || fail "run.sh update-pane missed /opt/homebrew/bin: $seen_p"
+[[ ! -d /opt/homebrew/sbin || ":$seen_p:" == *":/opt/homebrew/sbin:"* ]] || fail "run.sh update-pane missed /opt/homebrew/sbin: $seen_p"
 [[ ! -d /usr/local/bin || ":$seen_p:" == *":/usr/local/bin:"* ]] || fail "run.sh update-pane missed /usr/local/bin: $seen_p"
+[[ ! -d /usr/local/sbin || ":$seen_p:" == *":/usr/local/sbin:"* ]] || fail "run.sh update-pane missed /usr/local/sbin: $seen_p"
 PATH="/custom/bin:/usr/bin:/bin" TUIDEV_BIN="$tmp/tuidev-path" sh "$plugin/run.sh" update-pane </dev/null >/dev/null || fail "run.sh update-pane caller prefix failed"
 seen_p="$(cat "$tmp/seen.path")"
 [[ "$seen_p" == "/custom/bin:$HOME/.local/bin:"*":/usr/bin:/bin" ]] || fail "run.sh update-pane moved caller prefix: $seen_p"
+PATH="/dir with spaces:/usr/bin:/bin" TUIDEV_BIN="$tmp/tuidev-path" sh "$plugin/run.sh" update-pane </dev/null >/dev/null || fail "run.sh update-pane spaces failed"
+seen_p="$(cat "$tmp/seen.path")"
+[[ "$seen_p" == "/dir with spaces:$HOME/.local/bin:"*":/usr/bin:/bin" ]] || fail "run.sh update-pane spaces: $seen_p"
+PATH=":" TUIDEV_BIN="$tmp/tuidev-path" /bin/sh "$plugin/run.sh" update-pane </dev/null >/dev/null || fail "run.sh update-pane colon-only PATH failed"
+seen_p="$(cat "$tmp/seen.path")"
+[[ "$seen_p" != :* && "$seen_p" == "$HOME/.local/bin:"*":/usr/bin:/bin:/usr/sbin:/sbin" ]] || fail "run.sh update-pane colon-only PATH: $seen_p"
+if [[ -d /opt/homebrew/bin ]]; then
+    PATH="/opt/homebrew/bin/:/usr/bin/:/bin" TUIDEV_BIN="$tmp/tuidev-path" sh "$plugin/run.sh" update-pane </dev/null >/dev/null || fail "run.sh update-pane trailing slash failed"
+    seen_p="$(cat "$tmp/seen.path")"
+    [[ "$seen_p" == "$HOME/.local/bin:"*"/opt/homebrew/bin/:"*"/usr/bin/:/bin" && "$seen_p" != *":/opt/homebrew/bin:"* ]] \
+        || fail "run.sh update-pane duplicated /opt/homebrew/bin: $seen_p"
+fi
+mkdir -p "$HOME/.cargo/bin" "$HOME/.linuxbrew/bin"
+PATH=/usr/bin:/bin TUIDEV_BIN="$tmp/tuidev-path" sh "$plugin/run.sh" update-pane </dev/null >/dev/null || fail "run.sh update-pane cargo/linuxbrew failed"
+seen_p="$(cat "$tmp/seen.path")"
+[[ "$seen_p" == "$HOME/.local/bin:$HOME/.cargo/bin:"*":$HOME/.linuxbrew/bin:"*":/usr/bin:/bin" ]] \
+    || fail "run.sh update-pane cargo/linuxbrew order: $seen_p"
+rmdir "$HOME/.cargo/bin" "$HOME/.cargo" "$HOME/.linuxbrew/bin" "$HOME/.linuxbrew"
+PATH=/usr/bin:/bin HERDR_PANE_ID=pane1 AGENTS_BIN="$tmp/nope" sh "$plugin/run.sh" fit </dev/null >/dev/null || fail "run.sh fit fast bailout failed"
 rm -f "$tmp/tuidev-path" "$tmp/seen.path"
 pass "the plugin: hooks only events Herdr runs hooks for (not tab.renamed), each runs agents herdr sync -q, an agent's with --poke; quiet without agents"
 

@@ -1967,21 +1967,55 @@ printf '#!/bin/bash\necho "error: SentryInitFailed" >&2\necho "Ghostty 1.3.2-mai
 argv() { _agents_term_argv "$@" | tr '\n' '|'; }
 [[ "$(argv ghostty watch)" == "open|-na|Ghostty|--args|-e|/usr/bin/env|PATH=$(_agents_term_path)|/bin/bash|-c|$(printf '%q ' "$AGENTS_PATH" watch)|" ]] \
     || fail "ghostty command: $(argv ghostty watch)"
-# SwiftBar clicks run with launchd's minimal PATH; open-term inserts ~/.local/bin
-# and Homebrew ahead of the system dirs while keeping caller prefixes and order.
-[[ "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" ]] \
+# SwiftBar clicks run with launchd's minimal PATH; open-term inserts ~/.local/bin,
+# ~/.cargo/bin (when present), and Homebrew ahead of the system dirs while
+# keeping caller prefixes and order, handling trailing slashes and empty PATHs.
+[[ "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin" ]] \
     || fail "term path (launchd): $(PATH=/usr/bin:/bin:/usr/sbin:/sbin _agents_term_path)"
-[[ "$(PATH=/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin" ]] \
+[[ "$(PATH=/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin" ]] \
     || fail "term path (/etc/paths): $(PATH=/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin _agents_term_path)"
-[[ "$(PATH=/custom/bin:/usr/bin:/bin _agents_term_path)" == "/custom/bin:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin" ]] \
+[[ "$(PATH=/custom/bin:/usr/bin:/bin _agents_term_path)" == "/custom/bin:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin" ]] \
     || fail "term path (caller prefix): $(PATH=/custom/bin:/usr/bin:/bin _agents_term_path)"
-[[ "$(PATH="$HOME/.local/bin:/usr/bin:/bin" _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin" ]] \
+[[ "$(PATH="/dir with spaces:/usr/bin:/bin" _agents_term_path)" == "/dir with spaces:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin" ]] \
+    || fail "term path (spaces): $(PATH="/dir with spaces:/usr/bin:/bin" _agents_term_path)"
+[[ "$(PATH="$HOME/.local/bin:/usr/bin:/bin" _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin" ]] \
     || fail "term path (partial): $(PATH="$HOME/.local/bin:/usr/bin:/bin" _agents_term_path)"
-full_path="$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin"
+[[ "$(PATH="/opt/homebrew/sbin:/usr/bin:/bin" _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin" ]] \
+    || fail "term path (sbin-only): $(PATH="/opt/homebrew/sbin:/usr/bin:/bin" _agents_term_path)"
+[[ "$(PATH="/opt/homebrew/bin/:/usr/bin/:/bin" _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin/:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin/:/bin" ]] \
+    || fail "term path (trailing slashes): $(PATH="/opt/homebrew/bin/:/usr/bin/:/bin" _agents_term_path)"
+for empty_p in "" ":" "::"; do
+    [[ "$(PATH="$empty_p" _agents_term_path)" == "$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin" ]] \
+        || fail "term path (empty '$empty_p'): $(PATH="$empty_p" _agents_term_path)"
+done
+mkdir -p "$HOME/.cargo/bin"
+[[ "$(PATH=/usr/bin:/bin _agents_term_path)" == "$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin" ]] \
+    || fail "term path (cargo): $(PATH=/usr/bin:/bin _agents_term_path)"
+rmdir "$HOME/.cargo/bin" "$HOME/.cargo"
+full_path="$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin"
 [[ "$(PATH="$full_path" _agents_term_path)" == "$full_path" ]] \
     || fail "term path (idempotent): $(PATH="$full_path" _agents_term_path)"
-[[ "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin argv ghostty --hold tuidev update --ask)" == *"|PATH=$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin|"* ]] \
+[[ "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin argv ghostty --hold tuidev update --ask)" == *"|PATH=$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:/usr/bin:/bin:/usr/sbin:/sbin|"* ]] \
     || fail "open-term tuidev update under launchd PATH"
+# Direct `agents` invocations under launchd/sshd minimal PATH (ACT, NOREF,
+# non-login SSH) enrich PATH, while custom/caller PATHs and AGENTS_TESTING stay untouched.
+_agents_path_is_minimal "/usr/bin:/bin:/usr/sbin:/sbin" || fail "minimal PATH rejected"
+_agents_path_is_minimal "/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin/:/bin" || fail "/etc/paths PATH rejected"
+_agents_path_is_minimal "/usr/local/bin:/usr/bin:/bin:/usr/games" || fail "Debian/RPi minimal PATH rejected"
+_agents_path_is_minimal "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/games:/usr/games" || fail "Debian/Ubuntu full minimal PATH rejected"
+_agents_path_is_minimal ":" || fail "colon-only PATH rejected"
+! _agents_path_is_minimal "/custom/bin:/usr/bin:/bin" || fail "custom PATH treated as minimal"
+! _agents_path_is_minimal "/opt/homebrew/bin:/usr/bin:/bin" || fail "homebrew PATH treated as minimal"
+[[ "$(PATH=/usr/bin:/bin:/usr/sbin:/sbin; unset AGENTS_TESTING; _agents_ensure_path; printf '%s\n' "$PATH")" == "$HOME/.local/bin:"*":/usr/bin:/bin:/usr/sbin:/sbin" ]] \
+    || fail "_agents_ensure_path under minimal PATH"
+[[ "$(PATH="/custom/bin:/usr/bin:/bin"; unset AGENTS_TESTING; _agents_ensure_path; printf '%s\n' "$PATH")" == "/custom/bin:/usr/bin:/bin" ]] \
+    || fail "_agents_ensure_path altered custom PATH"
+[[ "$(PATH=/usr/bin:/bin; AGENTS_TESTING=1 _agents_ensure_path; printf '%s\n' "$PATH")" == "/usr/bin:/bin" ]] \
+    || fail "_agents_ensure_path altered PATH under AGENTS_TESTING"
+sl_out="$(printf '{}' | env -u AGENTS_TESTING PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" AGENTS_CONF="$tmp/none.conf" AGENTS_RUN_DIR="$tmp/slrun" AGENTS_DATA_DIR="$tmp/sldata" AGENTS_STATUSLINE_CMD='printf "%s\n" "$PATH"' bash "$REPO_DIR/bin/agents" statusline)"
+[[ "$sl_out" == "$HOME/.local/bin:"*":/usr/bin:/bin:/usr/sbin:/sbin" ]] || fail "direct bin/agents minimal PATH: $sl_out"
+sl_out="$(printf '{}' | env -u AGENTS_TESTING PATH=/custom/bin:/usr/bin:/bin HOME="$HOME" AGENTS_CONF="$tmp/none.conf" AGENTS_RUN_DIR="$tmp/slrun" AGENTS_DATA_DIR="$tmp/sldata" AGENTS_STATUSLINE_CMD='printf "%s\n" "$PATH"' bash "$REPO_DIR/bin/agents" statusline)"
+[[ "$sl_out" == "/custom/bin:/usr/bin:/bin" ]] || fail "direct bin/agents altered custom PATH: $sl_out"
 [[ "$(argv kitty watch)" == "open|-na|kitty|--args|/usr/bin/env|"* ]] || fail "kitty command"
 [[ "$(argv wezterm watch)" == "open|-na|WezTerm|--args|start|--|/usr/bin/env|"* ]] || fail "wezterm command"
 [[ "$(argv terminal watch)" == "osascript|"*"do script (item 1 of argv)"*"/usr/bin/env PATH="* ]] || fail "Terminal command"
