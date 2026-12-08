@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.32.3] - 2026-12-08
+
+### Added
+
+- **`--pack herdr-core` installs herdr-core.** It follows Herdr's own install steps without piping its script into a shell: the release manifest from `releases.herdr.dev`, the archive checked against its sha256, and on a Mac only `Herdr Core.app` after `codesign` accepts Herdr's signature. `tuidev update --packages` runs `herdr-core update`, and `tuidev uninstall` never removes one a core runs from. [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+- **Neovim and hunk on Linux.** Where the package manager has no hunk or only an nvim older than 0.11.2, the packs install the upstream release, checked against its GitHub digest and swapped in whole. [Neovim](docs/nvim.md)
+
+### Fixed
+
+- **`tuidev check` no longer says the configs are a release behind after an update.** An update that stops before its configs (`--repo`, a pull by hand, a failed step) now says so and how to finish, and `tuidev check --fix` runs `tuidev update --configs` for you, configs only: it installs, downloads and sudos nothing. [Updating](docs/updating.md)
+- **Herdr's checks heal themselves.** The sampler rebuilds a detection override Herdr's newer manifests left behind, `tuidev check --fix` hands a Herdr server on an old binary over (and attests a herdr it installed), and an update re-syncs both. [Agent detection overrides](docs/agent-workflows.md#agent-detection-overrides)
+- **A full install picks up packs added to `--profile full`.** `tuidev update` installs them, except those you left out with `--without`. [Profiles](docs/profiles.md)
+- **A failed `notify.sh` install is reported again**, and copying `tuidev` or `notify.sh` can no longer stop an update before it records its version. [Updating](docs/updating.md)
+
 ## [3.32.2] - 2026-12-08
 
 ### Changed
