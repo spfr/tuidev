@@ -645,6 +645,42 @@ echo $((FAKE_NOW - 60)) > "$sd/sample.stamp"; printf '%s\n101@x\t1\t1\n' "$FAKE_
 sched AGENTS_AUTO_REAP=1; [[ "$(calls)" == "sample|reap --auto --throttle --notify|" ]] || fail "a due sample, then auto-reap: $(calls)"
 pass "sample --scheduled: auto-reap (AGENTS_AUTO_REAP=1) after the sample, unless a menu runs it or no sample saw anything under an agent"
 
+# Herdr detection: the sampler runs the repo's sync (a stand-in that logs
+# "sync") when tuidev's override is behind Herdr's remote manifest, or the
+# remote is fetched with tuidev's rules not in yet; it looks every 5 minutes,
+# with file reads only, and syncs once for a given state (again after a day).
+hr="$tmp/hrepo"; mkdir -p "$hr/configs/herdr/agent-detection" "$hr/scripts"
+: > "$hr/configs/herdr/agent-detection/agy.rules.toml"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho sync >> "$SCHED_LOG"\n' > "$hr/scripts/herdr_detection.sh"
+hremote="$HOME/.local/state/herdr/agent-detection/remote"; hconf="$HOME/.config/herdr/agent-detection"; hcov="$HOME/.config/tuidev/herdr-detection"
+remote() { mkdir -p "$hremote"; printf 'id = "agy"\nversion = "%s"\n\n[[rules]]\nid = "x"\nversion = "not this"\n' "$1" > "$hremote/agy.toml"; }
+override() { mkdir -p "$hconf"; printf '%s\n# a comment\n# tuidev-remote-version: %s\n\nid = "agy"\nversion = "%s"\n' "$_AGENTS_DETECT_MARK" "$1" "$1" > "$hconf/agy.toml"; }
+look() { rm -f "$sd/run/detect.stamp"; sched TUIDEV_REPO="$hr"; }
+echo $((FAKE_NOW - 10)) > "$sd/sample.stamp"; rm -rf "${sd:?}/run" "$HOME/.local/state/herdr" "$HOME/.config/herdr" "$hcov"
+sched TUIDEV_REPO="$hr"; [[ -z "$(calls)" && ! -e "$sd/run/detect.stamp" ]] || fail "detect: no Herdr manifests, yet it looked: $(calls)"
+remote 2026.12.01.1
+sched TUIDEV_REPO="$hr"; [[ "$(calls)" == "sync|" ]] || fail "detect: a fetched remote, no override: $(calls)"
+[[ "$(sed -n 2p "$sd/run/detect.tried")" == "missing agy 2026.12.01.1" ]] || fail "detect.tried: $(cat "$sd/run/detect.tried")"
+sched TUIDEV_REPO="$hr"; [[ -z "$(calls)" ]] || fail "detect: looked again within 5 minutes: $(calls)"
+look; [[ -z "$(calls)" ]] || fail "detect: the same state synced twice within a day: $(calls)"
+# A day later.
+{ echo $((FAKE_NOW - 86400)); echo "missing agy 2026.12.01.1"; } > "$sd/run/detect.tried"
+look; [[ "$(calls)" == "sync|" ]] || fail "detect: the same state a day later: $(calls)"
+override 2026.12.01.1; look
+[[ -z "$(calls)" && ! -e "$sd/run/detect.tried" ]] || fail "detect: a current override: $(calls) $(cat "$sd/run/detect.tried" 2>&1)"
+remote 2026.12.03.1; look; [[ "$(calls)" == "sync|" ]] || fail "detect: a stale override: $(calls)"
+[[ "$(sed -n 2p "$sd/run/detect.tried")" == "stale agy 2026.12.01.1 2026.12.03.1" ]] || fail "detect.tried, stale: $(cat "$sd/run/detect.tried")"
+printf 'id = "agy"\nversion = "mine"\n' > "$hconf/agy.toml"; look; [[ -z "$(calls)" ]] || fail "detect: a hand-written override: $(calls)"
+rm -f "$hconf/agy.toml"; mkdir -p "$hcov"; echo "2026.12.03.1 1-2" > "$hcov/agy.covered"; look
+[[ -z "$(calls)" ]] || fail "detect: a remote found to read the screens itself: $(calls)"
+remote 2026.12.04.1; look; [[ "$(calls)" == "sync|" ]] || fail "detect: a newer remote than the one found covering: $(calls)"
+sched TUIDEV_REPO="$tmp/nowhere" TUIDEV_HOME="$tmp/nowhere"; [[ -z "$(calls)" ]] || fail "detect: no tuidev files: $(calls)"
+herdr_mark="$(sed -n "s/^HERDR_DETECT_MARK='\(.*\)'$/\1/p" "$REPO_DIR/scripts/lib/herdr.sh")"
+[[ -n "$herdr_mark" && "$herdr_mark" == "$_AGENTS_DETECT_MARK" ]] || fail "agents' override mark is not herdr.sh's: $herdr_mark"
+rm -rf "$HOME/.local/state/herdr" "$HOME/.config/herdr" "$hcov" "${sd:?}/run"
+pass "sample --scheduled: a stale or missing Herdr detection override runs the repo's sync, once a state (again after a day), looked at every 5 minutes; nothing without Herdr's manifests"
+
 # The real command: the fast path's no-op writes nothing and prints nothing;
 # a bad option is refused.
 nd="$tmp/sched-real"; mkdir -p "$nd"; command date +%s > "$nd/sample.stamp"   # the real clock: a real run

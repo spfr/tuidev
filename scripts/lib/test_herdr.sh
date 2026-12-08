@@ -646,8 +646,55 @@ out="$(OPT_WARN=0 STUB_OS=Linux STUB_PS="$server" PATH="$tmp/hc/bin:$PATH" HERDR
     || fail "stale server under systemd: $out"
 printf '0::/user.slice/user-1000.slice/session-3.scope\n' > "$tmp/proc/700/cgroup"
 out="$(OPT_WARN=0 STUB_OS=Linux STUB_PS="$server" PATH="$tmp/hc/bin:$PATH" HERDR_CONFIG_DIR="$tmp/hc" check_herdr_upgrade 2>&1)"
-[[ "$out" == *"herdr update --handoff, from a shell outside Herdr, moves it live"* ]] || fail "stale server outside systemd: $out"
-pass "check_herdr_upgrade: a stale server systemd runs points at the unit's reload, others at herdr update --handoff"
+[[ "$out" == *"herdr update --handoff moves it live, panes and all; tuidev check --fix runs it"* ]] || fail "stale server outside systemd: $out"
+out="$(OPT_WARN=0 HERDR_ENV=1 STUB_OS=Linux STUB_PS="$server" PATH="$tmp/hc/bin:$PATH" HERDR_CONFIG_DIR="$tmp/hc" check_herdr_upgrade 2>&1)"
+[[ "$out" == *"no herdr update --handoff: this shell runs inside a Herdr pane, where herdr update refuses: detach (Ctrl+b q), then run herdr update --handoff (or tuidev check --fix) from a plain shell"* ]] \
+    || fail "stale server, checked from inside Herdr: $out"
+pass "check_herdr_upgrade: a stale server systemd runs points at the unit's reload, one checked from inside Herdr at a plain shell, others at herdr update --handoff and --fix"
+
+# --fix hands a stale server over (herdr update --handoff, stdin closed) when
+# that is safe, and asks again; from inside Herdr, or with a supervisor that
+# would restart the server, it runs nothing. The release binary is the stub
+# (HERDR_INSTALL_DIR), stale until its handoff ran.
+eval "$(sed -n '/^run_fix() {/,/^}/p; /^fix_quiet() {/,/^}/p; /^fix_herdr_handoff() {/,/^}/p' "$LIB_DIR/../health_check.sh")"
+cat > "$tmp/hc/bin/herdr" <<EOF2
+#!/bin/bash
+echo "herdr \$* stdin=\$([[ -t 0 ]] && echo tty || echo closed)" >> "$log"
+case "\$1 \${2:-}" in
+    "update --handoff") : > "$tmp/hc/handed" ;;
+    "status ") [[ -e "$tmp/hc/handed" ]] && echo "server_binary_stale: no" || echo "server_binary_stale: yes" ;;
+esac
+exit 0
+EOF2
+chmod +x "$tmp/hc/bin/herdr"
+hc_fix() { ( FIX=true FIX_DONE=" " DRY_RUN="${1:-false}" OPT_WARN=0 STUB_OS=Linux STUB_PS="$server" PATH="$tmp/hc/bin:$PATH" HERDR_INSTALL_DIR="$tmp/hc/bin" \
+    HERDR_CONFIG_DIR="$tmp/hc" check_herdr_upgrade 2>&1 ); }
+rm -f "$tmp/hc/handed"; : > "$log"
+out="$(hc_fix true)"
+[[ "$out" == *"[DRY RUN] herdr update --handoff"* && ! -e "$tmp/hc/handed" ]] || fail "--fix --dry-run handed over: $out"
+out="$(hc_fix)"
+grep -qx "herdr update --handoff stdin=closed" "$log" || fail "--fix did not run herdr update --handoff with stdin closed: $(cat "$log")"
+[[ "$out" == *"--fix: herdr update --handoff"* && "$out" == *"herdr server handed over to the new binary"* && "$out" != *"older binary"* ]] || fail "--fix handoff: $out"
+rm -f "$tmp/hc/handed"; : > "$log"
+out="$(HERDR_ENV=1 hc_fix)"
+! grep -q "update --handoff" "$log" && [[ "$out" == *"older binary than the client (no herdr update --handoff: this shell runs inside a Herdr pane"* ]] || fail "--fix from inside Herdr: $out"
+printf '0::/user.slice/user-1000.slice/user@1000.service/app.slice/herdr.service\n' > "$tmp/proc/700/cgroup"
+out="$(hc_fix)"
+! grep -q "update --handoff" "$log" && [[ "$out" == *"no herdr update --handoff: the server is systemd unit herdr.service"* ]] || fail "--fix with a systemd unit: $out"
+printf '0::/user.slice/user-1000.slice/session-3.scope\n' > "$tmp/proc/700/cgroup"
+pass "check_herdr_upgrade --fix: herdr update --handoff (stdin closed) only where safe, then asks again; never from inside Herdr or past a supervisor"
+
+# After tuidev update put a new herdr in place: a server still on the old
+# binary is named, with exactly what moves it.
+rm -f "$tmp/hc/handed"
+out="$(STUB_OS=Linux STUB_PS="$server" HERDR_INSTALL_DIR="$tmp/hc/bin" herdr_stale_server_note 2>&1)"
+[[ "$out" == *"the running server still uses the old binary. To move it live, panes and all, run: herdr update --handoff (tuidev check --fix runs it too)"* ]] || fail "stale note: $out"
+out="$(HERDR_ENV=1 STUB_OS=Linux STUB_PS="$server" HERDR_INSTALL_DIR="$tmp/hc/bin" herdr_stale_server_note 2>&1)"
+[[ "$out" == *"no handoff runs from here: this shell runs inside a Herdr pane"*"from a plain shell"* ]] || fail "stale note inside Herdr: $out"
+: > "$tmp/hc/handed"
+out="$(STUB_OS=Linux STUB_PS="$server" HERDR_INSTALL_DIR="$tmp/hc/bin" herdr_stale_server_note 2>&1)"; [[ -z "$out" ]] || fail "a current server noted: $out"
+out="$(DRY_RUN=true STUB_OS=Linux STUB_PS="$server" HERDR_INSTALL_DIR="$tmp/hc/bin" herdr_stale_server_note 2>&1)"; [[ -z "$out" ]] || fail "a dry run asked herdr: $out"
+pass "herdr_stale_server_note: after an update, a server on the old binary is named with herdr update --handoff, or why not from here"
 
 # --- uninstall.sh -----------------------------------------------------------
 # The binary is a tool: never removed in the helpers step, only when asked,
@@ -935,6 +982,40 @@ pass "herdr detection: every running session reloads by name; XDG folders are He
 remote_at 2026.12.03.1
 [[ "$(herdr_detection_stale)" == "agy 2026.12.01.1 2026.12.03.1" ]] || fail "stale: $(herdr_detection_stale)"
 pass "herdr detection: an override behind Herdr's remote is listed as stale"
+
+# tuidev check names it, with --fix as the fix; --fix rebuilds it (the same
+# sync), --fix --dry-run says so and writes nothing.
+eval "$(sed -n '/^check_herdr_detection() {/,/^}/p; /^fix_herdr_detect() {/,/^}/p; /^print_fix() {/,/^}/p' "$LIB_DIR/../health_check.sh")"; export TUIDEV_REACH_SHOWN=true
+hc_detect() { ( FIX="${1:-false}" DRY_RUN="${2:-false}" FIX_DONE=" " OPT_WARN=0 REPO_DIR="$LIB_DIR/../.." BRIEF=false FIX_SEEN=$'\n' check_herdr_detection 2>&1 ); }
+out="$(hc_detect)"
+[[ "$out" == *"tuidev's agy override is built on remote manifest 2026.12.01.1, and Herdr now has 2026.12.03.1"*"Fix: tuidev check --fix"* ]] || fail "check, stale: $out"
+out="$(hc_detect true true)"
+[[ "$out" == *"[DRY RUN] Herdr agent detection"* && "$(herdr_detection_built_from "$OVR")" == 2026.12.01.1 ]] || fail "--fix --dry-run: $out"
+out="$(hc_detect true)"
+[[ "$(herdr_detection_built_from "$OVR")" == 2026.12.03.1 && "$out" == *"follow Herdr's remote manifests again"* && "$out" != *"⚠"* ]] || fail "--fix did not rebuild: $out"
+rm -f "$OVR"; out="$(hc_detect)"
+[[ "$out" == *"Herdr has fetched its agy manifest, and tuidev's agy rules are not in yet"* ]] || fail "check, missing: $out"
+out="$(hc_detect true)"; herdr_detection_managed "$OVR" || fail "--fix did not add the missing override: $out"
+pass "tuidev check: a stale or missing override names --fix, which runs the sync (nothing under --dry-run)"
+
+# scripts/herdr_detection.sh, what the sampler runs: the same sync, only for
+# an install with the herdr pack, and never beside a running update.
+HD="$LIB_DIR/../herdr_detection.sh"
+remote_at 2026.12.04.1
+printf 'profile=custom\ncore=true\nremote=false\nsandbox=false\nui=false\nextras=false\nextra_packs=tmux\n' > "$TUIDEV_STATE_DIR/profile"
+bash "$HD" >/dev/null 2>&1 || fail "herdr_detection.sh failed"
+[[ "$(herdr_detection_built_from "$OVR")" == 2026.12.03.1 ]] || fail "synced for an install without the herdr pack"
+printf 'profile=custom\ncore=true\nremote=false\nsandbox=false\nui=false\nextras=false\nextra_packs=herdr\n' > "$TUIDEV_STATE_DIR/profile"
+printf '%s %s\n' "$$" "$(LC_ALL=C ps -o lstart= -p $$ | awk 'NF { $1 = $1; print; exit }')" > "$TUIDEV_STATE_DIR/update.lock"
+bash "$HD" >/dev/null 2>&1 || fail "herdr_detection.sh with the lock held failed"
+[[ "$(herdr_detection_built_from "$OVR")" == 2026.12.03.1 ]] || fail "synced while an update held the lock"
+rm -f "$TUIDEV_STATE_DIR/update.lock"
+bash "$HD" --dry-run >/dev/null 2>&1; [[ "$(herdr_detection_built_from "$OVR")" == 2026.12.03.1 ]] || fail "--dry-run wrote"
+bash "$HD" >/dev/null 2>&1 || fail "herdr_detection.sh failed"
+[[ "$(herdr_detection_built_from "$OVR")" == 2026.12.04.1 && ! -e "$TUIDEV_STATE_DIR/update.lock" ]] || fail "herdr_detection.sh did not rebuild, or left its lock"
+grep -qx "file $OVR" "$TUIDEV_MANIFEST_FILE" || fail "herdr_detection.sh did not record the override"
+rm -f "$TUIDEV_STATE_DIR/profile"
+pass "herdr_detection.sh: the pack's sync alone, recorded in the manifest; nothing without the herdr pack, beside a running update, or under --dry-run"
 
 # A hand-written override is never touched, by the sync or uninstall.
 printf 'id = "agy"\nversion = "mine"\n' > "$OVR"; cp "$OVR" "$tmp/own"

@@ -596,7 +596,8 @@ report_herdr_update() {
                 return 0
             fi
             confirm "Update herdr?" || return 0
-            herdr_self_update ;;
+            herdr_self_update
+            _herdr_after_update ;;
         brew)
             echo -e "  ${BOLD}herdr${NC} (Homebrew, which can't update itself or hand a running server over):"
             if [[ "$MODE" == "check" ]]; then
@@ -607,7 +608,8 @@ report_herdr_update() {
             tuidev_manifest_enable
             herdr_switch_to_direct \
                 || print_warning "herdr: the release binary is not installed yet; tuidev update --packages (or tuidev install --pack herdr) tries again"
-            tuidev_manifest_disable ;;
+            tuidev_manifest_disable
+            [[ "$(herdr_install_kind)" != direct ]] || _herdr_after_update ;;
         other)
             echo -e "  ${BOLD}herdr${NC} ($(command -v herdr), installed another way): update it the way it was installed" ;;
         none)
@@ -615,10 +617,11 @@ report_herdr_update() {
     esac
 }
 
-# herdr-core updates itself too (scripts/lib/herdr_core.sh): the one tuidev
-# installed gets `herdr-core update`, which swaps the binary and restarts a
-# running core with its terminals kept. One Herdr's own installer or app put
-# in place is theirs, and one from elsewhere is left to what installed it.
+# herdr-core updates itself too (scripts/lib/herdr_core.sh): a release
+# install in ~/.local/bin (tuidev's, or one Herdr's installer or app put
+# there) gets `herdr-core update`, which swaps the binary and restarts a
+# running core with its terminals kept. One from elsewhere is left to what
+# installed it.
 report_herdr_core_update() {
     case " $(tuidev_active_packs | tr '\n' ' ') " in *" herdr-core "*) ;; *) return 0 ;; esac
     local kind ver
@@ -644,6 +647,21 @@ report_herdr_core_update() {
         none)
             echo -e "  ${BOLD}herdr-core${NC}: not installed (tuidev install --pack herdr-core)" ;;
     esac
+}
+
+# _herdr_after_update — herdr itself changed (or was asked to): a server
+# still on the old binary is named with what moves it (never touched here),
+# and since a new server may fetch newer agent manifests, it fetches them
+# now and tuidev's detection overrides follow them (the herdr pack's step).
+_herdr_after_update() {
+    local herdr
+    [[ "$DRY_RUN" != true ]] || return 0
+    herdr="$(herdr_direct_path)"; [[ -x "$herdr" ]] || return 0
+    herdr_stale_server_note
+    herdr_refresh_manifests "$herdr" || true
+    tuidev_manifest_enable
+    herdr_detection_sync "$herdr" "$REPO_DIR/configs/herdr/agent-detection"
+    tuidev_manifest_disable
 }
 
 # Node through fnm: brew upgrades fnm (FNM_FORMULAE), never the Node versions
@@ -861,6 +879,7 @@ _migration_failed() {
     local files installed
     files="$(cat "$REPO_DIR/VERSION" 2>/dev/null)" || files=""
     installed="$(_installed_version)"
+    _GAP_SAID=true
     print_error "Migration failed — stopping before any further changes."
     if version_valid "$files" && version_valid "$installed" && [[ "$files" != "$installed" ]]; then
         print_info "  State: the update from $installed to $files stopped partway. tuidev's files are $files ($REPO_DIR);"
@@ -910,7 +929,11 @@ run_configs_mode() {
         return 0
     fi
 
-    if [[ $exact_dupes -gt 0 ]]; then
+    # tuidev check --fix (TUIDEV_FROM_CHECK=1) changes tuidev's own lines
+    # only: a copy of them outside the block is in a file of yours.
+    if [[ $exact_dupes -gt 0 && "${TUIDEV_FROM_CHECK:-}" == 1 ]]; then
+        print_info "${exact_dupes} file(s) of yours have a copy of tuidev's lines outside its block, left as they are: tuidev update --configs offers to remove it"
+    elif [[ $exact_dupes -gt 0 ]]; then
         if confirm "Clean ${exact_dupes} file(s) with exact duplicate content outside managed block? (backups saved)"; then
             for item in ${DRIFT_DUPLICATE[@]+"${DRIFT_DUPLICATE[@]}"}; do
                 local entry_part="${item%|*}" dup_kind="${item##*|}"
@@ -937,12 +960,15 @@ run_configs_mode() {
     # release, a config file that was missing) belongs in the manifest too.
     tuidev_manifest_enable
     pack_reapply_configs
-    # New git defaults reach existing machines too (unset keys only).
-    tuidev_git_defaults
+    # New git defaults reach existing machines too (unset keys only). Each
+    # warns and goes on: under set -e a failed step here would end the run
+    # before the version below is recorded, and tuidev check would then say
+    # the configs applied are the previous release's.
+    tuidev_git_defaults || print_warning "git defaults not set (continuing)"
     # So is the hooks' notify.sh (install.sh writes it outside any pack).
-    tuidev_install_notify "$REPO_DIR"
+    tuidev_install_notify "$REPO_DIR" || print_warning "$HOME/.local/bin/notify.sh not installed (continuing; tuidev check --fix tries again)"
     # And the tuidev command, with the version these files are.
-    tuidev_install_cli "$REPO_DIR"
+    tuidev_install_cli "$REPO_DIR" || print_warning "$HOME/.local/bin/tuidev not installed (continuing; tuidev check --fix tries again)"
     tuidev_manifest_disable
     print_success "Pack configs re-applied"
 }
@@ -1006,12 +1032,40 @@ _release_is_latest() {
 # when none is recorded.
 _installed_version() { cat "$TUIDEV_STATE_DIR/version" 2>/dev/null || true; }
 
+# _version_gap_note — when tuidev's files here are another release than the
+# one whose configs were last applied (a --repo run, a pull by hand, an
+# update that stopped before its configs), say so and how to finish: once a
+# run, and not after a message that said it already (_GAP_SAID). It is what
+# `tuidev check` would otherwise report as "the configs applied are X's".
+_GAP_SAID=false
+_version_gap_note() {
+    local files installed
+    [[ "$_GAP_SAID" != true ]] || return 0
+    files="$(cat "$REPO_DIR/VERSION" 2>/dev/null)" || files=""
+    installed="$(_installed_version)"
+    version_valid "$files" && version_valid "$installed" && [[ "$files" != "$installed" ]] || return 0
+    _GAP_SAID=true
+    echo ""
+    print_warning "tuidev's files are $files, and the configs applied here are still $installed's: tuidev update --configs applies these (tuidev check --fix does too)"
+}
+
+# _update_exit — the EXIT trap of a run that changes things: an update that
+# ends early (a failed step under set -e, a failed migration, no network)
+# says whether that left the configs behind the files, then the lock goes.
+_update_exit() {
+    local rc=$?
+    [[ $rc -eq 0 ]] || _version_gap_note || true
+    tuidev_update_unlock
+    return "$rc"
+}
+
 # _release_finishing FILES INSTALLED — when the files' version is not the one
 # last installed (an update stopped between get.sh moving `current` and its
 # configs, a migration failing, or a --repo run), say so and return true:
 # --self and --all finish it now, with these files' migrations and configs.
 _release_finishing() {
     if ! version_valid "$1" || ! version_valid "$2" || [[ "$1" == "$2" ]]; then return 1; fi
+    _GAP_SAID=true
     if [[ "$MODE" == repo ]]; then
         print_warning "the update to $1 is not finished (installed: $2): tuidev update finishes it"
     else
@@ -1114,6 +1168,12 @@ run_repo_mode() {
               && -x "$target/scripts/update.sh" ]]; then
             print_info "tuidev updated (${before:0:7} → ${after:0:7}): continuing with the new version"
             TUIDEV_UPDATE_REEXEC=1 exec "$target/scripts/update.sh" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+        fi
+        # --repo moves the files only. A new VERSION is _version_gap_note's
+        # to report; commits within one release are said here.
+        if [[ "$MODE" == repo && -n "$after" && "$before" != "$after" && "$DRY_RUN" != true \
+              && "$(cat "$target/VERSION" 2>/dev/null)" == "$(_installed_version)" ]]; then
+            print_info "tuidev's files moved (${before:0:7} → ${after:0:7}); their configs are not applied yet: tuidev update --configs applies them"
         fi
     fi
 
@@ -1265,17 +1325,30 @@ EOF
 take_update_lock() {
     [[ "$MODE" != check && "$DRY_RUN" != true ]] || return 0
     tuidev_update_lock || exit 1
-    trap tuidev_update_unlock EXIT
+    trap _update_exit EXIT
 }
 
-# Report packs newly added to the user's profile in a newer release (never
-# installed behind the user's back; prints the exact command to add them).
+# Packs newly added to the user's profile in a newer release. Where the
+# recorded profile is full, which is every pack tuidev ships, --self and
+# --all install them (install_new_packs), saying which; packs this machine
+# left out with --without are not among them. --check and --dry-run only
+# say so. Any other profile gets the exact command to add them.
 check_profile_new_packs() {
     local missing
     missing="$(tuidev_profile_missing_packs | tr '\n' ' ')"
     missing="${missing% }"
     [[ -n "$missing" ]] || return 0
     print_section "New packs in profile '${TUIDEV_PROFILE_NAME}'"
+    if [[ "$TUIDEV_PROFILE_NAME" == full ]]; then
+        if [[ "$MODE" == check ]]; then
+            print_info "Added to 'full' since your install: $missing. tuidev update installs them (packs you left out with --without stay out)."
+        else
+            print_info "Added to 'full' since your install: $missing. Installing them now (packs you left out with --without stay out)."
+            # shellcheck disable=SC2086  # a word list on purpose
+            install_new_packs $missing
+        fi
+        return 0
+    fi
     print_info "Added to '${TUIDEV_PROFILE_NAME}' since your install: $missing"
     # Name each pack: a pack-only install adds exactly these and leaves the
     # packs this machine excluded (--without) alone.
@@ -1287,6 +1360,53 @@ check_profile_new_packs() {
         esac
     done
     print_info "Add them anytime: tuidev install$flags"
+}
+
+# install_new_packs PACK... — each as an install of it runs it (its
+# entrypoint, what it writes in the manifest), in the order given
+# (TUIDEV_FULL_PACKS': monitoring before herdr-core, whose job runs agents),
+# then recorded in the profile: extra_packs, or its group's line for a
+# built-in one. Each warns and goes on.
+install_new_packs() {
+    local p
+    tuidev_manifest_enable
+    for p in "$@"; do
+        if ! pack_script "$p" >/dev/null; then
+            print_warning "pack '$p' is not in these files; skipping"
+            continue
+        fi
+        if [[ "$DRY_RUN" == true ]]; then
+            echo -e "${YELLOW}  [DRY RUN]${NC} $(pack_entrypoint "$p") (pack=$p), then $p recorded in $TUIDEV_PROFILE_FILE_DEFAULT"
+            continue
+        fi
+        print_step "installing the new pack: $p"
+        ( set +u; pack_run "$p" ) || print_warning "pack $p reported an error (continuing)"
+        tuidev_manifest_record pack "$p" || true
+        _profile_record_pack "$p" \
+            || print_warning "could not record $p in $TUIDEV_PROFILE_FILE_DEFAULT (continuing; the next update offers it again)"
+    done
+    tuidev_manifest_disable
+    load_profile >/dev/null
+}
+
+# _profile_record_pack PACK — PACK in the profile, its other lines kept.
+# shellcheck disable=SC2034  # profile.sh globals, read by tuidev_profile_write
+_profile_record_pack() {
+    local rc=0
+    case "$1" in
+        core|remote|sandbox|ui|extras)
+            load_tuidev_profile || return 1
+            case "$1" in
+                core)    TUIDEV_PACK_CORE=true ;;
+                remote)  TUIDEV_PACK_REMOTE=true ;;
+                sandbox) TUIDEV_PACK_SANDBOX=true ;;
+                ui)      TUIDEV_PACK_UI=true ;;
+                extras)  TUIDEV_PACK_EXTRAS=true ;;
+            esac
+            tuidev_profile_write ;;
+        *)  tuidev_profile_add_pack "$1" || rc=$?
+            [[ $rc -le 1 ]] ;;   # 1: it was recorded already
+    esac
 }
 
 # Brief post-update health verification for real updates on a valid recorded
@@ -1366,6 +1486,10 @@ case "$MODE" in
         run_mode
         ;;
 esac
+
+# --repo, --packages and the other modes that apply no configs, and a hand
+# pull before them, leave the files ahead of the configs: say so.
+_version_gap_note
 
 # A preview updated nothing: its header says so.
 if [[ "$MODE" == check ]]; then print_header "Check complete: nothing was changed"

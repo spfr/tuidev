@@ -290,5 +290,43 @@ out="$("$SH" "$tmp/clone/scripts/update.sh" --self < /dev/null 2>&1)" || rc=$?
 rm -rf "$tmp/clone"
 pass "a clone whose pull fails ends with 'not updated' and exit 1, not Done"
 
+# --- 12. files that move without their configs say so ------------------------------------------------
+# --repo moves the files only: the run ends saying the configs are still the
+# old release's, and what applies them (tuidev check would report it).
+setup; echo 1.0.0 > "$TUIDEV_STATE_DIR/version"; stub_release 2.0.0
+out="$(update --repo)" || fail "--repo: $out"
+[[ "$(cur)" == versions/2.0.0 && "$out" == *"tuidev's files are 2.0.0, and the configs applied here are still 1.0.0's: tuidev update --configs applies these (tuidev check --fix does too)"* ]] \
+    || fail "--repo did not say the configs are behind: $(echo "$out" | tail -8)"
+# Any other mode that applies none says it too (a pull by hand before it).
+setup; echo 0.9.0 > "$TUIDEV_STATE_DIR/version"
+out="$(update --migrations)" || fail "--migrations: $out"
+[[ "$out" == *"tuidev's files are 1.0.0, and the configs applied here are still 0.9.0's"* ]] || fail "--migrations with configs behind: $(echo "$out" | tail -6)"
+out="$(update --check)" || fail "--check: $out"
+[[ "$out" == *"configs applied here are still 0.9.0's"* ]] || fail "--check with configs behind: $(echo "$out" | tail -6)"
+# An update that stops before its configs (a step failing under set -e): the
+# EXIT trap says where that leaves it, once; the lock is released.
+setup; echo 1.0.0 > "$TUIDEV_STATE_DIR/version"
+NEW="$tmp/build/tuidev-2.0.0"; rm -rf "$NEW"; real_tree "$NEW" 2.0.0
+sed -i.bak 's/^    print_section "Re-syncing pack-owned configs"$/    print_section "Re-syncing pack-owned configs"; false/' "$NEW/scripts/update.sh"; rm -f "$NEW/scripts/update.sh.bak"
+grep -q 'configs"; false$' "$NEW/scripts/update.sh" || fail "the test could not break the new release's configs step"
+publish "$NEW"; rc=0
+out="$(update --self)" || rc=$?
+[[ "$rc" == 1 && "$(cat "$TUIDEV_STATE_DIR/version")" == 1.0.0 && ! -e "$TUIDEV_STATE_DIR/update.lock" ]] || fail "a configs step that fails: rc=$rc $(echo "$out" | tail -8)"
+[[ "$(grep -c "tuidev's files are 2.0.0, and the configs applied here are still 1.0.0's" <<< "$out")" == 1 ]] || fail "the stopped update did not say so once: $(echo "$out" | tail -8)"
+# A failed migration says it its own way: not twice.
+setup; echo 1.0.0 > "$TUIDEV_STATE_DIR/version"
+NEW="$tmp/build/tuidev-2.0.0"; rm -rf "$NEW"; real_tree "$NEW" 2.0.0
+printf '#!/bin/bash\necho boom >&2\nexit 3\n' > "$NEW/scripts/migrations/209912312359_test_fails.sh"
+publish "$NEW"; out="$(update --self)" || true
+[[ "$out" == *"stopped partway"* && "$out" != *"configs applied here are still"* ]] || fail "a failed migration's state said twice: $(echo "$out" | tail -8)"
+# notify.sh and tuidev that can't be written: said, and the version is still
+# recorded (the configs were applied; tuidev check reports the copies).
+setup; echo 0.9.0 > "$TUIDEV_STATE_DIR/version"; mkdir -p "$HOME/.local/bin"; chmod 555 "$HOME/.local/bin"; rc=0
+out="$(update --configs --yes)" || rc=$?
+chmod 755 "$HOME/.local/bin"
+[[ "$rc" == 0 && "$(cat "$TUIDEV_STATE_DIR/version")" == 1.0.0 && "$out" == *"could not write $HOME/.local/bin/tuidev"* && "$out" == *"could not write $HOME/.local/bin/notify.sh"* ]] \
+    || fail "an unwritable ~/.local/bin: rc=$rc version=$(cat "$TUIDEV_STATE_DIR/version") $(echo "$out" | tail -8)"
+pass "files moved without their configs (--repo, a pull by hand, a step that failed) end saying so and how to apply them; a copy that can't be written never stops the version being recorded"
+
 echo ""
 echo "All update release-mode tests passed."

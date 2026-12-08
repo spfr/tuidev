@@ -154,9 +154,44 @@ extras=true
 extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci
 EOF
 upd_out="$(PATH="$tmp/stubs:/usr/bin:/bin" bash "$REPO_DIR/scripts/update.sh" --check < /dev/null 2>&1)" || true
-[[ "$upd_out" == *"New packs in profile 'full'"* && "$upd_out" == *"remote"* && "$upd_out" == *"fnm"* && "$upd_out" == *"tuidev install --remote --pack herdr-core "*"--pack fnm "* ]] \
+[[ "$upd_out" == *"New packs in profile 'full'"* && "$upd_out" == *"Added to 'full' since your install: remote herdr-core nvim vim hunk fnm sandbox-container. tuidev update installs them"* ]] \
     || fail "update.sh --check did not report new full-profile packs: $upd_out"
 pass "update.sh --check surfaces packs newly added to the user's profile"
+
+# --- 6. update --self installs what full gained; other profiles get the hint ----
+# A copy of the repo (no git, no release: no pull) whose every pack is a stub
+# that logs its run; --no-check, so only update.sh runs.
+ur="$tmp/urepo"; mkdir -p "$ur"
+cp -R "$REPO_DIR/scripts" "$REPO_DIR/lib" "$REPO_DIR/configs" "$REPO_DIR/bin" "$REPO_DIR/VERSION" "$ur/"
+for f in "$ur"/scripts/install/*.sh "$ur"/scripts/install/packs/*.sh; do
+    n="$(basename "$f" .sh)"
+    printf '%s_install() { echo "%s reapply=${TUIDEV_REAPPLY:-}" >> "$PACK_LOG"; }\n' "${n//-/_}" "$n" > "$f"
+done
+export PACK_LOG="$tmp/packs.log"
+full_profile() {
+    printf 'profile=full\ncore=true\nremote=false\nsandbox=false\nui=false\nextras=true\nextra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm\n%brepo=%s\n' "${1:-}" "$ur" > "$TUIDEV_STATE_DIR/profile"
+}
+self() { : > "$PACK_LOG"; env -u TUIDEV_REPO -u TUIDEV_HOME PATH="$tmp/stubs:/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 bash "$ur/scripts/update.sh" --self --no-check "$@" < /dev/null 2>&1; }
+ran_new() { grep -v 'reapply=1$' "$PACK_LOG" | tr '\n' '|'; }
+
+full_profile 'excluded_packs=nvim\n'
+upd_out="$(self --dry-run)" || fail "update --self --dry-run: $upd_out"
+[[ "$upd_out" == *"Installing them now"* && "$upd_out" == *"[DRY RUN] herdr_core_install (pack=herdr-core)"* && -z "$(ran_new)" ]] || fail "--dry-run ran or did not say: $(ran_new) $upd_out"
+grep -q '^extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm$' "$TUIDEV_STATE_DIR/profile" || fail "--dry-run changed the profile"
+upd_out="$(self)" || fail "update --self (full): $(tail -20 <<< "$upd_out")"
+[[ "$upd_out" == *"Added to 'full' since your install: remote herdr-core vim hunk sandbox-container. Installing them now"* ]] || fail "update --self did not say what it adds: $upd_out"
+[[ "$(ran_new)" == "remote reapply=|herdr-core reapply=|vim reapply=|hunk reapply=|sandbox-container reapply=|" ]] || fail "the new packs, installed in order (not as a re-apply): $(ran_new)"
+grep -q '^extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm herdr-core vim hunk sandbox-container$' "$TUIDEV_STATE_DIR/profile" \
+    && grep -q '^remote=true$' "$TUIDEV_STATE_DIR/profile" && grep -q '^excluded_packs=nvim$' "$TUIDEV_STATE_DIR/profile" \
+    || fail "the profile does not record them (or lost the exclusion): $(cat "$TUIDEV_STATE_DIR/profile")"
+grep -qx 'pack herdr-core' "$TUIDEV_STATE_DIR/manifest" || fail "the manifest does not record the new pack"
+upd_out="$(self)" || fail "update --self again: $(tail -20 <<< "$upd_out")"
+[[ "$upd_out" != *"New packs in profile"* && -z "$(ran_new)" ]] || fail "the next update installed again: $(ran_new)"
+# Another profile: the hint, nothing installed.
+printf 'profile=remote\ncore=true\nremote=false\nsandbox=false\nui=false\nextras=false\nextra_packs=\nrepo=%s\n' "$ur" > "$TUIDEV_STATE_DIR/profile"
+upd_out="$(self)" || fail "update --self (remote): $(tail -20 <<< "$upd_out")"
+[[ "$upd_out" == *"Add them anytime: tuidev install --remote"* && -z "$(ran_new)" ]] || fail "a remote profile: $(ran_new) $upd_out"
+pass "update --self: full installs the packs it gained (in order, recorded in the profile and manifest, --without kept out; --dry-run only says); other profiles get the command"
 
 echo ""
 echo "All bootstrap tests passed."
