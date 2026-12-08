@@ -1217,9 +1217,18 @@ fix_cli() {
 # file of yours, stays (update --configs offers to remove it).
 # TUIDEV_CONFIGS_ONLY=1 keeps it to configs: the packs it re-runs install no
 # package, download no release and run no sudo (pkg.sh, release.sh,
-# herdr_core.sh, the cooling pack); the version is still recorded.
+# herdr_core.sh, brew.sh, reltree.sh, the cooling, fnm and tmux packs); the
+# version is still recorded.
 fix_configs() {
-    local rc=0
+    local rc=0 pending
+    # A pending migration may install or download (it runs before the
+    # configs, and a configs-only run can't skip it safely): left to update.
+    # shellcheck source=lib/migrate.sh disable=SC1091
+    pending="$( . "$SCRIPT_DIR/lib/migrate.sh" && tuidev_migrations_pending )" || pending=""
+    if [[ -n "$pending" ]]; then
+        print_warning "--fix: $(printf '%s\n' "$pending" | grep -c .) migration(s) to run first; run: tuidev update --configs"
+        return 1
+    fi
     tuidev_update_unlock
     TUIDEV_FROM_CHECK=1 TUIDEV_CONFIGS_ONLY=1 "${BASH:-bash}" "$REPO_DIR/scripts/update.sh" --configs --yes --no-check < /dev/null || rc=$?
     tuidev_update_lock >/dev/null 2>&1 \

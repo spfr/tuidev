@@ -569,6 +569,11 @@ cat "$(dirname "$0")/../VERSION" > "$TUIDEV_STATE_DIR/version"
 UPD
 chmod +x "$CU/scripts/update.sh"
 rt_fixture ""; echo 3.0.0 > "$HS/version"; echo "# edited" >> "$H/.local/bin/tuidev"
+# A migration still to run: --fix leaves it, and the configs, to tuidev update.
+out="$(HC="$CU/scripts/health_check.sh" hc --fix)"
+has "--fix: $(find "$CU/scripts/migrations" -maxdepth 1 -name '[0-9]*_*.sh' | grep -c .) migration(s) to run first; run: tuidev update --configs"
+[[ ! -e "$RT.update" && "$(cat "$HS/version")" == 3.0.0 ]] || fail "--fix ran update.sh with migrations pending: $(cat "$RT.update" 2>&1)"
+find "$CU/scripts/migrations" -maxdepth 1 -name '[0-9]*_*.sh' -exec basename {} .sh \; > "$HS/migrations"
 out="$(HC="$CU/scripts/health_check.sh" hc)"
 has "⚠ tuidev: the configs applied are 3.0.0's, the files in $CU are 9.9.9 (fix: tuidev update --configs; tuidev check --fix does it)"
 out="$(HC="$CU/scripts/health_check.sh" hc --fix --dry-run)"
@@ -588,7 +593,7 @@ has "✓ tuidev 9.9.9: the configs applied are this release's"; has "rc=0"
 rm "$HS/version"
 out="$(HC="$CU/scripts/health_check.sh" hc)"; has "⚠ tuidev 9.9.9: no installed version recorded ($HS/version) (fix: tuidev update --configs; tuidev check --fix does it)"
 out="$(HC="$CU/scripts/health_check.sh" hc --fix)"; has "✓ tuidev 9.9.9: the configs applied are this release's"
-pass "configs from another release: --fix runs these files' update.sh --configs (lock handed over, stdin closed, tuidev's own lines only, TUIDEV_CONFIGS_ONLY: no package or download), then probes again; --dry-run runs nothing"
+pass "configs from another release: --fix leaves pending migrations to tuidev update, else runs these files' update.sh --configs (lock handed over, stdin closed, tuidev's own lines only, TUIDEV_CONFIGS_ONLY: no package or download), then probes again; --dry-run runs nothing"
 
 # agents' modules are compared on what the monitoring pack installs only: a
 # stray file in a clone (.DS_Store, notes) is no drift --fix could never clear.
@@ -731,6 +736,7 @@ exit 0
 EOF
 chmod +x "$tmp/dr2/agents"
 rt_fixture monitoring; echo 9.9.9 > "$HS/version"; rm -f "$RT.update"
+find "$CU/scripts/migrations" -maxdepth 1 -name '[0-9]*_*.sh' -exec basename {} .sh \; > "$HS/migrations"
 out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc)"; has "⚠ menu plugin: installed from tuidev 3.0.0, older than the tuidev installed now (fix: tuidev update --configs)"
 out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc --fix --dry-run)"; [[ ! -e "$RT.update" ]] || fail "--fix --dry-run ran update.sh for the doctor's row"
 out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc --fix)"
