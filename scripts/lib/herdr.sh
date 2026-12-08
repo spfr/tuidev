@@ -40,9 +40,12 @@
 #   herdr_server_on_brew     a running server uses Homebrew's binary (or can't tell)
 #   herdr_server_uses P      a running server uses binary P (or can't tell)
 #   herdr_handoff_blocker P  why `herdr update --handoff` of server P is unsafe (status 0), or status 1
+#   herdr_handoff_safe       `herdr update --handoff` may run from here now (else REPLY says why)
 #   herdr_systemd_units      the running systemd user units that run a herdr server
 #   herdr_systemd_update U   the release binary, then a reload of each unit that hands over
 #   herdr_self_update        either of: herdr update (--handoff while a server runs), or the above
+#   herdr_stale_server_note  after an update: a server still on the old binary, and what moves it
+#   herdr_refresh_manifests H  a running server fetches its agent manifests now
 #   herdr_service_files      the user's LaunchAgents / systemd units that run herdr server
 #   herdr_service_note F     what to change in one of them
 #   herdr_path_note          when PATH doesn't find the release binary first, or at all
@@ -287,6 +290,33 @@ herdr_handoff_blocker() {
     return 0
 }
 
+# herdr_handoff_safe — may `herdr update --handoff` run now, from here?
+# Status 0 for the release binary, run outside a Herdr pane (herdr update
+# refuses inside one), with no running server a supervisor would restart or
+# stop (herdr_handoff_blocker) and no systemd unit running one (its own
+# reload hands over). Else status 1, and REPLY says why and what instead.
+herdr_handoff_safe() {
+    local pid why units
+    REPLY=""
+    if [[ "$(herdr_install_kind)" != direct ]]; then
+        REPLY="this herdr is not the release binary, which alone hands a server over (tuidev update --packages switches it)"
+        return 1
+    fi
+    if [[ "${HERDR_ENV:-}" == 1 ]]; then
+        REPLY="this shell runs inside a Herdr pane, where herdr update refuses: detach (Ctrl+b q), then run herdr update --handoff (or tuidev check --fix) from a plain shell"
+        return 1
+    fi
+    for pid in $(herdr_server_pids); do
+        if why="$(herdr_handoff_blocker "$pid")"; then REPLY="$why"; return 1; fi
+    done
+    units="$(herdr_systemd_units)"
+    if [[ -n "$units" ]]; then
+        REPLY="systemd runs the server ($(printf '%s\n' "$units" | paste -sd ' ' -)), and its unit's reload hands it over: tuidev update --packages runs it"
+        return 1
+    fi
+    return 0
+}
+
 # The systemd unit a server runs in, read from its cgroup; empty when it runs
 # in a login session (session-N.scope) or /proc can't say.
 _herdr_server_unit() {
@@ -449,6 +479,31 @@ herdr_self_update() {
     release_attest "$HERDR_REPO" "$bin" "$(file_sha256 "$bin")" herdr \
         || print_warning "the updated $bin did not verify; reinstall it with: tuidev install --pack herdr"
     return 0
+}
+
+# herdr_stale_server_note — after an update: a running server still on the
+# binary it started with (herdr status: server_binary_stale), and exactly
+# what moves it to the new one, or why nothing can from here. Never touches
+# the server.
+herdr_stale_server_note() {
+    local status
+    [[ "$DRY_RUN" != true ]] || return 0
+    status="$(_herdr_timeout 10 "$(herdr_direct_path)" status < /dev/null 2>/dev/null)" || status=""
+    [[ "$status" == *"server_binary_stale: yes"* ]] || return 0
+    if herdr_handoff_safe; then
+        print_warning "herdr: the running server still uses the old binary. To move it live, panes and all, run: herdr update --handoff (tuidev check --fix runs it too)"
+    else
+        print_warning "herdr: the running server still uses the old binary, and no handoff runs from here: $REPLY. Otherwise it moves to the new binary when it next starts."
+    fi
+}
+
+# herdr_refresh_manifests — a running server fetches Herdr's agent manifests
+# now (herdr server update-agent-manifests), as it would on its own schedule:
+# after an update, so tuidev's detection overrides follow the new ones at
+# once. Quiet; status 1 when no server answered.
+herdr_refresh_manifests() {
+    [[ "$DRY_RUN" != true && -n "$(herdr_server_pids 2>/dev/null)" ]] || return 1
+    _herdr_timeout 30 "$1" server update-agent-manifests < /dev/null >/dev/null 2>&1
 }
 
 herdr_service_files() {

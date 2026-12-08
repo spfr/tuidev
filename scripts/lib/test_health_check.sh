@@ -530,15 +530,55 @@ mkdir -p "$tmp/other"; printf '#!/bin/sh\n' > "$tmp/other/secret"; chmod +x "$tm
 out="$(PRE="$tmp/other" hc)"
 has "⚠ tuidev: ~/.local/bin/tuidev is not the one in $REPO (1 file(s) differ)"
 has "✗ notify.sh: ~/.local/bin/notify.sh is not installed"
-has "⚠ tuidev: the configs applied are 0.0.1's, the files in $REPO are $(cat "$REPO/VERSION") (fix: tuidev update --configs)"
+has "⚠ tuidev: the configs applied are 0.0.1's, the files in $REPO are $(cat "$REPO/VERSION") (fix: tuidev update --configs; tuidev check --fix does it)"
 has "⚠ secret: PATH finds $tmp/other/secret before ~/.local/bin/secret (fix: remove $tmp/other/secret, or put ~/.local/bin earlier in PATH)"
 has "rc=1"
+out="$(PRE="$tmp/other" hc --fix --dry-run)"; has "[DRY RUN] tuidev update --configs: these files' migrations and configs"
+[[ "$(cat "$HS/version")" == 0.0.1 ]] || fail "--fix --dry-run recorded a version"
+# This release's configs applied: the copies alone are put back (the
+# configs repair, with the real update.sh, is the clone's test below).
+cp "$REPO/VERSION" "$HS/version"
 out="$(PRE="$tmp/other" hc --fix)"
 { cmp -s "$H/.local/bin/tuidev" "$REPO/bin/tuidev" && cmp -s "$H/.local/bin/notify.sh" "$REPO/scripts/notify.sh"; } || fail "--fix did not put the commands back"
 has "✓ notify.sh: ~/.local/bin/notify.sh is the one in these files"
-[[ "$(cat "$HS/version")" == 0.0.1 ]] || fail "--fix wrote the installed version (an unfinished update would look finished)"
+hasnt "tuidev update --configs: these files'" "--fix ran update --configs with this release's configs applied"
 has "⚠ secret: PATH finds $tmp/other/secret"; [[ -e "$tmp/other/secret" ]] || fail "--fix touched a file on PATH that is not tuidev's"
 pass "version drift: an edited or missing copy, configs from another release, another copy first on PATH; --fix reinstalls tuidev's own"
+
+# Files that moved without their configs (tuidev update --repo, a pull by
+# hand, an update that stopped early): --fix runs these files' update.sh
+# --configs, hands it the lock, and asks again. A clone whose update.sh
+# records how it ran and writes the version, as the real one does last.
+CU="$tmp/clone-upd"; mkdir -p "$CU"; cp -R "$REPO/scripts" "$REPO/bin" "$REPO/lib" "$REPO/configs" "$CU/"; echo 9.9.9 > "$CU/VERSION"
+cat > "$CU/scripts/update.sh" <<'UPD'
+#!/bin/bash
+lock=free; [[ ! -e "$TUIDEV_STATE_DIR/update.lock" ]] || lock=held
+echo "update.sh $* from_check=${TUIDEV_FROM_CHECK:-} lock=$lock stdin=$([[ -t 0 ]] && echo tty || echo closed)" >> "$RTM.update"
+[[ -z "${UPD_FAIL:-}" ]] || { echo "⚠ a migration failed"; exit 1; }
+cat "$(dirname "$0")/../VERSION" > "$TUIDEV_STATE_DIR/version"
+UPD
+chmod +x "$CU/scripts/update.sh"
+rt_fixture ""; echo 3.0.0 > "$HS/version"; echo "# edited" >> "$H/.local/bin/tuidev"
+out="$(HC="$CU/scripts/health_check.sh" hc)"
+has "⚠ tuidev: the configs applied are 3.0.0's, the files in $CU are 9.9.9 (fix: tuidev update --configs; tuidev check --fix does it)"
+out="$(HC="$CU/scripts/health_check.sh" hc --fix --dry-run)"
+[[ ! -e "$RT.update" && "$(cat "$HS/version")" == 3.0.0 ]] || fail "--fix --dry-run ran update.sh: $(cat "$RT.update" 2>&1)"
+# update.sh fails: the row stays, and fix_cli, which puts tuidev back, never
+# records a version (an unfinished update would look finished).
+out="$(HC="$CU/scripts/health_check.sh" UPD_FAIL=1 hc --fix)"
+has "--fix: tuidev update --configs: these files' migrations and configs"; has "⚠ a migration failed"
+has "⚠ tuidev: the configs applied are 3.0.0's, the files in $CU are 9.9.9"
+cmp -s "$H/.local/bin/tuidev" "$CU/bin/tuidev" || fail "--fix did not put tuidev back"
+[[ "$(cat "$HS/version")" == 3.0.0 ]] || fail "--fix recorded a version its configs did not apply"
+rm -f "$RT.update"
+out="$(HC="$CU/scripts/health_check.sh" hc --fix)"
+[[ "$(cat "$RT.update")" == "update.sh --configs --yes --no-check from_check=1 lock=free stdin=closed" ]] || fail "--fix ran update.sh as: $(cat "$RT.update" 2>&1)"
+has "✓ tuidev 9.9.9: the configs applied are this release's"; has "rc=0"
+[[ ! -e "$HS/update.lock" ]] || fail "--fix left its lock after handing it to update.sh"
+rm "$HS/version"
+out="$(HC="$CU/scripts/health_check.sh" hc)"; has "⚠ tuidev 9.9.9: no installed version recorded ($HS/version) (fix: tuidev update --configs; tuidev check --fix does it)"
+out="$(HC="$CU/scripts/health_check.sh" hc --fix)"; has "✓ tuidev 9.9.9: the configs applied are this release's"
+pass "configs from another release: --fix runs these files' update.sh --configs (lock handed over, stdin closed, tuidev's own lines only), then probes again; --dry-run runs nothing"
 
 # agents' modules are compared on what the monitoring pack installs only: a
 # stray file in a clone (.DS_Store, notes) is no drift --fix could never clear.
@@ -666,6 +706,27 @@ out="$(PRE="$tmp/dr" hc --fix --dry-run)"; grep -q "agents doctor --tsv --fix -n
 out="$(DOCTOR_RC=2 PRE="$tmp/dr" hc)"; has "agents doctor: skipped: this agents has no doctor"
 out="$(DOCTOR_RC=1 PRE="$tmp/dr" hc)"; has "⚠ agents doctor gave no answer (exit 1; agents --help says why)"
 pass "agents doctor's rows: counted as the check's own, --fix and -n passed on, an agents without doctor is a skip"
+
+# A doctor row whose repair is tuidev update --configs (a menu plugin the
+# release before installed): --fix runs that (the clone's recording
+# update.sh), then asks the doctor again.
+mkdir -p "$tmp/dr2"
+cat > "$tmp/dr2/agents" <<'EOF'
+#!/bin/bash
+case "$1" in
+    doctor) if [[ -e "$RTM.update" ]]; then printf 'ok\tmenu plugin\ttuidev 9.9.9s, at ~/p\t\n'
+            else printf 'warn\tmenu plugin\tinstalled from tuidev 3.0.0, older than the tuidev installed now\ttuidev update --configs\n'; fi ;;
+esac
+exit 0
+EOF
+chmod +x "$tmp/dr2/agents"
+rt_fixture monitoring; echo 9.9.9 > "$HS/version"; rm -f "$RT.update"
+out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc)"; has "⚠ menu plugin: installed from tuidev 3.0.0, older than the tuidev installed now (fix: tuidev update --configs)"
+out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc --fix --dry-run)"; [[ ! -e "$RT.update" ]] || fail "--fix --dry-run ran update.sh for the doctor's row"
+out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc --fix)"
+[[ "$(cat "$RT.update" 2>/dev/null)" == "update.sh --configs --yes --no-check from_check=1 lock=free stdin=closed" ]] || fail "the doctor's configs row: $(cat "$RT.update" 2>&1)"
+has "✓ menu plugin: tuidev 9.9.9s, at ~/p"; hasnt "⚠ menu plugin"
+pass "a doctor row whose repair is tuidev update --configs: --fix runs it once, then asks the doctor again"
 
 # 6b. An account with no desktop login (SSH only, macOS): the LaunchAgents
 # wait for the next login, and so do the sampler and the guard doctor finds

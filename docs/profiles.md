@@ -65,7 +65,7 @@ With no flags on a terminal, the installer asks the question above (and on an al
 | Container sandbox (`--pack sandbox-container`) | | | | ✓ |
 | Optional packs (`--pack NAME`) | + | + | + | + |
 
-Neither `desktop` nor `minimal` installs tmux or Neovim by default — add `--pack tmux` and/or `--pack nvim` yourself. An existing install that already had them keeps them: see [updating.md](updating.md#migrations) for the migration that carries them into your profile.
+Neither `desktop` nor `minimal` installs tmux or Neovim by default — add `--pack tmux` and/or `--pack nvim` yourself. An existing install that already had them keeps them: see [updating.md](updating.md#migrations) for the migration that carries them into your profile. A `full` install gets the packs a later release adds to `full` on its next `tuidev update`, except those you left out with `--without` ([updating.md](updating.md#checking-the-install-tuidev-check)).
 
 ## Built-in packs
 

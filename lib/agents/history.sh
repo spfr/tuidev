@@ -294,6 +294,7 @@ agents_sample_scheduled() {
     if _agents_sample_due "$now"; then
         "${BASH:-bash}" "$AGENTS_PATH" sample >/dev/null || rc=$?
     fi
+    _agents_detect_heal "$now" || true
     [[ "$AGENTS_AUTO_REAP" == 1 ]] || return "$rc"
     ! _agents_bar_target "$now" || return "$rc"
     if [[ "$AGENTS_HISTORY" == 1 ]]; then
@@ -301,6 +302,112 @@ agents_sample_scheduled() {
     fi
     "${BASH:-bash}" "$AGENTS_PATH" reap --auto --throttle --notify >/dev/null || rc=$?
     return "$rc"
+}
+
+# --- Herdr agent detection, kept current by the sampler ----------------------
+# tuidev's detection overrides (~/.config/herdr/agent-detection/AGENT.toml,
+# scripts/lib/herdr.sh) are Herdr's remote manifest plus tuidev's rules, and
+# replace that manifest whole. Herdr's server fetches new manifests on its own
+# schedule (~/.local/state/herdr/agent-detection/remote); an override built on
+# the one before then shadows the new one. So the sampler looks, every
+# _AGENTS_DETECT_EVERY seconds and with file reads only (_agents_detect_state),
+# and when an override is stale, or Herdr has fetched a manifest tuidev's
+# rules are not in yet, it runs the repo's scripts/herdr_detection.sh: the
+# herdr pack's own sync, with its checks, in the foreground (a launchd or
+# systemd job's leftover processes do not outlive it). Once for a given
+# state, then again after _AGENTS_DETECT_RETRY (detect.tried in the run dir:
+# a sync that keeps the override as it is, for a reason it warned about,
+# is not run every few minutes). Nothing without Herdr's manifests.
+_AGENTS_DETECT_EVERY=300
+_AGENTS_DETECT_RETRY=86400
+# The first line of an override tuidev wrote: HERDR_DETECT_MARK in
+# scripts/lib/herdr.sh (test_agents_history.sh keeps the two the same).
+_AGENTS_DETECT_MARK='# tuidev-managed: Herdr agent detection override (tuidev install --pack herdr)'
+
+# _agents_detect_version FILE — REPLY: a manifest's top-level version (the
+# version = "…" line before its first table), "" for none. Builtins only.
+_agents_detect_version() {
+    local line re='^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]*)"'
+    REPLY=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ ! "$line" =~ ^[[:space:]]*\[ ]] || return 0
+        if [[ "$line" =~ $re ]]; then REPLY="${BASH_REMATCH[1]}"; return 0; fi
+    done < "$1"
+}
+
+# _agents_detect_repo — REPLY: tuidev's files (TUIDEV_REPO, the profile's
+# repo=, else the release in TUIDEV_HOME/current, as bin/tuidev finds them),
+# with the sync script in them; false when there is none.
+_agents_detect_repo() {
+    local line state="${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}"
+    REPLY="${TUIDEV_REPO:-}"
+    if [[ -z "$REPLY" && -r "$state/profile" ]]; then
+        while IFS= read -r line; do
+            case "$line" in repo=*) REPLY="${line#repo=}" ;; esac
+        done < "$state/profile"
+    fi
+    [[ -n "$REPLY" && -f "$REPLY/scripts/herdr_detection.sh" ]] && return 0
+    REPLY="${TUIDEV_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/tuidev}/current"
+    [[ -f "$REPLY/scripts/herdr_detection.sh" ]] && return 0
+    REPLY=""
+    return 1
+}
+
+# _agents_detect_state REPO — REPLY: one line for each agent with rules in
+# REPO whose remote manifest Herdr has fetched and that needs the sync:
+# "stale AGENT BUILT REMOTE" (tuidev's override is built on an older remote),
+# "missing AGENT REMOTE" (no override yet, and no sync found the remote reads
+# those screens itself), "recheck AGENT REMOTE" (a sync found an older remote
+# read them: this one may not). "" when all is current. A file of yours in
+# tuidev's place is yours: never counted.
+_agents_detect_state() {
+    local src="$1/configs/herdr/agent-detection" f agent rv built line first cov
+    local conf="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/agent-detection"
+    local remote="${XDG_STATE_HOME:-$HOME/.local/state}/herdr/agent-detection/remote"
+    local covered="${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}/herdr-detection"
+    local out=""
+    for f in "$src"/*.rules.toml; do
+        [[ -f "$f" ]] || continue
+        agent="${f##*/}"; agent="${agent%.rules.toml}"
+        [[ -f "$remote/$agent.toml" ]] || continue
+        _agents_detect_version "$remote/$agent.toml"; rv="$REPLY"
+        [[ -n "$rv" ]] || continue
+        if [[ -e "$conf/$agent.toml" ]]; then
+            first="" built=""
+            { IFS= read -r first; } < "$conf/$agent.toml" 2>/dev/null || true
+            [[ "$first" == "$_AGENTS_DETECT_MARK" ]] || continue
+            while IFS= read -r line; do
+                case "$line" in "# tuidev-remote-version: "*) built="${line#"# tuidev-remote-version: "}"; break ;; esac
+            done < "$conf/$agent.toml"
+            [[ -z "$built" || "$built" == "$rv" ]] || out+="stale $agent $built $rv"$'\n'
+        elif [[ -f "$covered/$agent.covered" ]]; then
+            cov=""; { read -r cov _; } < "$covered/$agent.covered" 2>/dev/null || true
+            [[ "$cov" == "$rv" ]] || out+="recheck $agent $rv"$'\n'
+        else
+            out+="missing $agent $rv"$'\n'
+        fi
+    done
+    REPLY="$out"
+}
+
+# _agents_detect_heal NOW — the sampler's look, and the sync when it is due.
+_agents_detect_heal() {
+    local now="$1" age repo state tried="$AGENTS_RUN_DIR/detect.tried" at="" was="" line
+    [[ -d "${XDG_STATE_HOME:-$HOME/.local/state}/herdr/agent-detection/remote" ]] || return 0
+    _agents_stamp_age age "$AGENTS_RUN_DIR/detect.stamp" "$now"
+    [[ $age -ge $_AGENTS_DETECT_EVERY ]] || return 0
+    { mkdir -p "$AGENTS_RUN_DIR" 2>/dev/null && _agents_replace "$AGENTS_RUN_DIR/detect.stamp" "$now"; } || return 0
+    _agents_detect_repo || return 0
+    repo="$REPLY"
+    _agents_detect_state "$repo"; state="$REPLY"
+    if [[ -z "$state" ]]; then rm -f "$tried"; return 0; fi
+    if [[ -r "$tried" ]]; then
+        { IFS= read -r at; while IFS= read -r line; do was+="$line"$'\n'; done; } < "$tried"
+        [[ "$at" =~ ^[0-9]+$ ]] || at=0
+        [[ "$was" != "$state" || $(( now - at )) -ge $_AGENTS_DETECT_RETRY ]] || return 0
+    fi
+    _agents_replace "$tried" "$now"$'\n'"${state%$'\n'}" || return 0
+    "${BASH:-bash}" "$repo/scripts/herdr_detection.sh" < /dev/null > /dev/null 2>&1 || true
 }
 
 # _AGENTS_SAMPLE_STALE — seconds after which the newest sample says no

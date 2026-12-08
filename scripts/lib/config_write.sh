@@ -970,20 +970,23 @@ remove_outside_copy() {
 tuidev_install_notify() {
     [[ -f "$1/scripts/notify.sh" ]] || return 0
     install_config "$HOME/.local/bin/notify.sh" "$1/scripts/notify.sh" --overwrite
-    [[ "${DRY_RUN:-false}" == true ]] || chmod +x "$HOME/.local/bin/notify.sh"
+    [[ "${DRY_RUN:-false}" == true || ! -f "$HOME/.local/bin/notify.sh" ]] || chmod +x "$HOME/.local/bin/notify.sh"
 }
 
 # tuidev_install_cli REPO — ~/.local/bin/tuidev from REPO's bin/tuidev (tuidev
 # owns the file), and the installed version in $TUIDEV_STATE_DIR/version,
 # which `tuidev` and `agents` read without the repo. Called by install.sh
-# and by `update.sh --configs`, like tuidev_install_notify.
+# and by `update.sh --configs`, like tuidev_install_notify. The version is
+# recorded even when the copy fails (status 1 then): the configs were
+# applied, and `tuidev check` reports the copy on its own.
 tuidev_install_cli() {
-    local v=""
+    local v="" rc=0
     [[ -f "$1/bin/tuidev" ]] || return 0
-    install_config "$HOME/.local/bin/tuidev" "$1/bin/tuidev" --overwrite
-    [[ "${DRY_RUN:-false}" != true ]] || return 0
-    chmod +x "$HOME/.local/bin/tuidev"
+    install_config "$HOME/.local/bin/tuidev" "$1/bin/tuidev" --overwrite || rc=1
+    [[ "${DRY_RUN:-false}" != true ]] || return "$rc"
+    [[ ! -f "$HOME/.local/bin/tuidev" ]] || chmod +x "$HOME/.local/bin/tuidev" || rc=1
     [[ -r "$1/VERSION" ]] && read -r v < "$1/VERSION"
-    version_valid "$v" || return 0
-    mkdir -p "$TUIDEV_STATE_DIR" && printf '%s\n' "$v" > "$TUIDEV_STATE_DIR/version"
+    version_valid "$v" || return "$rc"
+    { mkdir -p "$TUIDEV_STATE_DIR" && printf '%s\n' "$v" > "$TUIDEV_STATE_DIR/version"; } || return 1
+    return "$rc"
 }

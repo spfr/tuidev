@@ -102,10 +102,14 @@ Usage: tuidev check [--profile minimal|desktop|remote|full|auto] [--brief] [--fi
                 macOS->desktop, Linux->minimal).
   --brief, -b   Only show failures, warnings, and the summary (hide passing lines).
   --fix         Repair each runtime failure that has a safe repair (load a
-                job, start a unit, install a tuidev file again, drop
-                manifest records of files that are gone, take group and
-                other write off zsh completion dirs you own), then probe
-                again.
+                job, start a unit, install a tuidev file again, apply these
+                files' configs when the ones applied are another release's
+                (tuidev update --configs), rebuild Herdr detection overrides
+                Herdr's newer manifests left behind, hand a Herdr server on
+                an old binary over (herdr update --handoff: outside Herdr,
+                never a stop), drop manifest records of files that are gone,
+                take group and other write off zsh completion dirs you own),
+                then probe again.
                 Never sudo, never edits a file of yours (it only takes
                 group and other write off completion dirs you own), never
                 a hook that is not tuidev's; the rest is a command for you.
@@ -756,21 +760,28 @@ check_herdr_pack() {
 
 # tuidev's agent detection overrides replace Herdr's remote manifests whole:
 # one built against a remote Herdr has since replaced hides the new rules
-# until tuidev writes it again (scripts/lib/herdr.sh).
+# until tuidev writes it again (scripts/lib/herdr.sh). The monitoring pack's
+# sampler rebuilds it within minutes (agents' _agents_detect_heal); --fix
+# does it now, with the same sync (herdr-detect).
 check_herdr_detection() {
-    local agent built rv
+    local src="$REPO_DIR/configs/herdr/agent-detection" stale missing agent built rv
+    stale="$(herdr_detection_stale)"; missing="$(herdr_detection_missing "$src")"
+    if [[ "$FIX" == true && -n "$stale$missing" ]] && run_fix herdr-detect && [[ "$DRY_RUN" != true ]]; then
+        stale="$(herdr_detection_stale)"; missing="$(herdr_detection_missing "$src")"
+        [[ -n "$stale$missing" ]] || print_success "Herdr detection: tuidev's overrides follow Herdr's remote manifests again"
+    fi
     while read -r agent built rv; do
         [[ -n "$agent" ]] || continue
         print_warning "Herdr detection: tuidev's $agent override is built on remote manifest $built, and Herdr now has $rv"
-        print_fix "tuidev update --configs" "it rebuilds the override on $rv, or removes it once Herdr's own rules read the screens it covers"
+        [[ "$FIX" == true ]] || print_fix "tuidev check --fix" "it rebuilds the override on $rv, or removes it once Herdr's own rules read the screens it covers (tuidev update --configs does too)"
         OPT_WARN=$((OPT_WARN + 1))
-    done < <(herdr_detection_stale)
+    done <<< "$stale"
     while read -r agent; do
         [[ -n "$agent" ]] || continue
         print_warning "Herdr detection: Herdr has fetched its $agent manifest, and tuidev's $agent rules are not in yet"
-        print_fix "tuidev update --configs" "it adds them, unless Herdr's own rules already read the screens they cover"
+        [[ "$FIX" == true ]] || print_fix "tuidev check --fix" "it adds them, unless Herdr's own rules already read the screens they cover (tuidev update --configs does too)"
         OPT_WARN=$((OPT_WARN + 1))
-    done < <(herdr_detection_missing "$REPO_DIR/configs/herdr/agent-detection")
+    done <<< "$missing"
     return 0
 }
 
@@ -970,7 +981,7 @@ check_ghostty_palette_bind() {
 # binary whenever it next starts. Homebrew's herdr can't do the former, so
 # it points at the commands that switch it to the release binary.
 check_herdr_upgrade() {
-    local status outdated fix="" name kind hint pid why
+    local status outdated fix="" name kind hint
     # A wedged server is what this looks for: never wait on it for long.
     herdr_bounded() {
         if command -v timeout >/dev/null 2>&1; then
@@ -1009,16 +1020,22 @@ check_herdr_upgrade() {
         OPT_WARN=$((OPT_WARN + 1))
     fi
     status="$(herdr_bounded status 2>/dev/null)" || status=""
+    # --fix hands it over when that is safe (herdr_handoff_safe: the release
+    # binary, not inside a Herdr pane, no supervisor that would restart or
+    # stop it), then asks again.
+    if [[ "$status" == *"server_binary_stale: yes"* && "$FIX" == true && "$kind" == direct ]] && herdr_handoff_safe \
+        && run_fix herdr-handoff && [[ "$DRY_RUN" != true ]]; then
+        status="$(herdr_bounded status 2>/dev/null)" || status=""
+        [[ "$status" == *"server_binary_stale: yes"* ]] || print_success "herdr server handed over to the new binary (its panes kept running)"
+    fi
     if [[ "$status" == *"server_binary_stale: yes"* ]]; then
         hint="it picks up the new binary whenever it next starts"
         if [[ "$kind" == direct ]]; then
-            why=""
-            for pid in $(herdr_server_pids); do
-                why="$(herdr_handoff_blocker "$pid")" && break
-                why=""
-            done
-            if [[ -n "$why" ]]; then hint="no herdr update --handoff: $why; else $hint"
-            else hint="herdr update --handoff, from a shell outside Herdr, moves it live; else $hint"
+            if herdr_handoff_safe; then
+                hint="herdr update --handoff moves it live, panes and all; tuidev check --fix runs it; else $hint"
+                [[ "$FIX" != true || "$DRY_RUN" == true ]] || hint="herdr update --handoff did not move it, see its output above; else $hint"
+            else
+                hint="no herdr update --handoff: $REPLY; else $hint"
             fi
         fi
         print_warning "herdr server runs an older binary than the client ($hint)"
@@ -1147,7 +1164,10 @@ report_row() {
 # run_fix ACTION — one repair, once a run: pack:PACK:FN (the pack's own
 # function, which writes its files through install_config and starts what it
 # runs), cli and notify (~/.local/bin/tuidev and notify.sh, as every install
-# writes them), systemd:UNIT (enable and start it), drop-gone and
+# writes them), configs (what tuidev update --configs does: fix_configs),
+# herdr-detect (tuidev's Herdr detection overrides against Herdr's remote
+# manifests), herdr-handoff (a stale Herdr server onto the new binary:
+# fix_herdr_handoff), systemd:UNIT (enable and start it), drop-gone and
 # record-jobs (the manifest), completions (group and other write off zsh
 # completion dirs of yours, never sudo; check_compaudit sets
 # COMPL_MINE_CMD). Under --dry-run each prints what it would do.
@@ -1161,6 +1181,9 @@ run_fix() {
                        pack_call "${rest%%:*}" "${rest#*:}" ;;
         cli)       fix_quiet "$TILDE/.local/bin/tuidev, from these files" fix_cli ;;
         notify)    fix_quiet "$TILDE/.local/bin/notify.sh, from these files" tuidev_install_notify "$REPO_DIR" ;;
+        configs)   fix_quiet "tuidev update --configs: these files' migrations and configs" fix_configs ;;
+        herdr-detect) fix_quiet "Herdr agent detection: tuidev's overrides against Herdr's remote manifests" fix_herdr_detect ;;
+        herdr-handoff) fix_quiet "herdr update --handoff: the running Herdr server onto the new binary, its panes kept" fix_herdr_handoff ;;
         systemd:*) print_step "--fix: start ${a#systemd:}"; run_cmd systemctl --user enable --now "${a#systemd:}" ;;
         drop-gone) print_step "--fix: drop the manifest records of files that are gone"; manifest_drop_gone ;;
         record-jobs) print_step "--fix: record tuidev's jobs in the manifest"; manifest_record_jobs ;;
@@ -1183,6 +1206,37 @@ fix_completions_mine() {
 fix_cli() {
     install_config "$HOME/.local/bin/tuidev" "$REPO_DIR/bin/tuidev" --overwrite || return 1
     [[ "$DRY_RUN" == true ]] || chmod +x "$HOME/.local/bin/tuidev"
+}
+
+# fix_configs — what tuidev update --configs does, in a process of its own:
+# these files' migrations, then their configs, the installed version last.
+# This check's lock is handed to it and taken back. TUIDEV_FROM_CHECK=1
+# keeps it to tuidev's own lines: a copy of them outside a block, in a
+# file of yours, stays (update --configs offers to remove it).
+fix_configs() {
+    local rc=0
+    tuidev_update_unlock
+    TUIDEV_FROM_CHECK=1 "${BASH:-bash}" "$REPO_DIR/scripts/update.sh" --configs --yes --no-check < /dev/null || rc=$?
+    tuidev_update_lock >/dev/null 2>&1 \
+        || print_warning "--fix: another tuidev update started meanwhile; the repairs after this one run without the lock"
+    return "$rc"
+}
+
+# fix_herdr_detect — the herdr pack's detection step (herdr_detection_sync),
+# with the release binary when there is one.
+fix_herdr_detect() {
+    local herdr
+    herdr="$(herdr_direct_path)"; [[ -x "$herdr" ]] || herdr=herdr
+    herdr_detection_sync "$herdr" "$REPO_DIR/configs/herdr/agent-detection"
+}
+
+# fix_herdr_handoff — herdr update --handoff, once herdr_handoff_safe says it
+# may run (the stale-server row offers it only then). With stdin closed
+# herdr answers its own "stop the old server?" with no: no server with
+# panes is ever stopped, and a handoff it can't do leaves the old one running.
+fix_herdr_handoff() {
+    herdr_handoff_safe || { print_warning "no herdr update --handoff: $REPLY"; return 1; }
+    _herdr_timeout 600 "$(herdr_direct_path)" update --handoff < /dev/null
 }
 
 # fix_quiet WHAT CMD... — run CMD, a step the installer runs (it writes
@@ -1395,6 +1449,10 @@ bin_source() {
     esac
 }
 
+# probe_release — the configs applied here (the version the last install or
+# update that ran to its end recorded) are these files' release. Not when
+# the files moved without them (tuidev update --repo, a pull by hand, an
+# update that stopped early): --fix applies them (configs).
 # shellcheck disable=SC2329  # run through runtime_row
 probe_release() {
     local files="" applied=""
@@ -1402,9 +1460,9 @@ probe_release() {
     [[ -r "$TUIDEV_STATE_DIR/version" ]] && read -r applied < "$TUIDEV_STATE_DIR/version"
     if [[ -z "$files" ]]; then _p none
     elif [[ -z "$applied" ]]; then
-        _p warn "tuidev $files: no installed version recorded ($TUIDEV_STATE_DIR/version)" "tuidev update --configs"
+        _p warn "tuidev $files: no installed version recorded ($TUIDEV_STATE_DIR/version)" "tuidev update --configs" configs
     elif [[ "$applied" != "$files" ]]; then
-        _p warn "tuidev: the configs applied are $applied's, the files in $REPO_DIR are $files" "tuidev update --configs"
+        _p warn "tuidev: the configs applied are $applied's, the files in $REPO_DIR are $files" "tuidev update --configs" configs
     else
         _p ok "tuidev $files: the configs applied are this release's"
     fi
@@ -1820,6 +1878,12 @@ check_doctor() {
         print_warning "agents doctor gave no answer (exit $rc; agents --help says why)"
         OPT_WARN=$((OPT_WARN + 1))
         return 0
+    fi
+    # A row whose repair is tuidev update --configs (a menu plugin from the
+    # release before, say): --fix runs that (configs), then asks again.
+    if [[ "$FIX" == true ]] && awk -F '\t' '($1 == "warn" || $1 == "fail") && $4 == "tuidev update --configs" { f = 1 } END { exit !f }' <<< "$out" \
+        && run_fix configs && [[ "$DRY_RUN" != true ]]; then
+        rc=0; out="$("$a" "${args[@]}" 2>/dev/null)" || rc=$?
     fi
     while IFS=$'\t' read -r status name detail fix; do
         # The sampler and the guard are LaunchAgents: with no desktop login
