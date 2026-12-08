@@ -58,7 +58,9 @@ _TUIDEV_MANIFEST_LOADED=1
 #   block    a managed block we wrote: `block <id> <path>`
 #   file     a whole file we placed (helper scripts, adopted configs)
 #   tool     a third-party binary we downloaded (Herdr's release binary;
-#            herdr-core, its `hc` link and its macOS bundle dir); uninstall
+#            herdr-core, its `hc` link and its macOS bundle dir; the release
+#            trees reltree.sh unpacks, ~/.local/share/tuidev/{nvim,hunk},
+#            and their links ~/.local/bin/{nvim,hunk}); uninstall
 #            removes it only in its own optional step, and never while a
 #            server or core runs from it
 #   dir      a directory tree we placed (nvim config, …)

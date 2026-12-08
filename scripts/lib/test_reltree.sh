@@ -40,6 +40,36 @@ chmod +x "$tmp/bin/curl"
 ln -s "$(command -v jq)" "$tmp/bin/jq"
 export PATH="$tmp/bin:/usr/bin:/bin"
 
+# mv, tar and ln pass through to the real ones unless a test asks for a
+# failure or an interrupt: STUB_MV_FAIL=GLOB fails the mv onto a matching
+# destination; STUB_MV_TERM=GLOB sends SIGTERM to the shell that ran it, once,
+# then fails (or, with STUB_MV_TERM_OK, moves); STUB_TAR_TERM unpacks nothing
+# and sends SIGTERM; STUB_LN_FAIL fails every ln.
+real_mv="$(command -v mv)" real_tar="$(command -v tar)" real_ln="$(command -v ln)"
+cat > "$tmp/bin/mv" <<EOF
+#!/bin/bash
+for last; do :; done
+# shellcheck disable=SC2053
+if [[ -n "\${STUB_MV_FAIL:-}" && "\$last" == \$STUB_MV_FAIL ]]; then echo "mv: stubbed failure" >&2; exit 1; fi
+if [[ -n "\${STUB_MV_TERM:-}" && "\$last" == \$STUB_MV_TERM && ! -e "$tmp/mv.fired" ]]; then
+    : > "$tmp/mv.fired"; kill -TERM "\$PPID"
+    [[ -n "\${STUB_MV_TERM_OK:-}" ]] || exit 1
+fi
+exec "$real_mv" "\$@"
+EOF
+cat > "$tmp/bin/tar" <<EOF
+#!/bin/bash
+[[ -z "\${STUB_TAR_TERM:-}" ]] || { kill -TERM "\$PPID"; exit 1; }
+exec "$real_tar" "\$@"
+EOF
+cat > "$tmp/bin/ln" <<EOF
+#!/bin/bash
+[[ -z "\${STUB_LN_FAIL:-}" ]] || exit 1
+exec "$real_ln" "\$@"
+EOF
+chmod +x "$tmp/bin/mv" "$tmp/bin/tar" "$tmp/bin/ln"
+no_stage() { [[ -z "$(find "$HOME/.local/share/tuidev" -maxdepth 1 -name '.*')" ]]; }
+
 sha() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1 || sha256sum "$1" | cut -d' ' -f1; }
 # make_release TAG LAYOUT DIGEST? — LAYOUT: nvim (root dir with bin/nvim) | hunk (nested dir) | flat
 make_release() {
@@ -134,6 +164,68 @@ reltree_install modem-dev/hunk latest hunkdiff-linux-x64.tar.gz hunk "hunk:?hunk
 pass "the hunk binary is found in a nested or flat tarball; a tarball without it is refused"
 rm -rf "$HOME/.local/share/tuidev/hunk" "$HOME/.local/bin/hunk"
 
+# --- failures and interrupts leave the old tree working, and no stage dir ---
+make_release v0.12.1 nvim
+reltree_install neovim/neovim latest nvim-linux-x86_64.tar.gz nvim nvim:bin/nvim >/dev/null || fail "install before the failure tests"
+make_release v0.12.2 nvim
+nvim_rt() { reltree_install neovim/neovim latest nvim-linux-x86_64.tar.gz nvim nvim:bin/nvim 2>&1; }
+
+export STUB_MV_FAIL='*/old'
+rc=0; out="$(nvim_rt)" || rc=$?
+unset STUB_MV_FAIL
+[[ $rc -ne 0 ]] || fail "a failed move of the old tree reported success"
+[[ "$out" == *"could not move the previous"* ]] || fail "first mv failure message: $out"
+[[ "$("$LINK")" == "NVIM v0.12.1" && -d "$TREE/share" ]] || fail "a failed first mv broke the old tree"
+[[ -z "$(find "$TREE" -mindepth 1 -maxdepth 1 -name 'nvim-linux-*')" ]] || fail "the new tree was moved inside the old one"
+no_stage || fail "a failed first mv left a stage dir"
+pass "a failed move of the old tree: non-zero, old tree working, no stage dir"
+
+export STUB_TAR_TERM=1
+rc=0; out="$(nvim_rt)" || rc=$?
+unset STUB_TAR_TERM
+[[ $rc -ne 0 ]] || fail "an interrupted unpack reported success"
+[[ "$("$LINK")" == "NVIM v0.12.1" ]] || fail "an interrupted unpack touched the install"
+no_stage || fail "an interrupted unpack left a stage dir"
+pass "SIGTERM mid-unpack: non-zero, old tree working, no stage dir"
+
+rm -f "$tmp/mv.fired"; export STUB_MV_TERM="$TREE"
+rc=0; out="$(nvim_rt)" || rc=$?
+unset STUB_MV_TERM
+[[ $rc -ne 0 ]] || fail "an interrupt between the two moves reported success"
+[[ "$("$LINK")" == "NVIM v0.12.1" && -d "$TREE/share" ]] || fail "an interrupt between the two moves left no tree: $(ls -a "$TREE" 2>&1)"
+no_stage || fail "an interrupt between the two moves left a stage dir"
+pass "SIGTERM between the two moves (and the second one failing): old tree put back, link works, no stage dir"
+
+rm -f "$tmp/mv.fired"; export STUB_MV_TERM="$TREE" STUB_MV_TERM_OK=1
+rc=0; out="$(nvim_rt)" || rc=$?
+unset STUB_MV_TERM STUB_MV_TERM_OK
+[[ $rc -eq 143 ]] || fail "an interrupt held through the swap: status $rc, not 143"
+[[ "$("$LINK")" == "NVIM v0.12.2" ]] || fail "an interrupt held through the swap left the old tree linked"
+no_stage || fail "an interrupt held through the swap left a stage dir"
+pass "SIGTERM during the swap waits for it: new tree in place and linked, then status 143"
+
+rm -f "$TUIDEV_MANIFEST_FILE"
+make_release v0.9.0 hunk
+export STUB_LN_FAIL=1
+rc=0; out="$(reltree_install modem-dev/hunk latest hunkdiff-linux-x64.tar.gz hunk "hunk:?hunk" 2>&1)" || rc=$?
+unset STUB_LN_FAIL
+[[ $rc -ne 0 ]] || fail "a failed ln reported success"
+[[ "$out" == *"could not link $HOME/.local/bin/hunk"* && "$out" != *"installed to"* ]] || fail "ln failure message: $out"
+grep -qx "tool $HOME/.local/bin/hunk" "$TUIDEV_MANIFEST_FILE" && fail "a link that was not made was recorded"
+grep -qx "tool $HOME/.local/share/tuidev/hunk" "$TUIDEV_MANIFEST_FILE" || fail "the tree in place was not recorded"
+no_stage || fail "a failed ln left a stage dir"
+rm -rf "$HOME/.local/share/tuidev/hunk" "$HOME/.local/bin/hunk"
+pass "a failed ln: warned, non-zero, the link not recorded"
+
+# --- TUIDEV_CONFIGS_ONLY: nothing downloaded, quietly skipped ----------------
+rm -rf "$TREE" "$LINK"; : > "$log"
+rc=0; TUIDEV_CONFIGS_ONLY=1 reltree_install neovim/neovim latest nvim-linux-x86_64.tar.gz nvim nvim:bin/nvim > "$tmp/out" 2>&1 || rc=$?
+[[ $rc -eq 0 && "$RELTREE_STATUS" == skipped ]] || fail "configs only: status $rc, RELTREE_STATUS=$RELTREE_STATUS"
+[[ ! -s "$tmp/out" ]] || fail "configs only printed: $(cat "$tmp/out")"
+grep -q '^curl' "$log" && fail "configs only reached the network"
+[[ -e "$TREE" || -L "$LINK" ]] && fail "configs only wrote something"
+pass "TUIDEV_CONFIGS_ONLY=1: no download, nothing written, quiet, RELTREE_STATUS=skipped"
+
 # --- the packs --------------------------------------------------------------
 # uname says Linux on x86_64; no package manager, so the direct path runs.
 printf '#!/bin/bash\ncase "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac\n' > "$tmp/bin/uname"; chmod +x "$tmp/bin/uname"
@@ -149,6 +241,25 @@ hunk_install >/dev/null 2>&1 || fail "hunk pack"
 hunk_install >/dev/null 2>&1 || fail "hunk pack re-run"
 grep -q '^curl' "$log" && fail "a re-run downloaded hunk again"
 pass "hunk pack: release binary on Linux without brew; a re-run does not download"
+
+# Our link counts as installed even when ~/.local/bin is not on PATH.
+saved_path="$PATH"; PATH="$tmp/bin:/usr/bin:/bin"
+command -v hunk >/dev/null && fail "test setup: hunk still on PATH"
+: > "$log"
+hunk_install >/dev/null 2>&1 || fail "hunk pack with our link off PATH"
+grep -q '^curl' "$log" && fail "our hunk link off PATH was downloaded again"
+hunk_check || fail "hunk_check rejected our link off PATH"
+PATH="$saved_path"
+pass "hunk pack: our ~/.local/bin/hunk counts as installed whatever PATH says"
+
+# A configs-only repair: no download, no warning, no TODO.
+rm -rf "$HOME/.local/share/tuidev" "$HOME/.local/bin/hunk"
+: > "$log"; TUIDEV_WARNINGS=0 TUIDEV_TODOS=""
+TUIDEV_CONFIGS_ONLY=1 hunk_install > "$tmp/out" 2>&1 || fail "hunk pack, configs only"
+grep -q '^curl' "$log" && fail "hunk pack, configs only: reached the network"
+[[ -e "$HOME/.local/bin/hunk" ]] && fail "hunk pack, configs only: installed hunk"
+[[ "$TUIDEV_WARNINGS" == 0 && -z "$TUIDEV_TODOS" ]] || fail "hunk pack, configs only: warned or left a TODO: $(cat "$tmp/out")"
+pass "hunk pack under TUIDEV_CONFIGS_ONLY=1: nothing fetched, no warning, no TODO"
 
 rm -rf "$HOME/.local/share/tuidev" "$HOME/.local/bin/hunk"
 : > "$log"
@@ -188,3 +299,24 @@ nvim_install >/dev/null 2>&1 || fail "nvim pack with an old nvim"
 [[ "$(readlink "$LINK")" == "$TREE/bin/nvim" ]] || fail "the release was not linked: $(readlink "$LINK" 2>/dev/null)"
 nvim_check || fail "nvim_check rejected the release nvim once it is first on PATH"
 pass "nvim pack: current nvim kept; an old one is followed by the release tree"
+
+# apt's old nvim first on PATH, our good release tree behind it: installed.
+# No download, and the tree is not swapped (a running nvim keeps its files).
+touch "$TREE/.kept"
+PATH="$tmp/sys:$PATH"
+[[ "$(command -v nvim)" == "$tmp/sys/nvim" ]] || fail "test setup: the old nvim is not first on PATH"
+: > "$log"
+nvim_install >/dev/null 2>&1 || fail "nvim pack with an old nvim before ours"
+grep -q '^curl' "$log" && fail "an old nvim first on PATH made the pack download again"
+[[ -e "$TREE/.kept" && "$(readlink "$LINK")" == "$TREE/bin/nvim" ]] || fail "the release tree was swapped or relinked"
+nvim_check || fail "nvim_check rejected our release tree behind an old nvim on PATH"
+pass "nvim pack: our new-enough release counts as installed whatever comes first on PATH"
+
+# A configs-only repair: no download, no warning, no TODO.
+rm -rf "$TREE" "$LINK"
+: > "$log"; TUIDEV_WARNINGS=0 TUIDEV_TODOS=""
+TUIDEV_CONFIGS_ONLY=1 nvim_install > "$tmp/out" 2>&1 || fail "nvim pack, configs only"
+grep -q '^curl' "$log" && fail "nvim pack, configs only: reached the network"
+[[ -e "$TREE" || -L "$LINK" ]] && fail "nvim pack, configs only: installed nvim"
+[[ "$TUIDEV_WARNINGS" == 0 && -z "$TUIDEV_TODOS" ]] || fail "nvim pack, configs only: warned or left a TODO: $(cat "$tmp/out")"
+pass "nvim pack under TUIDEV_CONFIGS_ONLY=1: nothing fetched, no warning, no TODO"

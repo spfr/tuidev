@@ -78,9 +78,23 @@ NVIM_MIN_VERSION="0.11.2"
 
 # _nvim_version_ok [MIN] — the nvim on PATH is at least MIN.
 _nvim_version_ok() {
-    local min="${1:-$NVIM_MIN_VERSION}" v h1 h2 h3 w1 w2 w3
     command_exists nvim || return 1
-    v="$(nvim --version 2>/dev/null | sed -n '1s/^NVIM v\{0,1\}\([0-9][0-9.]*\).*/\1/p')"
+    _nvim_bin_version_ok nvim "${1:-$NVIM_MIN_VERSION}"
+}
+
+# _nvim_release_ok — ~/.local/bin/nvim is our link into the release tree and
+# that nvim is new enough: installed, whatever comes first on PATH (apt's
+# /usr/bin/nvim before ~/.local/bin must not make every update download and
+# swap the tree again).
+_nvim_release_ok() {
+    local link="$HOME/.local/bin/nvim"
+    reltree_link_ours "$link" nvim && _nvim_bin_version_ok "$link"
+}
+
+# _nvim_bin_version_ok BIN [MIN] — BIN reports a version of at least MIN.
+_nvim_bin_version_ok() {
+    local bin="$1" min="${2:-$NVIM_MIN_VERSION}" v h1 h2 h3 w1 w2 w3
+    v="$("$bin" --version 2>/dev/null | sed -n '1s/^NVIM v\{0,1\}\([0-9][0-9.]*\).*/\1/p')"
     [[ -n "$v" ]] || return 1
     IFS=. read -r h1 h2 h3 <<< "$v"
     IFS=. read -r w1 w2 w3 <<< "$min"
@@ -90,9 +104,10 @@ _nvim_version_ok() {
     (( h3 >= w3 ))
 }
 
-# `tuidev check`'s probe: on Linux an nvim older than the config needs counts
-# as missing.
+# `tuidev check`'s probe: on Linux our release tree counts as installed
+# whatever PATH says, and an nvim older than the config needs as missing.
 nvim_check() {
+    if is_linux && _nvim_release_ok; then return 0; fi
     command_exists nvim || return 1
     is_linux || return 0
     _nvim_version_ok
@@ -100,8 +115,8 @@ nvim_check() {
 
 # Linux release tree: ~/.local/share/tuidev/nvim (one version, swapped in whole),
 # ~/.local/bin/nvim linked to it; sha256 checked, recorded for uninstall
-# (scripts/lib/reltree.sh). A nvim that is new enough is never touched, so a
-# re-run does not download again.
+# (scripts/lib/reltree.sh). A nvim that is new enough, ours included wherever
+# it sits on PATH, is never touched, so a re-run does not download again.
 _nvim_install_direct() {
     local arch
     case "$(uname -m)" in
@@ -115,7 +130,11 @@ _nvim_install_direct() {
 
 nvim_install() {
     print_header "Pack: nvim"
-    if is_linux && _nvim_version_ok; then
+    if reltree_configs_only; then
+        :   # a configs-only repair (tuidev check --fix): nothing installed or downloaded
+    elif is_linux && _nvim_release_ok; then
+        print_success "neovim (already installed at $HOME/.local/bin/nvim)"
+    elif is_linux && _nvim_version_ok; then
         print_success "neovim (already installed at $(command -v nvim))"
     else
         pkg_install "${NVIM_FORMULAE[@]}" || print_warning "neovim not installed (continuing)"
