@@ -44,6 +44,7 @@
 #   herdr_systemd_units      the running systemd user units that run a herdr server
 #   herdr_systemd_update U   the release binary, then a reload of each unit that hands over
 #   herdr_self_update        either of: herdr update (--handoff while a server runs), or the above
+#   herdr_verify_update B S  after another run of Herdr's updater: B, if no longer sha256 S, attested
 #   herdr_stale_server_note  after an update: a server still on the old binary, and what moves it
 #   herdr_refresh_manifests H  a running server fetches its agent manifests now
 #   herdr_service_files      the user's LaunchAgents / systemd units that run herdr server
@@ -163,6 +164,11 @@ herdr_install_direct() {
     case "$tag" in latest|v*) ;; *) tag="v$tag" ;; esac
     if ! release_install "$HERDR_REPO" "$tag" "$asset" "$dest"; then
         HERDR_INSTALL_ERROR="${RELEASE_ERROR:-the download of $asset failed}"
+        return 1
+    fi
+    # A configs-only run downloaded nothing: nothing to record.
+    if [[ "${RELEASE_SKIPPED:-}" == true ]]; then
+        HERDR_INSTALL_ERROR="not downloaded by a configs-only run (tuidev check --fix)"
         return 1
     fi
     # shellcheck disable=SC2034  # read by the herdr pack
@@ -479,6 +485,19 @@ herdr_self_update() {
     release_attest "$HERDR_REPO" "$bin" "$(file_sha256 "$bin")" herdr \
         || print_warning "the updated $bin did not verify; reinstall it with: tuidev install --pack herdr"
     return 0
+}
+
+# herdr_verify_update BIN SHA256 — after Herdr's own updater ran outside
+# herdr_self_update (tuidev check --fix's `herdr update --handoff`): when BIN
+# is no longer the file SHA256 says, the release it installed is checked as
+# herdr_self_update checks it. Status 1 when that check refuses it.
+herdr_verify_update() {
+    local bin="$1" now
+    now="$(file_sha256 "$bin" 2>/dev/null)" || now=""
+    [[ -n "$now" && "$now" != "$2" ]] || return 0
+    release_attest "$HERDR_REPO" "$bin" "$now" herdr && return 0
+    print_warning "the updated $bin did not verify; reinstall it with: tuidev install --pack herdr"
+    return 1
 }
 
 # herdr_stale_server_note — after an update: a running server still on the

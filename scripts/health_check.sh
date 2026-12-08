@@ -104,12 +104,14 @@ Usage: tuidev check [--profile minimal|desktop|remote|full|auto] [--brief] [--fi
   --fix         Repair each runtime failure that has a safe repair (load a
                 job, start a unit, install a tuidev file again, apply these
                 files' configs when the ones applied are another release's
-                (tuidev update --configs), rebuild Herdr detection overrides
+                (tuidev update --configs, configs only: no package step,
+                no release download), rebuild Herdr detection overrides
                 Herdr's newer manifests left behind, hand a Herdr server on
                 an old binary over (herdr update --handoff: outside Herdr,
-                never a stop), drop manifest records of files that are gone,
-                take group and other write off zsh completion dirs you own),
-                then probe again.
+                never a stop; it may install the latest herdr release,
+                which is then checked as an update's is), drop manifest
+                records of files that are gone, take group and other write
+                off zsh completion dirs you own), then probe again.
                 Never sudo, never edits a file of yours (it only takes
                 group and other write off completion dirs you own), never
                 a hook that is not tuidev's; the rest is a command for you.
@@ -1033,7 +1035,7 @@ check_herdr_upgrade() {
         if [[ "$kind" == direct ]]; then
             if herdr_handoff_safe; then
                 hint="herdr update --handoff moves it live, panes and all; tuidev check --fix runs it; else $hint"
-                [[ "$FIX" != true || "$DRY_RUN" == true ]] || hint="herdr update --handoff did not move it, see its output above; else $hint"
+                [[ "$FIX" != true || "$DRY_RUN" == true ]] || hint="herdr update --handoff did not move it (run herdr update --handoff to see why); else $hint"
             else
                 hint="no herdr update --handoff: $REPLY; else $hint"
             fi
@@ -1213,10 +1215,13 @@ fix_cli() {
 # This check's lock is handed to it and taken back. TUIDEV_FROM_CHECK=1
 # keeps it to tuidev's own lines: a copy of them outside a block, in a
 # file of yours, stays (update --configs offers to remove it).
+# TUIDEV_CONFIGS_ONLY=1 keeps it to configs: the packs it re-runs install no
+# package, download no release and run no sudo (pkg.sh, release.sh,
+# herdr_core.sh, the cooling pack); the version is still recorded.
 fix_configs() {
     local rc=0
     tuidev_update_unlock
-    TUIDEV_FROM_CHECK=1 "${BASH:-bash}" "$REPO_DIR/scripts/update.sh" --configs --yes --no-check < /dev/null || rc=$?
+    TUIDEV_FROM_CHECK=1 TUIDEV_CONFIGS_ONLY=1 "${BASH:-bash}" "$REPO_DIR/scripts/update.sh" --configs --yes --no-check < /dev/null || rc=$?
     tuidev_update_lock >/dev/null 2>&1 \
         || print_warning "--fix: another tuidev update started meanwhile; the repairs after this one run without the lock"
     return "$rc"
@@ -1234,9 +1239,16 @@ fix_herdr_detect() {
 # may run (the stale-server row offers it only then). With stdin closed
 # herdr answers its own "stop the old server?" with no: no server with
 # panes is ever stopped, and a handoff it can't do leaves the old one running.
+# It may install the latest herdr release first: that file is then checked
+# as tuidev update --packages checks one (herdr_verify_update).
 fix_herdr_handoff() {
+    local bin before rc=0
     herdr_handoff_safe || { print_warning "no herdr update --handoff: $REPLY"; return 1; }
-    _herdr_timeout 600 "$(herdr_direct_path)" update --handoff < /dev/null
+    bin="$(herdr_direct_path)"
+    before="$(file_sha256 "$bin" 2>/dev/null)" || before=""
+    _herdr_timeout 600 "$bin" update --handoff < /dev/null || rc=$?
+    herdr_verify_update "$bin" "$before" || rc=1
+    return "$rc"
 }
 
 # fix_quiet WHAT CMD... — run CMD, a step the installer runs (it writes

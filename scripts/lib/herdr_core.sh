@@ -20,11 +20,16 @@
 #                                manager, a link), none
 #   herdr_core_version BIN       the version BIN reports (0.1.23), or nothing
 #   herdr_core_install_release   download, verify and install it; on failure
-#                                HERDR_CORE_INSTALL_ERROR says why, in one line
+#                                HERDR_CORE_INSTALL_ERROR says why, in one
+#                                line. Under TUIDEV_CONFIGS_ONLY=1 (tuidev
+#                                check --fix) it downloads nothing, says so,
+#                                sets HERDR_CORE_SKIPPED=true and returns 0
 #   herdr_core_self_update       herdr-core update (its own updater)
 #   herdr_core_running_from P…   a running process was started from one of P
 #                                (a path; one ending in / is a directory), or
-#                                the process list can't be read
+#                                by the bare name herdr-core or hc (a PATH
+#                                lookup that may be one of them), or the
+#                                process list can't be read
 #   herdr_core_is_tool PATH      PATH is one of herdr-core's `tool` records
 #   herdr_core_remove_tool PATH  uninstall.sh's removal of one of them
 #
@@ -34,10 +39,13 @@
 # sha256 the manifest lists, and on macOS the app bundle in it must pass
 # codesign's check for Herdr's signing identity before it installs itself
 # (`--hc-install-bundle`): ~/.local/bin/herdr-core then links into
-# ~/.local/share/herdr-core. Elsewhere the binary is copied in beside the
-# destination and renamed over it. `hc` is linked to it only where no `hc`
-# exists. Nothing starts a core: the pack's job does. Under DRY_RUN it only
-# says what it would fetch: no network, no writes. https only.
+# ~/.local/share/herdr-core. On macOS nothing from the archive runs before
+# codesign has accepted that bundle, and an archive without one, root, or a
+# directory outside your home is refused: no unsigned binary is installed.
+# Elsewhere the binary is copied in beside the destination and renamed over
+# it. `hc` is linked to it only where no `hc` exists. Nothing starts a core:
+# the pack's job does. Under DRY_RUN it only says what it would fetch: no
+# network, no writes. https only.
 
 if [[ -n "${_TUIDEV_HERDR_CORE_LOADED:-}" ]]; then
     return 0
@@ -55,6 +63,8 @@ HERDR_CORE_REQUIREMENT='=identifier "dev.herdr.core" and anchor apple generic an
 : "${_HERDR_CORE_CODESIGN:=/usr/bin/codesign}"   # tests point it at a stand-in
 # shellcheck disable=SC2034  # read by the herdr-core pack
 HERDR_CORE_INSTALL_ERROR=""   # why herdr_core_install_release failed, one line
+# shellcheck disable=SC2034  # read by the herdr-core pack
+HERDR_CORE_SKIPPED=false      # it downloaded nothing: a configs-only run
 
 herdr_core_path() { printf '%s/herdr-core\n' "${HERDR_CORE_INSTALL_DIR:-$HOME/.local/bin}"; }
 
@@ -182,21 +192,15 @@ _herdr_core_fetch() {
         _hc_err "could not unpack $url"; return 1
     fi
     core="$_HC_TMP/x/herdr-core"
-    [[ -f "$core" && ! -L "$core" ]] || { _hc_err "the archive holds no herdr-core"; return 1; }
-    mkdir -p "$bindir" || { _hc_err "could not create $bindir"; return 1; }
-    if ! "$core" --version > /dev/null 2>&1 < /dev/null; then
-        # A temp dir mounted noexec: try it on the destination's filesystem.
-        if ! _HC_PART="$(mktemp "$bindir/.herdr-core.XXXXXX")" || ! cp "$core" "$_HC_PART" || ! chmod 755 "$_HC_PART"; then
-            _hc_err "could not stage herdr-core in $bindir"; return 1
-        fi
-        core="$_HC_PART"
-        "$core" --version > /dev/null 2>&1 < /dev/null \
-            || { _hc_err "the downloaded herdr-core does not run on this machine"; return 1; }
-    fi
-
     bundle="$_HC_TMP/x/Herdr Core.app"
     bundled="$bundle/Contents/MacOS/herdr-core"
-    if is_macos && [[ "$(id -u)" != 0 && "$bindir" == "$HOME"/* && -x "$bundled" ]]; then
+    if is_macos; then
+        # macOS: only the signed bundle (herdr_core_install_release has
+        # already refused root and a directory outside your home), and
+        # nothing from the archive runs before codesign has accepted it.
+        [[ -d "$bundle" && ! -L "$bundle" && -f "$bundled" && ! -L "$bundled" && -x "$bundled" ]] \
+            || { _hc_err "the archive holds no Herdr Core.app; refusing an unsigned herdr-core on macOS; nothing installed"; return 1; }
+        mkdir -p "$bindir" || { _hc_err "could not create $bindir"; return 1; }
         "$_HERDR_CORE_CODESIGN" --verify --strict -R "$HERDR_CORE_REQUIREMENT" "$bundle" > /dev/null 2>&1 \
             || { _hc_err "codesign did not accept Herdr Core.app as signed by Herdr; nothing installed (under a sandbox, sbx or an agent CLI's, codesign cannot check any signature: run it from a plain shell)"; return 1; }
         if ! "$bundled" --hc-install-bundle "$bundled" "$dest" > /dev/null 2> "$_HC_TMP/err" < /dev/null; then
@@ -204,6 +208,17 @@ _herdr_core_fetch() {
             _hc_err "installing Herdr Core.app failed${err:+: $err}"; return 1
         fi
     else
+        [[ -f "$core" && ! -L "$core" ]] || { _hc_err "the archive holds no herdr-core"; return 1; }
+        mkdir -p "$bindir" || { _hc_err "could not create $bindir"; return 1; }
+        if ! "$core" --version > /dev/null 2>&1 < /dev/null; then
+            # A temp dir mounted noexec: try it on the destination's filesystem.
+            if ! _HC_PART="$(mktemp "$bindir/.herdr-core.XXXXXX")" || ! cp "$core" "$_HC_PART" || ! chmod 755 "$_HC_PART"; then
+                _hc_err "could not stage herdr-core in $bindir"; return 1
+            fi
+            core="$_HC_PART"
+            "$core" --version > /dev/null 2>&1 < /dev/null \
+                || { _hc_err "the downloaded herdr-core does not run on this machine"; return 1; }
+        fi
         if [[ -z "$_HC_PART" ]]; then
             if ! _HC_PART="$(mktemp "$bindir/.herdr-core.XXXXXX")" || ! cp "$core" "$_HC_PART"; then
                 _hc_err "could not copy herdr-core into $bindir"; return 1
@@ -226,9 +241,16 @@ _herdr_core_fetch() {
 
 herdr_core_install_release() {
     local dest bindir target murl result rc=0 hc_before=false share how="its sha256 checked"
-    HERDR_CORE_INSTALL_ERROR=""
+    HERDR_CORE_INSTALL_ERROR="" HERDR_CORE_SKIPPED=false
     dest="$(herdr_core_path)"
     bindir="$(dirname "$dest")"
+    # tuidev check --fix: configs only, nothing downloaded.
+    if [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 ]]; then
+        # shellcheck disable=SC2034  # read by the herdr-core pack
+        HERDR_CORE_SKIPPED=true
+        print_info "herdr-core: not downloaded by a configs-only run (tuidev check --fix); tuidev install --pack herdr-core installs it"
+        return 0
+    fi
     if ! target="$(herdr_core_target)"; then
         HERDR_CORE_INSTALL_ERROR="herdr-core publishes no build for $(uname -s) $(uname -m)"
         return 1
@@ -236,6 +258,17 @@ herdr_core_install_release() {
     if ! murl="$(herdr_core_manifest_url)"; then
         HERDR_CORE_INSTALL_ERROR="TUIDEV_HERDR_CORE_VERSION=$TUIDEV_HERDR_CORE_VERSION is not a version (X.Y.Z)"
         return 1
+    fi
+    # macOS: Herdr Core.app installs itself into your home, as you.
+    if is_macos; then
+        if [[ "$(id -u)" == 0 ]]; then
+            HERDR_CORE_INSTALL_ERROR="not installing herdr-core as root: on macOS Herdr Core.app installs into your own home; run it as your user"
+            return 1
+        fi
+        if [[ "$bindir" != "$HOME"/* ]]; then
+            HERDR_CORE_INSTALL_ERROR="not installing herdr-core in $bindir: on macOS Herdr Core.app installs only under your home (HERDR_CORE_INSTALL_DIR)"
+            return 1
+        fi
     fi
     if [[ "$DRY_RUN" == true ]]; then
         echo -e "${YELLOW}[DRY RUN]${NC} read $murl, download herdr-core ($target) from it, check its sha256$(is_macos && echo " and Herdr Core.app's signature"), install as $dest"
@@ -280,6 +313,8 @@ herdr_core_self_update() {
     return 0
 }
 
+# A core started by its bare name (`hc server`, found on PATH) counts too:
+# which file that is can't be told from here, so uninstall keeps the binary.
 herdr_core_running_from() {
     local table
     table="$(ps -A -o args= 2>/dev/null)" || return 0
@@ -287,6 +322,7 @@ herdr_core_running_from() {
         BEGIN { for (i = 1; i < ARGC; i++) w[i] = ARGV[i]; n = ARGC - 1; ARGC = 1 }
         {
             sub(/^[ \t]+/, "")
+            if ($0 ~ /^(herdr-core|hc)([ \t]|$)/) { found = 1; exit }
             for (i = 1; i <= n; i++) {
                 p = w[i]
                 if (p == "") continue

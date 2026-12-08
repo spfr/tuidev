@@ -13,7 +13,8 @@
 # Install policy: the release binary, in ~/.local/bin, checked against the
 # sha256 its GitHub release lists (scripts/lib/herdr.sh). That is the install
 # `herdr update --handoff` upgrades live; Homebrew's refuses to update itself.
-# No package array: update.sh runs `herdr update`, never brew.
+# No package array: update.sh runs `herdr update`, never brew. A configs-only
+# run (TUIDEV_CONFIGS_ONLY=1: tuidev check --fix) downloads nothing.
 #
 # Entrypoint: herdr_install
 # Invoked via: ./install.sh --pack herdr
@@ -227,8 +228,19 @@ herdr_install() {
     print_header "Pack: herdr"
     local todos_before="$TUIDEV_TODOS"
 
+    # A configs-only run (TUIDEV_CONFIGS_ONLY=1: tuidev check --fix)
+    # downloads nothing: without a herdr there is nothing to configure, and
+    # Homebrew's stays.
+    local kind
+    kind="$(herdr_install_kind)"
+    if [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 && ( "$kind" == none || "$kind" == brew ) ]]; then
+        if [[ "$kind" == none ]]; then
+            print_info "herdr: not installed, and a configs-only run (tuidev check --fix) downloads nothing; tuidev install --pack herdr installs it"
+            return 0
+        fi
+        print_info "herdr: Homebrew's stays for now (a configs-only run downloads nothing); tuidev install --pack herdr switches it to the release binary"
     # The reason a download failed goes in this pack's own warning, once.
-    if ! RELEASE_QUIET=1 herdr_ensure_direct; then
+    elif ! RELEASE_QUIET=1 herdr_ensure_direct; then
         # Homebrew's herdr is still in place: the rest of the pack runs with it.
         if [[ "$(herdr_install_kind)" == brew ]]; then
             print_warning "herdr: Homebrew's herdr stays for now; its release binary could not be installed: ${HERDR_INSTALL_ERROR:-the download failed} (continuing)"

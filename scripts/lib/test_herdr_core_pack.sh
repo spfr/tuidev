@@ -6,7 +6,9 @@
 # itself (scripts/lib/herdr_core.sh): installed from a stand-in release
 # server (a curl that serves a manifest and archives from a temp dir) as the
 # signed bundle on macOS and a copied binary on Linux, refused on a checksum
-# mismatch or a failed codesign, never downloaded again once installed, never
+# mismatch, a failed codesign or (macOS) an archive without the bundle, with
+# nothing in the archive run before codesign, never downloaded by tuidev
+# check --fix's configs repair, never downloaded again once installed, never
 # started, updated by update.sh --packages, removed by uninstall.sh only when
 # no core runs from it. A throwaway HOME; stand-in launchctl, systemctl,
 # loginctl, uname, curl, codesign and ps that log their calls; and is_macos
@@ -82,7 +84,10 @@ MAC_PATH="$tmp/mac:$SAFE_PATH"
 # The release server: curl logs each URL and serves $FIX/manifest.json for a
 # manifest, $FIX/NAME for .../NAME, and a 404 for anything else. No network.
 FIX="$tmp/fix" CURL_LOG="$tmp/curl.log" HC_LOG="$tmp/hc.log" CS_LOG="$tmp/codesign.log"
-export FIX CURL_LOG HC_LOG CS_LOG
+# ORDER_LOG: every run of codesign and of either binary in an archive, in
+# order (--version included), to tell what ran before codesign checked it.
+ORDER_LOG="$tmp/order.log"
+export FIX CURL_LOG HC_LOG CS_LOG ORDER_LOG
 cat > "$tmp/stub/curl" <<'EOF2'
 #!/bin/sh
 out="" url=""
@@ -99,6 +104,7 @@ EOF2
 cat > "$tmp/codesign" <<'EOF2'
 #!/bin/sh
 printf '%s|' "$@" >> "$CS_LOG"; echo >> "$CS_LOG"
+echo codesign >> "$ORDER_LOG"
 [ "${CODESIGN_FAIL:-0}" != 1 ]
 EOF2
 chmod +x "$tmp/stub/curl" "$tmp/codesign"
@@ -121,12 +127,14 @@ make_release() {
     name="herdr-core-$target.tar.gz"
     cat > "$b/herdr-core" <<'EOF2'
 #!/bin/sh
+echo "top $*" >> "$ORDER_LOG"
 case "$1" in --version|-V) echo "hc 0.1.23" ;; *) echo "core $*" >> "$HC_LOG" ;; esac
 EOF2
     if [[ "$mode" == bundle ]]; then
         mkdir -p "$b/Herdr Core.app/Contents/MacOS"
         cat > "$b/Herdr Core.app/Contents/MacOS/herdr-core" <<'EOF2'
 #!/bin/sh
+echo "bundle $*" >> "$ORDER_LOG"
 case "$1" in
     --version) echo "hc 0.1.23" ;;
     --hc-install-bundle)
@@ -150,9 +158,11 @@ EOF2
 
 # run_pack MAC(true|false): the pack in a subshell, its output in $out. On
 # macOS PATH has the Darwin uname, off it the Linux stand-ins.
+# EXTRA_PATH: a dir of stand-ins put first on that PATH.
 run_pack() {
     local mac="$1" path="$MAC_PATH"
     [[ "$mac" == true ]] || path="$LINUX_PATH"
+    path="${EXTRA_PATH:+$EXTRA_PATH:}$path"
     out="$(
         PATH="$path"
         # shellcheck source=../install/packs/herdr-core.sh disable=SC1091
@@ -164,7 +174,7 @@ run_pack() {
     )" || fail "pack exited non-zero: $out"
 }
 reset() { rm -rf "$HOME/Library" "$HOME/.config/systemd" "$TUIDEV_STATE_DIR" "$HOME/.local/bin"/* "$HOME/.local/share" "$FIX"
-    : > "$LOG"; : > "$SCTL_LOG"; : > "$CURL_LOG"; : > "$HC_LOG"; : > "$CS_LOG"; }
+    : > "$LOG"; : > "$SCTL_LOG"; : > "$CURL_LOG"; : > "$HC_LOG"; : > "$CS_LOG"; : > "$ORDER_LOG"; }
 agents_only() { printf '#!/bin/sh\n' > "$HOME/.local/bin/agents"; chmod +x "$HOME/.local/bin/agents"; }
 no_leftovers() {
     [[ -z "$(ls -A "$TMPDIR")" ]] || fail "$1: temp files left: $(ls -A "$TMPDIR")"
@@ -376,6 +386,11 @@ case "$(cat "$CS_LOG")" in
     *) fail "codesign not asked for Herdr's identity: $(cat "$CS_LOG")" ;;
 esac
 [[ "$(cat "$HC_LOG")" == "bundle --hc-install-bundle" ]] || fail "the core ran more than its install: $(cat "$HC_LOG")"
+# Nothing from the archive ran before codesign, and its unsigned top-level
+# binary never ran at all.
+[[ "$(sed -n 1p "$ORDER_LOG")" == codesign && "$(sed -n 2p "$ORDER_LOG")" == "bundle --hc-install-bundle "* ]] \
+    || fail "codesign was not the first thing to run: $(cat "$ORDER_LOG")"
+if grep -q '^top ' "$ORDER_LOG"; then fail "macOS ran the archive's unsigned top-level herdr-core: $(cat "$ORDER_LOG")"; fi
 for p in "$BIN" "$HCL" "$SHARE"; do grep -qxF "tool $p" "$TUIDEV_MANIFEST_FILE" || fail "not recorded: tool $p"; done
 grep -q "herdr-core 0.1.23 installed to $BIN (its sha256 and Herdr Core.app's signature checked)" <<< "$out" || fail "no success line: $out"
 grep -q "Not started now" <<< "$out" || fail "does not say it is not started: $out"
@@ -409,16 +424,59 @@ rm -f "$tmp/linux/brew" "$tmp/linux/sudo"
 [[ ! -e "$BIN" && ! -L "$BIN" && ! -e "$HCL" && ! -L "$HCL" && ! -e "$SHARE" ]] || fail "uninstall left herdr-core: $(ls -la "$HOME/.local/bin" "$HOME/.local/share" 2>&1)"
 pass "uninstall keeps herdr-core, hc and the bundle while a core runs from them, removes all three once none does"
 
+# 17b. A core started by its bare name (from PATH) may be any of them: it
+# counts as running from them. A longer name, or the word as an argument, does not.
+rf() ( PATH="$tmp/ps:$SAFE_PATH"
+    # shellcheck source=./herdr_core.sh disable=SC1091
+    . "$SCRIPT_DIR/herdr_core.sh"; PS_OUT="$1" herdr_core_running_from "$BIN" "$HCL" )
+for args in "hc server" "hc" "herdr-core --hc-launchd /tmp/x" "herdr-core" "  hc server"; do
+    rf "$args" || fail "a core started as '$args' does not count as running"
+done
+for args in "hcx server" "herdr-core-helper x" "vim hc" "/usr/bin/login -p" "/opt/hc server"; do
+    if rf "$args"; then fail "'$args' counts as a core running from herdr-core"; fi
+done
+pass "herdr_core_running_from: a bare herdr-core or hc counts (uninstall keeps the binary); other names do not"
+
 # 18. codesign refuses the bundle: nothing installed, the pack goes on.
 reset; agents_only; make_release macos-aarch64 bundle
 CODESIGN_FAIL=1 run_pack true
 grep -q "herdr-core was not installed: codesign did not accept Herdr Core.app as signed by Herdr" <<< "$out" || fail "no refusal: $out"
 [[ ! -e "$BIN" && ! -L "$BIN" && ! -e "$SHARE" && ! -s "$HC_LOG" ]] || fail "an unsigned bundle was installed or run: $(cat "$HC_LOG")"
+[[ "$(cat "$ORDER_LOG")" == codesign ]] || fail "something from a refused archive ran: $(cat "$ORDER_LOG")"
 if grep -q '^tool ' "$TUIDEV_MANIFEST_FILE"; then fail "recorded a tool that is not there"; fi
 [[ -f "$PLIST" ]] || fail "the job was not installed"
 grep -q "herdr-core pack complete" <<< "$out" || fail "the pack stopped"
 no_leftovers "codesign refused"
 pass "a bundle codesign refuses is not installed, nor run; the pack completes"
+
+# 18b. macOS: an archive with no Herdr Core.app (only the unsigned binary) is
+# refused before anything in it runs; nothing installed, the pack goes on.
+reset; agents_only; make_release macos-aarch64 plain
+run_pack true
+grep -q "herdr-core was not installed: the archive holds no Herdr Core.app; refusing an unsigned herdr-core on macOS; nothing installed" <<< "$out" \
+    || fail "no refusal of an archive without the bundle: $out"
+[[ ! -s "$ORDER_LOG" && ! -s "$CS_LOG" && ! -s "$HC_LOG" ]] || fail "something from the archive ran: $(cat "$ORDER_LOG" "$CS_LOG")"
+[[ ! -e "$BIN" && ! -L "$BIN" && ! -e "$HCL" && ! -L "$HCL" && ! -e "$SHARE" ]] || fail "an unsigned herdr-core was installed: $(ls -la "$HOME/.local/bin")"
+if grep -q '^tool ' "$TUIDEV_MANIFEST_FILE"; then fail "recorded a tool that is not there"; fi
+grep -q "herdr-core pack complete" <<< "$out" || fail "the pack stopped"
+no_leftovers "no bundle"
+pass "macOS: an archive without Herdr Core.app is refused, nothing in it run, nothing installed"
+
+# 18c. macOS, as root or into a directory outside your home: refused before
+# any download.
+reset; agents_only; make_release macos-aarch64 bundle
+mkdir -p "$tmp/root"
+# shellcheck disable=SC2016  # expands in the stand-in
+printf '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n' > "$tmp/root/id"; chmod +x "$tmp/root/id"
+EXTRA_PATH="$tmp/root" run_pack true
+grep -q "herdr-core was not installed: not installing herdr-core as root" <<< "$out" || fail "root: no refusal: $out"
+[[ ! -s "$CURL_LOG" && ! -s "$ORDER_LOG" && ! -e "$BIN" && ! -L "$BIN" ]] || fail "root: downloaded, ran or installed: $(cat "$CURL_LOG" "$ORDER_LOG")"
+reset; agents_only; make_release macos-aarch64 bundle
+HERDR_CORE_INSTALL_DIR="$tmp/elsewhere" run_pack true
+grep -q "herdr-core was not installed: not installing herdr-core in $tmp/elsewhere: on macOS Herdr Core.app installs only under your home" <<< "$out" \
+    || fail "outside home: no refusal: $out"
+[[ ! -s "$CURL_LOG" && ! -s "$ORDER_LOG" && ! -e "$tmp/elsewhere" ]] || fail "outside home: downloaded, ran or installed: $(cat "$CURL_LOG" "$ORDER_LOG")"
+pass "macOS: root, or a directory outside your home, is refused before any download"
 
 # 19. A checksum mismatch (Linux): refused, nothing installed or left.
 reset; agents_only; make_release linux-aarch64 plain "$(printf 'a%.0s' {1..64})"
@@ -468,3 +526,51 @@ out="$(run_update --packages --yes)" || fail "update --packages (not tuidev's): 
 grep -qx "core update" "$HC_LOG" || fail "--packages did not update Herdr's own release install: $(cat "$HC_LOG") $out"
 for t in sudo apt-get apt-cache dpkg; do rm -f "$tmp/linux/$t"; done
 pass "update.sh: --check names herdr-core update, --packages runs it for any release install in ~/.local/bin"
+
+# 22. tuidev check --fix's configs repair (fix_configs: update.sh --configs
+# with TUIDEV_CONFIGS_ONLY=1) on Linux, with packs that would install
+# packages through sudo (ci) and download releases (herdr, herdr-core): no
+# sudo, no curl, no package manager; the configs are written and the version
+# recorded. A plain update --configs, which does install, shows the
+# stand-ins are reached.
+reset; agents_only; mkdir -p "$TUIDEV_STATE_DIR"
+printf 'profile=custom\ncore=false\nremote=false\nsandbox=false\nui=false\nextras=false\nextra_packs=herdr-core herdr ci\n' > "$TUIDEV_STATE_DIR/profile"
+SUDO_LOG="$tmp/sudo.log"; export SUDO_LOG
+# shellcheck disable=SC2016  # expands in the stand-ins
+printf '#!/bin/sh\necho "sudo $*" >> "$SUDO_LOG"\n[ "$1" = -n ] && shift\nexec "$@"\n' > "$tmp/linux/sudo"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "apt-get $*" >> "$SUDO_LOG"\n' > "$tmp/linux/apt-get"
+printf '#!/bin/sh\necho "  Candidate: 1.0"\n' > "$tmp/linux/apt-cache"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/linux/dpkg"
+chmod +x "$tmp/linux/sudo" "$tmp/linux/apt-get" "$tmp/linux/apt-cache" "$tmp/linux/dpkg"
+fix_configs_run() (
+    PATH="$LINUX_PATH"
+    # shellcheck source=./ui.sh disable=SC1091
+    . "$SCRIPT_DIR/ui.sh"
+    # shellcheck source=./lock.sh disable=SC1091
+    . "$SCRIPT_DIR/lock.sh"
+    eval "$(sed -n '/^fix_configs() {/,/^}/p' "$REPO_DIR/scripts/health_check.sh")"
+    rc=0
+    cd "$tmp" && tuidev_update_lock > /dev/null || exit 1
+    fix_configs 2>&1 || rc=$?
+    tuidev_update_unlock
+    exit "$rc"
+)
+: > "$SUDO_LOG"; : > "$CURL_LOG"
+out="$(LINGER=yes fix_configs_run)" || fail "fix_configs: $(tail -20 <<< "$out")"
+[[ ! -s "$SUDO_LOG" ]] || fail "--fix's configs repair ran sudo or a package manager: $(cat "$SUDO_LOG")"
+[[ ! -s "$CURL_LOG" ]] || fail "--fix's configs repair downloaded: $(cat "$CURL_LOG")"
+[[ ! -e "$BIN" && ! -L "$BIN" && ! -e "$HOME/.local/bin/herdr" ]] || fail "--fix's configs repair installed herdr or herdr-core"
+if grep -q '^tool ' "$TUIDEV_MANIFEST_FILE"; then fail "--fix's configs repair recorded a tool: $(grep '^tool ' "$TUIDEV_MANIFEST_FILE")"; fi
+[[ -f "$TMR" && -f "$TUIDEV_STATE_DIR/shell.d/hc-auto.zsh" ]] || fail "--fix's configs repair did not write the configs: $out"
+[[ "$(cat "$TUIDEV_STATE_DIR/version" 2>/dev/null)" == "$(cat "$REPO_DIR/VERSION")" ]] || fail "--fix's configs repair did not record the version: $out"
+if grep -q "⚠ \(herdr not installed\|herdr-core was not installed\|some ci tools\)" <<< "$out"; then fail "a pack warned about an install it skipped: $(grep '⚠' <<< "$out")"; fi
+# The same run without TUIDEV_CONFIGS_ONLY asks sudo and both release servers.
+: > "$SUDO_LOG"; : > "$CURL_LOG"
+out="$(cd "$tmp" && LINGER=yes PATH="$LINUX_PATH" bash "$REPO_DIR/scripts/update.sh" --configs --yes --no-check < /dev/null 2>&1)" \
+    || fail "update --configs: $(tail -20 <<< "$out")"
+for want in "sudo -n:$SUDO_LOG" "releases.herdr.dev:$CURL_LOG" "api.github.com:$CURL_LOG"; do
+    grep -q "${want%%:*}" "${want#*:}" || fail "a plain update --configs did not reach ${want%%:*}: $(cat "$SUDO_LOG" "$CURL_LOG")"
+done
+rm -f "$tmp/linux/sudo" "$tmp/linux/apt-get" "$tmp/linux/apt-cache" "$tmp/linux/dpkg"
+pass "tuidev check --fix's configs repair: configs written, version recorded; no sudo, package manager or download"

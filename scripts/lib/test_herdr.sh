@@ -150,6 +150,21 @@ release_install herdrdev/herdr v0.9.6 herdr-macos-aarch64 "$DEST" >/dev/null || 
 grep -q 'releases/tags/v0.9.6' "$log" || fail "a pinned tag should ask for that tag"
 pass "no digest or a foreign URL refused; a pinned tag asks for that release"
 
+# TUIDEV_CONFIGS_ONLY=1 (tuidev check --fix): no download, DEST as it was, a
+# skip (status 0, RELEASE_SKIPPED, no error), said in an info line; and
+# herdr_install_direct records nothing for it.
+printf 'previous\n' > "$DEST"; : > "$log"
+out="$(TUIDEV_CONFIGS_ONLY=1 release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" 2>&1; echo "rc=$? skipped=$RELEASE_SKIPPED error=$RELEASE_ERROR")"
+[[ "$out" == *"not downloaded by a configs-only run"* && "$out" == *"rc=0 skipped=true error=" ]] || fail "configs only: $out"
+[[ "$out" != *"⚠"* ]] || fail "configs only: a warning: $out"
+! grep -q '^curl' "$log" && [[ "$(cat "$DEST")" == previous ]] || fail "configs only: downloaded or touched DEST: $(cat "$log")"
+rm -f "$DEST"; tuidev_manifest_enable
+TUIDEV_CONFIGS_ONLY=1 RELEASE_QUIET=1 herdr_install_direct >/dev/null 2>&1 && fail "configs only: herdr_install_direct said it installed"
+[[ ! -e "$DEST" ]] || fail "configs only: herdr_install_direct wrote $DEST"
+if grep -q "tool $DEST" "$TUIDEV_MANIFEST_FILE" 2>/dev/null; then fail "configs only: recorded a herdr that is not there"; fi
+tuidev_manifest_disable
+pass "configs only: release_install downloads nothing and skips quietly; herdr_install_direct records nothing"
+
 # The token path: Bearer auth goes to curl through its stdin config, never
 # argv; gh is asked for github.com only, bounded; a refused token is dropped.
 # curl logs its argv (the stub's own line) and its stdin config.
@@ -683,6 +698,45 @@ out="$(hc_fix)"
 ! grep -q "update --handoff" "$log" && [[ "$out" == *"no herdr update --handoff: the server is systemd unit herdr.service"* ]] || fail "--fix with a systemd unit: $out"
 printf '0::/user.slice/user-1000.slice/session-3.scope\n' > "$tmp/proc/700/cgroup"
 pass "check_herdr_upgrade --fix: herdr update --handoff (stdin closed) only where safe, then asks again; never from inside Herdr or past a supervisor"
+
+# --fix's handoff may install a newer release (Herdr's own updater picks the
+# file): a binary that changed is checked as herdr_self_update checks one
+# (release_attest, through gh); one that did not change asks gh nothing.
+# The stub herdr rewrites itself on update --handoff when HERDR_NEW is set; gh
+# is logged in, and its attestation verifies unless GH_BAD is set.
+cp "$tmp/hc/bin/herdr" "$tmp/hc/herdr.orig"
+cat > "$tmp/hc/bin/herdr" <<EOF2
+#!/bin/bash
+echo "herdr \$* stdin=\$([[ -t 0 ]] && echo tty || echo closed)" >> "$log"
+if [[ "\$1 \${2:-}" == "update --handoff" && -n "\${HERDR_NEW:-}" ]]; then echo "# new release" >> "\$0"; fi
+exit 0
+EOF2
+chmod +x "$tmp/hc/bin/herdr"
+mkdir -p "$tmp/gh"
+cat > "$tmp/gh/gh" <<EOF2
+#!/bin/bash
+echo "gh \$*" >> "$log"
+case "\$1 \${2:-}" in
+    "auth status") exit 0 ;;
+    "attestation verify") [[ -z "\${GH_BAD:-}" ]] ;;
+    *) exit 0 ;;   # gh api: the release has an attestation
+esac
+EOF2
+chmod +x "$tmp/gh/gh"
+hh() { ( STUB_OS=Linux STUB_PS="$server" PATH="$tmp/gh:$tmp/hc/bin:$PATH" HERDR_INSTALL_DIR="$tmp/hc/bin" fix_herdr_handoff 2>&1; echo "rc=$?" ); }
+rm -f "$tmp/hc/handed"; : > "$log"
+out="$(hh)"
+[[ "$out" == *"rc=0" ]] && grep -qx "herdr update --handoff stdin=closed" "$log" && ! grep -q '^gh' "$log" || fail "an unchanged binary: $out $(cat "$log")"
+rm -f "$tmp/hc/handed"; : > "$log"
+out="$(HERDR_NEW=1 hh)"
+grep -qx "gh attestation verify $tmp/hc/bin/herdr --repo herdrdev/herdr" "$log" && [[ "$out" == *"built by herdrdev/herdr (attestation verified)"*"rc=0" ]] \
+    || fail "a new release: not attested: $out $(cat "$log")"
+rm -f "$tmp/hc/handed"; : > "$log"
+out="$(GH_BAD=1 HERDR_NEW=1 hh)"
+[[ "$out" == *"its attestation does not verify for herdrdev/herdr"* && "$out" == *"did not verify; reinstall it with: tuidev install --pack herdr"*"rc=1" ]] \
+    || fail "a new release that does not verify: $out $(cat "$log")"
+cp "$tmp/hc/herdr.orig" "$tmp/hc/bin/herdr"; rm -f "$tmp/hc/handed"
+pass "fix_herdr_handoff: a release its herdr update --handoff installed is attested as an update's is; a failed check fails the repair"
 
 # After tuidev update put a new herdr in place: a server still on the old
 # binary is named, with exactly what moves it.
