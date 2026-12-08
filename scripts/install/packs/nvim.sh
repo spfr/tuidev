@@ -5,7 +5,8 @@
 # Neovim with tuidev's LazyVim config, for a terminal editor next to (or
 # instead of) a GUI one. Core no longer ships an editor: locally $EDITOR is
 # VS Code or Cursor when present (see ~/.zshrc). This pack:
-#   - installs neovim;
+#   - installs neovim (on Linux, the upstream release when the package is
+#     older than the config needs: see _nvim_install_direct);
 #   - deploys configs/nvim into ~/.config/nvim, file by file (below);
 #   - drops the vim/vi/v → nvim aliases into
 #     $TUIDEV_STATE_DIR/shell.d/nvim.zsh — sourced by the managed ~/.zshrc.
@@ -22,6 +23,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 . "$SCRIPT_DIR/../../lib/pkg.sh"
 # shellcheck source=../../lib/config_write.sh disable=SC1091
 . "$SCRIPT_DIR/../../lib/config_write.sh"
+# shellcheck source=../../lib/reltree.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/reltree.sh"
 
 NVIM_FORMULAE=(neovim)   # read by pack_array: update, health check, uninstall
 
@@ -68,9 +71,59 @@ _nvim_install_fragment() {
     install_config "$TUIDEV_STATE_DIR/shell.d/nvim.zsh" "$src" --overwrite
 }
 
+# The oldest Neovim the LazyVim config runs on (LazyVim's documented minimum).
+# apt's neovim is older (Debian 12: 0.7, Ubuntu 24.04: 0.9), so on Linux a
+# package that is too old is followed by the upstream release tree.
+NVIM_MIN_VERSION="0.11.2"
+
+# _nvim_version_ok [MIN] — the nvim on PATH is at least MIN.
+_nvim_version_ok() {
+    local min="${1:-$NVIM_MIN_VERSION}" v h1 h2 h3 w1 w2 w3
+    command_exists nvim || return 1
+    v="$(nvim --version 2>/dev/null | sed -n '1s/^NVIM v\{0,1\}\([0-9][0-9.]*\).*/\1/p')"
+    [[ -n "$v" ]] || return 1
+    IFS=. read -r h1 h2 h3 <<< "$v"
+    IFS=. read -r w1 w2 w3 <<< "$min"
+    h1="${h1:-0}" h2="${h2:-0}" h3="${h3:-0}" w1="${w1:-0}" w2="${w2:-0}" w3="${w3:-0}"
+    (( h1 != w1 )) && { (( h1 > w1 )); return; }
+    (( h2 != w2 )) && { (( h2 > w2 )); return; }
+    (( h3 >= w3 ))
+}
+
+# `tuidev check`'s probe: on Linux an nvim older than the config needs counts
+# as missing.
+nvim_check() {
+    command_exists nvim || return 1
+    is_linux || return 0
+    _nvim_version_ok
+}
+
+# Linux release tree: ~/.local/share/tuidev/nvim (one version, swapped in whole),
+# ~/.local/bin/nvim linked to it; sha256 checked, recorded for uninstall
+# (scripts/lib/reltree.sh). A nvim that is new enough is never touched, so a
+# re-run does not download again.
+_nvim_install_direct() {
+    local arch
+    case "$(uname -m)" in
+        x86_64|amd64) arch=x86_64 ;;
+        arm64|aarch64) arch=arm64 ;;
+        *) print_warning "Neovim publishes no release for $(uname -m)"; return 1 ;;
+    esac
+    print_step "nvim: installing the release (the package is missing or older than $NVIM_MIN_VERSION)"
+    reltree_install neovim/neovim latest "nvim-linux-$arch.tar.gz" nvim "nvim:bin/nvim"
+}
+
 nvim_install() {
     print_header "Pack: nvim"
-    pkg_install "${NVIM_FORMULAE[@]}" || print_warning "neovim not installed (continuing)"
+    if is_linux && _nvim_version_ok; then
+        print_success "neovim (already installed at $(command -v nvim))"
+    else
+        pkg_install "${NVIM_FORMULAE[@]}" || print_warning "neovim not installed (continuing)"
+        if is_linux && { [[ "$DRY_RUN" == true ]] || ! _nvim_version_ok; }; then
+            _nvim_install_direct \
+                || print_warning "neovim is missing or older than $NVIM_MIN_VERSION: the LazyVim config needs a newer one (continuing)"
+        fi
+    fi
     _nvim_install_config
     _nvim_install_fragment
     print_success "nvim pack complete"
