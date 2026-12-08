@@ -228,7 +228,12 @@ It removes only what the manifest records:
   recorded it as a `file` are treated the same). It stays while a Herdr server
   runs from it, or when uninstall can't tell which binary a running server
   uses: then it prints `rm ~/.local/bin/herdr` for after you have stopped the
-  server. Say no and it is kept, with the same command;
+  server. Say no and it is kept, with the same command. The same step removes
+  the herdr-core the herdr-core pack installed: `~/.local/bin/herdr-core`, the
+  `hc` link it made, and on macOS the app bundle in `~/.local/share/herdr-core`
+  (its settings in `~/.config/herdr-core` and its state stay). Nothing of it
+  goes while a core runs from it, or when uninstall can't read the process
+  list: it prints `rm` for after `herdr-core server stop`;
 - tuidev's state dir, except `backups/`;
 - the releases `get.sh` downloaded (`versions/` and `current` in the home the
   uninstall runs from, `~/.local/share/tuidev` unless you set `TUIDEV_HOME`)
@@ -360,6 +365,18 @@ A Homebrew herdr is switched instead (after asking): `--packages` installs the
 release binary in its place, as the `202610161843_herdr_direct_install`
 migration does, and prints what is left by hand. A failed download is retried
 on the next `--packages`, or by `tuidev install --pack herdr`.
+
+### herdr-core
+
+herdr-core updates itself too. With the herdr-core pack active and a release
+herdr-core in `~/.local/bin` (whether tuidev, Herdr's own installer or its
+desktop app put it there), `--packages` (after asking) runs
+`~/.local/bin/herdr-core update` with stdin closed: it swaps in the latest
+release the planned way and restarts a running core, whose terminals keep
+running. `--check` says it would. One installed elsewhere (a package manager)
+is left to that. The pack itself never downloads
+herdr-core again once one is there, so the pack re-run of every `tuidev
+update` costs no download ([remote.md](remote.md#herdrs-phone-app-agents-hc)).
 
 ### Shipped configs you may have edited
 
