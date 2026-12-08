@@ -649,6 +649,12 @@ if command -v jq >/dev/null 2>&1; then
     _agents_link_reply "$(sed -n 4p "$tmp/serve2.out" | cut -f2)" skip
     wait "$hook"
     [[ ! -s "$tmp/hook.out" ]] || fail "the hook spoke about a path that was never a dropped file: $(cat "$tmp/hook.out")"
+    # No answer in time: the session is told it was asked for, and how to get it.
+    ( _AGENTS_LINK_DROP_BUDGET=2; printf '{"prompt":"/Users/NAME/late.pdf"}' | _agents_link_drop > "$tmp/hook.out" 2>&1 ) &
+    hook=$!
+    wait "$hook"
+    [[ "$(sed -n 5p "$tmp/serve2.out")" == "want-file${T}d"*"${T}/Users/NAME/late.pdf" ]] || fail "the hook did not ask for late.pdf: $(cat "$tmp/serve2.out")"
+    [[ "$(cat "$tmp/hook.out")" == *"late.pdf may be on"*"no answer came in time"*"agents push FILE"* ]] || fail "the hook after a timeout: $(cat "$tmp/hook.out")"
     [[ -z "$(ls "$AGENTS_RUN_DIR/link" | grep -E '^[wr]\.d[0-9]')" ]] || fail "the hook left its wait files: $(ls "$AGENTS_RUN_DIR/link")"
     kill "$bg"; wait "$bg" 2>/dev/null || true; bg=""
     # Nobody attached: the hook says nothing and asks nobody.
