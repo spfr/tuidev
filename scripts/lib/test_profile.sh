@@ -168,8 +168,10 @@ for p in $TUIDEV_FULL_PACKS; do
     case "$seen" in *" $p "*) fail "full names $p twice" ;; esac
     seen+="$p "
 done
-case " $TUIDEV_FULL_PACKS " in *" fnm "*) ;; *) fail "full should include fnm" ;; esac
-pass "--profile full: registered packs (including fnm), each once"
+for p in "${TUIDEV_VALID_PACKS[@]}"; do
+    case " $TUIDEV_FULL_PACKS " in *" $p "*) ;; *) fail "full should include every pack, and leaves out $p" ;; esac
+done
+pass "--profile full: every registered pack (herdr and herdr-core included), each once"
 
 # Every profile and pack has a plain-English summary.
 for p in "${TUIDEV_VALID_PROFILES[@]}"; do
@@ -209,14 +211,14 @@ missing="$(tuidev_profile_missing_packs)"
 pass "tuidev_profile_missing_packs flags packs newly added to full and stays quiet when complete"
 
 # excluded_packs round-trip, tuidev_profile_missing_packs skips excluded, and pack tags/blurbs.
-cat > "$tmp/excl" <<'EOF'
+cat > "$tmp/excl" <<EOF
 profile=full
 core=true
 remote=true
 sandbox=true
 ui=true
 extras=true
-extra_packs=ai-clis orchestration monitoring cooling tmux fnm release-age ci
+extra_packs=$(printf ' %s ' "$TUIDEV_FULL_PACKS" | sed 's/ herdr / /; s/^ //; s/ $//')
 excluded_packs=herdr
 EOF
 load_tuidev_profile "$tmp/excl"

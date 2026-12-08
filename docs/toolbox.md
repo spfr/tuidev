@@ -54,7 +54,7 @@ What `--profile full` puts on a machine, by what it replaces. The [tables below]
 - `mcp-lazy` starts an MCP server on its first use, not once per session.
 - Fans that keep an Apple Silicon MacBook cool to the touch, a 3-day minimum age for new package releases, and subagents on the cheapest model that works.
 
-**Not in `full`:** `fnm` (Node versions), `hunk` (a review-first diff viewer), Neovim, Vim and the container sandbox are each a `--pack NAME` away. See [profiles.md](profiles.md).
+**Also in `full`:** `fnm` (Node versions), `hunk` (a review-first diff viewer), Neovim, Vim, Herdr's phone app (`herdr-core`) and the container sandbox. On a smaller profile each is a `--pack NAME` away. See [profiles.md](profiles.md).
 
 At your prompt, `cat`, `ls` and `top` run the modern tools. An agent, a pipe or a script gets the real commands, so the flags they already use keep working ([why](#how-agents-know-which-tool-to-use)).
 

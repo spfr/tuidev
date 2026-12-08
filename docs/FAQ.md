@@ -110,7 +110,7 @@ tmux is a pack (`--pack tmux`); the `full` and `remote` profiles include it. The
 
 ## Neovim
 
-Neovim is optional (`--pack nvim`).
+Neovim comes with `--profile full`; on another profile add it with `--pack nvim`.
 
 **Plugins are broken.** Run `rm -rf ~/.local/share/nvim ~/.local/state/nvim ~/.cache/nvim`, then start `nvim`. LazyVim reinstalls everything.
 

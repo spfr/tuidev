@@ -21,9 +21,10 @@
 #   minimal   → core
 #   desktop   → core + ui + sandbox          (macOS laptop/desktop baseline)
 #   remote    → core + remote + sandbox + --pack tmux   (headless/Tailscale node)
-#   full      → desktop + remote + extras + the agent & dev packs:
-#               ai-clis orchestration monitoring cooling herdr tmux fnm
-#               release-age ci   (the complete setup on a Mac)
+#   full      → desktop + remote + extras + every optional pack:
+#               ai-clis orchestration monitoring cooling herdr herdr-core
+#               tmux nvim vim hunk fnm release-age ci sandbox-container
+#               (the complete setup on a Mac)
 #
 # Packs (compose your own):
 #   --core       the shell for agent CLIs (ripgrep, fd, fzf, starship, delta, ...)
@@ -258,7 +259,6 @@ _print_pack_catalog() {
     echo "Included in --profile full:"
     echo "  built-in:  core, ui (macOS), sandbox (macOS), remote, extras"
     echo "  optional:  $TUIDEV_FULL_PACKS"
-    echo "  add-ons:   nvim, vim, herdr-core, hunk, sandbox-container"
     echo ""
     echo "Leave any pack but core out of a profile with --without NAME (repeatable),"
     echo "  e.g. --profile full --without herdr --without cooling. Later runs of the"
@@ -492,7 +492,7 @@ _render_toggle_wizard() {
                 6)  printf '\n%b\n' "${c_hdr}  Dev & Supply-Chain${c_nc}" ;;
                 9)  printf '\n%b\n' "${c_hdr}  Desktop & Shell Packs${c_nc}"
                     printf '   -  %b[✓]%b %-18s %b%-20s%b %s\n' "$c_ok" "$c_nc" "core" "$c_dim" "(always on)" "$c_nc" "$(tuidev_pack_blurb core)" ;;
-                13) printf '\n%b\n' "${c_hdr}  Optional Add-ons${c_nc}" ;;
+                13) printf '\n%b\n' "${c_hdr}  Editors & Add-ons${c_nc}" ;;
             esac
             if [[ "$set_str" == *" $p "* ]]; then
                 mark="${c_ok}[✓]${c_nc}"
@@ -675,7 +675,6 @@ _pick_optional_packs() {
             a|A|all|ALL)
                 set_str=" "
                 for tok in "${packs[@]}"; do
-                    if [[ "$tok" == vim ]]; then continue; fi
                     if ! is_macos; then
                         case "$tok" in ui|sandbox|cooling) continue ;; esac
                     fi
@@ -773,10 +772,11 @@ _print_choose_menu() {
         else
             echo "  1) Full agent workstation                       [--profile full]"
         fi
-        echo "     Everything in one pass: zsh, Starship, Ghostty, modern CLIs + extras,"
+        echo "     Every pack in one pass: zsh, Starship, Ghostty, modern CLIs + extras,"
         echo "     Tailscale + mosh + SSH, tmux, fnm (Node), Claude Code & Codex sandboxes,"
-        echo "     tiered subagents, agents monitor & menu bar, Herdr, CI checks, 3-day"
-        echo "     release-age, and Apple Silicon fan control (asks for sudo once)."
+        echo "     tiered subagents, agents monitor & menu bar, Herdr + its phone app,"
+        echo "     Neovim, Vim, hunk, a container runtime, CI checks, 3-day release-age,"
+        echo "     and Apple Silicon fan control (asks for sudo once)."
         echo ""
         echo "  2) Desktop shell + sandboxed agents             [--profile desktop --pack ai-clis]"
         echo "     Ghostty, Rectangle, zsh + core CLI tools, Seatbelt (sbx), and Claude Code"

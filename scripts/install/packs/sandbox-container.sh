@@ -49,15 +49,21 @@ sandbox_container_install() {
     fi
     print_success "container runtime: $(tuidev_container_label "$rt")"
 
-    print_step "starting the $(tuidev_container_label "$rt") VM/service"
     # The commands work in a clone and in an install made with get.sh alike.
     # shellcheck disable=SC2016  # printed for you to run, not expanded here
     local ctl='"$(tuidev home)/scripts/container.sh"'
-    run_cmd tuidev_container_up "$rt" \
-        || {
-            print_warning "could not start it now (continuing); retry with: $ctl up"
-            print_todo "Start the container runtime: $ctl up"
-        }
+    # tuidev update re-runs every pack (TUIDEV_REAPPLY=1): a runtime you
+    # stopped stays stopped then; only an install starts it.
+    if [[ "${TUIDEV_REAPPLY:-}" == 1 ]]; then
+        print_info "not starting it on an update; start it with: $ctl up"
+    else
+        print_step "starting the $(tuidev_container_label "$rt") VM/service"
+        run_cmd tuidev_container_up "$rt" \
+            || {
+                print_warning "could not start it now (continuing); retry with: $ctl up"
+                print_todo "Start the container runtime: $ctl up"
+            }
+    fi
 
     print_info "Stop it when idle: $ctl down; start: $ctl up"
     print_info "Force another runtime with TUIDEV_CONTAINER_RUNTIME=container|podman|docker."

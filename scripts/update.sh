@@ -387,7 +387,7 @@ pack_reapply_configs() {
         elif [[ "$DRY_RUN" == true ]]; then
             echo -e "${YELLOW}  [DRY RUN]${NC} $(pack_entrypoint "$p") (pack=$p)"
         else
-            ( set +u; pack_run "$p" ) || print_warning "pack $p reported an error (continuing)"
+            ( set +u; TUIDEV_REAPPLY=1; export TUIDEV_REAPPLY; pack_run "$p" ) || print_warning "pack $p reported an error (continuing)"
         fi
     done
 }

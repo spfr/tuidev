@@ -59,7 +59,7 @@ One sidebar lists every agent on every machine, the blocked one first, and tabs 
 
 Every install is recorded, and `tuidev uninstall` removes only what it recorded. `tuidev update` fetches the latest release and keeps your edits; `tuidev update --rollback` goes back to the release before. `tuidev check` probes the install and what should be running (background jobs, hooks, versions), and `tuidev check --fix` repairs what it safely can. Nothing updates itself, and tuidev sends no telemetry: its only request of its own is a daily check for the latest release tag, which `tuidev latest off` stops. [Updating](docs/updating.md)
 
-<img src="docs/assets/clips/install.gif" width="800" alt="The one-line install in a terminal, captioned: You see every change before it is made. curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/get.sh | bash downloads and unpacks the release, then shows the interactive menu explaining each preset from Full agent workstation to Minimal shell only and Custom; entering 1+ opens the toggle wizard, where nvim is switched on; it then asks whether to run ./install.sh --profile full --pack nvim now, preview first or not. Answered p, it shows the dry run's end: Dry run complete, a Next list, what would need doing by hand, and the same question again, with nothing installed.">
+<img src="docs/assets/clips/install.gif" width="800" alt="The one-line install in a terminal, captioned: You see every change before it is made. curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/get.sh | bash downloads and unpacks the release, then shows the interactive menu explaining each preset from Full agent workstation to Minimal shell only and Custom; entering 1+ opens the toggle wizard, where vim is switched off; it then asks whether to run ./install.sh --profile full --without vim now, preview first or not. Answered p, it shows the dry run's end: Dry run complete, a Next list, what would need doing by hand, and the same question again, with nothing installed.">
 
 More short clips, each one outcome in about 16 seconds, are in [docs/assets/clips](docs/assets/clips): the agent that needs you, leftovers, cost, the menu bar, a memory hog and a remote preview.
 
@@ -81,7 +81,7 @@ Pick what this machine gets (type `?` for details or `1+` / `5` to open the inte
 
 | You pick | You get | Flags after `bash -s --` |
 |----------|---------|--------------------------|
-| Full agent workstation | The complete Mac setup: shell + Ghostty + extras, Tailscale/mosh/SSH, tmux, fnm (Node), sandboxed agents, `agents` + menu bar, Herdr, tiered subagents, CI checks, release-age, and Apple Silicon fan control | `--profile full` |
+| Full agent workstation | The complete Mac setup: shell + Ghostty + extras, Tailscale/mosh/SSH, tmux, fnm (Node), sandboxed agents, `agents` + menu bar, Herdr and its phone app (herdr-core), tiered subagents, Neovim and Vim, hunk, the container sandbox, CI checks, release-age, and Apple Silicon fan control: every pack tuidev ships | `--profile full` |
 | Desktop shell + sandboxed agents | The shell, Ghostty, Rectangle, `sbx`, and Claude Code / Codex sandboxed | `--profile desktop --pack ai-clis` |
 | Always-on / headless box | The shell, tmux, Tailscale and mosh, with sandboxed agents | `--profile remote --pack ai-clis` |
 | Minimal shell only | zsh, the prompt, core CLI tools and `secret` | `--profile minimal` |
