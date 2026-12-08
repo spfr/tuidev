@@ -20,6 +20,8 @@ trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" NO_COLOR=1 AGENTS_CONF="$tmp/none.conf" AGENTS_DATA_DIR="$tmp/data" AGENTS_RUN_DIR="$tmp/run"
 export AGENTS_TESTING=1 AGENTS_NO_HERDR=1
 unset CLAUDE_CONFIG_DIR CODEX_HOME   # the token scan reads only $HOME's transcripts (none)
+# Herdr's and tuidev's folders under this HOME, whatever the machine running the test sets.
+unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME TUIDEV_STATE_DIR TUIDEV_REPO TUIDEV_HOME
 mkdir -p "$HOME"
 
 # shellcheck source=../../bin/agents disable=SC1091
