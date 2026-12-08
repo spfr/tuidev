@@ -652,7 +652,7 @@ pass "sample --scheduled: auto-reap (AGENTS_AUTO_REAP=1) after the sample, unles
 hr="$tmp/hrepo"; mkdir -p "$hr/configs/herdr/agent-detection" "$hr/scripts"
 : > "$hr/configs/herdr/agent-detection/agy.rules.toml"
 # shellcheck disable=SC2016
-printf '#!/bin/sh\necho sync >> "$SCHED_LOG"\n' > "$hr/scripts/herdr_detection.sh"
+printf '#!/bin/sh\necho sync >> "$SCHED_LOG"\nexit "${SYNC_RC:-0}"\n' > "$hr/scripts/herdr_detection.sh"
 hremote="$HOME/.local/state/herdr/agent-detection/remote"; hconf="$HOME/.config/herdr/agent-detection"; hcov="$HOME/.config/tuidev/herdr-detection"
 remote() { mkdir -p "$hremote"; printf 'id = "agy"\nversion = "%s"\n\n[[rules]]\nid = "x"\nversion = "not this"\n' "$1" > "$hremote/agy.toml"; }
 override() { mkdir -p "$hconf"; printf '%s\n# a comment\n# tuidev-remote-version: %s\n\nid = "agy"\nversion = "%s"\n' "$_AGENTS_DETECT_MARK" "$1" "$1" > "$hconf/agy.toml"; }
@@ -676,6 +676,24 @@ rm -f "$hconf/agy.toml"; mkdir -p "$hcov"; echo "2026.12.03.1 1-2" > "$hcov/agy.
 [[ -z "$(calls)" ]] || fail "detect: a remote found to read the screens itself: $(calls)"
 remote 2026.12.04.1; look; [[ "$(calls)" == "sync|" ]] || fail "detect: a newer remote than the one found covering: $(calls)"
 sched TUIDEV_REPO="$tmp/nowhere" TUIDEV_HOME="$tmp/nowhere"; [[ -z "$(calls)" ]] || fail "detect: no tuidev files: $(calls)"
+# An update holds the lock (the script exits 75): that is no attempt. Nothing
+# is recorded, so the next look retries; an earlier record stays as it was.
+rm -f "$sd/run/detect.tried"
+rm -f "$sd/run/detect.stamp"; sched TUIDEV_REPO="$hr" SYNC_RC=75
+[[ "$(calls)" == "sync|" && ! -e "$sd/run/detect.tried" ]] || fail "detect: lock busy recorded an attempt: $(calls) $(cat "$sd/run/detect.tried" 2>&1)"
+look; [[ "$(calls)" == "sync|" ]] || fail "detect: the look after a busy lock did not retry: $(calls)"
+[[ -r "$sd/run/detect.tried" ]] || fail "detect: a real run recorded nothing"
+{ echo $((FAKE_NOW - 86400 - 5)); echo "missing agy 2026.12.01.1"; } > "$sd/run/detect.tried"; before="$(cat "$sd/run/detect.tried")"
+rm -f "$sd/run/detect.stamp"; sched TUIDEV_REPO="$hr" SYNC_RC=75
+[[ "$(calls)" == "sync|" && "$(cat "$sd/run/detect.tried")" == "$before" ]] || fail "detect: lock busy changed an earlier record: $(cat "$sd/run/detect.tried")"
+# The installed release is run, not the clone TUIDEV_REPO names.
+rel="$tmp/hhome/current"; mkdir -p "$rel/configs/herdr/agent-detection" "$rel/scripts"
+: > "$rel/configs/herdr/agent-detection/agy.rules.toml"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho release >> "$SCHED_LOG"\n' > "$rel/scripts/herdr_detection.sh"
+rm -f "$sd/run/detect.stamp" "$sd/run/detect.tried"; sched TUIDEV_REPO="$hr" TUIDEV_HOME="$tmp/hhome"
+[[ "$(calls)" == "release|" ]] || fail "detect: a clone beside a release: $(calls)"
+rm -rf "$tmp/hhome" "$sd/run/detect.tried"; look; [[ "$(calls)" == "sync|" ]] || fail "detect: a clone install without a release: $(calls)"
 herdr_mark="$(sed -n "s/^HERDR_DETECT_MARK='\(.*\)'$/\1/p" "$REPO_DIR/scripts/lib/herdr.sh")"
 [[ -n "$herdr_mark" && "$herdr_mark" == "$_AGENTS_DETECT_MARK" ]] || fail "agents' override mark is not herdr.sh's: $herdr_mark"
 rm -rf "$HOME/.local/state/herdr" "$HOME/.config/herdr" "$hcov" "${sd:?}/run"

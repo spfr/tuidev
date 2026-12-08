@@ -317,7 +317,9 @@ agents_sample_scheduled() {
 # systemd job's leftover processes do not outlive it). Once for a given
 # state, then again after _AGENTS_DETECT_RETRY (detect.tried in the run dir:
 # a sync that keeps the override as it is, for a reason it warned about,
-# is not run every few minutes). Nothing without Herdr's manifests.
+# is not run every few minutes). A run that exits 75 because an update holds
+# the lock did not happen: it is not recorded, and the next look tries again.
+# Nothing without Herdr's manifests.
 _AGENTS_DETECT_EVERY=300
 _AGENTS_DETECT_RETRY=86400
 # The first line of an override tuidev wrote: HERDR_DETECT_MARK in
@@ -335,11 +337,18 @@ _agents_detect_version() {
     done < "$1"
 }
 
-# _agents_detect_repo — REPLY: tuidev's files (TUIDEV_REPO, the profile's
-# repo=, else the release in TUIDEV_HOME/current, as bin/tuidev finds them),
-# with the sync script in them; false when there is none.
+# _agents_detect_repo — REPLY: tuidev's files, with the sync script in them;
+# false when there is none. The release in TUIDEV_HOME/current first (what a
+# release install's repo= records anyway): the sampler runs this under
+# launchd every day, so it must not be a dev clone on some branch that
+# TUIDEV_REPO or an old repo= names. repo= only without a release, a clone
+# install, where it is the install. (bin/tuidev's _tuidev_repo tries repo=
+# first: the same answer for both kinds of install, which have one or the
+# other, and not for a clone beside a release.)
 _agents_detect_repo() {
     local line state="${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}"
+    REPLY="${TUIDEV_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/tuidev}/current"
+    [[ -f "$REPLY/scripts/herdr_detection.sh" ]] && return 0
     REPLY="${TUIDEV_REPO:-}"
     if [[ -z "$REPLY" && -r "$state/profile" ]]; then
         while IFS= read -r line; do
@@ -347,8 +356,6 @@ _agents_detect_repo() {
         done < "$state/profile"
     fi
     [[ -n "$REPLY" && -f "$REPLY/scripts/herdr_detection.sh" ]] && return 0
-    REPLY="${TUIDEV_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/tuidev}/current"
-    [[ -f "$REPLY/scripts/herdr_detection.sh" ]] && return 0
     REPLY=""
     return 1
 }
@@ -406,8 +413,15 @@ _agents_detect_heal() {
         [[ "$at" =~ ^[0-9]+$ ]] || at=0
         [[ "$was" != "$state" || $(( now - at )) -ge $_AGENTS_DETECT_RETRY ]] || return 0
     fi
+    # Recorded before the run (a sampler killed mid-sync must not retry every
+    # 5 minutes), and put back when the script says it did not run (75: an
+    # update holds the lock): that is no attempt, and the next look tries again.
+    local before="" rc=0
+    [[ ! -r "$tried" ]] || before="$(<"$tried")"
     _agents_replace "$tried" "$now"$'\n'"${state%$'\n'}" || return 0
-    "${BASH:-bash}" "$repo/scripts/herdr_detection.sh" < /dev/null > /dev/null 2>&1 || true
+    "${BASH:-bash}" "$repo/scripts/herdr_detection.sh" < /dev/null > /dev/null 2>&1 || rc=$?
+    [[ $rc -eq 75 ]] || return 0
+    if [[ -n "$before" ]]; then _agents_replace "$tried" "$before" || true; else rm -f "$tried"; fi
 }
 
 # _AGENTS_SAMPLE_STALE — seconds after which the newest sample says no

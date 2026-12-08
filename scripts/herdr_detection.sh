@@ -15,8 +15,12 @@
 # Usage: scripts/herdr_detection.sh [--dry-run]
 #
 # Only where the recorded install has the herdr pack. Another tuidev install,
-# update or repair running (the update lock) wins: this exits 0 and leaves
-# the overrides to it. Exit 0 always (the sync warns and goes on).
+# update or repair running (the update lock) wins: this leaves the overrides
+# to it and exits 75 (EX_TEMPFAIL), so a caller can tell "did not run" from
+# "ran": the sampler then records no attempt and tries again at its next look
+# (5 minutes), not a day on. Otherwise exit 0 (the sync warns and goes on).
+# The lock is held only for the sync itself: the sampler has already read the
+# files and found a stale or missing override before it starts this.
 # ============================================================================
 
 set -uo pipefail
@@ -40,7 +44,7 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 case "${1:-}" in
     "")           ;;
     --dry-run|-n) DRY_RUN=true ;;
-    -h|--help)    sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)    sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)            print_error "Unknown option: $1"; exit 2 ;;
 esac
 
@@ -48,7 +52,7 @@ load_tuidev_profile || exit 0
 case " $(tuidev_active_packs | tr '\n' ' ') " in *" herdr "*) ;; *) exit 0 ;; esac
 
 if [[ "$DRY_RUN" != true ]]; then
-    tuidev_update_lock >/dev/null 2>&1 || exit 0
+    tuidev_update_lock >/dev/null 2>&1 || exit 75
     trap tuidev_update_unlock EXIT
     tuidev_manifest_enable
 fi
