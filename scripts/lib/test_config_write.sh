@@ -642,5 +642,22 @@ rc=0; remove_outside_copy "$oc/part" um "$oc/src" pre >/dev/null 2>&1 || rc=$?
 { [[ "$rc" == 1 ]] && cmp -s "$oc/part" "$oc/part.orig"; } || fail "outside copy: a copy that is not whole lines was cut"
 pass "a copy of the block's lines outside it: only the copy goes (pre and post), user lines kept, a link kept, read-only and dry run untouched"
 
+# tuidev_install_notify: installed executable (status 0); when install_config
+# fails and notify.sh is absent, the failure reaches the caller (update.sh
+# warns on it), in a real run and a dry one.
+nt="$tmp/notify"; mkdir -p "$nt/repo/scripts" "$nt/home"
+printf '#!/bin/sh\necho notify\n' > "$nt/repo/scripts/notify.sh"
+( HOME="$nt/home"; tuidev_install_notify "$nt/repo" >/dev/null 2>&1 ) || fail "notify: a working install returned non-zero"
+[[ -x "$nt/home/.local/bin/notify.sh" ]] || fail "notify: not installed executable"
+rm -f "$nt/home/.local/bin/notify.sh"
+for dry in false true; do
+    rc=0
+    # shellcheck disable=SC2329  # the stub is what tuidev_install_notify calls
+    ( HOME="$nt/home"; DRY_RUN=$dry; install_config() { return 1; }; tuidev_install_notify "$nt/repo" >/dev/null 2>&1 ) || rc=$?
+    [[ "$rc" == 1 ]] || fail "notify: a failed install_config returned $rc, not 1 (dry run: $dry)"
+done
+[[ ! -e "$nt/home/.local/bin/notify.sh" ]] || fail "notify: a failed install left a file"
+pass "tuidev_install_notify: installs executable; reports install_config's failure"
+
 echo ""
 echo "All config_write tests passed."

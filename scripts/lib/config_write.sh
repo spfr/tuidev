@@ -968,9 +968,12 @@ remove_outside_copy() {
 # install.sh and by `update.sh --configs`, so a new notify.sh reaches
 # machines that only update.
 tuidev_install_notify() {
+    local rc=0
     [[ -f "$1/scripts/notify.sh" ]] || return 0
-    install_config "$HOME/.local/bin/notify.sh" "$1/scripts/notify.sh" --overwrite
-    [[ "${DRY_RUN:-false}" == true || ! -f "$HOME/.local/bin/notify.sh" ]] || chmod +x "$HOME/.local/bin/notify.sh"
+    install_config "$HOME/.local/bin/notify.sh" "$1/scripts/notify.sh" --overwrite || rc=1
+    [[ "${DRY_RUN:-false}" != true ]] || return "$rc"
+    [[ ! -f "$HOME/.local/bin/notify.sh" ]] || chmod +x "$HOME/.local/bin/notify.sh" || rc=1
+    return "$rc"
 }
 
 # tuidev_install_cli REPO — ~/.local/bin/tuidev from REPO's bin/tuidev (tuidev

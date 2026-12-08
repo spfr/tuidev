@@ -33,8 +33,9 @@ HUNK_FORMULAE=(hunk)
 HUNK_REPO="modem-dev/hunk"
 
 # The tarball's layout is not assumed: the one file called `hunk` in it is
-# linked. Only runs when no hunk is on PATH, so a re-run (and `tuidev update`)
-# never downloads again; `rm ~/.local/bin/hunk` and re-run for the newest release.
+# linked. Only runs when neither our ~/.local/bin/hunk link nor any hunk on
+# PATH is there, so a re-run (and `tuidev update`) never downloads again;
+# `rm ~/.local/bin/hunk` and re-run for the newest release.
 _hunk_install_direct() {
     local arch
     if ! arch="$(reltree_arch)"; then
@@ -51,10 +52,21 @@ _hunk_missing() {
     print_todo "Install hunk: brew install hunk  or  npm i -g hunkdiff"
 }
 
+# Our release link, ~/.local/bin/hunk into ~/.local/share/tuidev/hunk.
+_hunk_release_ok() { reltree_link_ours "$HOME/.local/bin/hunk" hunk; }
+
+# `tuidev check`'s probe: our release link counts as installed whatever PATH
+# says; otherwise a hunk on PATH.
+hunk_check() { _hunk_release_ok || command_exists hunk; }
+
 hunk_install() {
     print_header "Pack: hunk"
 
-    if is_linux && command_exists hunk && [[ "$(pkg_manager 2>/dev/null)" != brew ]]; then
+    if reltree_configs_only; then
+        :   # a configs-only repair (tuidev check --fix): nothing installed or downloaded
+    elif is_linux && _hunk_release_ok; then
+        print_success "hunk (already installed at $HOME/.local/bin/hunk)"
+    elif is_linux && command_exists hunk && [[ "$(pkg_manager 2>/dev/null)" != brew ]]; then
         print_success "hunk (already installed at $(command -v hunk))"
     elif is_linux && [[ "$(pkg_manager 2>/dev/null)" != brew ]]; then
         _hunk_install_direct || _hunk_missing
