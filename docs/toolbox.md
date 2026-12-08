@@ -127,11 +127,36 @@ So every tool here is picked for one of three roles, and the setup keeps them ap
 | Tool | Why it is here |
 |------|----------------|
 | [Ghostty](https://ghostty.org) | A fast native terminal with tabs and splits, the one tuidev's features are checked on first. |
-| zsh with autosuggestions, syntax highlighting and completions; [Starship](https://starship.rs) | A shell that shows the branch, the exit status and the command you are about to repeat. One [palette](theming.md) colors Ghostty, tmux and Starship. |
+| zsh with autosuggestions, syntax highlighting and completions; [Starship](https://starship.rs) | A shell that shows the branch, the exit status and the command you are about to repeat. One [palette](theming.md) colors Ghostty, tmux and Starship. It also says whether a project pins its runtime version ([below](#version-pins-in-the-prompt)). |
 | [atuin](https://atuin.sh) (extras) | History you can search by directory and exit code. Its database is on the credential deny list, so agents cannot read what you typed. |
 | [tmux](https://github.com/tmux/tmux) (`--pack tmux`) | Sessions that outlive a dropped connection: `t NAME` attaches or creates. |
 | [Herdr](https://herdr.dev) (`--pack herdr`) | A runtime that knows which pane is an agent and whether it is working, blocked or done, across machines. |
 | Tailscale, mosh, SSH config (`--remote`) | An always-on box you reach from a laptop or a phone. See [remote.md](remote.md). |
+
+#### Version pins in the prompt
+
+After a language's version, the prompt marks whether the project pins it:  (green) when a version file picks it,  (yellow) when none does, so whatever is first on `PATH` runs, such as Homebrew's `node`. The files are the ones fnm, nvm, rbenv, pyenv, jenv, sdkman, asdf and mise read, in the current folder or one above it, up to but not including your home folder (a `~/.nvmrc` is a global default, not a project's pin):
+
+| Language | Pinned by |
+|----------|-----------|
+| Node | `.nvmrc`, `.node-version` (with more than white space in them) |
+| Ruby | `.ruby-version` (a `ruby` line in a `Gemfile` is a check Bundler makes, not a pin) |
+| Python | `.python-version`; the mark shows only in a virtualenv, where the prompt shows Python's version |
+| Java | `.java-version`, a `java=` line in `.sdkmanrc` |
+| Go, Rust (when listed) | `.go-version` or a `toolchain` line in `go.mod`; `rust-toolchain(.toml)` |
+| Any of them | the tool's line in `.tool-versions`, or its key under `[tools]` (or a `[tools.node]` table) in `mise.toml`, `.mise.toml`, `mise.local.toml`, `.mise.local.toml`, `.config/mise.toml` or `.config/mise/config.toml` |
+
+No version manager is called: it is a check for files, so a file your manager ignores still counts (mise reads `.nvmrc` and `.ruby-version` only for the tools in its `idiomatic_version_file_enable_tools`). In a folder below a project's own, such as `src/main/java/com/acme`, the prompt shows no version, so each mark comes with its language's icon, from the nearest folder above with that language's project files, up to the git root (a Bun or Deno package ends Node's search; Python is left out, as its version and mark show in every folder of a virtualenv). Versions show in a project's own folder: Ruby's, new to the prompt, for a `Gemfile` or `.ruby-version`; Java's for a build file (`pom.xml`, `build.gradle`, …); Go's for `go.mod` or `go.work`; Rust's for `Cargo.toml`. A stray `.jar`, `.java`, `.go` or `.rs` file no longer shows one.
+
+Set these in `~/.zshrc.local`, exported:
+
+```zsh
+export TUIDEV_PIN=both                      # both (default), pin ( only), alert ( only), off
+export TUIDEV_PIN_LANGS="node ruby python java"   # the default; add go and rust to mark those too
+export TUIDEV_PIN_VERSIONS=on               # below a project's folder, the version too (off by default)
+```
+
+A mark costs one `sh` per prompt where its language is detected, plus one inside git repos for subfolders (also everywhere in your home folder if it is a git repo itself, for dotfiles): a few milliseconds. `TUIDEV_PIN_VERSIONS=on` also runs each runtime there (`node --version`, `java -version`, … at once), about 15 to 35 ms more per prompt through mise's shims on a recent Mac, more on older ones; a runtime that takes longer than 0.4 s shows no version, and the marks stay.
 
 ### tuidev's own commands
 
