@@ -21,7 +21,7 @@ Priorities, in order:
 
 **Native sandboxes first, `sbx` for everything else.** Claude Code and Codex each ship a sandbox good enough to run unwrapped, so tuidev turns those on (`sandbox.enabled`, `sandbox_mode = "workspace-write"`) instead of routing every run through a wrapper. Where one falls short, tuidev says so: Codex's `workspace-write` does not block reads, so for credential-sensitive work Codex runs under `sbx`, a thin `sandbox-exec` wrapper that also confines any other command. The two never nest.
 
-**Your editor is a GUI; the terminal runs agents.** VS Code and Cursor do review, debugging and navigation better than a terminal editor. The terminal's job is a fast shell and an agent CLI, side by side. Neovim ships as an optional pack for when a terminal editor is what you want.
+**Your editor is a GUI; the terminal runs agents.** VS Code and Cursor do review, debugging and navigation better than a terminal editor. The terminal's job is a fast shell and an agent CLI, side by side. Neovim and Vim come with `--profile full` for when a terminal editor is what you want, and `$EDITOR` stays your GUI editor (VS Code or Cursor) at the machine you sit at; over SSH it is Neovim.
 
 **Durability where it matters.** A laptop session survives a reboot because the CLIs save their own state. Durability earns its keep on a machine that has to outlive your laptop lid, an always-on node you reach over Tailscale or SSH, where tmux, Herdr or herdr-core keep an agent running while you are away. So tmux is a pack, included by the `remote` profile, not baked into every install.
 
