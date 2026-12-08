@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The agy detection override reaches named Herdr sessions and XDG folders.** Every running session reloads it, not only `default`, and its paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` as Herdr's do. [Agent detection overrides](docs/agent-workflows.md#agent-detection-overrides)
+
 ## [3.32.0] - 2026-12-08
 
 ### Added

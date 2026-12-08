@@ -574,8 +574,10 @@ herdr_has_own_sidebar() {
 
 HERDR_DETECT_MARK='# tuidev-managed: Herdr agent detection override (tuidev install --pack herdr)'
 
-herdr_detection_dir() { printf '%s/.config/herdr/agent-detection\n' "$HOME"; }
-herdr_detection_remote_dir() { printf '%s/.local/state/herdr/agent-detection/remote\n' "$HOME"; }
+# Where Herdr reads them: XDG_CONFIG_HOME and XDG_STATE_HOME, as Herdr does.
+# One folder for every session, named ones included.
+herdr_detection_dir() { printf '%s/herdr/agent-detection\n' "${XDG_CONFIG_HOME:-$HOME/.config}"; }
+herdr_detection_remote_dir() { printf '%s/herdr/agent-detection/remote\n' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
 _herdr_detection_covered_file() { printf '%s/herdr-detection/%s.covered\n' "$TUIDEV_STATE_DIR" "$1"; }
 
 # herdr_detection_managed FILE — FILE is an override tuidev wrote.
@@ -675,11 +677,37 @@ herdr_detection_fixtures() {
     return "$bad"
 }
 
-# A running server reads the overrides again (no restart). Status 1 when
-# none runs or it did not.
+# herdr_running_sessions HERDR — the name of each session whose server runs
+# (`default` included). Status 1 when Herdr can't list them.
+herdr_running_sessions() {
+    local json
+    command_exists jq || return 1
+    json="$(_herdr_timeout 10 "$1" session list --json 2>/dev/null)" || return 1
+    jq -r '.sessions[]? | select(.running == true) | .name // empty' <<< "$json" 2>/dev/null
+}
+
+# Every running server reads the overrides again (no restart): each session
+# by name, as `--session` alone picks it (a pane's HERDR_SOCKET_PATH would
+# win). A herdr that can't list its sessions reloads the default one. Status
+# 1 when none runs or one did not; HERDR_RELOAD_FAILED names those.
 _herdr_detection_reload() {
+    local herdr="$1" names name rc=0
+    HERDR_RELOAD_FAILED=""
     [[ -n "$(herdr_server_pids 2>/dev/null)" ]] || return 1
-    _herdr_timeout 10 "$1" server reload-agent-manifests >/dev/null 2>&1
+    if names="$(herdr_running_sessions "$herdr")" && [[ -n "$names" ]]; then
+        while IFS= read -r name; do
+            [[ -n "$name" ]] || continue
+            if ! ( unset HERDR_SOCKET_PATH HERDR_SESSION
+                   _herdr_timeout 10 "$herdr" --session "$name" server reload-agent-manifests ) >/dev/null 2>&1; then
+                HERDR_RELOAD_FAILED="${HERDR_RELOAD_FAILED:+$HERDR_RELOAD_FAILED }$name"
+                rc=1
+            fi
+        done <<< "$names"
+        return "$rc"
+    fi
+    _herdr_timeout 10 "$herdr" server reload-agent-manifests >/dev/null 2>&1 && return 0
+    HERDR_RELOAD_FAILED=default
+    return 1
 }
 
 # Removes tuidev's override DEST, and its manifest record, then a running
@@ -781,7 +809,10 @@ _herdr_detection_sync_one() {
     [[ ! -f "$dest" ]] || after="$(cksum < "$dest")"
     [[ "$after" != "$before" ]] || return 0
     if [[ -n "$(herdr_server_pids 2>/dev/null)" ]] && ! _herdr_detection_reload "$herdr"; then
-        print_warning "herdr: the running server did not reload its $agent detection manifest; run herdr server reload-agent-manifests (continuing)"
+        local n
+        for n in ${HERDR_RELOAD_FAILED:-default}; do
+            print_warning "herdr: session $n did not reload its $agent detection manifest; run herdr --session $n server reload-agent-manifests (continuing)"
+        done
     fi
     return 0
 }

@@ -6,7 +6,7 @@
 # and the real HOME is never touched.
 # Run: bash scripts/lib/test_herdr.sh  -> exit 0 on pass.
 set -eo pipefail
-unset XDG_CONFIG_HOME HERDR_ENV HERDR_INSTALL_DIR HOMEBREW_PREFIX TUIDEV_HERDR_VERSION
+unset XDG_CONFIG_HOME XDG_STATE_HOME HERDR_SOCKET_PATH HERDR_SESSION HERDR_ENV HERDR_INSTALL_DIR HOMEBREW_PREFIX TUIDEV_HERDR_VERSION
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The real herdr check at the end reads these, from before the stubs.
@@ -808,7 +808,10 @@ cat > "$DEST" <<STUB
 #!/bin/bash
 [[ -z "\${STUB_NO_HERDR:-}" ]] || exit 127
 echo "herdr \$*" >> "$log"
+[[ "\$1" != --session ]] || { s="\$2"; shift 2; [[ " \${STUB_RELOAD_FAIL:-} " != *" \$s "* ]] || exit 1; }
 case "\$1 \$2" in
+    "session list") [[ -n "\${STUB_SESSIONS:-}" ]] || exit 1
+        printf '{"sessions":[%s]}\n' "\$STUB_SESSIONS" ;;
     "server reload-agent-manifests") exit "\${STUB_RELOAD_RC:-0}" ;;
     "agent explain")
         f="\$4"; o="\${XDG_CONFIG_HOME:-\$HOME/.config}/herdr/agent-detection/agy.toml"
@@ -870,7 +873,16 @@ grep -q 'reload-agent-manifests' "$log" || fail "a changed override was not load
 # The reload fails: said, with the command.
 remote_at 2026.11.02.1
 out="$(STUB_PS="$server" STUB_RELOAD_RC=1 detect)"
-[[ "$out" == *"did not reload its agy detection manifest; run herdr server reload-agent-manifests"* ]] || fail "a failed reload: $out"
+[[ "$out" == *"session default did not reload its agy detection manifest; run herdr --session default server reload-agent-manifests"* ]] || fail "a failed reload: $out"
+# Every running session is reloaded by name; a stopped one is not; the one
+# that fails is named.
+sessions='{"name":"default","running":true},{"name":"work","running":true},{"name":"old","running":false}'
+remote_at 2026.11.02.2; : > "$log"
+out="$(STUB_PS="$server" STUB_SESSIONS="$sessions" STUB_RELOAD_FAIL=work detect)"
+grep -qx 'herdr --session default server reload-agent-manifests' "$log" && grep -qx 'herdr --session work server reload-agent-manifests' "$log" \
+    || fail "not every running session reloaded: $(cat "$log")"
+! grep -q -- '--session old' "$log" || fail "a stopped session was reloaded: $(cat "$log")"
+[[ "$out" == *"session work did not reload"* && "$out" != *"session default did not"* ]] || fail "the failed session is not the one named: $out"
 # Herdr rejects the rendered file: not installed over the working one.
 remote_at 2026.11.03.1; cp "$OVR" "$tmp/prev"
 out="$(STUB_REJECT=1 detect)"
@@ -910,6 +922,13 @@ rm -f "$REMOTE"; out="$(rm -f "$OVR"; detect)"
 [[ "$out" == *"Herdr has not fetched its agy detection manifest yet"* && -z "$(herdr_detection_missing "$DETECT_SRC")" ]] || fail "no remote: $out"
 remote_at 2026.12.01.1; detect >/dev/null
 pass "herdr detection: rules that block a screen needing no one are not put in; a stale \"covered\" is forgotten; a missing override is listed"
+
+# XDG_CONFIG_HOME and XDG_STATE_HOME move both folders, as they do Herdr's.
+xdg="$tmp/xdg"; mkdir -p "$xdg/state/herdr/agent-detection/remote"; cp "$REMOTE" "$xdg/state/herdr/agent-detection/remote/agy.toml"
+out="$(XDG_CONFIG_HOME="$xdg/config" XDG_STATE_HOME="$xdg/state" STUB_NO_HERDR=1 detect)"
+herdr_detection_managed "$xdg/config/herdr/agent-detection/agy.toml" || fail "XDG: not written under XDG_CONFIG_HOME: $out"
+rm -rf "$xdg"
+pass "herdr detection: every running session reloads by name; XDG folders are Herdr's"
 
 # Stale: tuidev check names it once Herdr has a newer remote.
 [[ -z "$(herdr_detection_stale)" ]] || fail "stale right after a sync: $(herdr_detection_stale)"
