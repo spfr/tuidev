@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.32.0] - 2026-12-08
+
 ### Added
 
 - **Herdr reads agy 1.5's swarm approvals and compact permission dialogs as blocked.** The herdr pack keeps an agy detection override, built from Herdr's remote manifest plus tuidev's rules. It rebuilds the file when the remote changes and drops it once the remote covers the shipped screen captures. [Agent detection overrides](docs/agent-workflows.md#agent-detection-overrides)
