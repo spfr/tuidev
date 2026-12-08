@@ -176,6 +176,17 @@ agents herdr reset w1:t3  # that tab only, back to auto-naming (one you renamed 
 
 `AGENTS_HERDR_NAMES=0` in `agents.conf` turns it off (`agents herdr reset` then puts back what it set). `AGENTS_GLYPHS=off` keeps the names without the marks.
 
+### Agent detection overrides
+
+Herdr decides working, blocked or idle from each agent's screen, with rules it fetches per agent (its remote manifests). When those miss a screen an agent draws, the pack adds tuidev's own rules for it, from `configs/herdr/agent-detection/AGENT.rules.toml`. Today that is agy 1.5: its swarm approval banner (`worker needs approval for Bash … ctrl+k approve`, [herdr#5546](https://github.com/herdrdev/herdr/issues/5546)) and its compact permission dialogs (`↑/↓ Navigate` over `esc to cancel`, [herdr#6141](https://github.com/herdrdev/herdr/issues/6141)), which Herdr otherwise reads as idle.
+
+- **A local file replaces the remote manifest whole**, so `~/.config/herdr/agent-detection/agy.toml` is Herdr's cached remote manifest plus tuidev's rules. A rule whose id the remote already has is left out.
+- **It follows the remote.** `tuidev install --pack herdr` and `tuidev update --configs` write it again when Herdr's remote version changes, and load it with `herdr server reload-agent-manifests` (no restart). `tuidev check` warns when Herdr has a newer remote than the one it was built from. It also warns when Herdr has fetched a remote but tuidev's rules aren't in yet: a first install runs before that fetch.
+- **It goes away once Herdr catches up.** Each run first asks Herdr how its remote manifest alone reads the screen captures in `configs/herdr/agent-detection/fixtures/agy/`. When the remote reads every blocked one as blocked, tuidev removes its file. Before writing a new override, tuidev checks how Herdr reads the captures with it. If a `neg_*` capture would read as blocked, the file isn't written; the one already there stays. Both checks use `herdr agent explain --file` against a scratch `XDG_CONFIG_HOME`, which reads the manifests on disk. No running server is needed, and the one that runs is reloaded only after the real file changes.
+- **A file of yours wins.** tuidev only writes or removes a file whose first line is its `# tuidev-managed:` marker. To keep your own edits, delete that line. `tuidev uninstall` removes only marked files.
+
+The captures double as tests: a `neg_*.txt` must not read as blocked, and every other one must. `bash scripts/lib/test_herdr.sh` checks the sync with a stub. Where a real `herdr` and its cached remote agy manifest exist, it also renders the shipped rules on that remote and has Herdr read every capture.
+
 ### Sessions and devices
 
 A Herdr **session** is one server with its own workspaces, panes and socket. Plain `herdr` attaches to `default`; `herdr --session NAME` (or `herdr session attach NAME`) starts or attaches a named one.

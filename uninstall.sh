@@ -231,6 +231,10 @@ if [[ -d "$TUIDEV_LIB_DIR/herdr-plugins/tuidev-link" ]]; then
         run_cmd "$herdr_bin" plugin unlink tuidev.link || true
     fi
 fi
+# The agent detection overrides tuidev wrote (their first line says so);
+# a running server goes back to Herdr's own manifests.
+herdr_bin="$(herdr_direct_path)"; [[ -x "$herdr_bin" ]] || herdr_bin="herdr"
+herdr_detection_remove_all "$herdr_bin"
 
 _remove_helper() {
     case "$1" in "$HOME/.local/bin/"*|"$TUIDEV_LIB_DIR/"*) ;; *) return 0 ;; esac
@@ -357,6 +361,9 @@ _remove_config_path() {
     local path="$1"
     case "$path" in
         "$HOME/.local/bin/"*|"$TUIDEV_LIB_DIR/"*|"$TUIDEV_STATE_DIR"/*) return 0 ;;   # steps 2 and 6
+        # Herdr detection overrides go by their marker (step 2), never by record:
+        # one whose marker line you deleted is yours.
+        "$(herdr_detection_dir)/"*) return 0 ;;
     esac
     [[ -e "$path" ]] || return 0
     local rel="${path#"$HOME"/}"

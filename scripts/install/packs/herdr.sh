@@ -187,6 +187,13 @@ _herdr_install_plugin() {
     print_info "  Ctrl-click a localhost link in a pane of another machine to open it here (needs --pack monitoring on both; docs/remote.md)."
 }
 
+# tuidev's agent detection rules (configs/herdr/agent-detection), as
+# overrides of Herdr's remote manifests that follow them: scripts/lib/herdr.sh.
+_herdr_install_detection() {
+    local herdr; herdr="$(herdr_direct_path)"; [[ -x "$herdr" ]] || herdr="herdr"
+    herdr_detection_sync "$herdr" "$REPO_ROOT/configs/herdr/agent-detection"
+}
+
 # No herdr could be installed: the reason (the GitHub API's, the download's,
 # the checksum's, the platform's) and the command that tries again. A
 # platform with no release binary needs herdr installed another way, which
@@ -238,6 +245,7 @@ herdr_install() {
     fi
 
     _herdr_install_config
+    _herdr_install_detection
     _herdr_install_plugin
     _herdr_install_ghostty_key
     print_info "Run 'herdr' to attach."

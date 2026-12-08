@@ -9,6 +9,8 @@ set -eo pipefail
 unset XDG_CONFIG_HOME HERDR_ENV HERDR_INSTALL_DIR HOMEBREW_PREFIX TUIDEV_HERDR_VERSION
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The real herdr check at the end reads these, from before the stubs.
+REAL_PATH="$PATH" REAL_HOME="$HOME"
 MIGRATION="$LIB_DIR/../migrations/202610161843_herdr_direct_install.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 
@@ -785,3 +787,163 @@ rm -f "$HOME/.zshrc"
 out="$(PATH="$HOME/.local/bin:$PATH" herdr_path_note)"; [[ -z "$out" ]] || fail "the release binary on PATH: $out"
 rm -f "$DEST"; out="$(herdr_path_note)"; [[ -z "$out" ]] || fail "no herdr at all is not a PATH problem: $out"
 pass "herdr_path_note: the release binary off PATH is said, with the export line"
+
+# --- agent detection overrides ----------------------------------------------
+# A fake herdr reads the shipped captures the way the real one does: from the
+# manifests on disk, as XDG_CONFIG_HOME points it. The remote alone misses the
+# blocked ones unless STUB_REMOTE_COVERS; an override reads them as blocked
+# (STUB_REJECT: Herdr rejects it and uses the remote); a neg_* capture is
+# never blocked. STUB_NO_HERDR: no herdr that runs.
+# shellcheck source=./config_write.sh disable=SC1091
+. "$LIB_DIR/config_write.sh"
+DETECT_SRC="$LIB_DIR/../../configs/herdr/agent-detection"
+OVR="$HOME/.config/herdr/agent-detection/agy.toml"
+REMOTE="$HOME/.local/state/herdr/agent-detection/remote/agy.toml"
+mkdir -p "${REMOTE%/*}"
+remote_at() {  # remote_at VERSION [EXTRA-RULE-ID]
+    printf 'id = "agy"\nversion = "%s"\nmin_engine_version = 1\n\n[[rules]]\nid = "permission_prompt"\nstate = "blocked"\n' "$1" > "$REMOTE"
+    [[ -z "${2:-}" ]] || printf '\n[[rules]]\nid = "%s"\nstate = "blocked"\n' "$2" >> "$REMOTE"
+}
+cat > "$DEST" <<STUB
+#!/bin/bash
+[[ -z "\${STUB_NO_HERDR:-}" ]] || exit 127
+echo "herdr \$*" >> "$log"
+case "\$1 \$2" in
+    "server reload-agent-manifests") exit "\${STUB_RELOAD_RC:-0}" ;;
+    "agent explain")
+        f="\$4"; o="\${XDG_CONFIG_HOME:-\$HOME/.config}/herdr/agent-detection/agy.toml"
+        src="remote:$REMOTE"; state=idle
+        [[ ! -f "\$o" || -n "\${STUB_REJECT:-}" ]] || src="\$o"
+        case "\${f##*/}" in
+            neg_*) [[ -z "\${STUB_NEG_BLOCKED:-}" || "\$src" == remote:* ]] || state=blocked ;;
+            *) [[ "\$src" != remote:* && -z "\${STUB_REMOTE_COVERS:-}" ]] && state=blocked
+               [[ -z "\${STUB_REMOTE_COVERS:-}" ]] || state=blocked ;;
+        esac
+        printf '{"agent":"agy","state":"%s","manifest_source":"%s"}\n' "\$state" "\$src" ;;
+esac
+STUB
+chmod +x "$DEST"
+detect() { herdr_detection_sync "$DEST" "$DETECT_SRC" 2>&1; }
+reset_detect() { rm -rf "$HOME/.config/herdr" "$TUIDEV_STATE_DIR/herdr-detection"; : > "$log"; }
+
+# The shipped rules and captures: one id per rule, a rule never split by a
+# blank line (the render takes one paragraph per rule), captures of both kinds.
+n_fix="$(find "$DETECT_SRC/fixtures/agy" -name '*.txt' | wc -l | tr -d ' ')"
+[[ "$n_fix" -ge 6 && -n "$(find "$DETECT_SRC/fixtures/agy" -name 'neg_*.txt')" ]] || fail "the agy captures are missing: $n_fix"
+ids="$(grep -E '^id = ' "$DETECT_SRC/agy.rules.toml")"
+[[ -z "$(sort <<< "$ids" | uniq -d)" && "$(grep -c '^\[\[rules\]\]' "$DETECT_SRC/agy.rules.toml")" == "$(wc -l <<< "$ids" | tr -d ' ')" ]] \
+    || fail "agy.rules.toml: one id per rule, none twice: $ids"
+split="$(awk 'BEGIN { RS = "" } /(^|\n)[a-z_]+ *=/ && !/\[\[rules\]\]/ { print }' "$DETECT_SRC/agy.rules.toml")"
+[[ -z "$split" ]] || fail "agy.rules.toml: a rule split by a blank line: $split"
+pass "herdr detection: the shipped agy rules, one per paragraph, and captures of both kinds"
+
+# No herdr to ask: the override is written blind, marked as tuidev's.
+reset_detect; remote_at 2026.10.05.1
+out="$(STUB_NO_HERDR=1 detect)"
+herdr_detection_managed "$OVR" || fail "no override written, or not marked: $out"
+[[ "$(herdr_detection_built_from "$OVR")" == 2026.10.05.1 && "$(herdr_manifest_version "$OVR")" == 2026.10.05.1 ]] || fail "built from: $(head -n 8 "$OVR")"
+grep -q 'id = "permission_prompt"' "$OVR" && grep -q 'id = "subagent_approval_banner"' "$OVR" && grep -q 'id = "dialog_navigate_footer_statusline"' "$OVR" \
+    || fail "the override is not the remote plus tuidev's rules: $(cat "$OVR")"
+! grep -q 'Rules tuidev adds' "$OVR" || fail "the rules file's header went into the override"
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' 2>/dev/null; then
+    python3 -I -c 'import sys, tomllib; d = tomllib.load(open(sys.argv[1], "rb")); assert d["id"] == "agy" and len(d["rules"]) == 4' "$OVR" \
+        || fail "the override is not valid TOML with 4 rules"
+fi
+pass "herdr detection: with no herdr to ask, the override is the cached remote plus tuidev's rules, marked and versioned"
+
+# A herdr to ask, no server: checked on disk, written, nothing reloaded.
+reset_detect
+out="$(detect)"
+herdr_detection_managed "$OVR" || fail "not written when the remote misses the screens: $out"
+grep -q "agent explain --file .*/neg_" "$log" || fail "the override was not read back: $(cat "$log")"
+! grep -q 'reload-agent-manifests' "$log" || fail "reloaded with no server: $(cat "$log")"
+# A server: a new remote is rebuilt and loaded; a rule id the remote already
+# has is the remote's.
+remote_at 2026.11.01.1 dialog_navigate_footer; : > "$log"
+out="$(STUB_PS="$server" detect)"
+[[ "$(herdr_detection_built_from "$OVR")" == 2026.11.01.1 ]] || fail "not rebuilt on the new remote: $out"
+[[ "$(grep -c 'id = "dialog_navigate_footer"' "$OVR")" == 1 ]] || fail "a rule id the remote has went in twice: $(cat "$OVR")"
+grep -q 'reload-agent-manifests' "$log" || fail "a changed override was not loaded: $(cat "$log")"
+[[ "$out" != *"read wrong"* ]] || fail "the captures read wrong: $out"
+: > "$log"; out="$(STUB_PS="$server" detect)"
+! grep -q 'reload-agent-manifests' "$log" || fail "an unchanged override was reloaded: $out"
+# The reload fails: said, with the command.
+remote_at 2026.11.02.1
+out="$(STUB_PS="$server" STUB_RELOAD_RC=1 detect)"
+[[ "$out" == *"did not reload its agy detection manifest; run herdr server reload-agent-manifests"* ]] || fail "a failed reload: $out"
+# Herdr rejects the rendered file: not installed over the working one.
+remote_at 2026.11.03.1; cp "$OVR" "$tmp/prev"
+out="$(STUB_REJECT=1 detect)"
+cmp -s "$OVR" "$tmp/prev" && [[ "$out" == *"Herdr does not load tuidev's agy override"* ]] || fail "a rejected override: $out"
+pass "herdr detection: checked on disk before it goes in, loaded only when it changed and a server runs; a failed reload or a rejected file is said"
+
+# The remote catches up: the override and its manifest record go, and stay gone.
+TUIDEV_MANIFEST_ENABLED=1 detect >/dev/null
+tuidev_manifest_has file "$OVR" || fail "the override is not recorded"
+out="$(STUB_REMOTE_COVERS=1 detect)"
+[[ ! -e "$OVR" && "$out" == *"Herdr's own agy manifest (2026.11.03.1) reads every blocked agy screen"* ]] || fail "not dropped once the remote covers: $out"
+! tuidev_manifest_has file "$OVR" || fail "the record of a removed override stays"
+out="$(STUB_REMOTE_COVERS=1 detect)"; [[ ! -e "$OVR" ]] || fail "written again after the remote covered: $out"
+out="$(STUB_NO_HERDR=1 detect)"; [[ ! -e "$OVR" ]] || fail "written again with no herdr to ask, at the covered version: $out"
+# Written blind at a new version, then dropped at that same version once a
+# herdr can say the remote covers it.
+remote_at 2026.12.01.1
+out="$(STUB_NO_HERDR=1 detect)"; herdr_detection_managed "$OVR" || fail "a new remote with no herdr to ask: $out"
+out="$(STUB_REMOTE_COVERS=1 detect)"; [[ ! -e "$OVR" ]] || fail "a blind override is never dropped at its own version: $out"
+out="$(detect)"; herdr_detection_managed "$OVR" || fail "the remote misses them again, and no override comes back: $out"
+pass "herdr detection: dropped (record too) while the remote alone reads the blocked screens, back when it doesn't"
+
+# tuidev's rules read a neg_* screen as blocked: the file is not updated.
+remote_at 2026.12.02.1; cp "$OVR" "$tmp/prev"
+out="$(STUB_NEG_BLOCKED=1 detect)"
+cmp -s "$OVR" "$tmp/prev" && [[ "$out" == *"read a screen that needs no one as blocked, so the override is not updated"*"neg_"* ]] || fail "an override that blocks a neg_ capture went in: $out"
+out="$(detect)"; [[ "$(herdr_detection_built_from "$OVR")" == 2026.12.02.1 ]] || fail "not rebuilt once the rules read right: $out"
+remote_at 2026.12.01.1; detect >/dev/null
+# A remote that no longer covers forgets the earlier "covered".
+STUB_REMOTE_COVERS=1 detect >/dev/null; [[ -f "$TUIDEV_STATE_DIR/herdr-detection/agy.covered" ]] || fail "no covered record"
+detect >/dev/null; [[ ! -f "$TUIDEV_STATE_DIR/herdr-detection/agy.covered" ]] || fail "a covered record outlived a remote that misses the screens"
+# Missing: a remote fetched, no override, never found covered (a first install).
+rm -f "$OVR"
+[[ "$(herdr_detection_missing "$DETECT_SRC")" == agy ]] || fail "missing: $(herdr_detection_missing "$DETECT_SRC")"
+detect >/dev/null; [[ -z "$(herdr_detection_missing "$DETECT_SRC")" ]] || fail "still missing after a sync"
+rm -f "$REMOTE"; out="$(rm -f "$OVR"; detect)"
+[[ "$out" == *"Herdr has not fetched its agy detection manifest yet"* && -z "$(herdr_detection_missing "$DETECT_SRC")" ]] || fail "no remote: $out"
+remote_at 2026.12.01.1; detect >/dev/null
+pass "herdr detection: rules that block a screen needing no one are not put in; a stale \"covered\" is forgotten; a missing override is listed"
+
+# Stale: tuidev check names it once Herdr has a newer remote.
+[[ -z "$(herdr_detection_stale)" ]] || fail "stale right after a sync: $(herdr_detection_stale)"
+remote_at 2026.12.03.1
+[[ "$(herdr_detection_stale)" == "agy 2026.12.01.1 2026.12.03.1" ]] || fail "stale: $(herdr_detection_stale)"
+pass "herdr detection: an override behind Herdr's remote is listed as stale"
+
+# A hand-written override is never touched, by the sync or uninstall.
+printf 'id = "agy"\nversion = "mine"\n' > "$OVR"; cp "$OVR" "$tmp/own"
+out="$(detect)"
+cmp -s "$OVR" "$tmp/own" && [[ "$out" == *"is your own agy detection override"* ]] || fail "a hand-written override was touched: $out"
+herdr_detection_remove_all "$DEST"; cmp -s "$OVR" "$tmp/own" || fail "uninstall removed a hand-written override"
+# Dry run: nothing written.
+reset_detect
+out="$(DRY_RUN=true detect)"; [[ ! -e "$OVR" && ! -d "$TUIDEV_STATE_DIR/herdr-detection" ]] || fail "a dry run wrote: $out"
+# Uninstall removes tuidev's, and reloads a running server.
+detect >/dev/null; herdr_detection_managed "$OVR" || fail "no override to remove"
+: > "$log"; STUB_PS="$server" herdr_detection_remove_all "$DEST"
+[[ ! -e "$OVR" ]] && grep -q 'reload-agent-manifests' "$log" || fail "uninstall left tuidev's override, or did not reload"
+rm -rf "$HOME/.config/herdr" "$HOME/.local/state/herdr" "$TUIDEV_STATE_DIR/herdr-detection"
+pass "herdr detection: a hand-written override is the user's; dry runs write nothing; uninstall removes tuidev's"
+
+# The real herdr, when this machine has one and its cached remote agy
+# manifest: the shipped rules on that remote read every capture as expected.
+# Read-only: explain reads the files on disk (a scratch XDG_CONFIG_HOME), no
+# server involved.
+real_herdr="$(PATH="$REAL_PATH" command -v herdr 2>/dev/null)" || real_herdr=""
+real_remote="$REAL_HOME/.local/state/herdr/agent-detection/remote/agy.toml"
+if [[ -n "$real_herdr" && -f "$real_remote" ]]; then
+    mkdir -p "$tmp/real/herdr/agent-detection"
+    herdr_detection_render "$real_remote" "$DETECT_SRC/agy.rules.toml" > "$tmp/real/herdr/agent-detection/agy.toml"
+    rc=0; out="$(HOME="$REAL_HOME" PATH="$REAL_PATH" herdr_detection_fixtures "$real_herdr" agy "$DETECT_SRC/fixtures/agy" all "$tmp/real")" || rc=$?
+    [[ $rc -eq 0 ]] || fail "real herdr ($("$real_herdr" --version 2>/dev/null)): status $rc: $out"
+    pass "herdr detection (real $("$real_herdr" --version 2>/dev/null), remote $(herdr_manifest_version "$real_remote")): every shipped agy capture reads as expected"
+else
+    echo "SKIP: herdr detection on the real herdr: no herdr, or no cached remote agy manifest"
+fi

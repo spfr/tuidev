@@ -1,0 +1,8 @@
+> why does herdr miss "worker needs approval for Bash" and "ctrl+k approve · alt+j manage"?
+
+● The banner reads: worker needs approval for Bash, then ctrl+k approve · alt+j manage.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                 auto · Gemini 4 Neon · high

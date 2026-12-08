@@ -51,6 +51,11 @@
 #   herdr_cutover_hint       when to `brew uninstall herdr`
 #   herdr_switch_to_direct   Homebrew's herdr -> the release binary, then what is left by hand
 #   herdr_has_own_sidebar F  F sets the sidebar's space or agent rows outside tuidev's block
+#   herdr_detection_sync H SRC   tuidev's agent detection overrides, against Herdr's remote manifests
+#   herdr_detection_fixtures …   how the running server reads a set of screen captures
+#   herdr_detection_remove_all H the overrides tuidev wrote (uninstall)
+#   herdr_detection_stale        overrides built against a remote manifest since replaced
+#   herdr_detection_missing SRC  rules not yet put in, with the remote fetched
 
 if [[ -n "${_TUIDEV_HERDR_LOADED:-}" ]]; then
     return 0
@@ -552,4 +557,272 @@ herdr_has_own_sidebar() {
         table == "[ui.sidebar]" && /^[[:space:]]*(spaces|agents)[[:space:]]*[.=]/ { found = 1 }
         table == "[ui]" && /^[[:space:]]*sidebar[[:space:]]*\.[[:space:]]*(spaces|agents)/ { found = 1 }
         END { exit !found }' "$1"
+}
+
+# ---------------------------------------------------------------------------
+# Agent detection overrides
+# ---------------------------------------------------------------------------
+# Herdr reads an agent's screen with a manifest of rules. It fetches them
+# (~/.local/state/herdr/agent-detection/remote/AGENT.toml), and a file in
+# ~/.config/herdr/agent-detection/AGENT.toml replaces that one whole, for as
+# long as it is there. So tuidev's own rules (configs/herdr/agent-detection/
+# AGENT.rules.toml) go in as the cached remote manifest plus those rules,
+# written again whenever the remote's version changes, and removed while the
+# remote alone reads every blocked screen in fixtures/AGENT/ as blocked. Its
+# first line marks the file as tuidev's: one without it is the user's, and
+# never touched. docs/agent-workflows.md#agent-detection-overrides
+
+HERDR_DETECT_MARK='# tuidev-managed: Herdr agent detection override (tuidev install --pack herdr)'
+
+herdr_detection_dir() { printf '%s/.config/herdr/agent-detection\n' "$HOME"; }
+herdr_detection_remote_dir() { printf '%s/.local/state/herdr/agent-detection/remote\n' "$HOME"; }
+_herdr_detection_covered_file() { printf '%s/herdr-detection/%s.covered\n' "$TUIDEV_STATE_DIR" "$1"; }
+
+# herdr_detection_managed FILE — FILE is an override tuidev wrote.
+herdr_detection_managed() {
+    [[ -f "$1" ]] || return 1
+    local first
+    IFS= read -r first < "$1" || [[ -n "$first" ]] || return 1
+    [[ "$first" == "$HERDR_DETECT_MARK" ]]
+}
+
+# herdr_manifest_version FILE — a manifest's top-level version.
+herdr_manifest_version() {
+    awk '/^[[:space:]]*\[/ { exit }
+        /^[[:space:]]*version[[:space:]]*=[[:space:]]*"/ {
+            v = $0; sub(/^[^"]*"/, "", v); sub(/".*/, "", v); print v; exit
+        }' "$1" 2>/dev/null
+}
+
+# herdr_detection_built_from FILE — the remote version tuidev's override FILE
+# was built from (status 1 for a file that is not tuidev's).
+herdr_detection_built_from() {
+    herdr_detection_managed "$1" || return 1
+    awk 'index($0, "# tuidev-remote-version: ") == 1 { print substr($0, 26); exit }' "$1"
+}
+
+# herdr_detection_render REMOTE RULES — the override: REMOTE as it is, then
+# each rule of RULES whose id REMOTE does not already have. RULES holds one
+# rule per paragraph, its comments included; a paragraph with no [[rules]]
+# (the file's header) is left out.
+herdr_detection_render() {
+    local remote="$1" rules="$2" rv
+    rv="$(herdr_manifest_version "$remote")"
+    printf '%s\n' "$HERDR_DETECT_MARK" \
+        "# Herdr's remote manifest $rv, then tuidev's rules (configs/herdr/agent-detection/${rules##*/})." \
+        "# tuidev writes this file again when the remote changes and removes it once the" \
+        "# remote reads those screens itself. Delete the first line to keep it as yours." \
+        "# tuidev-remote-version: $rv" ""
+    cat "$remote"
+    [[ -z "$(tail -c 1 "$remote")" ]] || echo
+    printf '\n# --- tuidev rules ---\n\n'
+    awk '
+        FNR == 1 { file++ }
+        file == 1 {
+            if ($0 ~ /^[[:space:]]*\[\[[[:space:]]*rules[[:space:]]*\]\]/) { r = 1; next }
+            if ($0 ~ /^[[:space:]]*\[/) { r = 0; next }
+            if (r && $0 ~ /^[[:space:]]*id[[:space:]]*=/) { v = $0; sub(/^[^"]*"/, "", v); sub(/".*/, "", v); have[v] = 1 }
+            next
+        }
+        /^[[:space:]]*$/ { flush(); next }
+        { para = para $0 "\n" }
+        END { flush() }
+        function flush(   n, i, lines, id, rule) {
+            if (para == "") return
+            n = split(para, lines, "\n"); id = ""; rule = 0
+            for (i = 1; i <= n; i++) {
+                if (lines[i] ~ /^[[:space:]]*\[\[[[:space:]]*rules[[:space:]]*\]\]/) rule = 1
+                if (rule && id == "" && lines[i] ~ /^[[:space:]]*id[[:space:]]*=/) { id = lines[i]; sub(/^[^"]*"/, "", id); sub(/".*/, "", id) }
+            }
+            if (rule && !(id in have)) printf "%s\n", para
+            para = ""
+        }' "$remote" "$rules"
+}
+
+# herdr_detection_fixtures HERDR AGENT DIR all|blocked CONFIG_HOME — how Herdr
+# reads each screen capture DIR/*.txt with the overrides in CONFIG_HOME/herdr
+# (`agent explain --file` reads the manifests on disk, as XDG_CONFIG_HOME
+# points it: no server needed, and the running one is not touched). A
+# neg_*.txt must not read as blocked, the others must; `blocked` checks only
+# those others. Prints each capture that reads wrong. Status 0 all as
+# expected, 1 some not, 2 Herdr could not tell (no jq, no captures, an
+# error), 3 Herdr did not use CONFIG_HOME's AGENT override (it rejected it).
+herdr_detection_fixtures() {
+    local herdr="$1" agent="$2" dir="$3" which="$4" home="$5" f name json state src want n=0 bad=0
+    command_exists jq || return 2
+    want="$home/herdr/agent-detection/$agent.toml"
+    [[ -f "$want" ]] || want=""
+    for f in "$dir"/*.txt; do
+        [[ -f "$f" ]] || continue
+        name="${f##*/}"
+        [[ "$which" == all || "$name" != neg_* ]] || continue
+        json="$(XDG_CONFIG_HOME="$home" _herdr_timeout 10 "$herdr" agent explain --file "$f" --agent "$agent" --json 2>/dev/null)" || return 2
+        state="$(jq -r '.state // empty' <<< "$json" 2>/dev/null)" || return 2
+        src="$(jq -r '.manifest_source // empty' <<< "$json" 2>/dev/null)" || src=""
+        [[ -n "$state" ]] || return 2
+        if [[ -n "$want" ]]; then
+            [[ "$src" == "$want" ]] || return 3
+        else
+            [[ "$src" != "$home/"* ]] || return 3
+        fi
+        n=$((n + 1))
+        case "$name" in
+            neg_*) [[ "$state" != blocked ]] || { echo "$name: blocked"; bad=1; } ;;
+            *)     [[ "$state" == blocked ]] || { echo "$name: $state"; bad=1; } ;;
+        esac
+    done
+    (( n > 0 )) || return 2
+    return "$bad"
+}
+
+# A running server reads the overrides again (no restart). Status 1 when
+# none runs or it did not.
+_herdr_detection_reload() {
+    [[ -n "$(herdr_server_pids 2>/dev/null)" ]] || return 1
+    _herdr_timeout 10 "$1" server reload-agent-manifests >/dev/null 2>&1
+}
+
+# Removes tuidev's override DEST, and its manifest record, then a running
+# server goes back to the remote manifest.
+_herdr_detection_remove() {
+    local herdr="$1" dest="$2"
+    run_cmd rm -f "$dest"
+    run_cmd tuidev_manifest_drop file "$dest" || true
+    [[ "$DRY_RUN" == true ]] || _herdr_detection_reload "$herdr" || true
+}
+
+# herdr_detection_sync HERDR SRC — every SRC/AGENT.rules.toml, as above.
+# Warns and goes on; never fails the caller.
+herdr_detection_sync() {
+    local herdr="$1" src="$2" rules agent
+    for rules in "$src"/*.rules.toml; do
+        [[ -f "$rules" ]] || continue
+        agent="${rules##*/}"; agent="${agent%.rules.toml}"
+        _herdr_detection_sync_one "$herdr" "$agent" "$rules" "$src/fixtures/$agent" || true
+    done
+    return 0
+}
+
+_herdr_detection_sync_one() {
+    local herdr="$1" agent="$2" rules="$3" fixtures="$4"
+    local dest remote rv key covered="" covered_file can_ask=false work bad rc=0 before="" after=""
+    dest="$(herdr_detection_dir)/$agent.toml"
+    remote="$(herdr_detection_remote_dir)/$agent.toml"
+    covered_file="$(_herdr_detection_covered_file "$agent")"
+    if [[ -e "$dest" ]] && ! herdr_detection_managed "$dest"; then
+        print_info "herdr: $dest is your own $agent detection override, so tuidev's $agent rules are not added (move it away to have them)"
+        return 0
+    fi
+    if [[ ! -f "$remote" ]]; then
+        [[ -e "$dest" ]] || print_info "herdr: Herdr has not fetched its $agent detection manifest yet (its server does), so tuidev's $agent rules go in on a later install or update"
+        return 0
+    fi
+    rv="$(herdr_manifest_version "$remote")"
+    if [[ -z "$rv" ]]; then
+        print_warning "herdr: $remote has no version line, so tuidev's $agent detection rules were not added (continuing)"
+        return 0
+    fi
+    # "Covered" is decided for this remote with these rules and captures.
+    key="$rv $(cat "$rules" "$fixtures"/*.txt 2>/dev/null | cksum | tr -s ' ' '-')"
+    [[ ! -f "$covered_file" ]] || covered="$(cat "$covered_file" 2>/dev/null)"
+    if [[ -d "$fixtures" ]] && command_exists jq && "$herdr" --version >/dev/null 2>&1; then
+        can_ask=true
+    fi
+    work="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-herdr-detect.XXXXXX")" || return 0
+    mkdir -p "$work/empty" "$work/ours/herdr/agent-detection"
+
+    # Herdr's own manifest reads every blocked capture: no override needed.
+    # (Without a herdr to ask, the last answer for this same key stands.)
+    # A remote that does not cover them forgets an earlier answer; one Herdr
+    # could not read (status 2) changes nothing.
+    if [[ "$can_ask" == true ]]; then
+        rc=0; herdr_detection_fixtures "$herdr" "$agent" "$fixtures" blocked "$work/empty" >/dev/null || rc=$?
+        if [[ $rc -eq 0 ]]; then
+            [[ "$DRY_RUN" == true || "$covered" == "$key" ]] || { mkdir -p "${covered_file%/*}" && printf '%s\n' "$key" > "$covered_file"; }
+            covered="$key"
+        elif [[ $rc -eq 1 ]]; then
+            covered=""
+            [[ "$DRY_RUN" == true ]] || rm -f "$covered_file"
+        fi
+    fi
+    if [[ "$covered" == "$key" ]]; then
+        rm -rf "$work"
+        [[ -e "$dest" ]] || return 0
+        _herdr_detection_remove "$herdr" "$dest"
+        if [[ "$DRY_RUN" == true ]]; then
+            print_info "herdr: Herdr's own $agent manifest ($rv) reads every blocked $agent screen tuidev tests, so tuidev's override would be removed"
+        else
+            print_success "herdr: Herdr's own $agent manifest ($rv) reads every blocked $agent screen tuidev tests, so tuidev's override is removed"
+        fi
+        return 0
+    fi
+
+    herdr_detection_render "$remote" "$rules" > "$work/ours/herdr/agent-detection/$agent.toml"
+    # A capture that must not read as blocked and does, with tuidev's rules:
+    # they would mark working panes as needing you, so the file is not
+    # written (the one there stays). A blocked one still missed is only said.
+    if [[ "$can_ask" == true ]]; then
+        rc=0; bad="$(herdr_detection_fixtures "$herdr" "$agent" "$fixtures" all "$work/ours")" || rc=$?
+        if [[ $rc -eq 1 ]] && grep -q '^neg_' <<< "$bad"; then
+            print_warning "herdr: tuidev's $agent rules read a screen that needs no one as blocked, so the override is not updated (continuing): $(printf '%s\n' "$bad" | paste -sd ',' - | sed 's/,/, /g')"
+            rm -rf "$work"; return 0
+        fi
+        case "$rc" in
+            1) print_warning "herdr: with tuidev's $agent override, some screens still read wrong (continuing): $(printf '%s\n' "$bad" | paste -sd ',' - | sed 's/,/, /g')" ;;
+            3) print_warning "herdr: Herdr does not load tuidev's $agent override (herdr agent explain --file … --agent $agent says why), so it is not installed (continuing)"
+               rm -rf "$work"; return 0 ;;
+        esac
+    fi
+    [[ ! -f "$dest" ]] || before="$(cksum < "$dest")"
+    print_step "herdr: $agent detection override (Herdr's remote $rv + tuidev's rules)"
+    install_config "$dest" "$work/ours/herdr/agent-detection/$agent.toml" --overwrite
+    rm -rf "$work"
+    [[ "$DRY_RUN" != true ]] || return 0
+    [[ ! -f "$dest" ]] || after="$(cksum < "$dest")"
+    [[ "$after" != "$before" ]] || return 0
+    if [[ -n "$(herdr_server_pids 2>/dev/null)" ]] && ! _herdr_detection_reload "$herdr"; then
+        print_warning "herdr: the running server did not reload its $agent detection manifest; run herdr server reload-agent-manifests (continuing)"
+    fi
+    return 0
+}
+
+# herdr_detection_remove_all HERDR — every override tuidev wrote, for
+# uninstall; a running server reads the remote manifests again.
+herdr_detection_remove_all() {
+    local f
+    for f in "$(herdr_detection_dir)"/*.toml; do
+        herdr_detection_managed "$f" || continue
+        _herdr_detection_remove "$1" "$f"
+    done
+    return 0
+}
+
+# herdr_detection_missing SRC — the agents with rules in SRC whose remote
+# manifest Herdr has fetched, with no override yet, and no run that found
+# the remote covers them (a first install runs before Herdr fetches it).
+herdr_detection_missing() {
+    local rules agent
+    for rules in "$1"/*.rules.toml; do
+        [[ -f "$rules" ]] || continue
+        agent="${rules##*/}"; agent="${agent%.rules.toml}"
+        [[ -f "$(herdr_detection_remote_dir)/$agent.toml" ]] || continue
+        [[ ! -e "$(herdr_detection_dir)/$agent.toml" ]] || continue
+        [[ ! -f "$(_herdr_detection_covered_file "$agent")" ]] || continue
+        printf '%s\n' "$agent"
+    done
+}
+
+# herdr_detection_stale — one line per override tuidev wrote against a remote
+# manifest Herdr has since replaced: "AGENT BUILT REMOTE".
+herdr_detection_stale() {
+    local f agent built rv remote
+    for f in "$(herdr_detection_dir)"/*.toml; do
+        built="$(herdr_detection_built_from "$f" 2>/dev/null)" || continue
+        [[ -n "$built" ]] || continue
+        agent="${f##*/}"; agent="${agent%.toml}"
+        remote="$(herdr_detection_remote_dir)/$agent.toml"
+        [[ -f "$remote" ]] || continue
+        rv="$(herdr_manifest_version "$remote")"
+        [[ -z "$rv" || "$rv" == "$built" ]] || printf '%s %s %s\n' "$agent" "$built" "$rv"
+    done
 }

@@ -729,6 +729,7 @@ check_herdr_pack() {
         check_herdr_path_order
         check_herdr_upgrade
         check_herdr_palette herdr
+        check_herdr_detection
         return 0
     fi
     if [[ -x "$direct" ]]; then
@@ -750,6 +751,26 @@ check_herdr_pack() {
         print_info "herdr is not installed (none on PATH, none at ${direct/#"$HOME"/$tilde}): the install could not download it, or never ran"
         print_fix "tuidev install --pack herdr" "it downloads Herdr's release binary, checks its sha256, and says why if it can't"
     fi
+    return 0
+}
+
+# tuidev's agent detection overrides replace Herdr's remote manifests whole:
+# one built against a remote Herdr has since replaced hides the new rules
+# until tuidev writes it again (scripts/lib/herdr.sh).
+check_herdr_detection() {
+    local agent built rv
+    while read -r agent built rv; do
+        [[ -n "$agent" ]] || continue
+        print_warning "Herdr detection: tuidev's $agent override is built on remote manifest $built, and Herdr now has $rv"
+        print_fix "tuidev update --configs" "it rebuilds the override on $rv, or removes it once Herdr's own rules read the screens it covers"
+        OPT_WARN=$((OPT_WARN + 1))
+    done < <(herdr_detection_stale)
+    while read -r agent; do
+        [[ -n "$agent" ]] || continue
+        print_warning "Herdr detection: Herdr has fetched its $agent manifest, and tuidev's $agent rules are not in yet"
+        print_fix "tuidev update --configs" "it adds them, unless Herdr's own rules already read the screens they cover"
+        OPT_WARN=$((OPT_WARN + 1))
+    done < <(herdr_detection_missing "$REPO_DIR/configs/herdr/agent-detection")
     return 0
 }
 

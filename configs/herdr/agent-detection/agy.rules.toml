@@ -1,0 +1,48 @@
+# Rules tuidev adds to Herdr's remote agy (Antigravity CLI) manifest.
+#
+# The herdr pack writes ~/.config/herdr/agent-detection/agy.toml as Herdr's
+# cached remote manifest plus these rules (a local override replaces the
+# remote one whole), rewrites it when the remote's version changes, and
+# removes it once the remote alone reads every blocked screen in
+# fixtures/agy/ as blocked. A rule whose id the remote already has is left
+# out. docs/agent-workflows.md#agent-detection-overrides
+#
+# Written against remote manifest 2026.10.05.1 and agy 1.5.
+
+# agy 1.5 swarm/subagent tool approval (herdrdev/herdr#5546). A banner above
+# the prompt box; the footer stays "? for shortcuts", so no footer rule fires:
+#  ┃ worker needs approval for Bash
+#  ┃ ● Bash(git ... fetch origin)
+#  ┃ ctrl+k approve · alt+j manage
+[[rules]]
+id = "subagent_approval_banner"
+state = "blocked"
+priority = 260
+region = "bottom_non_empty_lines(40)"
+visible_blocker = true
+contains = ["ctrl+k approve"]
+line_regex = ['^\s*┃\s+\S.*\bneeds approval for\s+\S']
+
+# agy 1.5 compact permission dialogs: file access ("↑/↓ Navigate"), create
+# and edit ("Navigate · f full diff") (herdrdev/herdr#6141). Below the
+# remote's permission_prompt (300), so its dialogs keep that rule's name. The hint row
+# itself, not the word: a typed-ahead "navigate …" over a working footer is
+# not a dialog (fixtures/agy/neg_typeahead.txt).
+[[rules]]
+id = "dialog_navigate_footer"
+state = "blocked"
+priority = 275
+region = "bottom_non_empty_lines(2)"
+visible_blocker = true
+contains = ["esc to cancel"]
+line_regex = ['^\s*↑/↓\s+Navigate\b']
+
+# Same, with a stacked custom statusLine under the footer.
+[[rules]]
+id = "dialog_navigate_footer_statusline"
+state = "blocked"
+priority = 274
+region = "bottom_non_empty_lines(3)"
+visible_blocker = true
+contains = ["esc to cancel"]
+line_regex = ['^\s*↑/↓\s+Navigate\b']

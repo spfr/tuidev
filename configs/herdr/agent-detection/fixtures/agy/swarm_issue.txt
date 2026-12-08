@@ -1,0 +1,14 @@
+  Subagente lanzado (e73a08ea) para ejecutar sleep 1. Esperando su finalización.
+
+ ┃ self needs approval for Bash
+ ┃ ──────────────────────────────────────────────────────────────────────
+ ┃
+ ┃ ● Bash(sleep 1)
+ ┃
+ ┃ ctrl+k approve · alt+j manage
+──────────────────────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────
+  ● Agent(self: Ejecutor sleep)  Blocked · Sleep command execution · 5s
+──────────────────────────────────────────────────────────────────────────
+Model: Gemini 3.8 Flash | cwd: ~/project • ⎇ main

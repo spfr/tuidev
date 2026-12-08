@@ -1,0 +1,12 @@
+File access
+───────────────────────────────────────────────────────────────
+Read: /home/NAME/.local/state/canary.txt
+Reason: outside workspace
+
+Allow access to this file?
+> 1. Yes, allow access
+  2. Yes, and always allow non-workspace access
+  3. No, deny access
+
+  ↑/↓ Navigate
+esc to cancel                                         accept-edits · Gemini 3.8 Flash · low

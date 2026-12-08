@@ -1,0 +1,5 @@
+> /
+  /help     Show help
+  /model    Choose model
+  ↑/↓ Navigate · enter Select · tab Complete
+? for shortcuts                                                                 auto · Gemini 4 Neon · high
