@@ -1,5 +1,5 @@
 #!/bin/bash
-# shellcheck disable=SC2015  # `A && B || fail`: fail when either check fails
+# shellcheck disable=SC2015,SC2030,SC2031  # SC2015: `A && B || fail` fails when either check fails; SC2030/31: PATH is set in subshells on purpose
 # Unit tests for scripts/lib/release.sh and scripts/lib/herdr.sh, and the
 # migration to Herdr's release binary. curl, ps, uname, sysctl, launchctl,
 # plutil, systemctl and herdr itself are stubs: no network, no real server,
@@ -254,6 +254,34 @@ sleep 0.5
 # shellcheck disable=SC2009
 grep -qx 'sleep 2.5' <<< "$(ps -ax -o command=)" && fail "the watchdog left its sleep running"
 pass "without timeout(1) a watchdog cuts a hanging command off, leaves no temp file and no sleep"
+
+# _herdr_timeout without timeout(1) or gtimeout: a stub herdr that sleeps is
+# cut off (status 124, in time, its output pipe closed), a quick one passes its
+# output and status through, and nothing is left behind.
+nt="$tmp/notimeout"; mkdir -p "$nt"
+for t in bash sleep kill pkill sh cat rm date env dirname; do p="$(command -v "$t" 2>/dev/null)" && ln -sf "$p" "$nt/$t"; done
+# shellcheck disable=SC2016
+printf '#!/bin/bash\nexec sleep 60\n' > "$nt/herdr-hang"
+# shellcheck disable=SC2016
+printf '#!/bin/bash\necho "hi $1"; exit 3\n' > "$nt/herdr-quick"; chmod +x "$nt/herdr-hang" "$nt/herdr-quick"
+start="$(date +%s)"
+(
+    # shellcheck source=herdr.sh disable=SC1091
+    . "$LIB_DIR/herdr.sh"
+    PATH="$nt"; TMPDIR="$tmp"
+    command -v timeout >/dev/null 2>&1 && exit 20
+    command -v gtimeout >/dev/null 2>&1 && exit 21
+    rc=0; out="$(_herdr_timeout 2 "$nt/herdr-hang" status)" || rc=$?
+    [[ $rc -eq 124 ]] || exit 11
+    rc=0; out="$(_herdr_timeout 5 "$nt/herdr-quick" x)" || rc=$?
+    [[ $rc -eq 3 && "$out" == "hi x" ]] || exit 12
+) || fail "_herdr_timeout without timeout(1) exited $?"
+(( $(date +%s) - start < 9 )) || fail "_herdr_timeout did not cut a hanging herdr off near its bound"
+[[ -z "$(find "$tmp" -maxdepth 1 -name 'tuidev-timeout.*')" ]] || fail "_herdr_timeout left a marker file"
+sleep 0.5
+# shellcheck disable=SC2009
+grep -qE '^sleep (60|2)$' <<< "$(ps -ax -o command=)" && fail "_herdr_timeout left a sleep running"
+pass "_herdr_timeout without timeout(1): a hanging herdr is cut off (124), a quick one passes through, nothing is left running"
 
 reset_auth
 out="$(STUB_GH=out STUB_CURL_403=1 release_install herdrdev/herdr latest herdr-macos-aarch64 "$DEST" 2>&1 || true)"
@@ -1007,7 +1035,8 @@ bash "$HD" >/dev/null 2>&1 || fail "herdr_detection.sh failed"
 [[ "$(herdr_detection_built_from "$OVR")" == 2026.12.03.1 ]] || fail "synced for an install without the herdr pack"
 printf 'profile=custom\ncore=true\nremote=false\nsandbox=false\nui=false\nextras=false\nextra_packs=herdr\n' > "$TUIDEV_STATE_DIR/profile"
 printf '%s %s\n' "$$" "$(LC_ALL=C ps -o lstart= -p $$ | awk 'NF { $1 = $1; print; exit }')" > "$TUIDEV_STATE_DIR/update.lock"
-bash "$HD" >/dev/null 2>&1 || fail "herdr_detection.sh with the lock held failed"
+rc=0; bash "$HD" >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 75 ]] || fail "herdr_detection.sh with the lock held exited $rc, not 75"
 [[ "$(herdr_detection_built_from "$OVR")" == 2026.12.03.1 ]] || fail "synced while an update held the lock"
 rm -f "$TUIDEV_STATE_DIR/update.lock"
 bash "$HD" --dry-run >/dev/null 2>&1; [[ "$(herdr_detection_built_from "$OVR")" == 2026.12.03.1 ]] || fail "--dry-run wrote"
@@ -1015,7 +1044,7 @@ bash "$HD" >/dev/null 2>&1 || fail "herdr_detection.sh failed"
 [[ "$(herdr_detection_built_from "$OVR")" == 2026.12.04.1 && ! -e "$TUIDEV_STATE_DIR/update.lock" ]] || fail "herdr_detection.sh did not rebuild, or left its lock"
 grep -qx "file $OVR" "$TUIDEV_MANIFEST_FILE" || fail "herdr_detection.sh did not record the override"
 rm -f "$TUIDEV_STATE_DIR/profile"
-pass "herdr_detection.sh: the pack's sync alone, recorded in the manifest; nothing without the herdr pack, beside a running update, or under --dry-run"
+pass "herdr_detection.sh: the pack's sync alone, recorded in the manifest; nothing without the herdr pack (exit 0), beside a running update (exit 75), or under --dry-run"
 
 # A hand-written override is never touched, by the sync or uninstall.
 printf 'id = "agy"\nversion = "mine"\n' > "$OVR"; cp "$OVR" "$tmp/own"

@@ -194,12 +194,36 @@ herdr_ensure_direct() {
     herdr_install_direct
 }
 
+# _herdr_timeout SECS CMD... — CMD, given up after SECS seconds (status 124,
+# as timeout's). Older macOS has neither timeout nor gtimeout: a background
+# watchdog (sleep, then kill) stands in, so a wedged herdr server can't hang
+# the sampler, or an update that holds the lock. Its stdin is /dev/null.
 _herdr_timeout() {
-    local secs="$1"; shift
-    if command_exists timeout; then timeout "$secs" "$@"
-    elif command_exists gtimeout; then gtimeout "$secs" "$@"
-    else "$@"
-    fi
+    local secs="$1" pid wd rc=0 fired
+    shift
+    if command_exists timeout; then timeout "$secs" "$@"; return; fi
+    if command_exists gtimeout; then gtimeout "$secs" "$@"; return; fi
+    # A name only the watchdog creates, and only when it fires.
+    fired="${TMPDIR:-/tmp}/tuidev-timeout.$$.$RANDOM"
+    rm -f "$fired"
+    "$@" < /dev/null &
+    pid=$!
+    (
+        sleep "$secs" &
+        sp=$!
+        trap 'kill "$sp" 2>/dev/null; exit 0' TERM
+        wait "$sp" 2>/dev/null
+        : > "$fired"
+        # Its children first (a wrapper script's sleep would hold a pipe open).
+        pkill -TERM -P "$pid" 2>/dev/null || true
+        kill -TERM "$pid" 2>/dev/null
+    ) >/dev/null 2>&1 &
+    wd=$!
+    wait "$pid" 2>/dev/null || rc=$?
+    kill -TERM "$wd" 2>/dev/null || true
+    wait "$wd" 2>/dev/null || true
+    if [[ -e "$fired" ]]; then rm -f "$fired"; rc=124; fi
+    return "$rc"
 }
 
 # `herdr server`, a named session's (`herdr --session NAME server`, the flag
