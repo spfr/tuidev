@@ -491,7 +491,7 @@ Ubuntu 24.04 and later restrict unprivileged user namespaces through AppArmor. A
 
 ## What tuidev runs in the background
 
-Everything tuidev starts without you typing a command, by pack. Nothing here is a cloud service, and the only request tuidev makes of its own is the daily update check in the first row. (With `--pack nvim`, lazy.nvim fetches its plugins from GitHub and looks for their updates while you use Neovim; that is Neovim's plugin manager, on when you opted into the pack.) A cost is given only where this repo measured one (on an M4 Pro, macOS 27.2); an empty cell means no figure was taken. The switches are the keys in [`~/.config/agents.conf`](agent-workflows.md#settings-configagentsconf).
+Everything tuidev starts without you typing a command, by pack. Nothing here is a cloud service, and the only request tuidev makes of its own is the daily update check in the first row. (With `--pack nvim`, lazy.nvim fetches its plugins from GitHub and looks for their updates while you use Neovim; that is Neovim's plugin manager, on whenever the pack is installed, as `--profile full` does.) A cost is given only where this repo measured one (on an M4 Pro, macOS 27.2); an empty cell means no figure was taken. The switches are the keys in [`~/.config/agents.conf`](agent-workflows.md#settings-configagentsconf).
 
 | What | Pack | Trigger | How often | Cost (measured) | Turn it off |
 |---|---|---|---|---|---|

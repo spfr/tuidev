@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The prompt marks whether a project pins its runtime version.** After the Node, Ruby, Python and Java versions,  when a version file such as `.nvmrc` or `mise.toml` picks it,  when none does; Ruby's version is now shown, and Java's, Go's and Rust's only in a project's folder. [Version pins in the prompt](docs/toolbox.md#version-pins-in-the-prompt)
 
+## [3.32.2] - 2026-12-08
+
+### Changed
+
+- **`--profile full` installs every pack.** Herdr's phone app (`herdr-core`), Neovim, Vim, hunk and the container sandbox join it; `tuidev update --check` offers them to an existing full install, and `--without NAME` still leaves one out. A full install now starts a container runtime (Podman's VM when no runtime is there), which `tuidev update` no longer restarts once you stop it, and herdr-core's login job; herdr-core itself still comes from Herdr's installer. [Profiles](docs/profiles.md)
+- **The orchestration policy's approval rule is narrower.** Dependencies, public interfaces, module boundaries and business rules stay your call; design inside the task's scope is the agent's. [Orchestration](docs/orchestration.md)
+- **The Sonnet implementor drops its stop-early line.** Sonnet 5.5 checks in early at `low` effort, and this agent runs at `medium`; its stay-in-scope line stays. [Orchestration](docs/orchestration.md#why-it-looks-like-this)
+
+### Fixed
+
+- **A dropped file that gets no answer is no longer silent.** When the watcher's machine doesn't answer in time, the session is told the file may be there and how to ask for it. [Drop a file](docs/remote.md#drop-a-file-onto-a-session-on-another-machine)
+
+## [3.32.1] - 2026-12-08
+
+### Fixed
+
+- **The agy detection override reaches named Herdr sessions and XDG folders.** Every running session reloads it, not only `default`, and its paths follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME` as Herdr's do. [Agent detection overrides](docs/agent-workflows.md#agent-detection-overrides)
+
 ## [3.32.0] - 2026-12-08
 
 ### Added

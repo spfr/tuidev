@@ -69,8 +69,9 @@ TUIDEV_ENV_FILE_DEFAULT="$TUIDEV_STATE_DIR/env"
 
 # Valid profile names — shared across install/update/health/test. One place.
 TUIDEV_VALID_PROFILES=(minimal desktop remote full)
-# The optional packs --profile full adds to desktop + remote + extras.
-TUIDEV_FULL_PACKS="ai-clis orchestration monitoring cooling herdr tmux fnm release-age ci"
+# The optional packs --profile full adds to desktop + remote + extras: all of
+# them, so full is everything tuidev ships.
+TUIDEV_FULL_PACKS="ai-clis orchestration monitoring cooling herdr herdr-core tmux nvim vim hunk fnm release-age ci sandbox-container"
 
 # Valid pack names (non-profile packs exposed via --pack NAME).
 TUIDEV_VALID_PACKS=(ai-clis orchestration nvim vim tmux herdr herdr-core sandbox-container fnm hunk monitoring cooling release-age ci)
@@ -105,7 +106,7 @@ tuidev_pack_summary() {
 # Plain-English one-line description for each profile.
 tuidev_profile_summary() {
     case "$1" in
-        full)    echo "Complete agent workstation: core, ui, sandbox, remote, extras + 9 agent/dev packs" ;;
+        full)    echo "Complete agent workstation: core, ui, sandbox, remote, extras + every optional pack (Herdr and its phone app included)" ;;
         desktop) echo "macOS desktop baseline: core, ui (Ghostty, Rectangle), sandbox (sbx)" ;;
         remote)  echo "Always-on / headless box: core, remote (Tailscale, mosh, SSH), sandbox (macOS), tmux" ;;
         minimal) echo "Terminal layer only: core (zsh, Starship, CLI tools, secret)" ;;

@@ -217,9 +217,9 @@ _agents_link_drop_path() {
 # Silent, and at once, with no watcher attached or nothing to ask for. It
 # waits _AGENTS_LINK_DROP_BUDGET seconds in all, and asks about a further
 # path only while enough of that is left for an answer. It says something
-# only about a file that was sent, or that you were asked about and did not
-# send: a path your machine has no such file for is not a dropped file, and
-# the session hears nothing about it.
+# only about a file that was sent, that you were asked about and did not
+# send, or that got no answer in time: a path your machine has no such file
+# for is not a dropped file, and the session hears nothing about it.
 _agents_link_drop() {
     local prompt p id dir ans path n=0 t0 now left
     command -v jq >/dev/null 2>&1 || return 0
@@ -248,6 +248,8 @@ _agents_link_drop() {
             printf '[tuidev] The file %s is on the user'"'"'s own machine, not this one. It has been copied here: read it at %s\n' "$p" "$path"
         elif [[ "$ans" == no ]]; then
             printf '[tuidev] The file %s is on the user'"'"'s own machine, not this one, and the user did not send it. To get it, ask them to run: agents push FILE\n' "$p"
+        elif [[ -z "$ans" ]]; then
+            printf '[tuidev] The file %s may be on the user'"'"'s own machine, not this one: it was asked for, but no answer came in time. To get it, ask them to run: agents push FILE\n' "$p"
         fi
     done < <(_agents_link_drop_paths "$prompt")
     return 0

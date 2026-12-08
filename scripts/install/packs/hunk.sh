@@ -4,7 +4,7 @@
 #
 # Installs hunk (https://hunk.dev), a review-first terminal diff viewer for
 # agent-written changesets: multi-file review, watch mode, inline agent notes,
-# and a pager mode for git. It is 0.x, so it stays opt-in. Nothing is written
+# and a pager mode for git. It is 0.x; `--profile full` includes it. Nothing is written
 # into $HOME: hunk's git pager wiring is a one-line opt-in printed below.
 #
 # Entrypoint: hunk_install

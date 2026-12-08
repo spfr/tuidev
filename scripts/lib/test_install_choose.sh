@@ -67,8 +67,11 @@ check $'?\n1\n' "--profile full"
 [[ "$ERR" == *"Built-in packs"* && "$ERR" == *"Optional packs"* ]] || fail "? did not show pack catalog: $ERR"
 
 choose $'1+\nnvim hunk\n'
-[[ "$RC" == 0 && "$OUT" == "--profile full --pack nvim --pack hunk" ]] \
-    || fail "1+ with pack names: rc=$RC out='$OUT'"
+[[ "$RC" == 0 && "$OUT" == "--profile full --without nvim --without hunk" ]] \
+    || fail "1+ with pack names (full has every pack, so they go off): rc=$RC out='$OUT'"
+choose $'2+\nnvim hunk\n'
+[[ "$RC" == 0 && "$OUT" == "--profile desktop --pack ai-clis --pack nvim --pack hunk" ]] \
+    || fail "2+ with pack names: rc=$RC out='$OUT'"
 
 choose $'1+\nherdr\n'
 [[ "$RC" == 0 && "$OUT" == "--profile full --without herdr" ]] \
@@ -78,19 +81,19 @@ choose $'1+\nremote cooling\n'
 [[ "$RC" == 0 && "$OUT" == "--profile full --without remote --without cooling" ]] \
     || fail "1+ toggling off remote and cooling: rc=$RC out='$OUT'"
 
-choose $'1+\n-herdr +nvim\n'
-[[ "$RC" == 0 && "$OUT" == "--profile full --without herdr --pack nvim" ]] \
-    || fail "1+ explicit -/+ operators: rc=$RC out='$OUT'"
+choose $'2+\n+herdr -ai-clis\n'
+[[ "$RC" == 0 && "$OUT" == "--profile desktop --pack herdr" ]] \
+    || fail "2+ explicit -/+ operators: rc=$RC out='$OUT'"
 
 out="$("$SH" "$INSTALL" --profile full --without herdr --dry-run < /dev/null 2>&1)" || fail "--without herdr dry-run failed"
-[[ "$out" == *"--without: herdr"* && "$out" != *"Pack: herdr"* ]] || fail "--without herdr still ran herdr: $out"
+[[ "$out" == *"--without: herdr"* && "$out" == *"Pack: herdr-core"* ]] && ! grep -Eq 'Pack: herdr($|[^-])' <<<"$out" || fail "--without herdr still ran herdr: $out"
 rc=0; out="$("$SH" "$INSTALL" --profile full --without core --dry-run < /dev/null 2>&1)" || rc=$?
 [[ "$rc" == 1 && "$out" == *"--without core: core is always installed"* && "$out" != *"Running pack"* ]] \
     || fail "--without core: rc=$rc $out"
 rc=0; out="$("$SH" "$INSTALL" --profile full --without bogus --dry-run < /dev/null 2>&1)" || rc=$?
 [[ "$rc" == 1 && "$out" == *"unknown --without pack: bogus (valid: remote sandbox ui extras ai-clis"* && "$out" != *"Running pack"* ]] \
     || fail "--without bogus: rc=$rc $out"
-pass "--without flag and interactive toggle-off (1+ herdr / remote cooling / -herdr +nvim) work cleanly"
+pass "--without flag and interactive toggle-off (1+ herdr / remote cooling / 2+ +herdr -ai-clis) work cleanly"
 
 choose $'5\n2\n1\n'
 [[ "$RC" == 0 && "$OUT" == "--profile desktop --pack ai-clis --pack "* ]] \
@@ -121,7 +124,7 @@ choose $'1+\nbogus\n'
 [[ "$RC" == 1 && -z "$OUT" && "$ERR" == *"Unknown selection: bogus (nothing toggled"* ]] \
     || fail "an answer of unknown names only, with no terminal, must refuse: rc=$RC out='$OUT' err='$(tail -2 <<<"$ERR")'"
 choose $'1+\nnvim bogus\n'
-[[ "$RC" == 0 && "$OUT" == "--profile full --pack nvim" && "$ERR" == *"Ignoring unknown selection: bogus"* ]] \
+[[ "$RC" == 0 && "$OUT" == "--profile full --without nvim" && "$ERR" == *"Ignoring unknown selection: bogus"* ]] \
     || fail "a known and an unknown name: rc=$RC out='$OUT'"
 choose $'1+\n18446744073709551617\n'
 [[ "$RC" == 1 && -z "$OUT" && "$ERR" == *"Unknown selection: 18446744073709551617 (nothing toggled"* ]] \
@@ -203,7 +206,7 @@ dry() { "$SH" "$INSTALL" "$@" --dry-run < /dev/null 2>&1; }
 record full "ai-clis orchestration monitoring tmux fnm release-age ci" "herdr cooling"
 out="$(dry --profile full)"
 [[ "$out" == *"still left out, as recorded: herdr cooling (to add one back, name it: --pack herdr, --pack cooling)"* \
-   && "$out" == *"--without: herdr cooling"* && "$out" != *"Running pack: herdr"* && "$out" != *"Running pack: cooling"* ]] \
+   && "$out" == *"--without: herdr cooling"* && "$out" != *"Running pack: herdr"$'\n'* && "$out" != *"Running pack: cooling"* ]] \
     || fail "a re-run of the recorded profile installs what it left out: $(grep -E 'left out|without|Running pack: (herdr|cooling)' <<<"$out")"
 out="$(dry --profile full --pack herdr)"
 [[ "$out" == *"still left out, as recorded: cooling "* && "$out" == *"Running pack: herdr"* \

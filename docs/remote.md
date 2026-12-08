@@ -144,7 +144,7 @@ Drag a screenshot or a document from Finder onto a pane where Claude Code runs o
 
 - Nothing is sent without that click, and some files are never offered: anything in a hidden folder (`~/.ssh`, `~/.aws`, `~/.config`…) or a `Library` folder, anything reached through a symlink, anything outside your home directory, the temp folders and mounted volumes, and anything over 50 MB. What is sent is the file the dialog showed, if it is still that file.
 - After a request you did not approve, a machine is not asked about again for five minutes, and it gets three dialogs in five minutes at most.
-- The prompt hook waits 50 seconds in all, so drop several files one prompt at a time.
+- The prompt hook waits 50 seconds in all, so drop several files one prompt at a time. A file that got no answer in that time is named to the session, with `agents push FILE` as the way to send it.
 - macOS may ask once to let the watcher read `Desktop`, `Documents` or `Downloads`; until then, a file there is reported as unreadable in `~/Library/Logs/tuidev-link.log`.
 - From a Linux desktop, or for Codex (it has no prompt hook), use `agents push FILE`.
 
