@@ -6,6 +6,8 @@ A full terminal IDE for the sessions where you want a terminal editor next to yo
 
 > **Versions:** tested against Neovim 0.12.x (current stable). The config tracks LazyVim upstream (`version = false`, see `configs/nvim/init.lua`), so plugins update on each `:Lazy sync`. Run `:checkhealth` after upgrading Neovim — LazyVim surfaces any breaking changes there.
 
+**Linux:** apt's Neovim is too old for LazyVim (Debian 12: 0.7, Ubuntu 24.04: 0.9; it needs 0.11.2). When the package manager leaves no nvim, or an older one, the pack unpacks Neovim's release tarball (checked against the sha256 the release lists) into `~/.local/share/tuidev/nvim` and links `~/.local/bin/nvim` to it; `tuidev uninstall` offers to remove both. A new-enough nvim of yours is never replaced, and a re-run does not download again. To take a newer release, delete the link and re-run `tuidev install --pack nvim`. Make sure `~/.local/bin` comes before `/usr/bin` on `PATH` (the shipped `.zshrc` does).
+
 ## First launch
 
 ```bash

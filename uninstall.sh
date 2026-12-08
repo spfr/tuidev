@@ -469,8 +469,17 @@ fi
 # it): removing it would leave that server's next start, and every client,
 # without a binary. Then only the command is printed.
 _remove_tool() {
-    local path="$1"
-    [[ -f "$path" && ! -L "$path" ]] || return 0
+    local path="$1" tools="${XDG_DATA_HOME:-$HOME/.local/share}/tuidev"
+    # A tree unpacked from a release (hunk, nvim: reltree.sh) and its links.
+    if [[ -d "$path" && ! -L "$path" ]]; then
+        case "$path" in "$tools"/?*) run_cmd rm -rf "$path"; done_msg "removed $path" ;; esac
+        return 0
+    fi
+    if [[ -L "$path" ]]; then
+        case "$(readlink "$path")" in "$tools"/*) run_cmd rm -f "$path"; done_msg "removed $path" ;; esac
+        return 0
+    fi
+    [[ -f "$path" ]] || return 0
     if [[ "${path##*/}" == herdr ]] && herdr_server_uses "$path"; then
         print_warning "kept $path: a Herdr server runs from it. Once you have stopped it (herdr server stop ends its panes): rm $path"
         return 0
@@ -479,7 +488,11 @@ _remove_tool() {
     done_msg "removed $path"
 }
 _print_kept_tool() {
-    [[ -f "$1" && ! -L "$1" ]] && print_info "kept $1 (rm $1 removes it)"
+    if [[ -d "$1" && ! -L "$1" ]]; then
+        print_info "kept $1 (rm -rf $1 removes it)"
+    elif [[ -f "$1" || -L "$1" ]]; then
+        print_info "kept $1 (rm $1 removes it)"
+    fi
     return 0
 }
 
