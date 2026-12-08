@@ -255,6 +255,13 @@ out="$(cooling cooling_run)"
 [[ "$out" != *"sudo '"* && "$out" != *"✓ cooling pack complete"* && "$out" == *"cooling pack done, with the follow-up above"* ]] || fail "no terminal: a raw sudo line or a false success: $out"
 [[ "$(cat "$BUILT")" == "$(file_sha256 "$FAN/tuidev-fan.swift")" ]] || fail "the build stamp was not written"
 cooling cooling_outdated || fail "after a root step that did not happen the daemon is still outdated"
+# tuidev check --fix's configs repair (TUIDEV_CONFIGS_ONLY=1): no sudo, no
+# build, and no warning; the command for the root step is named.
+printf 'four\n' > "$FAN/tuidev-fan.swift"; : > "$FAN/sudo.log"; cp "$BUILT" "$tmp/built.before"
+out="$(TUIDEV_CONFIGS_ONLY=1 cooling cooling_run)"
+[[ "$out" == *"never does: tuidev install --pack cooling"* && "$out" != *"⚠"* && ! -s "$FAN/sudo.log" ]] || fail "configs only: $out $(cat "$FAN/sudo.log")"
+cmp -s "$BUILT" "$tmp/built.before" || fail "configs only: tuidev-fan was built"
+printf 'three\n' > "$FAN/tuidev-fan.swift"
 # That build installed by hand after all: current, with no further step.
 cp "$FAN/lib/fan/tuidev-fan" "$FAN/bin"
 ! cooling cooling_outdated || fail "the new build installed by hand still reads as outdated"
@@ -556,7 +563,7 @@ CU="$tmp/clone-upd"; mkdir -p "$CU"; cp -R "$REPO/scripts" "$REPO/bin" "$REPO/li
 cat > "$CU/scripts/update.sh" <<'UPD'
 #!/bin/bash
 lock=free; [[ ! -e "$TUIDEV_STATE_DIR/update.lock" ]] || lock=held
-echo "update.sh $* from_check=${TUIDEV_FROM_CHECK:-} lock=$lock stdin=$([[ -t 0 ]] && echo tty || echo closed)" >> "$RTM.update"
+echo "update.sh $* from_check=${TUIDEV_FROM_CHECK:-} configs_only=${TUIDEV_CONFIGS_ONLY:-} lock=$lock stdin=$([[ -t 0 ]] && echo tty || echo closed)" >> "$RTM.update"
 [[ -z "${UPD_FAIL:-}" ]] || { echo "⚠ a migration failed"; exit 1; }
 cat "$(dirname "$0")/../VERSION" > "$TUIDEV_STATE_DIR/version"
 UPD
@@ -575,13 +582,13 @@ cmp -s "$H/.local/bin/tuidev" "$CU/bin/tuidev" || fail "--fix did not put tuidev
 [[ "$(cat "$HS/version")" == 3.0.0 ]] || fail "--fix recorded a version its configs did not apply"
 rm -f "$RT.update"
 out="$(HC="$CU/scripts/health_check.sh" hc --fix)"
-[[ "$(cat "$RT.update")" == "update.sh --configs --yes --no-check from_check=1 lock=free stdin=closed" ]] || fail "--fix ran update.sh as: $(cat "$RT.update" 2>&1)"
+[[ "$(cat "$RT.update")" == "update.sh --configs --yes --no-check from_check=1 configs_only=1 lock=free stdin=closed" ]] || fail "--fix ran update.sh as: $(cat "$RT.update" 2>&1)"
 has "✓ tuidev 9.9.9: the configs applied are this release's"; has "rc=0"
 [[ ! -e "$HS/update.lock" ]] || fail "--fix left its lock after handing it to update.sh"
 rm "$HS/version"
 out="$(HC="$CU/scripts/health_check.sh" hc)"; has "⚠ tuidev 9.9.9: no installed version recorded ($HS/version) (fix: tuidev update --configs; tuidev check --fix does it)"
 out="$(HC="$CU/scripts/health_check.sh" hc --fix)"; has "✓ tuidev 9.9.9: the configs applied are this release's"
-pass "configs from another release: --fix runs these files' update.sh --configs (lock handed over, stdin closed, tuidev's own lines only), then probes again; --dry-run runs nothing"
+pass "configs from another release: --fix runs these files' update.sh --configs (lock handed over, stdin closed, tuidev's own lines only, TUIDEV_CONFIGS_ONLY: no package or download), then probes again; --dry-run runs nothing"
 
 # agents' modules are compared on what the monitoring pack installs only: a
 # stray file in a clone (.DS_Store, notes) is no drift --fix could never clear.
@@ -727,7 +734,7 @@ rt_fixture monitoring; echo 9.9.9 > "$HS/version"; rm -f "$RT.update"
 out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc)"; has "⚠ menu plugin: installed from tuidev 3.0.0, older than the tuidev installed now (fix: tuidev update --configs)"
 out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc --fix --dry-run)"; [[ ! -e "$RT.update" ]] || fail "--fix --dry-run ran update.sh for the doctor's row"
 out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc --fix)"
-[[ "$(cat "$RT.update" 2>/dev/null)" == "update.sh --configs --yes --no-check from_check=1 lock=free stdin=closed" ]] || fail "the doctor's configs row: $(cat "$RT.update" 2>&1)"
+[[ "$(cat "$RT.update" 2>/dev/null)" == "update.sh --configs --yes --no-check from_check=1 configs_only=1 lock=free stdin=closed" ]] || fail "the doctor's configs row: $(cat "$RT.update" 2>&1)"
 has "✓ menu plugin: tuidev 9.9.9s, at ~/p"; hasnt "⚠ menu plugin"
 pass "a doctor row whose repair is tuidev update --configs: --fix runs it once, then asks the doctor again"
 

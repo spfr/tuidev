@@ -23,7 +23,11 @@
 # it would fetch: no network, no writes. On success RELEASE_TAG holds the tag
 # it installed; on failure RELEASE_ERROR holds why, in one line, which it
 # also prints as a warning unless RELEASE_QUIET is set (a caller that puts the
-# reason in its own warning, so it is said once).
+# reason in its own warning, so it is said once). Under TUIDEV_CONFIGS_ONLY=1
+# (tuidev check --fix re-applying configs) it downloads nothing, says so in
+# an info line, leaves DEST as it was, sets RELEASE_SKIPPED=true and returns
+# 0: a skip, not a failure. A caller that goes on to use DEST checks
+# RELEASE_SKIPPED first.
 
 if [[ -n "${_TUIDEV_RELEASE_LOADED:-}" ]]; then
     return 0
@@ -37,6 +41,8 @@ _TUIDEV_RELEASE_LOADED=1
 RELEASE_TAG=""
 # shellcheck disable=SC2034  # read by callers
 RELEASE_ERROR=""
+# shellcheck disable=SC2034  # read by callers
+RELEASE_SKIPPED=false
 
 # _release_fail MSG — keep MSG as the reason, and print it as the warning it
 # is, unless RELEASE_QUIET is set: then the caller prints it, once.
@@ -246,7 +252,13 @@ release_attest() {
 
 release_install() {
     local repo="$1" tag="$2" asset="$3" dest="$4" json want url part rc=0
-    RELEASE_TAG="" RELEASE_ERROR=""
+    RELEASE_TAG="" RELEASE_ERROR="" RELEASE_SKIPPED=false
+    if [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 ]]; then
+        # shellcheck disable=SC2034  # read by callers
+        RELEASE_SKIPPED=true
+        print_info "$asset ($tag): not downloaded by a configs-only run (tuidev check --fix)"
+        return 0
+    fi
     if [[ "$DRY_RUN" == true ]]; then
         echo -e "${YELLOW}[DRY RUN]${NC} download $asset ($tag) from github.com/$repo, check its sha256, install as $dest"
         return 0

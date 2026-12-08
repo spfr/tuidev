@@ -87,6 +87,16 @@ grep -q 'apt-get install' "$log" && fail "DRY_RUN ran apt-get"
 tuidev_manifest_has apt jq && fail "DRY_RUN recorded"
 pass "apt: DRY_RUN changes nothing"
 
+# TUIDEV_CONFIGS_ONLY=1 (tuidev check --fix re-applying configs): nothing
+# installed, no package manager or sudo asked anything, quiet, status 0.
+stub sudo
+: > "$log"
+out="$(TUIDEV_CONFIGS_ONLY=1 PATH="$tmp/bin:$SYS_PATH" pkg_install jq nosuch 2>&1)" || fail "configs only: pkg_install failed: $out"
+[[ ! -s "$log" && -z "$out" ]] || fail "configs only: something ran or was said: $(cat "$log") $out"
+tuidev_manifest_has apt jq && fail "configs only: recorded a package"
+unstub sudo
+pass "TUIDEV_CONFIGS_ONLY: pkg_install installs nothing, asks no manager or sudo, and is quiet"
+
 # Not root and no passwordless sudo: print the commands, never prompt.
 # shellcheck disable=SC2329,SC2317
 id() { echo 1000; }

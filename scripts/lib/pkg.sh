@@ -25,7 +25,8 @@
 # System managers run as root or through `sudo -n` only — never a hidden
 # password prompt. Without either, the exact commands are printed instead.
 # Failures are soft: pkg_install warns, fills PKG_UNAVAILABLE and returns 1;
-# the caller decides whether that matters. DRY_RUN is honored throughout, and
+# the caller decides whether that matters. TUIDEV_CONFIGS_ONLY=1 (tuidev check
+# --fix) makes pkg_install a quiet no-op. DRY_RUN is honored throughout, and
 # every package actually installed is recorded in the manifest
 # (`formula NAME` via brew.sh, `apt|dnf|pacman PKG` here).
 
@@ -438,9 +439,12 @@ pkg_native_upgrade() {
 }
 
 # pkg_install NAME... — see the header. Returns 1 when anything could not be
-# provided (PKG_UNAVAILABLE lists it); never exits the caller.
+# provided (PKG_UNAVAILABLE lists it); never exits the caller. Under
+# TUIDEV_CONFIGS_ONLY=1 (tuidev check --fix re-applying configs) it installs
+# nothing, runs no package manager and no sudo, and returns 0.
 pkg_install() {
     PKG_UNAVAILABLE=()
+    [[ "${TUIDEV_CONFIGS_ONLY:-}" != 1 ]] || return 0
     if ! is_macos; then
         local name kept=()
         for name in "$@"; do _pkg_macos_only "$name" || kept+=("$name"); done

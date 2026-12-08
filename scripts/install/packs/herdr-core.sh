@@ -38,7 +38,9 @@
 # for uninstall. A herdr-core already there (Herdr's installer or app, a
 # package manager) is left alone, and a re-run downloads nothing:
 # `tuidev update --packages` runs `herdr-core update` for the one tuidev
-# installed. Installing never starts a core; the job below does.
+# installed. Installing never starts a core; the job below does. A
+# configs-only run (TUIDEV_CONFIGS_ONLY=1: tuidev check --fix) downloads
+# nothing.
 #
 # Entrypoint: herdr_core_install
 # Invoked via: tuidev install --pack monitoring --pack herdr-core   (install.sh
@@ -120,9 +122,9 @@ _herdr_core_ensure() {
             print_success "herdr-core: $(_herdr_core_bin || echo "$dest") is installed another way; left alone"
             return 0 ;;
     esac
-    print_step "herdr-core: installing the latest release to $dest"
+    [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 ]] || print_step "herdr-core: installing the latest release to $dest"
     if herdr_core_install_release; then
-        [[ "$DRY_RUN" == true ]] || print_info "  Not started now: the job below starts it."
+        [[ "$DRY_RUN" == true || "$HERDR_CORE_SKIPPED" == true ]] || print_info "  Not started now: the job below starts it."
         return 0
     fi
     print_warning "herdr-core was not installed: ${HERDR_CORE_INSTALL_ERROR:-the install failed} (continuing)."
