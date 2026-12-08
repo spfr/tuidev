@@ -49,6 +49,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/scripts/lib/packs.sh"
 # shellcheck source=scripts/lib/herdr.sh disable=SC1091
 . "$SCRIPT_DIR/scripts/lib/herdr.sh"
+# shellcheck source=scripts/lib/herdr_core.sh disable=SC1091
+. "$SCRIPT_DIR/scripts/lib/herdr_core.sh"
 # shellcheck source=scripts/lib/version.sh disable=SC1091
 . "$SCRIPT_DIR/scripts/lib/version.sh"
 
@@ -117,8 +119,9 @@ M_DIRS="$(tuidev_manifest_values dir)"
 M_GIT="$(tuidev_manifest_values gitconfig)"
 M_FORMULAE="$(tuidev_manifest_values formula)"
 M_CASKS="$(tuidev_manifest_values cask)"
-# Herdr's binary is a `tool`: removed only in its own optional step. Installs
-# from before that recorded it as a `file`, so those records move over.
+# Herdr's binary and herdr-core (its binary or link, `hc`, and on macOS its
+# bundle dir) are `tool`s: removed only in their own optional step. Installs
+# of Herdr from before that recorded it as a `file`, so those records move over.
 M_TOOLS="$(printf '%s\n%s\n' "$(tuidev_manifest_values tool)" \
     "$(printf '%s\n' "$M_FILES" | grep -x '.*/bin/herdr' || true)" | awk 'NF && !seen[$0]++')"
 M_FILES="$(printf '%s\n' "$M_FILES" | grep -vx '.*/bin/herdr' || true)"
@@ -462,14 +465,20 @@ if [[ "$ANSWER" == "y" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 5. Optional: tools tuidev downloaded (Herdr's release binary).
+# 5. Optional: tools tuidev downloaded (Herdr's release binary, herdr-core).
 # ---------------------------------------------------------------------------
 
-# Never one a Herdr server runs from (or one that can't be told apart from
-# it): removing it would leave that server's next start, and every client,
-# without a binary. Then only the command is printed.
+# Never one a Herdr server or a herdr-core core runs from (or one that can't
+# be told apart from it): removing it would leave that server's next start,
+# and every client, without a binary. Then only the command is printed.
+# herdr-core's records (scripts/lib/herdr_core.sh) include a link and, on
+# macOS, its bundle dir; `hc` and the bundle go only once its binary has.
 _remove_tool() {
     local path="$1" tools="${XDG_DATA_HOME:-$HOME/.local/share}/tuidev"
+    if herdr_core_is_tool "$path"; then
+        herdr_core_remove_tool "$path"
+        return 0
+    fi
     # A tree unpacked from a release (hunk, nvim: reltree.sh) and its links.
     if [[ -d "$path" && ! -L "$path" ]]; then
         case "$path" in "$tools"/?*) run_cmd rm -rf "$path"; done_msg "removed $path" ;; esac

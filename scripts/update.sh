@@ -10,7 +10,7 @@
 # Usage:
 #   ./scripts/update.sh                    # interactive menu
 #   ./scripts/update.sh --check            # preview only
-#   ./scripts/update.sh --packages         # upgrade packages for active packs (and herdr)
+#   ./scripts/update.sh --packages         # upgrade packages for active packs (and herdr, herdr-core)
 #   ./scripts/update.sh --configs          # re-apply managed blocks + pack configs
 #   ./scripts/update.sh --migrations       # run pending one-shot migrations
 #   ./scripts/update.sh --repo             # git pull the repo
@@ -48,6 +48,8 @@ REPO_DIR="$(dirname "$SCRIPT_DIR")"
 . "$SCRIPT_DIR/lib/pkg.sh"
 # shellcheck source=lib/herdr.sh disable=SC1091
 . "$SCRIPT_DIR/lib/herdr.sh"
+# shellcheck source=lib/herdr_core.sh disable=SC1091
+. "$SCRIPT_DIR/lib/herdr_core.sh"
 # shellcheck source=lib/fnm.sh disable=SC1091
 . "$SCRIPT_DIR/lib/fnm.sh"
 # shellcheck source=lib/uv.sh disable=SC1091
@@ -88,7 +90,8 @@ run on its own opens a menu of these modes.
 Modes (pick one):
   --check             Preview outdated packages and config drift; mutate nothing
   --packages          upgrade packages (brew, apt, dnf, pacman) of active packs,
-                      and Herdr's release binary (herdr update --handoff)
+                      and Herdr's release binary (herdr update --handoff),
+                      and the herdr-core tuidev installed (herdr-core update)
   --configs           Re-apply repo managed blocks and pack-owned configs
                       (runs pending migrations first)
   --migrations        Run pending one-shot migrations only
@@ -612,6 +615,37 @@ report_herdr_update() {
     esac
 }
 
+# herdr-core updates itself too (scripts/lib/herdr_core.sh): the one tuidev
+# installed gets `herdr-core update`, which swaps the binary and restarts a
+# running core with its terminals kept. One Herdr's own installer or app put
+# in place is theirs, and one from elsewhere is left to what installed it.
+report_herdr_core_update() {
+    case " $(tuidev_active_packs | tr '\n' ' ') " in *" herdr-core "*) ;; *) return 0 ;; esac
+    local kind ver
+    kind="$(herdr_core_install_kind)"
+    ver="$(herdr_core_version "$(herdr_core_path)")" || ver=""
+    echo ""
+    case "$kind" in
+        tuidev|release)
+            # A release install in ~/.local/bin updates itself the same way
+            # whoever put it there (tuidev, Herdr's installer or its app), as
+            # herdr's direct kind does.
+            local from="installed by tuidev"
+            [[ "$kind" == release ]] && from="from Herdr's installer or app"
+            echo -e "  ${BOLD}herdr-core${NC} (${ver:-unknown}, ${from}, updates itself):"
+            if [[ "$MODE" == "check" ]]; then
+                print_info "--packages runs herdr-core update (a running core restarts; its terminals keep running)"
+                return 0
+            fi
+            confirm "Update herdr-core?" || return 0
+            herdr_core_self_update ;;
+        other)
+            echo -e "  ${BOLD}herdr-core${NC} ($(command -v herdr-core 2>/dev/null || herdr_core_path), installed another way): update it the way it was installed" ;;
+        none)
+            echo -e "  ${BOLD}herdr-core${NC}: not installed (tuidev install --pack herdr-core)" ;;
+    esac
+}
+
 # Node through fnm: brew upgrades fnm (FNM_FORMULAE), never the Node versions
 # it installed, so security releases never reached them. Install the newest
 # patch of each installed major and move the default along within its major;
@@ -730,6 +764,7 @@ run_packages_mode() {
     if ! mgr="$(pkg_manager)"; then
         print_warning "no supported package manager (brew, apt-get, dnf, pacman) — skipping package updates"
         report_herdr_update
+        report_herdr_core_update
         report_node_update
         report_uv_update
         return 0
@@ -762,6 +797,7 @@ run_packages_mode() {
 
     report_apple_container
     report_herdr_update
+    report_herdr_core_update
     report_node_update
     report_uv_update
 
