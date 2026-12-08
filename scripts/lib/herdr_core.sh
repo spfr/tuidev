@@ -198,7 +198,7 @@ _herdr_core_fetch() {
     bundled="$bundle/Contents/MacOS/herdr-core"
     if is_macos && [[ "$(id -u)" != 0 && "$bindir" == "$HOME"/* && -x "$bundled" ]]; then
         "$_HERDR_CORE_CODESIGN" --verify --strict -R "$HERDR_CORE_REQUIREMENT" "$bundle" > /dev/null 2>&1 \
-            || { _hc_err "Herdr Core.app is not signed by Herdr (codesign refused it); nothing installed"; return 1; }
+            || { _hc_err "codesign did not accept Herdr Core.app as signed by Herdr; nothing installed (under a sandbox, sbx or an agent CLI's, codesign cannot check any signature: run it from a plain shell)"; return 1; }
         if ! "$bundled" --hc-install-bundle "$bundled" "$dest" > /dev/null 2> "$_HC_TMP/err" < /dev/null; then
             err="$(grep -v '^[[:space:]]*$' "$_HC_TMP/err" 2>/dev/null | head -n 1)" || err=""
             _hc_err "installing Herdr Core.app failed${err:+: $err}"; return 1

@@ -412,7 +412,7 @@ pass "uninstall keeps herdr-core, hc and the bundle while a core runs from them,
 # 18. codesign refuses the bundle: nothing installed, the pack goes on.
 reset; agents_only; make_release macos-aarch64 bundle
 CODESIGN_FAIL=1 run_pack true
-grep -q "herdr-core was not installed: Herdr Core.app is not signed by Herdr" <<< "$out" || fail "no refusal: $out"
+grep -q "herdr-core was not installed: codesign did not accept Herdr Core.app as signed by Herdr" <<< "$out" || fail "no refusal: $out"
 [[ ! -e "$BIN" && ! -L "$BIN" && ! -e "$SHARE" && ! -s "$HC_LOG" ]] || fail "an unsigned bundle was installed or run: $(cat "$HC_LOG")"
 if grep -q '^tool ' "$TUIDEV_MANIFEST_FILE"; then fail "recorded a tool that is not there"; fi
 [[ -f "$PLIST" ]] || fail "the job was not installed"
