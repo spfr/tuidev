@@ -201,9 +201,10 @@ _herdr_core_fetch() {
         [[ -d "$bundle" && ! -L "$bundle" && -f "$bundled" && ! -L "$bundled" && -x "$bundled" ]] \
             || { _hc_err "the archive holds no Herdr Core.app; refusing an unsigned herdr-core on macOS; nothing installed"; return 1; }
         mkdir -p "$bindir" || { _hc_err "could not create $bindir"; return 1; }
-        "$_HERDR_CORE_CODESIGN" --verify --strict -R "$HERDR_CORE_REQUIREMENT" "$bundle" > /dev/null 2>&1 \
+        { "$_HERDR_CORE_CODESIGN" --verify --strict -R "$HERDR_CORE_REQUIREMENT" "$bundle" \
+            && "$_HERDR_CORE_CODESIGN" --verify --strict -R "$HERDR_CORE_REQUIREMENT" "$bundled"; } > /dev/null 2>&1 \
             || { _hc_err "codesign did not accept Herdr Core.app as signed by Herdr; nothing installed (under a sandbox, sbx or an agent CLI's, codesign cannot check any signature: run it from a plain shell)"; return 1; }
-        if ! "$bundled" --hc-install-bundle "$bundled" "$dest" > /dev/null 2> "$_HC_TMP/err" < /dev/null; then
+        if ! "$bundled" --hc-install-bundle "$bundled" "$dest" > /dev/null 2> "$_HC_TMP/err" < /dev/null 3>&- 4>&-; then
             err="$(grep -v '^[[:space:]]*$' "$_HC_TMP/err" 2>/dev/null | head -n 1)" || err=""
             _hc_err "installing Herdr Core.app failed${err:+: $err}"; return 1
         fi

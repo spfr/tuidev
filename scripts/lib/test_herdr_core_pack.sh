@@ -381,14 +381,18 @@ run_pack true
 [[ "$(sed -n 1p "$CURL_LOG")" == "https://releases.herdr.dev/core/latest.json" ]] || fail "manifest URL: $(cat "$CURL_LOG")"
 [[ "$(sed -n 2p "$CURL_LOG")" == "https://releases.herdr.dev/core/0.1.23/herdr-core-macos-aarch64.tar.gz?src=install" ]] \
     || fail "download URL: $(cat "$CURL_LOG")"
-case "$(cat "$CS_LOG")" in
-    '--verify|--strict|-R|=identifier "dev.herdr.core" and anchor apple generic and certificate leaf[subject.OU] = "2W9652Q7QR"|'*"/Herdr Core.app|") ;;
-    *) fail "codesign not asked for Herdr's identity: $(cat "$CS_LOG")" ;;
+# The bundle, then the binary it runs, each against Herdr's identity.
+cs_req='--verify|--strict|-R|=identifier "dev.herdr.core" and anchor apple generic and certificate leaf[subject.OU] = "2W9652Q7QR"|'
+case "$(sed -n 1p "$CS_LOG")" in "$cs_req"*"/Herdr Core.app|") ;; *) fail "codesign not asked for Herdr's identity on the bundle: $(cat "$CS_LOG")" ;; esac
+case "$(sed -n 2p "$CS_LOG")" in
+    "$cs_req"*"/Herdr Core.app/Contents/MacOS/herdr-core|") ;;
+    *) fail "codesign not asked for Herdr's identity on the binary: $(cat "$CS_LOG")" ;;
 esac
 [[ "$(cat "$HC_LOG")" == "bundle --hc-install-bundle" ]] || fail "the core ran more than its install: $(cat "$HC_LOG")"
 # Nothing from the archive ran before codesign, and its unsigned top-level
 # binary never ran at all.
-[[ "$(sed -n 1p "$ORDER_LOG")" == codesign && "$(sed -n 2p "$ORDER_LOG")" == "bundle --hc-install-bundle "* ]] \
+[[ "$(sed -n 1p "$ORDER_LOG")" == codesign && "$(sed -n 2p "$ORDER_LOG")" == codesign \
+    && "$(sed -n 3p "$ORDER_LOG")" == "bundle --hc-install-bundle "* ]] \
     || fail "codesign was not the first thing to run: $(cat "$ORDER_LOG")"
 if grep -q '^top ' "$ORDER_LOG"; then fail "macOS ran the archive's unsigned top-level herdr-core: $(cat "$ORDER_LOG")"; fi
 for p in "$BIN" "$HCL" "$SHARE"; do grep -qxF "tool $p" "$TUIDEV_MANIFEST_FILE" || fail "not recorded: tool $p"; done
