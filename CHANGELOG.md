@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.34.2] - 2026-12-09
+
 ### Fixed
 
 - The memory guard no longer reads as stalled for a moment after the Mac wakes from sleep: its heartbeat's age counts from the last wake. A `ps` snapshot that hangs under heavy memory pressure is now cut off after 5 s, so a look can't stall the guard ([agent-workflows.md](docs/agent-workflows.md#memory-guard-agents-mem)).
