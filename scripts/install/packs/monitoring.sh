@@ -315,9 +315,15 @@ _monitoring_linux_units() {
         print_todo "Start the sampler and memory guard where systemd runs: systemctl --user enable --now $s.timer $m (else, in a tmux pane: agents watch and agents mem guard)"
         return 0
     fi
-    { run_cmd systemctl --user enable --now "$s.timer"; } \
-        || { print_warning "$s.timer did not start: systemctl --user enable --now $s.timer (continuing)"
-             print_todo "Start the sampler: systemctl --user enable --now $s.timer"; }
+    # One sample now, as launchd's RunAtLoad takes on macOS: the timer's
+    # first can come after this install's own check, which would then say
+    # no sampler has run. Not waited for; the timer covers a failure.
+    if run_cmd systemctl --user enable --now "$s.timer"; then
+        run_cmd systemctl --user start --no-block "$s.service" > /dev/null 2>&1 || true
+    else
+        print_warning "$s.timer did not start: systemctl --user enable --now $s.timer (continuing)"
+        print_todo "Start the sampler: systemctl --user enable --now $s.timer"
+    fi
     { run_cmd systemctl --user enable "$m" && run_cmd systemctl --user restart "$m"; } \
         || { print_warning "the memory guard did not start: systemctl --user enable --now $m (continuing)"
              print_todo "Start the memory guard: systemctl --user enable --now $m"; }
