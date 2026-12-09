@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.34.1] - 2026-12-09
+
 ### Added
 
 - **`tuidev perf` expands macOS Spotlight and Time Machine coverage, discovers Spotlight hotspots, guides Search Privacy exclusions, and catches active daemon CPU spikes**: checks build caches (`GOCACHE`, Yarn, Deno, CocoaPods), Xcode/Simulator/Playwright/Cypress caches, container VM disks, version managers, worktree folders, and unexpected `~` Spotlight hotspots (`TUIDEV_PERF_HOTSPOT_MIN`); `tuidev perf --fix` offers a guided clipboard/Finder walkthrough with live `mdfind` verification, `.noindex` tips, and active `%CPU` spike detection (`>= 50%`, after the first hour). Leaving a worktrees folder, a container VM disk or Xcode's simulators out of Time Machine is a CONFIRM fix; stores and caches are SAFE. [Performance](docs/performance.md#let-tuidev-check)
