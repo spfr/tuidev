@@ -16,8 +16,9 @@
 #                                of TUIDEV_HERDR_CORE_VERSION
 #   herdr_core_install_kind      tuidev (at herdr_core_path, recorded in the
 #                                manifest), release (there, put by Herdr's own
-#                                installer or app), other (elsewhere: a package
-#                                manager, a link), none
+#                                installer or app; on macOS only its link into
+#                                the bundle), other (elsewhere: a package
+#                                manager, a link, a plain file on macOS), none
 #   herdr_core_version BIN       the version BIN reports (0.1.23), or nothing
 #   herdr_core_install_release   download, verify and install it; on failure
 #                                HERDR_CORE_INSTALL_ERROR says why, in one
@@ -131,8 +132,11 @@ herdr_core_install_kind() {
     local p found
     p="$(herdr_core_path)"
     if [[ -x "$p" ]] && { [[ ! -L "$p" ]] || _herdr_core_link_ours "$p"; }; then
-        if tuidev_manifest_values tool | grep -qxF -- "$p"; then echo tuidev; else echo release; fi
-        return 0
+        if tuidev_manifest_values tool | grep -qxF -- "$p"; then echo tuidev; return 0; fi
+        # Herdr's installer and app link into their signed bundle on macOS:
+        # a plain file there is someone's own build. Elsewhere its binary is
+        # a plain file, as a build copied in would be.
+        if [[ -L "$p" ]] || ! is_macos; then echo release; return 0; fi
     fi
     found="$(command -v herdr-core 2>/dev/null)" || found=""
     if [[ -n "$found" || -x "$p" ]]; then echo other; else echo none; fi
@@ -211,13 +215,13 @@ _herdr_core_fetch() {
     else
         [[ -f "$core" && ! -L "$core" ]] || { _hc_err "the archive holds no herdr-core"; return 1; }
         mkdir -p "$bindir" || { _hc_err "could not create $bindir"; return 1; }
-        if ! "$core" --version > /dev/null 2>&1 < /dev/null; then
+        if ! "$core" --version > /dev/null 2>&1 < /dev/null 3>&- 4>&-; then
             # A temp dir mounted noexec: try it on the destination's filesystem.
             if ! _HC_PART="$(mktemp "$bindir/.herdr-core.XXXXXX")" || ! cp "$core" "$_HC_PART" || ! chmod 755 "$_HC_PART"; then
                 _hc_err "could not stage herdr-core in $bindir"; return 1
             fi
             core="$_HC_PART"
-            "$core" --version > /dev/null 2>&1 < /dev/null \
+            "$core" --version > /dev/null 2>&1 < /dev/null 3>&- 4>&- \
                 || { _hc_err "the downloaded herdr-core does not run on this machine"; return 1; }
         fi
         if [[ -z "$_HC_PART" ]]; then
@@ -230,7 +234,7 @@ _herdr_core_fetch() {
         fi
         _HC_PART=""
     fi
-    if [[ ! -x "$dest" ]] || ! "$dest" --version > /dev/null 2>&1 < /dev/null; then
+    if [[ ! -x "$dest" ]] || ! "$dest" --version > /dev/null 2>&1 < /dev/null 3>&- 4>&-; then
         _hc_err "$dest does not run after the install"; return 1
     fi
     # `hc` too, unless another program already has the name.

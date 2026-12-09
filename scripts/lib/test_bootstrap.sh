@@ -167,6 +167,9 @@ for f in "$ur"/scripts/install/*.sh "$ur"/scripts/install/packs/*.sh; do
     n="$(basename "$f" .sh)"
     printf '%s_install() { echo "%s reapply=${TUIDEV_REAPPLY:-}" >> "$PACK_LOG"; }\n' "${n//-/_}" "$n" > "$f"
 done
+# One pack the update adds and one it re-runs leave a step for the human.
+printf 'sandbox_container_install() { echo "sandbox-container reapply=${TUIDEV_REAPPLY:-}" >> "$PACK_LOG"; print_todo "Start the container runtime: podman machine start"; }\n' > "$ur/scripts/install/packs/sandbox-container.sh"
+printf 'tmux_install() { echo "tmux reapply=${TUIDEV_REAPPLY:-}" >> "$PACK_LOG"; print_todo "Install the tmux plugins: open tmux and press prefix + I"; }\n' > "$ur/scripts/install/packs/tmux.sh"
 export PACK_LOG="$tmp/packs.log"
 full_profile() {
     printf 'profile=full\ncore=true\nremote=false\nsandbox=false\nui=false\nextras=true\nextra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm\n%brepo=%s\n' "${1:-}" "$ur" > "$TUIDEV_STATE_DIR/profile"
@@ -186,13 +189,16 @@ grep -q '^extra_packs=ai-clis orchestration monitoring cooling herdr tmux releas
     && grep -q '^remote=true$' "$TUIDEV_STATE_DIR/profile" && grep -q '^excluded_packs=nvim$' "$TUIDEV_STATE_DIR/profile" \
     || fail "the profile does not record them (or lost the exclusion): $(cat "$TUIDEV_STATE_DIR/profile")"
 grep -qx 'pack herdr-core' "$TUIDEV_STATE_DIR/manifest" || fail "the manifest does not record the new pack"
+# Their steps for the human, listed after the run as an install lists them.
+[[ "${upd_out##*Update Complete}" == *"To do by hand:"*"1. Install the tmux plugins: open tmux and press prefix + I"*"2. Start the container runtime: podman machine start"* ]] \
+    || fail "the packs' to-dos are not listed at the end: $upd_out"
 upd_out="$(self)" || fail "update --self again: $(tail -20 <<< "$upd_out")"
 [[ "$upd_out" != *"New packs in profile"* && "$upd_out" != *"installing the new pack"* && -z "$(ran_new)" ]] || fail "the next update installed again: $(ran_new)"
 # Another profile: the hint, nothing installed.
 printf 'profile=remote\ncore=true\nremote=false\nsandbox=false\nui=false\nextras=false\nextra_packs=\nrepo=%s\n' "$ur" > "$TUIDEV_STATE_DIR/profile"
 upd_out="$(self)" || fail "update --self (remote): $(tail -20 <<< "$upd_out")"
 [[ "$upd_out" == *"Add them anytime: tuidev install --remote"* && -z "$(ran_new)" ]] || fail "a remote profile: $(ran_new) $upd_out"
-pass "update --self: full installs the packs it gained (in order, recorded in the profile and manifest, --without kept out; --dry-run only says); other profiles get the command"
+pass "update --self: full installs the packs it gained (in order, recorded in the profile and manifest, --without kept out; --dry-run only says; their to-dos listed at the end); other profiles get the command"
 
 echo ""
 echo "All bootstrap tests passed."

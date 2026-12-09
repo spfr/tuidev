@@ -377,6 +377,23 @@ reapply_drift() {
     done
 }
 
+# _pack_reapply PACK — its entrypoint, as an update re-runs a pack
+# (TUIDEV_REAPPLY=1: installed, but a container runtime is not started from
+# inside an update), in a subshell so it cannot clobber this script's state.
+# Its output goes to the terminal as usual; the follow-ups it recorded
+# (print_todo) come back to this shell for the list at the end of the run.
+_pack_reapply() {
+    local todos line rc=0
+    { todos="$( (
+        set +u; TUIDEV_REAPPLY=1; export TUIDEV_REAPPLY
+        r=0; pack_run "$1" >&4 || r=$?
+        printf '%s' "$TUIDEV_TODOS"
+        exit "$r"
+    ) )" || rc=$?; } 4>&1
+    while IFS= read -r line; do print_todo "$line"; done <<< "$todos"
+    return "$rc"
+}
+
 # Re-run each enabled pack's entrypoint (built-in and extra packs alike, via
 # scripts/lib/packs.sh). Packs are idempotent — installs short-circuit on
 # "already present" and install_config preserves user state — so this is safe
@@ -390,7 +407,7 @@ pack_reapply_configs() {
         elif [[ "$DRY_RUN" == true ]]; then
             echo -e "${YELLOW}  [DRY RUN]${NC} $(pack_entrypoint "$p") (pack=$p)"
         else
-            ( set +u; TUIDEV_REAPPLY=1; export TUIDEV_REAPPLY; pack_run "$p" ) || print_warning "pack $p reported an error (continuing)"
+            _pack_reapply "$p" || print_warning "pack $p reported an error (continuing)"
         fi
     done
 }
@@ -633,14 +650,19 @@ report_herdr_core_update() {
             # A release install in ~/.local/bin updates itself the same way
             # whoever put it there (tuidev, Herdr's installer or its app), as
             # herdr's direct kind does.
-            local from="installed by tuidev"
-            [[ "$kind" == release ]] && from="from Herdr's installer or app"
+            # tuidev can't tell Herdr's Linux binary from one built and
+            # copied in by hand, so the question says what goes in its place.
+            local from="installed by tuidev" ask="Update herdr-core?"
+            if [[ "$kind" == release ]]; then
+                from="not installed by tuidev: Herdr's installer or app"
+                ask="Update herdr-core (Herdr's latest release replaces $(herdr_core_path))?"
+            fi
             echo -e "  ${BOLD}herdr-core${NC} (${ver:-unknown}, ${from}, updates itself):"
             if [[ "$MODE" == "check" ]]; then
                 print_info "--packages runs herdr-core update (a running core restarts; its terminals keep running)"
                 return 0
             fi
-            confirm "Update herdr-core?" || return 0
+            confirm "$ask" || return 0
             herdr_core_self_update ;;
         other)
             echo -e "  ${BOLD}herdr-core${NC} ($(command -v herdr-core 2>/dev/null || herdr_core_path), installed another way): update it the way it was installed" ;;
@@ -1380,9 +1402,7 @@ install_new_packs() {
             continue
         fi
         print_step "installing the new pack: $p"
-        # As an update re-runs a pack (TUIDEV_REAPPLY=1): installed, but a
-        # container runtime is not started from inside an update.
-        ( set +u; TUIDEV_REAPPLY=1; export TUIDEV_REAPPLY; pack_run "$p" ) || print_warning "pack $p reported an error (continuing)"
+        _pack_reapply "$p" || print_warning "pack $p reported an error (continuing)"
         tuidev_manifest_record pack "$p" || true
         _profile_record_pack "$p" \
             || print_warning "could not record $p in $TUIDEV_PROFILE_FILE_DEFAULT (continuing; the next update offers it again)"
@@ -1507,3 +1527,5 @@ else
     echo -e "  ${GREEN}Done.${NC}"
 fi
 echo ""
+# What the packs this run applied asked of the human (print_todo).
+if [[ -n "$TUIDEV_TODOS" ]]; then print_todos; echo ""; fi

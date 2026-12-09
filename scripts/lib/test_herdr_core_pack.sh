@@ -526,10 +526,32 @@ grep -qx "core update" "$HC_LOG" || fail "--packages did not run herdr-core upda
 grep -vxF "tool $BIN" "$TUIDEV_MANIFEST_FILE" > "$tmp/m" && mv "$tmp/m" "$TUIDEV_MANIFEST_FILE"
 : > "$HC_LOG"
 out="$(run_update --packages --yes)" || fail "update --packages (not tuidev's): $out"
-[[ "$out" == *"herdr-core (0.1.23, from Herdr's installer or app, updates itself)"* ]] || fail "not tuidev's: $out"
+[[ "$out" == *"herdr-core (0.1.23, not installed by tuidev: Herdr's installer or app, updates itself)"* ]] || fail "not tuidev's: $out"
 grep -qx "core update" "$HC_LOG" || fail "--packages did not update Herdr's own release install: $(cat "$HC_LOG") $out"
 for t in sudo apt-get apt-cache dpkg; do rm -f "$tmp/linux/$t"; done
 pass "update.sh: --check names herdr-core update, --packages runs it for any release install in ~/.local/bin"
+
+# 21b. herdr_core_install_kind: an unrecorded plain file is Herdr's release
+# on Linux, but on macOS (where Herdr links into its signed bundle) a build of
+# the user's own: other. Recorded, it is tuidev's either way.
+kind_of() { (  # kind_of MAC
+    # shellcheck source=./herdr_core.sh disable=SC1091
+    . "$REPO_DIR/scripts/lib/herdr_core.sh"
+    # shellcheck disable=SC2329
+    if [[ "$1" == true ]]; then is_macos() { return 0; }; else is_macos() { return 1; }; fi
+    herdr_core_install_kind
+); }
+reset; mkdir -p "$HOME/.local/bin" "$HOME/.local/share/herdr-core/Herdr Core.app/Contents/MacOS"
+printf '#!/bin/sh\n' > "$BIN"; chmod +x "$BIN"
+[[ "$(kind_of false)" == release ]] || fail "Linux, unrecorded plain file: $(kind_of false)"
+[[ "$(kind_of true)" == other ]] || fail "macOS, unrecorded plain file: $(kind_of true)"
+mkdir -p "$TUIDEV_STATE_DIR"; printf 'tool %s\n' "$BIN" > "$TUIDEV_MANIFEST_FILE"
+[[ "$(kind_of true)" == tuidev ]] || fail "macOS, recorded plain file: $(kind_of true)"
+rm -f "$BIN" "$TUIDEV_MANIFEST_FILE"
+cp /bin/sh "$HOME/.local/share/herdr-core/Herdr Core.app/Contents/MacOS/herdr-core"
+ln -s "$HOME/.local/share/herdr-core/Herdr Core.app/Contents/MacOS/herdr-core" "$BIN"
+[[ "$(kind_of true)" == release ]] || fail "macOS, unrecorded link into the bundle: $(kind_of true)"
+pass "herdr_core_install_kind: a plain unrecorded file is release on Linux, other on macOS; Herdr's bundle link is release"
 
 # 22. tuidev check --fix's configs repair (fix_configs: update.sh --configs
 # with TUIDEV_CONFIGS_ONLY=1) on Linux, with packs that would install
