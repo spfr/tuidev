@@ -16,8 +16,11 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 export HOME="$tmp/home" TUIDEV_NO_COLOR=1 GIT_CONFIG_NOSYSTEM=1
-unset XDG_CONFIG_HOME GIT_CONFIG_GLOBAL TUIDEV_PERF_DIRS TUIDEV_PERF_INDEX_MIN BUN_INSTALL_CACHE_DIR CARGO_HOME \
-    PNPM_HOME npm_config_store_dir XDG_DATA_HOME XDG_STATE_HOME GOPATH GOCACHE GOMODCACHE GOENV npm_config_cache \
+unset XDG_CONFIG_HOME GIT_CONFIG_GLOBAL TUIDEV_PERF_DIRS TUIDEV_PERF_INDEX_MIN TUIDEV_PERF_HOTSPOT_MIN \
+    BUN_INSTALL_CACHE_DIR CARGO_HOME PNPM_HOME npm_config_store_dir XDG_DATA_HOME XDG_STATE_HOME \
+    GOPATH GOCACHE GOMODCACHE GOENV npm_config_cache \
+    FNM_DIR NVM_DIR RUSTUP_HOME PYENV_ROOT MISE_DATA_DIR YARN_CACHE_FOLDER DENO_DIR \
+    PLAYWRIGHT_BROWSERS_PATH CYPRESS_CACHE_FOLDER \
     TUIDEV_REPO PERF_INTERACTIVE_TIER2 PERF_ASSUME_YES
 mkdir -p "$HOME" "$tmp/bin" "$tmp/state"
 TUIDEV_STATE_DIR="$HOME/.config/tuidev"
@@ -478,6 +481,7 @@ echo 1 > "$tmp/state/powermode"
 echo "1000000000 950000000 50000000 95%" > "$tmp/state/df"
 printf 'com.apple.TimeMachine.2026-11-12-101010.local\n' > "$tmp/state/snapshots"
 # shellcheck disable=SC2016
+# shellcheck disable=SC2016
 stub tmutil 'case "$1" in
   destinationinfo) echo "tmutil: No destinations configured." ;;
   listlocalsnapshots) echo "Snapshots for disk /:"; cat "'"$tmp"'/state/snapshots" 2>/dev/null || true ;;
@@ -616,6 +620,89 @@ fi
     done
 )
 pass "update --perf: a CONFIRM fix alone is offered too; nothing is offered when there is no fix"
+
+# 19. Spotlight: dev caches (DerivedData), worktree roots (~/worktrees),
+#     dynamic ~ hotspot discovery (~/Android >= 10000, skipping .noindex and
+#     Downloads), .noindex tip, and mdutil -s / reporting Indexing disabled.
+as_macos
+mkdir -p "$HOME/Library/Developer/Xcode/DerivedData" "$HOME/worktrees" "$HOME/Android" "$HOME/Scratch.noindex" "$HOME/Downloads"
+echo 5000 > "$tmp/state/indexed.DerivedData"
+echo 4000 > "$tmp/state/indexed.worktrees"
+echo 25000 > "$tmp/state/indexed.Android"
+echo 50000 > "$tmp/state/indexed.Scratch.noindex"
+echo 50000 > "$tmp/state/indexed.Downloads"
+stub mdutil 'echo "/:"; echo "	Indexing enabled."'
+audit
+[[ "$out" == *"Spotlight indexes 5000 files in ~/Library/Developer/Xcode/DerivedData, a dev cache no one searches"* ]] \
+    || fail "DerivedData not flagged in Spotlight: $out"
+[[ "$out" == *"Spotlight indexes 4000 files in ~/worktrees, a worktrees folder no one searches"* ]] \
+    || fail "worktrees folder not flagged in Spotlight: $out"
+[[ "$out" == *"Spotlight indexes 25000 files in ~/Android (hotspot in ~)"* ]] \
+    || fail "unexpected ~ hotspot not discovered: $out"
+[[ "$out" != *"Scratch.noindex"* && "$out" != *"Downloads"* ]] \
+    || fail ".noindex or Downloads was flagged as a hotspot: $out"
+[[ "$out" == *"ending in .noindex"* ]] || fail "missing .noindex tip in spotlight list: $out"
+stub mdutil 'echo "/:"; echo "	Indexing disabled."'
+audit
+[[ "$out" == *"✓ Spotlight: indexing is disabled on /"* && "$out" != *"Spotlight indexes"* ]] \
+    || fail "mdutil Indexing disabled not respected: $out"
+stub mdutil 'echo "/:"; echo "	Indexing enabled."'
+rm -rf "$HOME/Library/Developer/Xcode/DerivedData" "$HOME/worktrees" "$HOME/Android" "$HOME/Scratch.noindex" "$HOME/Downloads"
+rm -f "$tmp/state/indexed.DerivedData" "$tmp/state/indexed.worktrees" "$tmp/state/indexed.Android" "$tmp/state/indexed.Scratch.noindex" "$tmp/state/indexed.Downloads"
+pass "Spotlight: dev caches, worktrees, dynamic ~ hotspots (.noindex/Downloads skipped), .noindex tip, and mdutil disabled"
+
+# 20. Spotlight guided walkthrough: opens System Settings, copies paths via
+#     pbcopy, supports 'f' to reveal in Finder, and re-checks mdfind after.
+echo 12000 > "$tmp/state/indexed.store"
+# shellcheck disable=SC2016
+stub open 'echo "open $*" >> "'"$tmp"'/state/guide.calls"'
+# shellcheck disable=SC2016
+stub pbcopy 'cat > "'"$tmp"'/state/clipboard"'
+audit
+at_terminal
+: > "$tmp/state/guide.calls"; : > "$tmp/state/clipboard"
+echo 0 > "$tmp/state/indexed.store"
+out="$(_perf_spotlight_guide 2>&1 <<< $'y\ny\nf\n\n')"
+grep -q "x-apple.systempreferences:com.apple.Spotlight-Settings.extension" "$tmp/state/guide.calls" \
+    || fail "guide did not open Spotlight Settings: $(cat "$tmp/state/guide.calls")"
+grep -q "open -R $HOME/Library/pnpm/store" "$tmp/state/guide.calls" \
+    || fail "guide did not reveal folder in Finder on 'f': $(cat "$tmp/state/guide.calls")"
+[[ "$(cat "$tmp/state/clipboard")" == "$HOME/Library/pnpm/store" ]] \
+    || fail "guide did not copy path to clipboard: $(cat "$tmp/state/clipboard")"
+[[ "$out" == *"Checking Spotlight index"*"~/Library/pnpm/store: 0 indexed"* ]] \
+    || fail "guide did not re-check Spotlight index: $out"
+rm -f "$tmp/state/indexed.store" "$tmp/state/guide.calls" "$tmp/state/clipboard"
+pass "Spotlight guided walkthrough: Settings open, pbcopy, Finder reveal, and live re-check"
+
+# 21. Active daemon CPU spike: flagged immediately even when since-boot average
+#     is low or uptime is short, and Spotlight fix mentions .Spotlight-V100 bloat.
+printf '%%CPU     TIME COMM\n85.0  0:30.00 /System/Library/Metadata.framework/Support/mds_stores\n 0.2  0:10.00 /System/Library/FSEvents.framework/Support/fseventsd\n' > "$tmp/state/ps"
+echo 1800 > "$tmp/state/uptime"
+audit
+[[ "$out" == *"⚠ Spotlight is using 85.0% CPU right now (active spike"* && "$out" == *".Spotlight-V100"* ]] \
+    || fail "active Spotlight CPU spike not flagged: $out"
+rm -f "$tmp/state/ps" "$tmp/state/uptime"
+pass "daemons: active CPU spike is flagged at any uptime with .Spotlight-V100 hint"
+
+# 22. Time Machine covers extra dev caches, VM disks (including Apple container)
+#     & worktrees; git reports feature.manyFiles.
+mkdir -p "$HOME/worktrees" "$HOME/.orbstack" "$HOME/Library/Application Support/com.apple.container"
+echo "Name : Backup" > "$tmp/state/tm.dest"
+# shellcheck disable=SC2016
+stub tmutil 'case "$1" in
+  destinationinfo) cat "'"$tmp"'/state/tm.dest" ;;
+  isexcluded) if grep -qxF "$2" "'"$tmp"'/state/tm.excluded" 2>/dev/null; then echo "[Excluded]  $2"; else echo "[Included]  $2"; fi ;;
+  addexclusion) echo "$2" >> "'"$tmp"'/state/tm.excluded" ;;
+esac'
+git config --global feature.manyFiles true
+audit
+[[ "$out" == *"Time Machine backs up ~/worktrees"* && "$out" == *"Time Machine backs up ~/.orbstack"* && "$out" == *"Time Machine backs up ~/Library/Application Support/com.apple.container"* ]] \
+    || fail "Time Machine did not flag worktrees, .orbstack, or Apple container: $out"
+[[ "$out" == *"✓ git: core.untrackedCache and feature.manyFiles are set"* ]] \
+    || fail "feature.manyFiles not reported in git ok line: $out"
+git config --global --unset feature.manyFiles
+rm -rf "$HOME/worktrees" "$HOME/.orbstack" "$HOME/Library/Application Support/com.apple.container" "$tmp/state/tm.dest"
+pass "Time Machine covers worktrees and VM disks (including Apple container); git reports feature.manyFiles"
 
 echo ""
 echo "All perf lib tests passed."
