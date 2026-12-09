@@ -1166,7 +1166,9 @@ report_row() {
 # run_fix ACTION — one repair, once a run: pack:PACK:FN (the pack's own
 # function, which writes its files through install_config and starts what it
 # runs), cli and notify (~/.local/bin/tuidev and notify.sh, as every install
-# writes them), configs (what tuidev update --configs does: fix_configs),
+# writes them), prompt-sh (~/.local/bin/tuidev-sh, the prompt's shell link:
+# tuidev_install_prompt_shell), configs (what tuidev update --configs does:
+# fix_configs),
 # herdr-detect (tuidev's Herdr detection overrides against Herdr's remote
 # manifests), herdr-handoff (a stale Herdr server onto the new binary:
 # fix_herdr_handoff), systemd:UNIT (enable and start it), drop-gone and
@@ -1183,6 +1185,7 @@ run_fix() {
                        pack_call "${rest%%:*}" "${rest#*:}" ;;
         cli)       fix_quiet "$TILDE/.local/bin/tuidev, from these files" fix_cli ;;
         notify)    fix_quiet "$TILDE/.local/bin/notify.sh, from these files" tuidev_install_notify "$REPO_DIR" ;;
+        prompt-sh) fix_quiet "$TILDE/.local/bin/tuidev-sh, the prompt's shell link" tuidev_install_prompt_shell ;;
         configs)   fix_quiet "tuidev update --configs: these files' migrations and configs" fix_configs ;;
         herdr-detect) fix_quiet "Herdr agent detection: tuidev's overrides against Herdr's remote manifests" fix_herdr_detect ;;
         herdr-handoff) fix_quiet "herdr update --handoff: the running Herdr server onto the new binary, its panes kept" fix_herdr_handoff ;;
@@ -1563,6 +1566,88 @@ check_versions() {
     done
 }
 
+# --- The prompt: Starship's version, the pin marks' shell, a mark drawn ------
+
+# Starship 1.14 is the first with all that tuidev's starship.toml uses
+# (custom modules' require_repo; negated detect_files and unsafe_no_escape
+# are older).
+TUIDEV_STARSHIP_MIN=1.14.0
+
+# prompt_ours — Starship is installed and ~/.config/starship.toml has
+# tuidev's block.
+prompt_ours() {
+    command -v starship >/dev/null 2>&1 || return 1
+    grep -qF "$(tuidev_block_begin tuidev-starship)" "$HOME/.config/starship.toml" 2>/dev/null
+}
+
+# probe_starship_version — Starship is at least TUIDEV_STARSHIP_MIN.
+# shellcheck disable=SC2329  # run through runtime_row
+probe_starship_version() {
+    local v
+    _p none
+    prompt_ours || return 0
+    v="$(starship --version 2>/dev/null </dev/null | head -n 1)"; v="${v#starship }"; v="${v%%[!0-9.]*}"
+    version_valid "$v" || return 0
+    if version_newer "$TUIDEV_STARSHIP_MIN" "$v"; then
+        _p warn "prompt: starship $v is older than $TUIDEV_STARSHIP_MIN, which tuidev's prompt config is written for: Starship warns about it, and the pin marks for subfolders run outside git repos too" \
+            "update starship (brew upgrade starship, or https://starship.rs/guide/)"
+    else
+        _p ok "prompt: starship $v runs tuidev's prompt config"
+    fi
+}
+
+# probe_prompt_shell — ~/.local/bin/tuidev-sh is tuidev's link to the shell it
+# would pick now (tuidev_prompt_shell_target), and PATH finds it. Without it
+# the marks still show: Starship falls back to sh.
+# shellcheck disable=SC2329  # run through runtime_row
+probe_prompt_shell() {
+    local dest="$HOME/.local/bin/tuidev-sh" cur first slow="Starship's fallback sh runs the pin marks"
+    _p none
+    prompt_ours || return 0
+    tuidev_prompt_shell_target
+    if [[ -e "$dest" || -L "$dest" ]] && ! tuidev_prompt_shell_ours "$dest"; then
+        _p warn "prompt: ~/.local/bin/tuidev-sh is not tuidev's link, and the pin marks run in it" "remove it, then: tuidev update --configs"
+    elif [[ ! -L "$dest" ]]; then
+        _p warn "prompt: no ~/.local/bin/tuidev-sh, so $slow" "tuidev update --configs" prompt-sh
+    elif cur="$(readlink "$dest")"; [[ ! -x "$cur" ]]; then
+        _p warn "prompt: ~/.local/bin/tuidev-sh points at $cur, which is not there, so $slow" "tuidev update --configs" prompt-sh
+    elif [[ "$cur" != "$REPLY" ]]; then
+        _p warn "prompt: ~/.local/bin/tuidev-sh is $cur, and $REPLY is the one to use here" "tuidev update --configs" prompt-sh
+    elif first="$(command -v tuidev-sh 2>/dev/null)" && [[ "$first" -ef "$dest" ]]; then
+        _p ok "prompt: the pin marks run in $cur"
+    elif [[ -n "$first" ]]; then
+        _p warn "prompt: PATH finds $first before ~/.local/bin/tuidev-sh, and the pin marks run in it" "remove $first, or put ~/.local/bin earlier in PATH"
+    else
+        _p warn "prompt: ~/.local/bin is not on PATH, so $slow" "put ~/.local/bin on PATH (the tuidev-zshrc block does)"
+    fi
+}
+
+# probe_prompt_marks — Starship draws Node's pin mark (green, nf-oct-pin) in
+# a scratch Node project with an .nvmrc, whatever TUIDEV_PIN says here.
+# shellcheck disable=SC2329  # run through runtime_row
+probe_prompt_marks() {
+    local d out pin=$'\033[32m\xef\x90\xb5'
+    _p none
+    prompt_ours || return 0
+    d="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-check.XXXXXX")" || return 0
+    printf '{}\n' > "$d/package.json"; printf '22\n' > "$d/.nvmrc"
+    out="$(cd "$d" && TUIDEV_PIN=both TUIDEV_PIN_LANGS=node STARSHIP_CONFIG="$HOME/.config/starship.toml" \
+        STARSHIP_CACHE="$d/.cache" starship module custom.pin_node 2>/dev/null </dev/null)" || out=""
+    rm -rf "$d"
+    if [[ "$out" == *"$pin"* ]]; then
+        _p ok "prompt: the pin marks draw (Node's, in a scratch project with an .nvmrc)"
+    else
+        _p warn "prompt: Starship draws no pin mark in a scratch Node project with an .nvmrc (your starship.toml's tuidev block may be an old one)" \
+            "tuidev update --configs" configs
+    fi
+}
+
+check_prompt() {
+    runtime_row probe_starship_version
+    runtime_row probe_prompt_shell
+    runtime_row probe_prompt_marks
+}
+
 # --- Hooks that start a program that is not there ----------------------------
 
 # hook_word S — REPLY: S's first shell word (its quotes removed), REST: what
@@ -1764,6 +1849,7 @@ path_owner() {
         "$HOME/.local/bin/tuidev"|"$HOME/.local/bin/notify.sh"|"$HOME/.local/bin/secret"|"$HOME/.local/bin/sbx")
             bin_owner "${1##*/}" ;;
         "$TUIDEV_STATE_DIR/sandbox/"*.sb) bin_owner sbx ;;
+        "$HOME/.local/bin/tuidev-sh") REPLY=prompt-sh ;;
         *) return 1 ;;
     esac
 }
@@ -1776,6 +1862,8 @@ manifest_gone() {
     while IFS=$'\t' read -r kind value path; do
         [[ -n "$path" && ! -e "$path" && ! -L "$path" ]] || continue
         [[ "$RT_JOB_FILES" != *$'\n'"$path"$'\n'* ]] || continue
+        # The prompt's shell link is the prompt row's, where that row runs.
+        [[ "$path" != "$HOME/.local/bin/tuidev-sh" ]] || ! prompt_ours || continue
         if path_owner "$path"; then act="$REPLY"; else act=-; fi
         printf '%s\t%s\t%s\t%s\n' "$act" "$kind" "$value" "$path"
     done < <(manifest_paths)
@@ -1942,6 +2030,7 @@ check_runtime() {
     done <<< "$RT_JOBS"
     check_jobs
     check_versions
+    check_prompt
     check_hooks
     check_notifier
     check_manifest

@@ -1405,6 +1405,7 @@ tuidev_git_defaults
 
 # --- Local bin helpers ---
 tuidev_install_notify "$TUIDEV_REPO"
+tuidev_install_prompt_shell || print_warning "$HOME/.local/bin/tuidev-sh not linked (the prompt's pin marks run in sh)"
 tuidev_install_cli "$TUIDEV_REPO"
 
 # --- Default shell ---

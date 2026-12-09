@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The prompt's pin marks run in dash where there is one** (`~/.local/bin/tuidev-sh`, a link every install and update points at `/bin/dash`, else `/bin/sh`): a repo subfolder's prompt drops from 17.6 to 10.3 ms on a Mac, about what it took without the marks. Starship falls back to `sh` where the link is missing. [Version pins in the prompt](docs/toolbox.md#version-pins-in-the-prompt)
+
+### Added
+
+- **`tuidev check` checks the prompt**: Starship 1.14 or later, the pin marks' shell link, and one mark drawn in a scratch project; `--fix` points the link again. [Checking the install](docs/updating.md#checking-the-install-tuidev-check)
+
 ## [3.33.0] - 2026-12-09
 
 ### Added

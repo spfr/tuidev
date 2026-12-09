@@ -53,6 +53,21 @@ for m in $MODULES; do
         || fail "the shared part of [custom.pin_$m] differs from [custom.pin_python]'s: $(diff "$tmp/shared_python.sh" "$tmp/shared_$m.sh" | head -5)"
 done
 pass "every pin module carries the same shared part"
+# Each runs in tuidev-sh, with an argument: only then does Starship fall back
+# to sh where the link is missing. shell_of MODULE: the module's shell line,
+# read after its command (the script has lines that start with "[").
+shell_of() {
+    awk -v t="[custom.pin_$1]" -v q="'''" '
+        $0 == t { inmod = 1; next }
+        inmod && $0 == q { after = 1; next }
+        after && /^\[/ { exit }
+        after && index($0, "shell = ") == 1 { print substr($0, 9); exit }' "$TOML"
+}
+for m in $MODULES; do
+    [[ "$(shell_of "$m")" == '["tuidev-sh", "-s"]' ]] \
+        || fail "[custom.pin_$m] shell is $(shell_of "$m"), not [\"tuidev-sh\", \"-s\"]"
+done
+pass "every pin module runs in tuidev-sh -s"
 
 # The format: each mark right after its language's version, pin_up after them.
 fmt="$(awk '/^format = """/ { on = 1; next } on && /"""/ { exit } on' "$TOML" | tr -d '\\\n')"

@@ -10,7 +10,7 @@ install.sh ─┬─ interactive chooser (or CLI flags), validate --pack names, 
             ├─ migrations: baseline on a fresh machine, run pending ones on an upgrade
             ├─ packs: core → remote → sandbox → ui → extras → each --pack   (scripts/lib/packs.sh)
             ├─ cross-cutting configs: ~/.zshrc, starship.toml (managed blocks)
-            ├─ git defaults, notify.sh, tuidev CLI
+            ├─ git defaults, notify.sh, tuidev-sh (the prompt's shell link), tuidev CLI
             ├─ default theme (fresh install), then the profile and env state files
             └─ performance brief + post-install verification (health_check.sh --brief)
 
@@ -35,6 +35,7 @@ every mutation → ~/.config/tuidev/manifest   (read by uninstall.sh)
 | `configs/tmux/tmux.conf` | `~/.config/tmux/tmux.conf` | managed block `tuidev-tmux` + TPM bootstrap (`tmux` pack) |
 | `bin/agents`, `bin/mcp-lazy`, `lib/agents/`, `configs/swiftbar/agents.10s.sh` | `~/.local/bin/agents` and `mcp-lazy` beside it, `~/.local/lib/tuidev/agents/` (`TUIDEV_LIB_DIR`), SwiftBar's plugin folder (default `~/.config/swiftbar/plugins/`, named after `AGENTS_BAR_REFRESH`) | overwrite, file by file (`monitoring` pack; the plugin on macOS only) |
 | `configs/agents/agents.conf` | `~/.config/agents.conf` | adopt-existing (`monitoring` pack) |
+| (none: a link) | `~/.local/bin/tuidev-sh` → `/bin/dash` where it runs, else `/bin/sh`: the shell of the prompt's pin marks | `ln -sfn` (every install, `update --configs` and `check --fix`: `tuidev_install_prompt_shell`); a file of yours there, or a link to another shell, is left alone, and uninstall removes only tuidev's link |
 | `bin/tuidev` | `~/.local/bin/tuidev`, and the installed version in `~/.config/tuidev/version` | overwrite (every install and `update --configs`: `tuidev_install_cli`) |
 | a release's `tuidev.tar.gz` | `~/.local/share/tuidev/versions/X.Y.Z`, `current` (a symlink to one) and `previous` (`TUIDEV_HOME`) | unpacked and switched by `get.sh`, which keeps the version before; removed by `uninstall.sh` |
 

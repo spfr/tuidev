@@ -251,6 +251,14 @@ herdr_detection_remove_all "$herdr_bin"
 _remove_helper() {
     case "$1" in "$HOME/.local/bin/"*|"$TUIDEV_LIB_DIR/"*) ;; *) return 0 ;; esac
     [[ -e "$1" || -L "$1" ]] || return 0
+    # The prompt's shell link, only while it is one tuidev makes (a file or
+    # link of yours put there since stays).
+    if [[ "$1" == "$HOME/.local/bin/tuidev-sh" ]]; then
+        case "$(readlink "$1" 2>/dev/null)" in
+            /bin/dash|/bin/sh) ;;
+            *) print_info "kept $1 (not tuidev's link)"; return 0 ;;
+        esac
+    fi
     run_cmd rm -f "$1"
     done_msg "removed $1"
 }
@@ -293,6 +301,8 @@ else
     for src in "$SCRIPT_DIR"/configs/herdr/plugins/tuidev-link/*; do
         _remove_if_ours "$TUIDEV_LIB_DIR/herdr-plugins/tuidev-link/${src##*/}" "$src"
     done
+    # The prompt's shell link, while it is still one tuidev makes.
+    _remove_helper "$HOME/.local/bin/tuidev-sh"
 fi
 _remove_lib_dirs
 

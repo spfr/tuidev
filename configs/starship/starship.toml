@@ -169,7 +169,11 @@ detect_folders = []
 # same detect_files); pin_up runs inside git repos, below a project's folder.
 # Every script starts with the same shared part (scripts/lib/test_starship_pins.sh
 # checks it), then the module's own lines. Colors are plain ANSI, which the
-# terminal's theme sets (unsafe_no_escape lets them through).
+# terminal's theme sets (unsafe_no_escape lets them through). They run in
+# tuidev-sh, the installer's link in ~/.local/bin to /bin/dash where there is
+# one, else /bin/sh; without it Starship falls back to sh (it does so for a
+# shell it can't find only when args follow it: hence "-s", which reads the
+# script from stdin as Starship sends it). Needs Starship 1.14 or later.
 
 [custom.pin_python]
 detect_files = ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile", "uv.lock", ".python-version"]
@@ -266,7 +270,7 @@ want python && mark python && [ -n "$M" ] || exit 0
 [ -n "${VIRTUAL_ENV:-}" ] || printf '%b' '\033[1;33m\033[0m '
 printf '%b' "$M"
 '''
-shell = ["sh"]
+shell = ["tuidev-sh", "-s"]
 unsafe_no_escape = true
 format = "($output )"
 
@@ -361,7 +365,7 @@ want() {
 # ---- the module's own part
 want node && mark node && printf '%b' "$M"
 '''
-shell = ["sh"]
+shell = ["tuidev-sh", "-s"]
 unsafe_no_escape = true
 format = "($output )"
 
@@ -456,7 +460,7 @@ want() {
 # ---- the module's own part
 want ruby && mark ruby && printf '%b' "$M"
 '''
-shell = ["sh"]
+shell = ["tuidev-sh", "-s"]
 unsafe_no_escape = true
 format = "($output )"
 
@@ -551,7 +555,7 @@ want() {
 # ---- the module's own part
 want rust && mark rust && printf '%b' "$M"
 '''
-shell = ["sh"]
+shell = ["tuidev-sh", "-s"]
 unsafe_no_escape = true
 format = "($output )"
 
@@ -646,7 +650,7 @@ want() {
 # ---- the module's own part
 want go && mark go && printf '%b' "$M"
 '''
-shell = ["sh"]
+shell = ["tuidev-sh", "-s"]
 unsafe_no_escape = true
 format = "($output )"
 
@@ -741,7 +745,7 @@ want() {
 # ---- the module's own part
 want java && mark java && printf '%b' "$M"
 '''
-shell = ["sh"]
+shell = ["tuidev-sh", "-s"]
 unsafe_no_escape = true
 format = "($output )"
 
@@ -935,7 +939,7 @@ done
 set +f
 printf '%b' "$out"
 '''
-shell = ["sh"]
+shell = ["tuidev-sh", "-s"]
 unsafe_no_escape = true
 format = "($output )"
 
