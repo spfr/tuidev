@@ -34,10 +34,11 @@
 # The LaunchAgent the monitoring pack installs on macOS to run the guard.
 AGENTS_MEM_LABEL="dev.tuidev.memguard"
 
-# _AGENTS_MEM_PROBE_WAIT — seconds a footprint or top probe may take. Each
-# takes well under a second; one that hangs (a wedged sampler under heavy
-# memory pressure) is cut off, and the guard goes on with the readings it has
-# (_agents_mem_fp fails with 124) instead of stalling. Two of them in a look
+# _AGENTS_MEM_PROBE_WAIT — seconds the look's ps snapshot, or a footprint or
+# top probe, may take. Each takes well under a second; one that hangs (a
+# wedged sampler under heavy memory pressure) is cut off instead of stalling
+# the guard: a snapshot cut off skips that look, a probe cut off leaves the
+# guard with the readings it has (_agents_mem_fp fails with 124). All three
 # are allowed for in the age at which `agents mem` calls it stalled.
 _AGENTS_MEM_PROBE_WAIT=5
 
@@ -554,7 +555,9 @@ agents_mem_tick() {
     # "memory" kind), but not while memory pressure is critical.
     local mkind=memory
     [[ "$level" != critical ]] || mkind=critical
-    snap="$(agents_snapshot)"
+    # A snapshot cut off is no reading: no process is gone, none is stopped;
+    # the next look tries again.
+    snap="$(_agents_timeout "$_AGENTS_MEM_PROBE_WAIT" agents_snapshot)" || [[ $? -ne 124 ]] || return 0
     cands="$(printf '%s\n' "$snap" | AGENTS_NAMES="$AGENTS_NAMES" \
         _agents_awk "lib_proc memory" -v self="$AGENTS_SELF" -v screen="$screen" -v floor="$floor" -v max=8)"
     [[ -n "${_AGENTS_MEM_STATE+set}" ]] || _agents_mem_state_load
@@ -819,14 +822,27 @@ _agents_mem_beat() {
 # ps (the tests replace it).
 _agents_mem_ps_ok() { [[ -n "$(LC_ALL=C ps -o pid= -p 1 2>/dev/null)" ]]; }
 
+# _agents_mem_woke — REPLY: when this Mac last woke from sleep (epoch
+# seconds), "" when unknown (not macOS, never slept, or sysctl refused).
+_agents_mem_woke() {
+    REPLY=""
+    [[ "$OSTYPE" == darwin* ]] || return 0
+    local w
+    w="$(LC_ALL=C sysctl -n kern.waketime 2>/dev/null)" || w=""
+    [[ "$w" =~ sec\ =\ ([0-9]+) ]] && REPLY="${BASH_REMATCH[1]}"
+    return 0
+}
+
 # _agents_mem_guard_state — "on PID" (a guard runs and looks), "stalled PID
 # AGE" (its pid lives, but its heartbeat is AGE seconds old: more than three
-# of its polls), unknown (the process table can't be read: inside a
+# of its polls, counted from the Mac's last wake when that came after it:
+# the guard's sleep between looks does not count while the Mac sleeps, so
+# its first look after waking can come a poll later), unknown (the process table can't be read: inside a
 # sandbox), stopped (the LaunchAgent is installed but no guard runs), off
 # (AGENTS_MEM_GUARD=off) or none (nothing runs one: Linux, or no monitoring
 # pack).
 _agents_mem_guard_state() {
-    local h="" pid start b="" at next now rc=1
+    local h="" pid start b="" at next now lim rc=1
     [[ "$AGENTS_MEM_GUARD" != off ]] || { echo off; return; }
     { read -r h < "$AGENTS_RUN_DIR/memguard.lock/holder"; } 2>/dev/null
     read -r pid start _ <<<"$h"
@@ -837,7 +853,13 @@ _agents_mem_guard_state() {
         read -r at next _ <<<"$b"
         [[ "$next" =~ ^[0-9]+$ && $next -ge $AGENTS_MEM_POLL ]] || next="$AGENTS_MEM_POLL"
         _agents_now now
-        if [[ "$at" =~ ^[0-9]+$ && $((now - at)) -gt $((3 * next + 2 * _AGENTS_MEM_PROBE_WAIT + ${AGENTS_GRACE:-3})) ]]; then echo "stalled $pid $((now - at))"; else echo "on $pid"; fi
+        lim=$((3 * next + 3 * _AGENTS_MEM_PROBE_WAIT + ${AGENTS_GRACE:-3}))
+        # Only an old heartbeat asks sysctl when the Mac woke.
+        if [[ "$at" =~ ^[0-9]+$ && $((now - at)) -gt $lim ]]; then
+            _agents_mem_woke
+            [[ "$REPLY" =~ ^[0-9]+$ && $REPLY -gt $at && $REPLY -le $now ]] && at="$REPLY"
+        fi
+        if [[ "$at" =~ ^[0-9]+$ && $((now - at)) -gt $lim ]]; then echo "stalled $pid $((now - at))"; else echo "on $pid"; fi
         return
     fi
     # The holder lives but ps can't say whose it is, or ps reads nothing.

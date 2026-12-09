@@ -611,6 +611,22 @@ SECONDS=0
 grep -q '^620@' "$AGENTS_RUN_DIR/memguard.state" || fail "the look saved its state"
 FPS=""; psfix="$psfix_small"
 pass "a probe cut off: no stop, no warning, the last footprint stands; the look ends and the heartbeat advances"
+# A ps snapshot that hangs is cut off too: the look ends there, keeps its
+# state as it was and stops nothing, and the heartbeat after it advances.
+reset
+OSTYPE=darwin25 AGENTS_NOW=18100 agents_mem_tick >/dev/null
+cp "$AGENTS_RUN_DIR/memguard.state" "$tmp/state.before"
+SECONDS=0
+(
+    # shellcheck disable=SC2329  # called by agents_mem_tick
+    agents_snapshot() { sh -c 'exec sleep 30'; }
+    _AGENTS_MEM_PROBE_WAIT=1 OSTYPE=darwin25 AGENTS_NOW=18105 agents_mem_tick >/dev/null
+    AGENTS_NOW=18105 _agents_mem_beat
+)
+[[ $SECONDS -lt 10 && ! -s "$tmp/killed" ]] || fail "hung snapshot: ${SECONDS}s, killed $(killed)"
+cmp -s "$tmp/state.before" "$AGENTS_RUN_DIR/memguard.state" || fail "a cut-off snapshot changed the state"
+[[ "$(cat "$AGENTS_RUN_DIR/memguard.beat")" == "18105 5" ]] || fail "heartbeat after a hung snapshot: $(cat "$AGENTS_RUN_DIR/memguard.beat" 2>/dev/null)"
+pass "a ps snapshot cut off: the look ends, nothing stopped, its state kept; the heartbeat advances"
 
 # 4f2. A warning is said once per process, not once per sighting. One whose
 #      RSS falls out of the candidates (a VM, a JVM: the footprint is mostly
@@ -677,15 +693,29 @@ reset
 mkdir -p "$AGENTS_RUN_DIR/memguard.lock"
 echo "4242 Wed_Oct_14_06:00:00_2026" > "$AGENTS_RUN_DIR/memguard.lock/holder"
 # shellcheck disable=SC2329  # the stub is called by _agents_mem_guard_state
-gstate() { ( _agents_holder_check() { return "${HOLDER_RC:-0}"; }; AGENTS_NOW="$1" _agents_mem_guard_state ); }
+gstate() { ( _agents_holder_check() { return "${HOLDER_RC:-0}"; }; _agents_mem_woke() { REPLY="${WOKE:-}"; }; AGENTS_NOW="$1" _agents_mem_guard_state ); }
 [[ "$(gstate 1000)" == "on 4242" ]] || fail "no heartbeat yet (a guard from before it had one): on"
 echo "1000 5" > "$AGENTS_RUN_DIR/memguard.beat"
-# Three polls, two probe cut-offs (5 s each) and the kill grace (3 s): 28 s.
-[[ "$(gstate 1028)" == "on 4242" ]] || fail "a heartbeat three slow looks old is on"
-[[ "$(gstate 1029)" == "stalled 4242 29" ]] || fail "past three slow looks: $(gstate 1029)"
+# Three polls, three cut-offs (the snapshot and two probes, 5 s each) and
+# the kill grace (3 s): 33 s.
+[[ "$(gstate 1033)" == "on 4242" ]] || fail "a heartbeat three slow looks old is on"
+[[ "$(gstate 1034)" == "stalled 4242 34" ]] || fail "past three slow looks: $(gstate 1034)"
+# The Mac slept past the heartbeat: counted from the wake, not the beat.
+[[ "$(WOKE=5000 gstate 5020)" == "on 4242" ]] || fail "just woke: on, not stalled for the night"
+[[ "$(WOKE=5000 gstate 5034)" == "stalled 4242 34" ]] || fail "no look 34 s after waking: $(WOKE=5000 gstate 5034)"
+[[ "$(WOKE=900 gstate 1040)" == "stalled 4242 40" ]] || fail "a wake before the heartbeat changes nothing: $(WOKE=900 gstate 1040)"
+[[ "$(WOKE=9999 gstate 1040)" == "stalled 4242 40" ]] || fail "a wake time after now is ignored: $(WOKE=9999 gstate 1040)"
+[[ "$(WOKE=junk gstate 1040)" == "stalled 4242 40" ]] || fail "no wake time: as before"
 echo "1000 60" > "$AGENTS_RUN_DIR/memguard.beat"
-[[ "$(gstate 1193)" == "on 4242" ]] || fail "idle at a minute: three of those and a slow look"
-[[ "$(gstate 1194)" == "stalled 4242 194" ]] || fail "idle, stalled: $(gstate 1194)"
+[[ "$(gstate 1198)" == "on 4242" ]] || fail "idle at a minute: three of those and a slow look"
+[[ "$(gstate 1199)" == "stalled 4242 199" ]] || fail "idle, stalled: $(gstate 1199)"
+# The wake time, from sysctl's kern.waketime, on macOS only.
+# shellcheck disable=SC2329  # called by _agents_mem_woke
+( sysctl() { echo '{ sec = 1796773635, usec = 630693 } Tue Dec  8 18:47:15 2026'; }
+  OSTYPE=darwin25 _agents_mem_woke; [[ "$REPLY" == 1796773635 ]] || fail "kern.waketime: $REPLY"
+  OSTYPE=linux-gnu _agents_mem_woke; [[ -z "$REPLY" ]] || fail "not macOS: no wake time ($REPLY)"
+  sysctl() { return 1; }
+  OSTYPE=darwin25 _agents_mem_woke; [[ -z "$REPLY" ]] || fail "sysctl refused: no wake time ($REPLY)" )
 # A stop in this same look is a sibling, not a respawn.
 ( _AGENTS_MEM_STOPS=$'500\tz@s\tnode (x.test.js)\t620'
   _agents_mem_respawned "z@s" "node (x.test.js)" 500 && exit 1
@@ -694,7 +724,7 @@ echo "1000 60" > "$AGENTS_RUN_DIR/memguard.beat"
 rm -rf "$AGENTS_RUN_DIR/memguard.lock"
 [[ "$(PS_OK=0 gstate 1000)" == unknown ]] || fail "no holder, and ps reads nothing: unknown"
 [[ "$(gstate 1000)" == none ]] || fail "no holder, ps fine, no LaunchAgent: none"
-pass "guard state: on, stalled once the heartbeat is three polls old, unknown when the process table can't be read"
+pass "guard state: on, stalled once the heartbeat is three polls old (counted from the last wake), unknown when the process table can't be read"
 
 # 4h. `agents mem`: the stalled guard, the escalation (counted with the stops,
 #     pointing at the log, its why under it), and in a sandbox, no "not running".
