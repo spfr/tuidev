@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.32.6] - 2026-12-09
+
 ### Fixed
 
 - **`tuidev update` lists what its packs left for you to do by hand at the end**, as an install does; the packs it re-ran or added printed those steps only in passing. [Updating](docs/updating.md#everything-else-updatesh-does)
