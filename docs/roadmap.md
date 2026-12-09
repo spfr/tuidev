@@ -1,6 +1,6 @@
 # Roadmap
 
-*As of 9 December 2026 (3.33.0).*
+*As of 9 December 2026 (3.34.0).*
 
 What already works for running agents anywhere and seeing what they do, what comes next, what tuidev will deliberately not do, and which outside projects it watches. The why behind these choices is in [VISION.md](../VISION.md).
 
