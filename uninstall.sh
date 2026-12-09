@@ -488,15 +488,34 @@ _remove_tool() {
         case "$(readlink "$path")" in "$tools"/*) run_cmd rm -f "$path"; done_msg "removed $path" ;; esac
         return 0
     fi
-    [[ -f "$path" ]] || return 0
-    if [[ "${path##*/}" == herdr ]] && herdr_server_uses "$path"; then
+    # The only tool recorded as a plain file is Herdr's release binary; any
+    # other plain file at a recorded path (a link of ours the user replaced,
+    # say with an AppImage) is theirs now.
+    [[ -f "$path" && "${path##*/}" == herdr ]] || { _tool_not_ours "$path"; return 0; }
+    if herdr_server_uses "$path"; then
         print_warning "kept $path: a Herdr server runs from it. Once you have stopped it (herdr server stop ends its panes): rm $path"
         return 0
     fi
     run_cmd rm -f "$path"
     done_msg "removed $path"
 }
+# _tool_not_ours PATH: a recorded path that holds something tuidev did not put
+# there any more; it is left alone and said so.
+_tool_not_ours() {
+    [[ -e "$1" || -L "$1" ]] && print_info "kept $1 (not tuidev's any more)"
+    return 0
+}
 _print_kept_tool() {
+    local tools="${XDG_DATA_HOME:-$HOME/.local/share}/tuidev"
+    if herdr_core_is_tool "$1"; then
+        :
+    elif [[ -L "$1" ]]; then
+        case "$(readlink "$1")" in "$tools"/*) ;; *) _tool_not_ours "$1"; return 0 ;; esac
+    elif [[ -d "$1" ]]; then
+        case "$1" in "$tools"/?*) ;; *) _tool_not_ours "$1"; return 0 ;; esac
+    elif [[ -f "$1" && "${1##*/}" != herdr ]]; then
+        _tool_not_ours "$1"; return 0
+    fi
     if [[ -d "$1" && ! -L "$1" ]]; then
         print_info "kept $1 (rm -rf $1 removes it)"
     elif [[ -f "$1" || -L "$1" ]]; then

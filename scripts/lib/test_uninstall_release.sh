@@ -97,5 +97,33 @@ if [[ -e "$REPO_DIR/.git" ]]; then
 fi
 pass "--help: the header without comment markers; tuidev uninstall through the CLI or a release, ./uninstall.sh in a clone"
 
+# 4. Recorded tools: a path that is a plain file the user put there is kept
+# (said so), answered y or n; our links into the tools dir and a plain herdr go.
+tools_run() {  # tools_run ANSWER: the records in $HOME, uninstall, the log
+    mkdir -p "$TUIDEV_STATE_DIR" "$tmp/psstub"; printf '#!/bin/sh\nexit 0\n' > "$tmp/psstub/ps"; chmod +x "$tmp/psstub/ps"   # no Herdr server
+    printf 'tool %s/.local/bin/nvim\ntool %s/.local/bin/hunk\ntool %s/.local/bin/herdr\n' "$HOME" "$HOME" "$HOME" > "$TUIDEV_STATE_DIR/manifest"
+    if [[ "$1" == y ]]; then
+        PATH="$tmp/psstub:$PATH" bash "$tree/uninstall.sh" --all </dev/null > "$tmp/log" 2>&1 || fail "uninstall tools ($1): $(tail -8 "$tmp/log")"
+    else
+        printf 'yn' | PATH="$tmp/psstub:$PATH" bash "$tree/uninstall.sh" > "$tmp/log" 2>&1 || fail "uninstall tools ($1): $(tail -8 "$tmp/log")"
+    fi
+}
+tools_setup() {
+    rm -rf "$HOME"; mkdir -p "$HOME/.local/bin" "$HOME/.local/share/tuidev/hunk/1/bin"
+    printf '#!/bin/sh\n' > "$HOME/.local/bin/nvim"                       # the user's own, where our link was
+    printf '#!/bin/sh\n' > "$HOME/.local/share/tuidev/hunk/1/bin/hunk"
+    ln -s "$HOME/.local/share/tuidev/hunk/1/bin/hunk" "$HOME/.local/bin/hunk"
+    printf '#!/bin/sh\n' > "$HOME/.local/bin/herdr"
+}
+tools_setup; tools_run y
+[[ -f "$HOME/.local/bin/nvim" && "$(cat "$tmp/log")" == *"kept $HOME/.local/bin/nvim (not tuidev's any more)"* ]] || fail "y: a user's file at a recorded tool path was removed or not said: $(cat "$tmp/log")"
+[[ ! -e "$HOME/.local/bin/hunk" && ! -L "$HOME/.local/bin/hunk" ]] || fail "y: a link into the tools dir stayed"
+[[ ! -e "$HOME/.local/bin/herdr" ]] || fail "y: a plain herdr file stayed"
+tools_setup; tools_run n
+[[ -f "$HOME/.local/bin/nvim" && "$(cat "$tmp/log")" == *"kept $HOME/.local/bin/nvim (not tuidev's any more)"* ]] || fail "n: not said for the user's file: $(cat "$tmp/log")"
+[[ "$(cat "$tmp/log")" == *"kept $HOME/.local/bin/hunk (rm $HOME/.local/bin/hunk removes it)"* && "$(cat "$tmp/log")" == *"kept $HOME/.local/bin/herdr (rm "* ]] || fail "n: our own tools were not listed as kept: $(cat "$tmp/log")"
+[[ -L "$HOME/.local/bin/hunk" && -f "$HOME/.local/bin/herdr" ]] || fail "n: a tool was removed"
+pass "uninstall tools: a plain file at a recorded path is kept as not tuidev's (y and n); our link and a plain herdr still go on y"
+
 echo ""
 echo "All uninstall release tests passed."
