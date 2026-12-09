@@ -6,9 +6,11 @@
 # perf_report prints them; perf_apply runs the fixes through the shared fix
 # flow (scripts/lib/fix.sh), where each fix has one tier:
 #   safe     no root, can be undone, a setting no one chose: setting an
-#            unset core.untrackedCache, tmutil addexclusion. --fix asks;
-#            --fix --yes runs them.
-#   confirm  unsetting a global core.fsmonitor (a setting you chose),
+#            unset core.untrackedCache, tmutil addexclusion on a store or
+#            cache a command brings back. --fix asks; --fix --yes runs them.
+#   confirm  tmutil addexclusion on a worktrees folder or a container VM disk
+#            (they hold work no command brings back), unsetting a global
+#            core.fsmonitor (a setting you chose),
 #            tuidev update --configs (it runs migrations that ask their own
 #            questions) and thinning Time Machine's local snapshots (thinned
 #            snapshots cannot be restored). Only after a yes typed at a
@@ -241,6 +243,8 @@ _perf_cache_home() {
 # per line: the directories installers and compilers fill with hundreds of
 # thousands of files that no one searches and no backup needs. Only ones that
 # exist. Asks no tool that writes when asked: npm only as perf_npm_cache does.
+# With "links", only the stores installs link or clone out of (what
+# _perf_check_store_volume asks about), not the build caches.
 perf_store_dirs() {
     local d c
     c="$(_perf_cache_home)"
@@ -250,17 +254,18 @@ perf_store_dirs() {
         if command_exists pnpm; then perf_pnpm_store; fi
         if command_exists go; then
             perf_go_env GOMODCACHE
-            perf_go_env GOCACHE
+            [[ "${1:-}" == links ]] || perf_go_env GOCACHE
         fi
         if command_exists uv; then uv cache dir 2>/dev/null || true; fi
         perf_npm_cache || true
         printf '%s\n' "${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}" \
-            "${CARGO_HOME:-$HOME/.cargo}/registry" "${CARGO_HOME:-$HOME/.cargo}/git" \
-            "${YARN_CACHE_FOLDER:-$HOME/.yarn/berry/cache}" "$c/Yarn" \
-            "${DENO_DIR:-$c/deno}" \
-            "$HOME/.gradle/caches" "$HOME/.m2/repository"
-        if is_macos; then
-            printf '%s\n' "$c/CocoaPods" "$HOME/.cocoapods/repos"
+            "${CARGO_HOME:-$HOME/.cargo}/registry" "$HOME/.gradle/caches" "$HOME/.m2/repository"
+        if [[ "${1:-}" != links ]]; then
+            printf '%s\n' "${CARGO_HOME:-$HOME/.cargo}/git" \
+                "${YARN_CACHE_FOLDER:-$HOME/.yarn/berry/cache}" "$c/Yarn" "${DENO_DIR:-$c/deno}"
+            if is_macos; then
+                printf '%s\n' "$c/CocoaPods" "$HOME/.cocoapods/repos"
+            fi
         fi
     } | while IFS= read -r d; do
         if [[ -n "$d" && -d "$d" ]]; then printf '%s\n' "$d"; fi
@@ -268,8 +273,8 @@ perf_store_dirs() {
     return 0
 }
 
-# perf_extra_exclude_dirs — heavy regenerable dev directories, toolchains, and
-# container VM disks that belong out of Spotlight and Time Machine, but do not
+# perf_extra_exclude_dirs — heavy dev directories and toolchains a command
+# brings back, which belong out of Spotlight and Time Machine but do not
 # hardlink into repos (so they are not checked by _perf_check_store_volume).
 perf_extra_exclude_dirs() {
     local d c
@@ -281,20 +286,35 @@ perf_extra_exclude_dirs() {
             "$HOME/.gradle/wrapper/dists" "$HOME/.gradle/jdks" \
             "${FNM_DIR:-$HOME/.local/share/fnm}" "${NVM_DIR:-$HOME/.nvm}" \
             "${RUSTUP_HOME:-$HOME/.rustup}" "${PYENV_ROOT:-$HOME/.pyenv}" \
-            "${MISE_DATA_DIR:-$HOME/.local/share/mise}" \
-            "$HOME/.local/share/containers" "$HOME/.orbstack" "$HOME/.colima"
+            "${MISE_DATA_DIR:-$HOME/.local/share/mise}"
         if is_macos; then
             printf '%s\n' \
                 "$c/Homebrew" "$c/pnpm" "$c/node-gyp" \
                 "$HOME/Library/Developer/Xcode/DerivedData" \
-                "$HOME/Library/Developer/CoreSimulator" \
-                "$HOME/Library/Developer/Xcode/iOS DeviceSupport" \
-                "$HOME/Library/Containers/com.docker.docker" \
-                "$HOME/Library/Application Support/com.apple.container"
+                "$HOME/Library/Developer/Xcode/iOS DeviceSupport"
         fi
     } | while IFS= read -r d; do
         if [[ -n "$d" && -d "$d" ]]; then printf '%s\n' "$d"; fi
     done | awk '!seen[$0]++'
+    return 0
+}
+
+# perf_vm_dirs — where container runtimes keep their VM disks, and Xcode its
+# simulators. Out of Spotlight like the caches, but not regenerable: a named
+# volume (a local database) or a simulator app's data lives in there, so
+# leaving them out of a backup is a CONFIRM fix.
+perf_vm_dirs() {
+    local d
+    {
+        printf '%s\n' "$HOME/.local/share/containers" "$HOME/.orbstack" "$HOME/.colima"
+        if is_macos; then
+            printf '%s\n' "$HOME/Library/Containers/com.docker.docker" \
+                "$HOME/Library/Application Support/com.apple.container" \
+                "$HOME/Library/Developer/CoreSimulator"
+        fi
+    } | while IFS= read -r d; do
+        if [[ -n "$d" && -d "$d" ]]; then printf '%s\n' "$d"; fi
+    done
     return 0
 }
 
@@ -567,7 +587,8 @@ _perf_daemon_times() {
             }
             sub(/.*\//, "", n)
             k = "sys"; g = ""
-            if (n == "mds" || n == "mds_stores" || n ~ /^mdworker/) g = "Spotlight"
+            if (n == "mds" || n == "mds_stores" || n ~ /^mdworker/ || n == "corespotlightd" \
+                || n == "managedcorespotlightd" || n ~ /^spotlightknowledged/) g = "Spotlight"
             else if (n == "fseventsd" || n == "syspolicyd" || n == "logd") g = n
             else if (n == "XprotectService" || n == "xprotectd") g = "XProtect"
             else { k = "edr"; g = edr(n) }
@@ -591,7 +612,7 @@ _perf_uptime() {
 
 _perf_daemon_fix() {
     case "$1" in
-        Spotlight) echo "a rebuild after a macOS update settles within a day; otherwise keep package stores and repos out of the index (docs/performance.md#1-spotlight). If .Spotlight-V100 is bloated: sudo du -sh /System/Volumes/Data/.Spotlight-V100; sudo mdutil -E /System/Volumes/Data" ;;
+        Spotlight) echo "a rebuild after a macOS update settles within a day; otherwise keep package stores and repos out of the index (docs/performance.md#1-spotlight)" ;;
         fseventsd) echo "fewer file watchers: stop dev servers and watch-mode tests in idle worktrees ('agents' flags them)" ;;
         syspolicyd|XProtect) echo "first-run scans of freshly built binaries (docs/performance.md#2-xprotect-and-freshly-built-binaries)" ;;
         logd) echo "a process is logging heavily: 'log stream' for a minute shows which" ;;
@@ -605,14 +626,16 @@ _perf_daemon_fix() {
 # a package store churning inside the index, a scanner chasing every file a
 # build writes. Within an hour of boot the average is still the post-boot
 # indexing burst, so nothing is judged then; the numbers are still shown.
-# An active spike (PERF_DAEMON_NOW_PCT% of one core right now) is flagged at
-# any uptime so a fresh storm on a long-running laptop is not hidden by days
-# of idle sleep.
+# An active spike (PERF_DAEMON_NOW_PCT% of one core right now) is flagged as
+# well, so a fresh storm on a long-running laptop is not hidden by days of
+# idle sleep: after the first hour too, and not in the pass that measures
+# again after a fix (_PERF_AGAIN), where the first pass's own Spotlight
+# queries are what ps would show.
 PERF_DAEMON_PCT=15
 PERF_DAEMON_NOW_PCT=50
 
 _perf_check_daemons() {
-    _perf_how "ps -Ao pcpu,time,comm (current %CPU and CPU time since boot) over sysctl -n kern.boottime: warns from ${PERF_DAEMON_PCT}% of one core since boot (after the first hour) or ${PERF_DAEMON_NOW_PCT}% right now"
+    _perf_how "ps -Ao pcpu,time,comm (current %CPU and CPU time since boot) over sysctl -n kern.boottime: warns from ${PERF_DAEMON_PCT}% of one core since boot or ${PERF_DAEMON_NOW_PCT}% right now, both judged after the first hour"
     local up times secs label now pct summary="" shown=0 hot=0
     up="$(_perf_uptime)" || true
     [[ "$up" =~ ^[1-9][0-9]*$ ]] || return 0
@@ -625,7 +648,8 @@ _perf_check_daemons() {
         if (( up >= 3600 )) && awk -v p="$pct" -v t="$PERF_DAEMON_PCT" 'BEGIN { exit !(p >= t) }'; then
             hot=1
             _perf_add warn "$label has used $pct% of a core since boot ($(_perf_duration "$up") ago)" "$(_perf_daemon_fix "$label")"
-        elif awk -v n="$now" -v t="$PERF_DAEMON_NOW_PCT" 'BEGIN { exit !(n >= t) }'; then
+        elif (( up >= 3600 )) && [[ -z "${_PERF_AGAIN:-}" ]] \
+            && awk -v n="$now" -v t="$PERF_DAEMON_NOW_PCT" 'BEGIN { exit !(n >= t) }'; then
             hot=1
             _perf_add warn "$label is using ${now}% CPU right now (active spike; $pct% since boot)" "$(_perf_daemon_fix "$label")"
         fi
@@ -641,7 +665,7 @@ _perf_check_daemons() {
 # A corporate endpoint agent scans every file a build or an install writes.
 # It is not yours to turn off; IT can exclude the repos and the stores.
 _perf_check_endpoint() {
-    _perf_how "ps -Ao time,comm, names matched: falcond, falcon-sensor, Sophos*, sentineld, SentinelAgent, JamfProtect, wdavdaemon"
+    _perf_how "ps -Ao pcpu,time,comm, names matched: falcond, falcon-sensor, Sophos*, sentineld, SentinelAgent, JamfProtect, wdavdaemon"
     local names
     names="$(_perf_daemon_times | awk -F'\t' '$1 == "edr" { s = s (s == "" ? "" : ", ") $3 } END { print s }')" || true
     [[ -n "$names" ]] || return 0
@@ -702,7 +726,7 @@ _perf_check_store_volume() {
             _perf_add warn "$(_perf_tilde "$d") is on another volume than your home, so installs copy instead of linking" \
                 "keep the store on the volume your repos are on"
         fi
-    done < <(perf_store_dirs)
+    done < <(perf_store_dirs links)
     return 0
 }
 
@@ -726,9 +750,123 @@ _perf_indexed() {
 # folder, and keeps the list for perf_spotlight_list to print in one piece.
 _PERF_SPOTLIGHT_WHY="macOS has no command for the Search Privacy list, and its file is root's"
 
+# _perf_changed DIR [SECONDS] — indexed files under DIR whose content changed
+# in the last day (or SECONDS): what Spotlight had to import again, so the
+# folder's running cost rather than its size. Empty when it cannot be asked.
+_perf_changed() {
+    command_exists mdfind || return 0
+    mdfind -onlyin "$1" -count "kMDItemFSContentChangeDate >= \$time.now(-${2:-86400})" 2>/dev/null | awk '/^[0-9]+$/ { print; exit }' || true
+}
+
+# _perf_spotlight_scan KIND MIN — one folder per line on stdin: counts what
+# Spotlight holds under each, once per folder (by device:inode), and adds a
+# finding from MIN files. KIND is store, cache or worktrees (a warning, kept
+# for the Search Privacy list) or code, home, appdata or system (a note: only
+# you know whether you search it). Uses _perf_check_spotlight's seen, asked,
+# flagged and apps (the app data folders found, which it lists itself).
+_perf_spotlight_scan() {
+    local kind="$1" min="$2" d id n ch churn what win=86400 span=day add="System Settings > Spotlight > Search Privacy > + >"
+    # App data is chosen by a week of changes, so that is what its line says.
+    if [[ "$kind" == appdata ]]; then win=604800; span=week; fi
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        id="$(_perf_file_id "$d")"; [[ -n "$id" ]] || id="$d"
+        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
+        seen="$seen$id"$'\n'
+        n="$(_perf_indexed "$d")" || true
+        [[ -n "$n" ]] || continue
+        asked=1
+        (( n >= min )) || continue
+        flagged=1
+        ch="$(_perf_changed "$d" "$win")" || true
+        churn=""
+        if [[ "${ch:-0}" -gt 0 ]]; then churn=", $ch changed in the last $span"; fi
+        case "$kind" in
+            store|cache|worktrees)
+                case "$kind" in
+                    store) what="a package store" ;;
+                    cache) what="a dev cache" ;;
+                    *)     what="a worktrees folder" ;;
+                esac
+                PERF_SPOTLIGHT_STORES+=("$d")
+                _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), $what no one searches$churn" \
+                    "$add $(_perf_tilde "$d")" \
+                    "" "" "System Settings > Spotlight > Search Privacy > select it > -" never "$_PERF_SPOTLIGHT_WHY" ;;
+            code)
+                PERF_SPOTLIGHT_CODE+=("$d")
+                _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d")$churn. If you never search code with Spotlight, exclude it" \
+                    "$add $(_perf_tilde "$d")" ;;
+            *)
+                case "$kind" in
+                    appdata) what="app data" ;;
+                    system)  what="tools outside ~" ;;
+                    *)       what="hotspot in ~" ;;
+                esac
+                # No change in a day: it costs index size and rebuild time, not daily CPU.
+                [[ -n "$churn" ]] || churn=", none changed in the last $span (low priority)"
+                if [[ "$kind" == appdata ]]; then apps+=("$d"); else PERF_SPOTLIGHT_CODE+=("$d"); fi
+                _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d") ($what)$churn. Exclude it if you never search it with Spotlight" \
+                    "$add $(_perf_tilde "$d")" ;;
+        esac
+    done
+    return 0
+}
+
+# _perf_home_dirs — the visible folders in ~ that are not the standard user
+# folders: a custom repo root, an SDK or a conda tree is found without being
+# named.
+_perf_home_dirs() {
+    local d
+    for d in "$HOME"/*; do
+        [[ -d "$d" && ! -L "$d" ]] || continue
+        case "${d##*/}" in
+            Applications|Desktop|Documents|Downloads|Library|Movies|Music|Pictures|Public|*.noindex) continue ;;
+        esac
+        printf '%s\n' "$d"
+    done
+    return 0
+}
+
+# _perf_app_data_dirs — the apps' folders in ~/Library/Application Support
+# where PERF_APPDATA_WEEK_MIN indexed files or more changed in the last week,
+# most first. Browsers and Electron apps keep profiles and caches there that
+# change all day (on the test Mac one browser's profiles were four in five of
+# the files Spotlight imported again in a day). Chosen by change, not size: a
+# large folder that never changes costs no CPU, and one listing of the week's
+# changes takes half a second where counting every app took twenty. Apple's
+# own are left out: its apps search some of them through Spotlight.
+PERF_APPDATA_WEEK_MIN=1000
+
+_perf_app_data_dirs() {
+    local root="$HOME/Library/Application Support" name
+    [[ -d "$root" ]] || return 0
+    mdfind -onlyin "$root" "kMDItemFSContentChangeDate >= \$time.now(-604800)" 2>/dev/null \
+        | awk -v p="$root/" -v min="$PERF_APPDATA_WEEK_MIN" 'index($0, p) == 1 {
+                r = substr($0, length(p) + 1); sub(/\/.*/, "", r); c[r]++
+            }
+            END { for (k in c) if (c[k] >= min) printf "%d\t%s\n", c[k], k }' \
+        | sort -rn | while IFS=$'\t' read -r _ name; do
+            case "$name" in
+                com.apple.*|AddressBook|CallHistoryDB|CloudDocs|FileProvider|iCloud|Knowledge|MobileSync|*.noindex) continue ;;
+            esac
+            if [[ -d "$root/$name" && ! -L "$root/$name" ]]; then printf '%s\n' "$root/$name"; fi
+        done || true
+    return 0
+}
+
+# _perf_system_dirs — toolchains outside ~ that Spotlight indexes whole.
+_perf_system_dirs() {
+    local d
+    for d in /Library/Developer/CommandLineTools /usr/local /opt/homebrew /opt/local; do
+        if [[ -d "$d" ]]; then printf '%s\n' "$d"; fi
+    done
+    return 0
+}
+
 _perf_check_spotlight() {
     command_exists mdfind || return 0
-    _perf_how "mdutil -s / and mdfind -onlyin DIR -count for package stores, dev caches, worktrees, code folders (${TUIDEV_PERF_INDEX_MIN:-1000}+ files) and unexpected ~ hotspots (${TUIDEV_PERF_HOTSPOT_MIN:-10000}+ files)"
+    local min="${TUIDEV_PERF_INDEX_MIN:-1000}" hot_min="${TUIDEV_PERF_HOTSPOT_MIN:-10000}"
+    _perf_how "mdutil -s / and mdfind -onlyin DIR -count for package stores, dev caches, worktrees and code folders ($min+ files), folders in ~ and toolchains outside ~ ($hot_min+ files), and apps in ~/Library/Application Support ($PERF_APPDATA_WEEK_MIN+ files changed in a week, by kMDItemFSContentChangeDate)"
     if command_exists mdutil; then
         case "$(mdutil -s / 2>/dev/null || true)" in
             *"Indexing disabled."*)
@@ -736,90 +874,30 @@ _perf_check_spotlight() {
                 return 0 ;;
         esac
     fi
-    local d id n base min="${TUIDEV_PERF_INDEX_MIN:-1000}" hot_min="${TUIDEV_PERF_HOTSPOT_MIN:-10000}" flagged=0 asked=0 seen=$'\n'
-    while IFS= read -r d; do
-        id="$(_perf_file_id "$d")"; [[ -n "$id" ]] || id="$d"
-        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
-        seen="$seen$id"$'\n'
-        n="$(_perf_indexed "$d")" || true
-        [[ -n "$n" ]] || continue
-        asked=1
-        if (( n >= min )); then
-            flagged=1
-            PERF_SPOTLIGHT_STORES+=("$d")
-            _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), a package store no one searches" \
-                "System Settings > Spotlight > Search Privacy > + > $(_perf_tilde "$d")" \
-                "" "" "System Settings > Spotlight > Search Privacy > select it > -" never "$_PERF_SPOTLIGHT_WHY"
-        fi
-    done < <(perf_store_dirs)
-    while IFS= read -r d; do
-        id="$(_perf_file_id "$d")"; [[ -n "$id" ]] || id="$d"
-        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
-        seen="$seen$id"$'\n'
-        n="$(_perf_indexed "$d")" || true
-        [[ -n "$n" ]] || continue
-        asked=1
-        if (( n >= min )); then
-            flagged=1
-            PERF_SPOTLIGHT_STORES+=("$d")
-            _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), a dev cache no one searches" \
-                "System Settings > Spotlight > Search Privacy > + > $(_perf_tilde "$d")" \
-                "" "" "System Settings > Spotlight > Search Privacy > select it > -" never "$_PERF_SPOTLIGHT_WHY"
-        fi
-    done < <(perf_extra_exclude_dirs)
-    while IFS= read -r d; do
-        id="$(_perf_file_id "$d")"; [[ -n "$id" ]] || id="$d"
-        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
-        seen="$seen$id"$'\n'
-        n="$(_perf_indexed "$d")" || true
-        [[ -n "$n" ]] || continue
-        asked=1
-        if (( n >= min )); then
-            flagged=1
-            PERF_SPOTLIGHT_STORES+=("$d")
-            _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), a worktrees folder no one searches" \
-                "System Settings > Spotlight > Search Privacy > + > $(_perf_tilde "$d")" \
-                "" "" "System Settings > Spotlight > Search Privacy > select it > -" never "$_PERF_SPOTLIGHT_WHY"
-        fi
-    done < <(perf_worktree_dirs)
-    while IFS= read -r d; do
-        id="$(_perf_file_id "$d")"; [[ -n "$id" ]] || id="$d"
-        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
-        seen="$seen$id"$'\n'
-        n="$(_perf_indexed "$d")" || true
-        [[ -n "$n" ]] || continue
-        asked=1
-        if (( n >= min )); then
-            flagged=1
-            PERF_SPOTLIGHT_CODE+=("$d")
-            _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d"). If you never search code with Spotlight, exclude it" \
-                "System Settings > Spotlight > Search Privacy > + > $(_perf_tilde "$d")"
-        fi
-    done < <(perf_code_dirs)
-    # Dynamic hotspot discovery: scan immediate visible subfolders of $HOME not
-    # already checked and not standard macOS user folders, so a custom repo root,
-    # SDK, or conda tree with tens of thousands of indexed files is not missed.
-    for d in "$HOME"/*; do
-        [[ -d "$d" && ! -L "$d" ]] || continue
-        base="${d##*/}"
-        case "$base" in
-            Applications|Desktop|Documents|Downloads|Library|Movies|Music|Pictures|Public|*.noindex) continue ;;
-        esac
-        id="$(_perf_file_id "$d")"; [[ -n "$id" ]] || id="$d"
-        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
-        seen="$seen$id"$'\n'
-        n="$(_perf_indexed "$d")" || true
-        [[ -n "$n" ]] || continue
-        asked=1
-        if (( n >= hot_min )); then
-            flagged=1
-            PERF_SPOTLIGHT_CODE+=("$d")
-            _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d") (hotspot in ~). Exclude it if you never search it with Spotlight" \
-                "System Settings > Spotlight > Search Privacy > + > $(_perf_tilde "$d")"
-        fi
-    done
+    local flagged=0 asked=0 seen=$'\n' changed apps=()
+    _perf_spotlight_scan store "$min" < <(perf_store_dirs)
+    _perf_spotlight_scan cache "$min" < <(perf_extra_exclude_dirs; perf_vm_dirs)
+    _perf_spotlight_scan worktrees "$min" < <(perf_worktree_dirs)
+    _perf_spotlight_scan code "$min" < <(perf_code_dirs)
+    _perf_spotlight_scan home "$hot_min" < <(_perf_home_dirs)
+    _perf_spotlight_scan appdata 1 < <(_perf_app_data_dirs)
+    # Two busy apps or more: the list to paste names their parent, one entry
+    # that also covers the apps installed later. One app stays as it is.
+    if (( ${#apps[@]} >= 2 )); then
+        PERF_SPOTLIGHT_CODE+=("$HOME/Library/Application Support")
+        _perf_add note "Spotlight: one entry covers those ${#apps[@]} apps and any installed later: exclude ~/Library/Application Support whole. Spotlight and Finder then find nothing inside it, which matters for an app that keeps documents there or searches its own data through Spotlight (some of Apple's do)" \
+            "System Settings > Spotlight > Search Privacy > + > ~/Library/Application Support"
+    elif (( ${#apps[@]} == 1 )); then
+        PERF_SPOTLIGHT_CODE+=("${apps[0]}")
+    fi
+    _perf_spotlight_scan system "$hot_min" < <(_perf_system_dirs)
     if (( asked == 1 && flagged == 0 )); then
         _perf_add ok "Spotlight: package stores and repo folders are out of the index"
+    fi
+    # Measured even when all is well: what Spotlight imported again in a day.
+    changed="$(_perf_changed /)" || true
+    if [[ "${changed:-0}" -gt 0 ]]; then
+        _perf_add ok "Spotlight: $changed indexed files changed in the last day"
     fi
     return 0
 }
@@ -849,8 +927,24 @@ _perf_check_time_machine() {
                     "tmutil addexclusion $(printf '%q' "$d")" _perf_fix_tm "$d" \
                     "tmutil removeexclusion $(printf '%q' "$d")" ;;
         esac
-    done < <(perf_store_dirs; perf_extra_exclude_dirs; perf_worktree_dirs)
-    (( bad == 0 )) && _perf_add ok "Time Machine: package stores are excluded"
+    done < <(perf_store_dirs; perf_extra_exclude_dirs)
+    # Not regenerable: a worktree holds uncommitted work and a VM disk holds
+    # volumes, so leaving one out of the backup is yours to say yes to.
+    while IFS= read -r d; do
+        [[ -n "$d" ]] || continue
+        id="$(_perf_file_id "$d")"; [[ -n "$id" ]] || id="$d"
+        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
+        seen="$seen$id"$'\n'
+        case "$(tmutil isexcluded "$d" 2>/dev/null)" in
+            "[Included]"*)
+                bad=1
+                _perf_add warn "Time Machine backs up $(_perf_tilde "$d")" \
+                    "tmutil addexclusion $(printf '%q' "$d")" _perf_fix_tm "$d" \
+                    "tmutil removeexclusion $(printf '%q' "$d")" confirm \
+                    "stops backing it up: uncommitted work in a worktree, the volumes on a container VM disk or a simulator's app data would no longer be in a backup" ;;
+        esac
+    done < <(perf_vm_dirs; perf_worktree_dirs)
+    (( bad == 0 )) && _perf_add ok "Time Machine: package stores and dev caches are excluded"
     return 0
 }
 
@@ -1098,7 +1192,7 @@ perf_spotlight_list() {
     echo "    System Settings > Spotlight > Search Privacy > +   then Cmd-Shift-G in the file dialog, paste one path, Enter"
     for d in ${PERF_SPOTLIGHT_STORES[@]+"${PERF_SPOTLIGHT_STORES[@]}"}; do echo "      $d"; done
     if (( m > 0 )); then
-        echo "    Only if you never search code with Spotlight:"
+        echo "    Only if you never search these with Spotlight (code, app data, toolchains):"
         for d in "${PERF_SPOTLIGHT_CODE[@]}"; do echo "      $d"; done
     fi
     echo "    Tip: for configurable stores or a worktrees folder, a name ending in .noindex (e.g. ~/worktrees.noindex) skips Spotlight permanently without System Settings"
@@ -1256,7 +1350,7 @@ _perf_yesno() {
 # flagged, and the count of things to change before and after.
 _perf_measure_again() {
     local before="$1" cmd i still; shift
-    perf_collect
+    _PERF_AGAIN=1 perf_collect
     print_step "Measured again"
     for cmd in "$@"; do
         still=false

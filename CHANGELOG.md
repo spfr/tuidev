@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`tuidev perf` expands macOS Spotlight and Time Machine coverage, discovers Spotlight hotspots, guides Search Privacy exclusions, and catches active daemon CPU spikes**: checks build caches (`GOCACHE`, Yarn, Deno, CocoaPods), Xcode/Simulator/Playwright/Cypress caches, container VM disks, version managers, worktree folders, and unexpected `~` Spotlight hotspots (`TUIDEV_PERF_HOTSPOT_MIN`); `tuidev perf --fix` offers a guided clipboard/Finder walkthrough with live `mdfind` verification, `.noindex` tips, active `%CPU` spike detection (`>= 50%`), and `.Spotlight-V100` bloat hints. [Performance](docs/performance.md#let-tuidev-check)
+- **`tuidev perf` expands macOS Spotlight and Time Machine coverage, discovers Spotlight hotspots, guides Search Privacy exclusions, and catches active daemon CPU spikes**: checks build caches (`GOCACHE`, Yarn, Deno, CocoaPods), Xcode/Simulator/Playwright/Cypress caches, container VM disks, version managers, worktree folders, and unexpected `~` Spotlight hotspots (`TUIDEV_PERF_HOTSPOT_MIN`); `tuidev perf --fix` offers a guided clipboard/Finder walkthrough with live `mdfind` verification, `.noindex` tips, and active `%CPU` spike detection (`>= 50%`, after the first hour). Leaving a worktrees folder, a container VM disk or Xcode's simulators out of Time Machine is a CONFIRM fix; stores and caches are SAFE. [Performance](docs/performance.md#let-tuidev-check)
+- **`tuidev perf` finds the app data Spotlight keeps importing**: app folders in `~/Library/Application Support` with 1,000 or more indexed files changed in a week (browser profiles, Electron caches; from two apps it suggests the whole folder), toolchains outside `~`, and how many files changed beside every Spotlight finding; `corespotlightd` and `spotlightknowledged` count as Spotlight's CPU. [Performance](docs/performance.md#let-tuidev-check)
 
 ## [3.34.0] - 2026-12-09
 

@@ -38,7 +38,10 @@ stub pnpm    'echo "pnpm $*" >> "'"$tmp"'/state/calls"'
 stub go      'echo "go $*" >> "'"$tmp"'/state/calls"'
 stub uv      'exit 1'
 stub npm     'exit 1'
-stub mdfind  'dir="$2"; f="'"$tmp"'/state/indexed.$(basename "$dir")"; [[ -f "$f" ]] && cat "$f" || echo 0'
+stub mdfind  'dir="$2"
+  if [[ "$3" != -count ]]; then for c in "$dir"/*/; do c="${c%/}"; f="'"$tmp"'/state/changed.$(basename "$c")"; [[ -f "$f" ]] && awk -v n="$(cat "$f")" -v c="$c" "BEGIN { for (i = 0; i < n; i++) print c \"/f\" i }"; done; exit 0; fi
+  k=indexed; case "$4" in *"ContentChangeDate >= \$time.now(-"*) k=changed ;; esac; f="'"$tmp"'/state/$k.$(basename "$dir")"; [[ -f "$f" ]] && cat "$f" || echo 0'
+stub mdutil  'echo "/:"; echo "	Indexing enabled."'
 stub tmutil  'case "$1" in
   destinationinfo) cat "'"$tmp"'/state/tm.dest" 2>/dev/null || echo "tmutil: No destinations configured." ;;
   isexcluded) if grep -qxF "$2" "'"$tmp"'/state/tm.excluded" 2>/dev/null; then echo "[Excluded]  $2"; else echo "[Included]  $2"; fi ;;
@@ -126,7 +129,7 @@ audit
     || fail "Spotlight is not a NEVER fix with its reason: $out"
 [[ "$out" != *"--fix does this): System Settings"* && "$out" != *"--fix asks at a terminal): System Settings"* ]] || fail "Spotlight offered as a fix --fix runs: $out"
 # The folders to add, as absolute paths on their own lines, ready to paste.
-[[ "$out" == *"Spotlight, by hand"*"System Settings > Spotlight > Search Privacy > +"*"Cmd-Shift-G"*$'\n'"      $HOME/Library/pnpm/store"$'\n'*"Only if you never search code with Spotlight:"$'\n'"      $HOME/workspace"$'\n'* ]] \
+[[ "$out" == *"Spotlight, by hand"*"System Settings > Spotlight > Search Privacy > +"*"Cmd-Shift-G"*$'\n'"      $HOME/Library/pnpm/store"$'\n'*"Only if you never search these with Spotlight (code, app data, toolchains):"$'\n'"      $HOME/workspace"$'\n'* ]] \
     || fail "no copy-paste list for Search Privacy: $out"
 [[ -z "$(find "$HOME" -name .metadata_never_index 2>/dev/null)" ]] || fail "the audit placed a never-index marker"
 # In the prompt for an agent the folders are written from ~, like every
@@ -182,7 +185,7 @@ grep -qE "^[0-9TZ:-]+	perf	tm	tmutil addexclusion $HOME/go/pkg/mod	0	-	-	tmutil 
 [[ "$(cat "$tmp/apply.txt")" == *"3 of 3 applied"*"Measured again"*"no longer flagged: tmutil addexclusion $HOME/go/pkg/mod"*"To change: "*" before, "*" now"* ]] \
     || fail "no before and after: $(cat "$tmp/apply.txt")"
 audit
-[[ "$out" == *"✓ Time Machine: package stores are excluded"* ]] || fail "excluded stores not fine: $out"
+[[ "$out" == *"✓ Time Machine: package stores and dev caches are excluded"* ]] || fail "excluded stores not fine: $out"
 pass "Time Machine: only with a destination; --fix asks, 'all' covers the SAFE fixes, it is logged and measured again; no terminal or a dry run changes nothing"
 
 # 5. Low Power Mode on the charger.
@@ -207,7 +210,9 @@ stub mdfind 'exit 1'
 audit
 [[ "$out" != *"Spotlight indexes"* && "$out" != *"Spotlight: "* ]] || fail "a failing mdfind produced a Spotlight line: $out"
 # shellcheck disable=SC2016
-stub mdfind 'dir="$2"; f="'"$tmp"'/state/indexed.$(basename "$dir")"; [[ -f "$f" ]] && cat "$f" || echo 0'
+stub mdfind 'dir="$2"
+  if [[ "$3" != -count ]]; then for c in "$dir"/*/; do c="${c%/}"; f="'"$tmp"'/state/changed.$(basename "$c")"; [[ -f "$f" ]] && awk -v n="$(cat "$f")" -v c="$c" "BEGIN { for (i = 0; i < n; i++) print c \"/f\" i }"; done; exit 0; fi
+  k=indexed; case "$4" in *"ContentChangeDate >= \$time.now(-"*) k=changed ;; esac; f="'"$tmp"'/state/$k.$(basename "$dir")"; [[ -f "$f" ]] && cat "$f" || echo 0'
 pass "a failing tool is skipped, not fatal"
 
 # 6c. ps's CPU time, in every form it prints: macOS MM:SS.ss (minutes past
@@ -481,7 +486,6 @@ echo 1 > "$tmp/state/powermode"
 echo "1000000000 950000000 50000000 95%" > "$tmp/state/df"
 printf 'com.apple.TimeMachine.2026-11-12-101010.local\n' > "$tmp/state/snapshots"
 # shellcheck disable=SC2016
-# shellcheck disable=SC2016
 stub tmutil 'case "$1" in
   destinationinfo) echo "tmutil: No destinations configured." ;;
   listlocalsnapshots) echo "Snapshots for disk /:"; cat "'"$tmp"'/state/snapshots" 2>/dev/null || true ;;
@@ -675,14 +679,21 @@ rm -f "$tmp/state/indexed.store" "$tmp/state/guide.calls" "$tmp/state/clipboard"
 pass "Spotlight guided walkthrough: Settings open, pbcopy, Finder reveal, and live re-check"
 
 # 21. Active daemon CPU spike: flagged immediately even when since-boot average
-#     is low or uptime is short, and Spotlight fix mentions .Spotlight-V100 bloat.
+#     is low; not in the first hour (the post-boot burst), not in the pass
+#     that measures again after a fix, and never with advice to erase the index.
 printf '%%CPU     TIME COMM\n85.0  0:30.00 /System/Library/Metadata.framework/Support/mds_stores\n 0.2  0:10.00 /System/Library/FSEvents.framework/Support/fseventsd\n' > "$tmp/state/ps"
+echo 7200 > "$tmp/state/uptime"
+audit
+[[ "$out" == *"⚠ Spotlight is using 85.0% CPU right now (active spike"* ]] \
+    || fail "active Spotlight CPU spike not flagged: $out"
+[[ "$out" != *"mdutil -E"* ]] || fail "the spike advises erasing the index: $out"
+_PERF_AGAIN=1 audit
+[[ "$out" != *"active spike"* ]] || fail "a spike was judged in the pass that measures again: $out"
 echo 1800 > "$tmp/state/uptime"
 audit
-[[ "$out" == *"⚠ Spotlight is using 85.0% CPU right now (active spike"* && "$out" == *".Spotlight-V100"* ]] \
-    || fail "active Spotlight CPU spike not flagged: $out"
+[[ "$out" != *"active spike"* ]] || fail "a spike was judged in the first hour after boot: $out"
 rm -f "$tmp/state/ps" "$tmp/state/uptime"
-pass "daemons: active CPU spike is flagged at any uptime with .Spotlight-V100 hint"
+pass "daemons: an active CPU spike is flagged after the first hour, not when measuring again, without erase advice"
 
 # 22. Time Machine covers extra dev caches, VM disks (including Apple container)
 #     & worktrees; git reports feature.manyFiles.
@@ -703,6 +714,73 @@ audit
 git config --global --unset feature.manyFiles
 rm -rf "$HOME/worktrees" "$HOME/.orbstack" "$HOME/Library/Application Support/com.apple.container" "$tmp/state/tm.dest"
 pass "Time Machine covers worktrees and VM disks (including Apple container); git reports feature.manyFiles"
+
+# 23. Time Machine tiers: a store or cache a command brings back is SAFE; a
+#     worktrees folder and a VM disk hold work, so those are CONFIRM.
+mkdir -p "$HOME/worktrees" "$HOME/.orbstack" "$HOME/.rustup" "$HOME/Library/Developer/CoreSimulator"
+echo "Name : Backup" > "$tmp/state/tm.dest"
+audit
+[[ "$out" == *"Time Machine backs up ~/Library/Developer/CoreSimulator"* ]] || fail "simulators not checked for Time Machine: $out"
+for i in "${!PERF_TITLE[@]}"; do
+    case "${PERF_TITLE[$i]}" in
+        "Time Machine backs up ~/worktrees"|"Time Machine backs up ~/.orbstack"|"Time Machine backs up ~/Library/Developer/CoreSimulator")
+            [[ "${PERF_TIER[$i]}" == confirm ]] || fail "${PERF_TITLE[$i]}: tier ${PERF_TIER[$i]}, wanted confirm" ;;
+        "Time Machine backs up ~/.rustup")
+            [[ "${PERF_TIER[$i]}" == safe ]] || fail "${PERF_TITLE[$i]}: tier ${PERF_TIER[$i]}, wanted safe" ;;
+    esac
+done
+[[ "$out" == *"Time Machine backs up ~/.rustup"* && "$out" == *"Time Machine backs up ~/worktrees"* ]] \
+    || fail "Time Machine did not flag the toolchain and the worktrees folder: $out"
+rm -rf "$HOME/worktrees" "$HOME/.orbstack" "$HOME/.rustup" "$HOME/Library/Developer/CoreSimulator" "$tmp/state/tm.dest"
+mkdir -p "$HOME/Library/Caches/go-build" "$HOME/.cargo/git"
+[[ "$(perf_store_dirs)" == *"/go-build"* && "$(perf_store_dirs)" == *"/.cargo/git"* ]] || fail "build caches are not in the store list: $(perf_store_dirs)"
+[[ "$(perf_store_dirs links)" != *"/go-build"* && "$(perf_store_dirs links)" != *"/.cargo/git"* ]] \
+    || fail "a build cache is asked about its volume: $(perf_store_dirs links)"
+rm -rf "$HOME/Library/Caches/go-build" "$HOME/.cargo"
+pass "Time Machine: caches are SAFE to exclude; worktrees, VM disks and simulators are CONFIRM; build caches skip the volume check"
+
+# 24. Spotlight: app data in ~/Library/Application Support is found by what
+#     changed in a week (1000+ files), however large a quiet folder is;
+#     Apple's own folders are left alone; a quiet ~ hotspot says so.
+mkdir -p "$HOME/Library/Application Support/Browser" "$HOME/Library/Application Support/Small" \
+    "$HOME/Library/Application Support/com.apple.sharedfilelist" "$HOME/Library/Application Support/AddressBook" "$HOME/Android"
+echo 80000 > "$tmp/state/indexed.Browser"; echo 3700 > "$tmp/state/changed.Browser"
+echo 90000 > "$tmp/state/indexed.Small"; echo 900 > "$tmp/state/changed.Small"
+echo 90000 > "$tmp/state/indexed.com.apple.sharedfilelist"; echo 5000 > "$tmp/state/changed.com.apple.sharedfilelist"
+echo 90000 > "$tmp/state/indexed.AddressBook"; echo 5000 > "$tmp/state/changed.AddressBook"
+echo 25000 > "$tmp/state/indexed.Android"
+echo 5000 > "$tmp/state/indexed.store"; echo 12 > "$tmp/state/changed.store"
+audit
+[[ "$out" == *"Spotlight indexes 80000 files in ~/Library/Application Support/Browser (app data), 3700 changed in the last week"* ]] \
+    || fail "app data hotspot, with its churn, not found: $out"
+[[ "$out" != *"Application Support/Small"* && "$out" != *"com.apple.sharedfilelist"* && "$out" != *"AddressBook"* ]] \
+    || fail "a quiet or an Apple app-data folder was flagged: $out"
+[[ "$out" == *"~/Android (hotspot in ~), none changed in the last day (low priority)"* ]] \
+    || fail "a quiet hotspot is not marked low priority: $out"
+[[ "$out" == *"files in ~/Library/pnpm/store, a package store no one searches, 12 changed in the last day"* ]] \
+    || fail "a store's churn is not shown: $out"
+[[ " ${PERF_SPOTLIGHT_CODE[*]} " == *"Application Support/Browser "* ]] || fail "one busy app is not in the optional Search Privacy list"
+[[ "$out" != *"exclude ~/Library/Application Support whole"* ]] || fail "the whole folder was suggested for one app: $out"
+# Two busy apps: the list to paste names the parent, once, in their place.
+mkdir -p "$HOME/Library/Application Support/Editor"
+echo 30000 > "$tmp/state/indexed.Editor"; echo 2000 > "$tmp/state/changed.Editor"
+audit
+[[ "$out" == *"Application Support/Browser (app data)"* && "$out" == *"Application Support/Editor (app data)"* \
+    && "$out" == *"one entry covers those 2 apps and any installed later: exclude ~/Library/Application Support whole"* ]] \
+    || fail "two busy apps: the whole folder is not suggested: $out"
+[[ "$out" == *$'\n'"      $HOME/Library/Application Support"$'\n'* && " ${PERF_SPOTLIGHT_CODE[*]} " != *"Application Support/Browser"* ]] \
+    || fail "two busy apps: the list to paste does not name the parent in their place: $out"
+rm -rf "$HOME/Library/Application Support" "$HOME/Android"
+rm -f "$tmp/state/indexed."* "$tmp/state/changed."*
+pass "Spotlight: app data chosen by a week's changes, the whole folder from two apps; Apple's folders skipped; quiet hotspots low priority"
+
+# 25. Spotlight's other daemons (corespotlightd, spotlightknowledged) count
+#     as Spotlight: 4 x 30 min in 10 h is 20% of a core.
+printf '     TIME COMM\n 30:00.00 /S/L/Metadata.framework/Support/mds\n 30:00.00 /S/L/Metadata.framework/Support/mds_stores\n 30:00.00 /S/L/Metadata.framework/Support/corespotlightd\n 30:00.00 /usr/libexec/spotlightknowledged.updater\n' > "$tmp/state/ps"
+audit
+[[ "$out" == *"⚠ Spotlight has used 20.0% of a core since boot"* ]] || fail "corespotlightd and spotlightknowledged are not counted as Spotlight: $out"
+rm -f "$tmp/state/ps"
+pass "daemons: corespotlightd and spotlightknowledged count as Spotlight"
 
 echo ""
 echo "All perf lib tests passed."
