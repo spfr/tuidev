@@ -170,7 +170,7 @@ check` and `tuidev update` skip those packs. `suggest_key=` is the key that
 accepts zsh's grey suggestion (`--suggest-key right|tab`,
 [profiles.md](profiles.md)); it is there once chosen, and every later run and
 update keeps it. When an update finds packs that
-the profile gained since your install, a `full` profile installs them and adds them to `extra_packs=`; any other prints `Add them anytime: tuidev
+the profile gained since your install, a `full` profile installs them and adds them to `extra_packs=` (as an update re-runs a pack: a container runtime is installed, not started); any other prints `Add them anytime: tuidev
 install --pack a --pack b`; that run names only those packs, so exclusions stay
 as they are.
 

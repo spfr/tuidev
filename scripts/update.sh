@@ -1380,7 +1380,9 @@ install_new_packs() {
             continue
         fi
         print_step "installing the new pack: $p"
-        ( set +u; pack_run "$p" ) || print_warning "pack $p reported an error (continuing)"
+        # As an update re-runs a pack (TUIDEV_REAPPLY=1): installed, but a
+        # container runtime is not started from inside an update.
+        ( set +u; TUIDEV_REAPPLY=1; export TUIDEV_REAPPLY; pack_run "$p" ) || print_warning "pack $p reported an error (continuing)"
         tuidev_manifest_record pack "$p" || true
         _profile_record_pack "$p" \
             || print_warning "could not record $p in $TUIDEV_PROFILE_FILE_DEFAULT (continuing; the next update offers it again)"
