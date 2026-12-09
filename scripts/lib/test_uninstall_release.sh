@@ -125,5 +125,34 @@ tools_setup; tools_run n
 [[ -L "$HOME/.local/bin/hunk" && -f "$HOME/.local/bin/herdr" ]] || fail "n: a tool was removed"
 pass "uninstall tools: a plain file at a recorded path is kept as not tuidev's (y and n); our link and a plain herdr still go on y"
 
+# 4b. A tree recorded under another data dir (XDG_DATA_HOME was set at
+# install) and its link go on y and are listed on n; a recorded dir outside
+# any tuidev/ data dir is not ours.
+xdg_setup() {
+    rm -rf "$HOME"; mkdir -p "$HOME/.local/bin" "$HOME/xdg/tuidev/nvim/bin" "$HOME/mine"
+    printf '#!/bin/sh\n' > "$HOME/xdg/tuidev/nvim/bin/nvim"
+    ln -s "$HOME/xdg/tuidev/nvim/bin/nvim" "$HOME/.local/bin/nvim"
+    mkdir -p "$TUIDEV_STATE_DIR"
+    printf 'tool %s/.local/bin/nvim\ntool %s/xdg/tuidev/nvim\ntool %s/mine\n' "$HOME" "$HOME" "$HOME" > "$TUIDEV_STATE_DIR/manifest"
+}
+xdg_setup
+PATH="$tmp/psstub:$PATH" bash "$tree/uninstall.sh" --all </dev/null > "$tmp/log" 2>&1 || fail "uninstall (other data dir): $(tail -8 "$tmp/log")"
+[[ ! -e "$HOME/xdg/tuidev/nvim" && ! -L "$HOME/.local/bin/nvim" ]] || fail "y: a tree under another data dir, or its link, stayed: $(cat "$tmp/log")"
+[[ -d "$HOME/mine" && "$(cat "$tmp/log")" == *"kept $HOME/mine (not tuidev's any more)"* ]] || fail "y: a recorded dir outside a tuidev/ data dir was removed or not said: $(cat "$tmp/log")"
+xdg_setup
+printf 'yn' | PATH="$tmp/psstub:$PATH" bash "$tree/uninstall.sh" > "$tmp/log" 2>&1 || fail "uninstall n (other data dir): $(tail -8 "$tmp/log")"
+[[ "$(cat "$tmp/log")" == *"kept $HOME/xdg/tuidev/nvim (rm -rf "* && "$(cat "$tmp/log")" == *"kept $HOME/.local/bin/nvim (rm "* && -d "$HOME/xdg/tuidev/nvim" ]] \
+    || fail "n: the tree under another data dir was not listed as kept: $(cat "$tmp/log")"
+pass "uninstall tools: a tree recorded under another XDG_DATA_HOME and its link go (y) or are listed (n); a dir elsewhere is not ours"
+
+# 5. Herdr's plugin unlink with no server running: a plain line, not Herdr's JSON.
+rm -rf "$HOME"; mkdir -p "$HOME/.local/bin" "$HOME/.local/lib/tuidev/herdr-plugins/tuidev-link" "$TUIDEV_STATE_DIR"
+printf '#!/bin/sh\necho "{\\"id\\":\\"cli:plugin\\",\\"error\\":{\\"code\\":\\"server_not_running\\"}}"; exit 1\n' > "$HOME/.local/bin/herdr"
+chmod +x "$HOME/.local/bin/herdr"; : > "$TUIDEV_STATE_DIR/manifest"
+PATH="$tmp/psstub:$PATH" bash "$tree/uninstall.sh" --all </dev/null > "$tmp/log" 2>&1 || fail "uninstall (herdr plugin): $(tail -8 "$tmp/log")"
+[[ "$(cat "$tmp/log")" == *"no Herdr server is running to unlink the tuidev.link plugin from"* && "$(cat "$tmp/log")" != *'{"id"'* ]] \
+    || fail "the unlink with no Herdr server: $(cat "$tmp/log")"
+pass "uninstall: Herdr's plugin unlink with no server says so in a line, not Herdr's JSON"
+
 echo ""
 echo "All uninstall release tests passed."

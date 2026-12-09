@@ -231,7 +231,16 @@ fi
 if [[ -d "$TUIDEV_LIB_DIR/herdr-plugins/tuidev-link" ]]; then
     herdr_bin="$(herdr_direct_path)"; [[ -x "$herdr_bin" ]] || herdr_bin="herdr"
     if command_exists "$herdr_bin"; then
-        run_cmd "$herdr_bin" plugin unlink tuidev.link || true
+        if [[ "$DRY_RUN" == true ]]; then
+            run_cmd "$herdr_bin" plugin unlink tuidev.link
+        elif ! hp_out="$("$herdr_bin" plugin unlink tuidev.link 2>&1 < /dev/null)"; then
+            # Herdr answers in JSON; its plugin list lives in the server.
+            case "$hp_out" in
+                *server_not_running*) print_info "no Herdr server is running to unlink the tuidev.link plugin from; if a server you start still lists it: herdr plugin unlink tuidev.link" ;;
+                *not_found*|*"not linked"*|*"no plugin"*) ;;
+                *) print_warning "herdr plugin unlink tuidev.link failed: $(printf '%s' "$hp_out" | head -n 1)" ;;
+            esac
+        fi
     fi
 fi
 # The agent detection overrides tuidev wrote (their first line says so);
@@ -473,19 +482,42 @@ fi
 # and every client, without a binary. Then only the command is printed.
 # herdr-core's records (scripts/lib/herdr_core.sh) include a link and, on
 # macOS, its bundle dir; `hc` and the bundle go only once its binary has.
+# _tool_tree PATH: PATH is a tree reltree.sh unpacked, recorded as a tool:
+# under this data dir's tuidev/, or under a tuidev/ dir of a data dir the
+# install had (XDG_DATA_HOME set differently then).
+_tool_tree() {
+    case "$1" in
+        "${XDG_DATA_HOME:-$HOME/.local/share}"/tuidev/?*) return 0 ;;
+        */tuidev/*/*) return 1 ;;
+        /?*/tuidev/?*) grep -qxF -- "$1" <<< "$M_TOOLS" ;;
+        *) return 1 ;;
+    esac
+}
+# _tool_link LINK: LINK points into one of those trees.
+_tool_link() {
+    local t tree
+    t="$(readlink "$1")"
+    case "$t" in "${XDG_DATA_HOME:-$HOME/.local/share}"/tuidev/?*) return 0 ;; esac
+    while IFS= read -r tree; do
+        if [[ -n "$tree" ]] && _tool_tree "$tree"; then
+            case "$t" in "$tree"/?*) return 0 ;; esac
+        fi
+    done <<< "$M_TOOLS"
+    return 1
+}
 _remove_tool() {
-    local path="$1" tools="${XDG_DATA_HOME:-$HOME/.local/share}/tuidev"
+    local path="$1"
     if herdr_core_is_tool "$path"; then
         herdr_core_remove_tool "$path"
         return 0
     fi
     # A tree unpacked from a release (hunk, nvim: reltree.sh) and its links.
     if [[ -d "$path" && ! -L "$path" ]]; then
-        case "$path" in "$tools"/?*) run_cmd rm -rf "$path"; done_msg "removed $path" ;; esac
+        if _tool_tree "$path"; then run_cmd rm -rf "$path"; done_msg "removed $path"; else _tool_not_ours "$path"; fi
         return 0
     fi
     if [[ -L "$path" ]]; then
-        case "$(readlink "$path")" in "$tools"/*) run_cmd rm -f "$path"; done_msg "removed $path" ;; esac
+        if _tool_link "$path"; then run_cmd rm -f "$path"; done_msg "removed $path"; else _tool_not_ours "$path"; fi
         return 0
     fi
     # The only tool recorded as a plain file is Herdr's release binary; any
@@ -506,13 +538,12 @@ _tool_not_ours() {
     return 0
 }
 _print_kept_tool() {
-    local tools="${XDG_DATA_HOME:-$HOME/.local/share}/tuidev"
     if herdr_core_is_tool "$1"; then
         :
     elif [[ -L "$1" ]]; then
-        case "$(readlink "$1")" in "$tools"/*) ;; *) _tool_not_ours "$1"; return 0 ;; esac
+        _tool_link "$1" || { _tool_not_ours "$1"; return 0; }
     elif [[ -d "$1" ]]; then
-        case "$1" in "$tools"/?*) ;; *) _tool_not_ours "$1"; return 0 ;; esac
+        _tool_tree "$1" || { _tool_not_ours "$1"; return 0; }
     elif [[ -f "$1" && "${1##*/}" != herdr ]]; then
         _tool_not_ours "$1"; return 0
     fi
