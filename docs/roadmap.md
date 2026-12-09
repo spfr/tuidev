@@ -1,6 +1,6 @@
 # Roadmap
 
-*As of 8 December 2026 (3.32.3).*
+*As of 8 December 2026 (3.32.4).*
 
 What already works for running agents anywhere and seeing what they do, what comes next, what tuidev will deliberately not do, and which outside projects it watches. The why behind these choices is in [VISION.md](../VISION.md).
 
@@ -32,7 +32,7 @@ What already works for running agents anywhere and seeing what they do, what com
 ## Next
 
 - **Read the shared status signal.** The Program Status Protocol ([OSC 7501](https://github.com/ghostty-org/ghostty/pull/14560)) lets a program tell its terminal whether it is idle, working, blocked on the user, done or failed. Claude Code and [Codex](https://github.com/openai/codex/pull/52725) emit it, and herdr-core stores it. tuidev intends to read it, so agent state works under any terminal that carries it, not only under the hosts it integrates with today. No date.
-- **Finish the checks on real hardware** that [remote.md](remote.md#herdrs-phone-app-agents-hc) lists as open: a mirrored pane getting its size back when the phone app lets go, so far checked only with a stand-in viewer (mirrors are experimental and off by default), herdr-core's login item across a real logout and login, herdr-core on Linux with a real core, and the pack's first install of herdr-core and its `herdr-core update` on a clean machine.
+- **Finish the checks on real hardware** that [remote.md](remote.md#herdrs-phone-app-agents-hc) lists as open: a mirrored pane getting its size back when the phone app lets go, so far checked only with a stand-in viewer (mirrors are experimental and off by default), herdr-core's login item across a real logout and login, herdr-core on Linux with a real core, and the pack's first install of herdr-core on a clean machine.
 - **Keep host glue thin.** `agents` holds the logic, and a host (Herdr, the menu bar) supplies panes and a place to show state, so a host that does something better can take it over and tuidev's version can go.
 
 Open to contributions: a `bubblewrap` backend for `sbx` on Linux, and wider `dnf` and `pacman` coverage ([CONTRIBUTING.md](../CONTRIBUTING.md#where-changes-go)).

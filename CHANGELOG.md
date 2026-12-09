@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.32.4] - 2026-12-08
+
+### Changed
+
+- **herdr-core's update through tuidev is checked on a real Mac.** `tuidev update` from 3.32.1 to 3.32.3 left `tuidev check` with no warnings, and `tuidev update --packages` updated a herdr-core from Herdr's installer from 0.1.21 to 0.1.23 and restarted its core. The pack's first install on a clean machine is still open. [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+
 ## [3.32.3] - 2026-12-08
 
 ### Added
