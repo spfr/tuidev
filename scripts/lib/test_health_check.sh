@@ -261,6 +261,31 @@ printf 'four\n' > "$FAN/tuidev-fan.swift"; : > "$FAN/sudo.log"; cp "$BUILT" "$tm
 out="$(TUIDEV_CONFIGS_ONLY=1 cooling cooling_run)"
 [[ "$out" == *"never does: tuidev install --pack cooling"* && "$out" != *"⚠"* && ! -s "$FAN/sudo.log" ]] || fail "configs only: $out $(cat "$FAN/sudo.log")"
 cmp -s "$BUILT" "$tmp/built.before" || fail "configs only: tuidev-fan was built"
+# The tmux pack under TUIDEV_CONFIGS_ONLY=1: TPM is there but a plugin is
+# missing; install_plugins (a download) is not run. Without it, it is.
+TM="$tmp/tmux"; mkdir -p "$TM/tpm/.git" "$TM/tpm/bin"
+printf '#!/bin/sh\necho ran >> "%s/calls"\n' "$TM" > "$TM/tpm/bin/install_plugins"; chmod +x "$TM/tpm/bin/install_plugins"
+tmux_plugins() (   # tmux_plugins [ENV=1]: _tmux_bootstrap_plugins with a stand-in TPM under $TM
+    set +eu
+    # shellcheck source=../install/packs/tmux.sh disable=SC1091
+    . "$LIB_DIR/../install/packs/tmux.sh" >/dev/null 2>&1
+    set +e
+    mkdir -p "$TM/home/.config/tmux/plugins"; rm -rf "$TM/home/.config/tmux/plugins/tpm"; ln -s "$TM/tpm" "$TM/home/.config/tmux/plugins/tpm"
+    # shellcheck disable=SC2329  # called by the pack
+    _tmux_tpm_run() { shift; "$@"; }
+    # shellcheck disable=SC2329
+    command_exists() { return 0; }
+    # shellcheck disable=SC2329
+    tuidev_manifest_record() { :; }
+    [[ -n "${1:-}" ]] && export TUIDEV_CONFIGS_ONLY=1
+    DRY_RUN=false HOME="$TM/home" _tmux_bootstrap_plugins </dev/null 2>&1
+)
+: > "$TM/calls"
+tmux_plugins configs >/dev/null
+[[ ! -s "$TM/calls" ]] || fail "tmux configs only: install_plugins ran with a plugin missing"
+tmux_plugins >/dev/null
+[[ "$(cat "$TM/calls")" == ran ]] || fail "tmux: install_plugins did not run without TUIDEV_CONFIGS_ONLY (the configs-only case proves nothing)"
+pass "tmux pack: TUIDEV_CONFIGS_ONLY=1 with TPM present and a plugin missing runs no install_plugins; a normal run does"
 printf 'three\n' > "$FAN/tuidev-fan.swift"
 # That build installed by hand after all: current, with no further step.
 cp "$FAN/lib/fan/tuidev-fan" "$FAN/bin"
