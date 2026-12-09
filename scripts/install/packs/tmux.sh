@@ -99,6 +99,8 @@ _tmux_bootstrap_plugins() {
     fi
     if [[ -d "$tpm_dir/.git" ]]; then
         print_success "tpm (already present)"
+    elif [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 ]]; then
+        return 0   # tuidev check --fix re-applies configs only: no clone
     else
         print_step "installing TPM (tmux plugin manager)"
         _tmux_tpm_run 120 git clone --quiet --depth 1 https://github.com/tmux-plugins/tpm "$tpm_dir" \
@@ -115,6 +117,8 @@ _tmux_bootstrap_plugins() {
             print_success "tmux plugins (already present)"
             return 0
         fi
+        # tuidev check --fix re-applies configs only: no plugin download.
+        [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 ]] && return 0
         print_step "installing tmux plugins (resurrect, continuum)"
         _tmux_tpm_run 120 "$tpm_dir/bin/install_plugins" >/dev/null 2>&1 \
             || {

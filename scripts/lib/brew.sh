@@ -154,6 +154,8 @@ brew_install_formula() {
         # it: installing would conflict or shadow what the user chose.
         print_success "$f (\`$bin\` already provided by $(command -v "$bin"))"
         tuidev_record_outcome pkg_existing "$f"
+    elif [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 ]]; then
+        return 0   # tuidev check --fix re-applies configs only: no installs
     else
         print_step "installing $f"
         if run_cmd brew install "$f"; then
@@ -180,6 +182,8 @@ brew_install_cask() {
     elif { bin="$(tuidev_cask_binary "$c")"; [[ -n "$bin" ]] && _brew_cmd_provided "$bin"; }; then
         print_success "$c (\`$bin\` already installed at $(command -v "$bin") — keeping it)"
         tuidev_record_outcome pkg_existing "$c"
+    elif [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 ]]; then
+        return 0   # tuidev check --fix re-applies configs only: no installs
     elif ! command_exists brew; then
         print_warning "Homebrew not found — skipping app $c (install from https://brew.sh)"
         return 1

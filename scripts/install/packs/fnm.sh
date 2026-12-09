@@ -41,6 +41,8 @@ _fnm_ensure_node() {
         print_success "fnm already manages a Node version"
         return 0
     fi
+    # tuidev check --fix re-applies configs only: no download.
+    [[ "${TUIDEV_CONFIGS_ONLY:-}" != 1 ]] || return 0
 
     print_step "installing latest LTS Node via fnm"
     "$fnm_bin" install --lts || {

@@ -149,10 +149,14 @@ g="$(grep -nx -- "--user enable tuidev-memguard.service" "$SCTL_LOG" | head -1 |
 k="$(grep -nx -- "--user restart tuidev-memguard.service" "$SCTL_LOG" | head -1 | cut -d: -f1)"
 { [[ -n "$r" && -n "$e" && -n "$g" && -n "$k" ]] && [[ "$r" -lt "$e" && "$r" -lt "$g" && "$g" -lt "$k" ]]; } \
     || fail "not reload, enable --now the timer, enable then restart the guard: $(cat "$SCTL_LOG")"
-if grep -q -- "tuidev-sample.service" "$SCTL_LOG"; then fail "the sampler's one-shot service was touched: $(cat "$SCTL_LOG")"; fi
+# One sample at once (launchd's RunAtLoad on macOS), not waited for, after the
+# timer; the one-shot service is otherwise the timer's.
+o="$(grep -nx -- "--user start --no-block tuidev-sample.service" "$SCTL_LOG" | head -1 | cut -d: -f1)"
+[[ -n "$o" && "$o" -gt "$e" ]] || fail "no sample started at once after the timer: $(cat "$SCTL_LOG")"
+if grep -- "tuidev-sample.service" "$SCTL_LOG" | grep -vqx -- "--user start --no-block tuidev-sample.service"; then fail "the sampler's one-shot service was touched otherwise: $(cat "$SCTL_LOG")"; fi
 grep -qF "sudo loginctl enable-linger $USER" <<< "$out" || fail "no linger command: $out"
 grep -q "AGENTS_SAMPLER=0" <<< "$out" || fail "no off switch printed: $out"
-pass "Linux: sampler timer and service, guard service installed as shipped, recorded; reload, enable --now the timer, enable and restart the guard; linger off says how"
+pass "Linux: sampler timer and service, guard service installed as shipped, recorded; reload, enable --now the timer, one sample at once, enable and restart the guard; linger off says how"
 
 # The units: a one-shot `agents sample --scheduled` every minute; the guard
 # restarted when it fails, never after it exits 0 (AGENTS_MEM_GUARD=off).

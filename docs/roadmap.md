@@ -1,6 +1,6 @@
 # Roadmap
 
-*As of 8 December 2026 (3.32.2).*
+*As of 9 December 2026 (3.32.6).*
 
 What already works for running agents anywhere and seeing what they do, what comes next, what tuidev will deliberately not do, and which outside projects it watches. The why behind these choices is in [VISION.md](../VISION.md).
 
@@ -11,7 +11,8 @@ What already works for running agents anywhere and seeing what they do, what com
 - One-line install with interactive prerequisite bootstrap (Homebrew and Xcode Command Line Tools on macOS), pack customization, dry-run preview, automatic post-install health verification, a recorded manifest, `tuidev update` with rollback, and `tuidev uninstall` ([profiles.md](profiles.md), [updating.md](updating.md)).
 - Profiles for a Mac you sit at, a headless box that stays on and a bare shell ([profiles.md](profiles.md)).
 - Another machine's ports, links and files here, over plain ssh: `agents map`, `agents forward`, and Ctrl-click in a Herdr pane ([remote.md](remote.md#remote-feels-local-ports-links-and-files)).
-- Agents on the phone through Herdr's phone app: `agents hc run`, opt-in hosting of a plain `claude`, and herdr-core kept running on macOS and on an always-on Linux box ([remote.md](remote.md#herdrs-phone-app-agents-hc)).
+- Agents on the phone through Herdr's phone app: `agents hc run`, opt-in hosting of a plain `claude`, and herdr-core installed (its release checked, never piped into a shell), kept current by `tuidev update` and kept running on macOS and on an always-on Linux box ([remote.md](remote.md#herdrs-phone-app-agents-hc)).
+- An update that heals what `tuidev check` would flag after it: configs left behind the files, a stale Herdr detection override, a Herdr server on an older binary, and packs added to `--profile full` since the install ([updating.md](updating.md)).
 
 **See everything they do.**
 
@@ -31,7 +32,7 @@ What already works for running agents anywhere and seeing what they do, what com
 ## Next
 
 - **Read the shared status signal.** The Program Status Protocol ([OSC 7501](https://github.com/ghostty-org/ghostty/pull/14560)) lets a program tell its terminal whether it is idle, working, blocked on the user, done or failed. Claude Code and [Codex](https://github.com/openai/codex/pull/52725) emit it, and herdr-core stores it. tuidev intends to read it, so agent state works under any terminal that carries it, not only under the hosts it integrates with today. No date.
-- **Finish the checks on real hardware** that [remote.md](remote.md#herdrs-phone-app-agents-hc) lists as open: a mirrored pane getting its size back when the phone app lets go, so far checked only with a stand-in viewer (mirrors are experimental and off by default), herdr-core's login item across a real logout and login, and herdr-core on Linux with a real core.
+- **Finish the checks on real hardware** that [remote.md](remote.md#herdrs-phone-app-agents-hc) lists as open: a mirrored pane getting its size back when the phone app lets go, so far checked only with a stand-in viewer (mirrors are experimental and off by default), and herdr-core's login item across a real logout and login.
 - **Keep host glue thin.** `agents` holds the logic, and a host (Herdr, the menu bar) supplies panes and a place to show state, so a host that does something better can take it over and tuidev's version can go.
 
 Open to contributions: a `bubblewrap` backend for `sbx` on Linux, and wider `dnf` and `pacman` coverage ([CONTRIBUTING.md](../CONTRIBUTING.md#where-changes-go)).

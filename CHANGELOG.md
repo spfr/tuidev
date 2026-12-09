@@ -11,6 +11,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The prompt marks whether a project pins its runtime version.** After the Node, Ruby, Python and Java versions,  when a version file such as `.nvmrc` or `mise.toml` picks it,  when none does; Ruby's version is now shown, and Java's, Go's and Rust's only in a project's folder. [Version pins in the prompt](docs/toolbox.md#version-pins-in-the-prompt)
 
+## [3.32.6] - 2026-12-09
+
+### Fixed
+
+- **`tuidev update` lists what its packs left for you to do by hand at the end**, as an install does; the packs it re-ran or added printed those steps only in passing. [Updating](docs/updating.md#everything-else-updatesh-does)
+- **On macOS a plain `herdr-core` file in `~/.local/bin` is taken for your own build and left alone**, not updated as Herdr's release; on Linux, where the two can't be told apart, the update question says Herdr's release replaces it. [herdr-core](docs/updating.md#herdr-core)
+- **`tuidev uninstall` removes a tool tree recorded under another `XDG_DATA_HOME`** instead of passing over it without a word. [Uninstall](docs/updating.md#uninstall)
+- **herdr-core's Linux install no longer hands its report pipe to the binary it runs.**
+- **A fresh Linux install no longer ends with "no sampler has run yet"**: the monitoring pack takes one sample as it enables the timer, as the LaunchAgent does on macOS, so the install's own check finds it. [Memory guard](docs/agent-workflows.md#memory-guard-agents-mem)
+- **`tuidev uninstall` with no Herdr server running says how to unlink the `tuidev.link` plugin later**, instead of printing Herdr's JSON error. [Uninstall](docs/updating.md#uninstall)
+
+### Changed
+
+- **A full install was run for real on Linux**, on a Raspberry Pi 5 (Debian 13, with systemd) and in an Ubuntu 24.04 container: the herdr, herdr-core, Neovim and hunk releases installed with their sha256 checked, herdr-core's timer started a real core, `tuidev check` passed, `tuidev update` re-ran clean and `tuidev uninstall` removed them. [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+
+## [3.32.5] - 2026-12-08
+
+### Fixed
+
+- **`tuidev check --fix` no longer downloads missing tmux plugins**; with configs one release behind it re-applies configs only, as documented. [Updating](docs/updating.md)
+- **`tuidev uninstall` keeps a file you put where tuidev's link was** (an nvim AppImage over `~/.local/bin/nvim`, say) and says so, instead of removing it in the tools step. [Updating](docs/updating.md)
+- **A pack that `tuidev update` adds to a full install no longer starts a container runtime**; it installs it and prints how to start it, as an update does for the packs you had. [Profiles](docs/profiles.md)
+- **herdr-core's install checks the signature of the binary it runs as well as `Herdr Core.app`'s.** [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+
+### Changed
+
+- **The pack's first install of herdr-core is checked against the real release** on a Mac. [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+
+## [3.32.4] - 2026-12-08
+
+### Changed
+
+- **herdr-core's update through tuidev is checked on a real Mac.** `tuidev update` from 3.32.1 to 3.32.3 left `tuidev check` with no warnings, and `tuidev update --packages` updated a herdr-core from Herdr's installer from 0.1.21 to 0.1.23 and restarted its core. The pack's first install on a clean machine is still open. [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+
+## [3.32.3] - 2026-12-08
+
+### Added
+
+- **`--pack herdr-core` installs herdr-core.** It follows Herdr's own install steps without piping its script into a shell: the release manifest from `releases.herdr.dev`, the archive checked against its sha256, and on a Mac only `Herdr Core.app` after `codesign` accepts Herdr's signature. `tuidev update --packages` runs `herdr-core update`, and `tuidev uninstall` never removes one a core runs from. [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+- **Neovim and hunk on Linux.** Where the package manager has no hunk or only an nvim older than 0.11.2, the packs install the upstream release, checked against its GitHub digest and swapped in whole. [Neovim](docs/nvim.md)
+
+### Fixed
+
+- **`tuidev check` no longer says the configs are a release behind after an update.** An update that stops before its configs (`--repo`, a pull by hand, a failed step) now says so and how to finish, and `tuidev check --fix` runs `tuidev update --configs` for you, configs only: no package step, release download or sudo. [Updating](docs/updating.md)
+- **Herdr's checks heal themselves.** The sampler rebuilds a detection override Herdr's newer manifests left behind, `tuidev check --fix` hands a Herdr server on an old binary over (and attests a herdr it installed), and an update re-syncs both. [Agent detection overrides](docs/agent-workflows.md#agent-detection-overrides)
+- **A full install picks up packs added to `--profile full`.** `tuidev update` installs them, except those you left out with `--without`. [Profiles](docs/profiles.md)
+- **A failed `notify.sh` install is reported again**, and copying `tuidev` or `notify.sh` can no longer stop an update before it records its version. [Updating](docs/updating.md)
+
 ## [3.32.2] - 2026-12-08
 
 ### Changed

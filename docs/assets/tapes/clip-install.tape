@@ -60,11 +60,13 @@ Wait+Line@10s /Toggle \/ Enter to confirm:/
 Sleep 2500ms
 
 # --profile full has every pack; leave plain Vim out (Neovim is enough): the
-# wizard redraws with vim unchecked.
+# wizard redraws with vim unchecked. (Only the prompt line can be waited on:
+# VHS's Screen match does not see the redrawn list.)
 Type "vim"
 Sleep 300ms
 Enter
-Wait+Line@10s /\[ \] vim /
+Sleep 1500ms
+Wait+Line@10s /Toggle \/ Enter to confirm:/
 Sleep 2500ms
 
 # A bare Enter confirms the picks; get.sh then asks before it changes anything.

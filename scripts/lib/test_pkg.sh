@@ -87,6 +87,16 @@ grep -q 'apt-get install' "$log" && fail "DRY_RUN ran apt-get"
 tuidev_manifest_has apt jq && fail "DRY_RUN recorded"
 pass "apt: DRY_RUN changes nothing"
 
+# TUIDEV_CONFIGS_ONLY=1 (tuidev check --fix re-applying configs): nothing
+# installed, no package manager or sudo asked anything, quiet, status 0.
+stub sudo
+: > "$log"
+out="$(TUIDEV_CONFIGS_ONLY=1 PATH="$tmp/bin:$SYS_PATH" pkg_install jq nosuch 2>&1)" || fail "configs only: pkg_install failed: $out"
+[[ ! -s "$log" && -z "$out" ]] || fail "configs only: something ran or was said: $(cat "$log") $out"
+tuidev_manifest_has apt jq && fail "configs only: recorded a package"
+unstub sudo
+pass "TUIDEV_CONFIGS_ONLY: pkg_install installs nothing, asks no manager or sudo, and is quiet"
+
 # Not root and no passwordless sudo: print the commands, never prompt.
 # shellcheck disable=SC2329,SC2317
 id() { echo 1000; }
@@ -226,6 +236,17 @@ tuidev_manifest_has cask ghostty && fail "pre-existing Ghostty.app recorded in m
     [[ "$TUIDEV_OUTCOME_PKG_EXISTING" == *ghostty* ]]
 ) || fail "TUIDEV_OUTCOME_PKG_EXISTING did not record ghostty"
 pass "brew_install_cask detects pre-installed Ghostty.app without running brew or recording manifest"
+
+# TUIDEV_CONFIGS_ONLY=1: a missing formula or cask is not installed, quietly.
+: > "$log"
+# shellcheck disable=SC2329,SC2317
+out="$(is_macos() { return 0; }; brew_has_formula() { return 1; }; brew_has_cask() { return 1; }
+       TUIDEV_CONFIGS_ONLY=1 TUIDEV_APP_DIRS="$tmp/none" PATH="$tmp/bin:$SYS_PATH" brew_install_formula nosuchtool 2>&1
+       TUIDEV_CONFIGS_ONLY=1 TUIDEV_APP_DIRS="$tmp/none" PATH="$tmp/bin:$SYS_PATH" brew_install_cask nosuchapp 2>&1)"
+grep -q 'brew install' "$log" && fail "configs only: brew install ran: $(cat "$log")"
+[[ -z "$out" ]] || fail "configs only: brew helpers said: $out"
+tuidev_manifest_has formula nosuchtool && fail "configs only: a formula recorded"
+pass "TUIDEV_CONFIGS_ONLY: brew_install_formula and brew_install_cask install nothing, quietly"
 
 # An emptied leftover directory is not an app; ~/Applications counts.
 mkdir -p "$tmp/Empty/Ghostty.app" "$tmp/Home/Applications/Ghostty.app/Contents"

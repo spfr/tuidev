@@ -34,7 +34,7 @@ Both run the same `install.sh`. They differ in where tuidev's files live and how
 
 An update hands over to the new release's own `update.sh` before it runs migrations or writes configs, so those always come from the version you are moving to.
 
-When `tuidev update` (or `--all`) cannot get the new files, because the release can't be reached or its download is refused, or a clone's `git pull --ff-only` fails, it changes nothing else and ends with `not updated: …` and exit 1, never with "Update Complete". An update whose files arrived but whose migrations or configs did not run to the end (the installed version in `~/.config/tuidev/version` is not the files' `VERSION`) is finished by the next `tuidev update`, which says `finishing the update to X`, even offline.
+When `tuidev update` (or `--all`) cannot get the new files, because the release can't be reached or its download is refused, or a clone's `git pull --ff-only` fails, it changes nothing else and ends with `not updated: …` and exit 1, never with "Update Complete". An update whose files arrived but whose migrations or configs did not run to the end (the installed version in `~/.config/tuidev/version` is not the files' `VERSION`) is finished by the next `tuidev update`, which says `finishing the update to X`, even offline. Any other run that leaves the files ahead of the configs ends by saying so, and names `tuidev update --configs` (or `tuidev check --fix`) as what applies them. That covers `tuidev update --repo` (it moves the files only), a step that stopped the update, and a pull made by hand before `--migrations` or `--check`. A `tuidev` or `notify.sh` copy that can't be written now warns instead of stopping the configs before the version is recorded.
 
 One update or install runs at a time: started again from the terminal, the menu bar or Herdr's popup while one runs, it stops with `another tuidev update is running (pid N)`. The lock is `~/.config/tuidev/update.lock`; one whose holder is gone (killed, or the machine restarted) is taken over. `--check` and `--dry-run` take none.
 
@@ -42,7 +42,7 @@ One update or install runs at a time: started again from the terminal, the menu 
 
 `tuidev check` runs `scripts/health_check.sh` against the profile in `~/.config/tuidev/profile` (without one: `desktop` on macOS, `minimal` on Linux; a `custom` profile is checked as `minimal`). `tuidev check --profile P` forces one, `tuidev check --brief` shows only warnings, failures and the summary (run automatically at the end of `tuidev install` and `tuidev update`, unless `--no-check` is passed), and `tuidev check --fix` repairs what it safely can (below). It prints a line per probe and ends with a summary. A failed or warned line in the core, remote, sandbox, UI, extras, packs and power sections names its fix on a `Fix:` line under it: one command line that runs as you paste it (`tuidev install --PACK` for the pack that provides the thing, most often), with any explanation or other way on the lines below it. A section prints a given `Fix:` once, under the first failure that needs it, in full and `--brief` output alike; every failure keeps its own line and count. When `tuidev` itself is not on your PATH, the line that makes it runnable comes first (the `export PATH=…` line, or this checkout's `scripts/update.sh --configs` when the command is gone). Where no command of tuidev's can fix it, an info line says what to do instead: Tailscale on Linux and Homebrew itself (their official installers, which tuidev doesn't run for you), a core tool your Linux distribution may not package without Homebrew (its install page), zsh (your package manager), a herdr installed another way or on a platform with no release binary, a `prefix+a` of your own in Herdr's config, completion dirs of another user's or with nothing to change, a read-only Ghostty config, and a `sandbox-exec` that does not run. A few warnings still carry their command inside the line: token-looking exports in startup files (`secret import`, per file), `compinit` run more than once, and herdr's outdated integrations, Homebrew herdr, stale server and large logs. The runtime rows below keep their own `(fix: …)` form.
 
-When a newer release adds packs to your recorded profile (for example, `remote` and `fnm` added to `full`), `tuidev update` reports them with the exact `tuidev install --profile ...` command rather than installing brand-new packs behind your back.
+When a newer release adds packs to your recorded profile, a `full` profile gets them: `tuidev update` (`--self` or `--all`) says which ones it adds, installs them, and records them in `~/.config/tuidev/profile` (`extra_packs=`). Packs you left out with `--without` stay out. `--check` and `--dry-run` only report them. Any other profile only reports them, with the exact `tuidev install …` command, so a pack you never chose is not installed behind your back.
 
 A probe is required, optional, or not applicable here. A failed required probe counts toward the exit code; a failed optional one prints a warning and changes nothing. One that does not apply on this machine prints one `not applicable here (WHY)` line, which `--brief` leaves out, and the summary counts it apart (`Not applicable: N (not counted)`): a group the profile does not require and the install never chose (a `desktop` install without `--remote` or `--extras` is not asked for `tailscale`, `mosh` or the extras tools; with no install recorded, every group is checked), and, on a Mac account with no desktop login (SSH only), a GUI app that is not installed.
 
@@ -62,7 +62,7 @@ The other groups ask whether things are installed. **Runtime** asks whether they
 | Probe | Pass | Fails or warns when | `--fix` |
 |-------|------|---------------------|---------|
 | Jobs | each job an active pack declares is running: on macOS its LaunchAgent is loaded (`launchctl print gui/$UID/LABEL`: `dev.tuidev.sample`, `.memguard`, `.link`, `.hc`; the cooling pack's root `dev.tuidev.fan` in `system/`); on Linux its user unit is enabled, and a timer also active (`tuidev-sample.timer`, `tuidev-memguard.service`, `tuidev-hc.timer`), with its `.service` beside it | a fault fails: the plist or unit is missing (a timer's service too), or the program it starts is gone. A job you may have turned off (`launchctl bootout`, `systemctl --user disable --now`, a stopped unit) warns, with the command that starts it and *tuidev check --fix does it*, and leaves the exit code alone | runs the pack's own step for it (`_monitoring_sampler`, `_monitoring_linux_units`…), which writes the file through `install_config` and bootstraps it; a unit that is only off gets `systemctl --user enable --now` (asking for a fix starts what you turned off). The fan daemon needs sudo: its command is printed |
-| Versions | the configs applied (`~/.config/tuidev/version`) are this release's; `~/.local/bin/{tuidev,agents,sbx,secret,mcp-lazy,notify.sh}` are byte for byte the ones in these files (`agents` with its modules); `PATH` finds `~/.local/bin`'s copy first | another release's configs, an edited or missing copy (warn; missing: fail), another copy earlier on `PATH`, naming both paths (warn) | puts tuidev's copy back (the owning pack's step); the configs and `PATH` are yours: `tuidev update --configs`, or the line it names |
+| Versions | the configs applied (`~/.config/tuidev/version`) are this release's; `~/.local/bin/{tuidev,agents,sbx,secret,mcp-lazy,notify.sh}` are byte for byte the ones in these files (`agents` with its modules); `PATH` finds `~/.local/bin`'s copy first | another release's configs, an edited or missing copy (warn; missing: fail), another copy earlier on `PATH`, naming both paths (warn) | puts tuidev's copy back (the owning pack's step); configs behind these files: runs `tuidev update --configs`, configs only (no package step, release download or sudo; a copy of tuidev's lines outside its block is left for that command to offer); `PATH` is yours: the line it names |
 | Hooks | every program a hook or the status line in `~/.claude/settings.json`, `~/.codex/hooks.json` and Codex's `notify` starts by path (absolute, `~` or `$HOME`, or the script an interpreter runs) is there and executable | tuidev's (`~/.local/bin/notify.sh`, `agents`…) is gone (fail); anyone else's is gone (warn, labelled *not tuidev's*) | puts tuidev's program back; never edits a hooks file, never touches anyone else's hook |
 | Notifications (macOS) | terminal-notifier, when installed, has not failed for `notify.sh` in the last 7 days (`~/.config/tuidev/run/notifier.fail`, which the next posted banner removes; no test banner is posted) | it failed (warn), with its exit status and what it said: macOS has its notifications turned off, or another error ([Notifications](agent-workflows.md#notifications)) | nothing: allowing notifications is yours, in System Settings › Notifications › terminal-notifier |
 | Manifest | every `file`, `dir`, `tool` and `block` record names something on disk; every LaunchAgent and user unit tuidev ships that is on disk is recorded | a file tuidev keeps is gone (fail); a record names a file that is gone (warn); a job file tuidev ships is not recorded, so `tuidev uninstall` would leave it (warn; a file of yours that only shares the `dev.tuidev.` or `tuidev-` prefix is never named) | puts tuidev's file back (a job's own files through the job's row); drops the records of what is gone; records the job files |
@@ -70,7 +70,7 @@ The other groups ask whether things are installed. **Runtime** asks whether they
 
 Every probe reads only (`launchctl print`, `systemctl is-enabled`/`is-active`, `jq`, `cmp`, `diff`, file tests), and together they added about 0.15 s to a run of the check where it was measured (`hyperfine`, a healthy test home). Each prints `skipped: WHY` and counts as neither a pass nor a failure where it can't tell: inside an agent's sandbox (launchd answers `Operation not permitted`; `ps` is blocked), without `launchctl`, `systemctl`, a systemd user manager (a container) or `jq`, and on a Mac account with no desktop login (SSH only: launchd has no `gui/$UID` domain and loads the LaunchAgents at the next login). With no install recorded (no `~/.config/tuidev/profile`) the whole group is skipped. What is probed and repaired is the install's own packs, as the profile records them: `--profile` changes the other groups, never what `--fix` installs.
 
-**`tuidev check --fix`** repairs each runtime failure that has a safe, idempotent repair, then probes it again and prints the result; `--fix --dry-run` prints what it would run and changes nothing. The repairs are the installer's own steps: the pack's function for a job or a file, `install_config` for every write, recorded in the manifest. It takes the install lock (one install, update or repair at a time). It never runs sudo, never removes a file of yours or edits one (it only takes group and other write off completion dirs you own, below), never touches a hook that is not tuidev's and never edits `settings.json`; anything it can't repair keeps its fix command on the line, for you to run. One repair outside the runtime group: when `compaudit` fails, it takes group and other write off the completion dirs it reports that you own (`chmod go-w`, the mode only). Those owned by root keep their `sudo chmod go-w` command, which `tuidev install` (or `"$(tuidev home)/scripts/fix_completions.sh"`) runs for you when sudo can ask at a terminal or needs no password; an install with no terminal to ask on (a script, CI) leaves it as a to-do. Dirs owned by another user, such as a Homebrew prefix another account installed, are never changed by any of them, and no `chown` is ever suggested: taking them over would break that account's `brew` and only move the failure there, and your shell already skips them. `tuidev check` notes them with their owner and does not fail on them. The same goes for `/`, your home directory and sticky dirs like `/tmp`, which are named but never changed. A repair that changed something removes zsh's completion dump (`~/.cache/zsh/zcompdump-*`, which the shipped `.zshrc` trusts for a day): open a new terminal and it loads the completions it skipped.
+**`tuidev check --fix`** repairs each runtime failure that has a safe, idempotent repair, then probes it again and prints the result; `--fix --dry-run` prints what it would run and changes nothing. The repairs are the installer's own steps: the pack's function for a job or a file, `install_config` for every write, recorded in the manifest. It takes the install lock (one install, update or repair at a time). It never runs sudo, never removes a file of yours or edits one (it only takes group and other write off completion dirs you own, below), never touches a hook that is not tuidev's and never edits `settings.json`; anything it can't repair keeps its fix command on the line, for you to run. When the configs applied are another release's it runs `tuidev update --configs` with `TUIDEV_CONFIGS_ONLY=1`: the packs write their configs and the version is recorded, but nothing is installed (no Homebrew formula or cask, apt, dnf or pacman package, Node through fnm or tmux plugin), no release is downloaded (herdr, herdr-core, Neovim, hunk) and no root step runs (the cooling pack's fan daemon); those wait for `tuidev install --pack NAME` or `tuidev update --packages`. With a migration still to run it does none of this and names `tuidev update --configs`, since a migration may install or download and runs before the configs. Outside the runtime group, it does three things. It rebuilds Herdr [detection overrides](agent-workflows.md#agent-detection-overrides) that are behind Herdr's remote manifests. It hands a Herdr server that still runs the old binary over with `herdr update --handoff`, stdin closed so it never stops a server; it does this only from a plain shell, never inside Herdr, and never where a launchd or systemd job would restart the server, and the row says why when it can't. That command may install the latest herdr release first: when the binary changed, the repair checks its GitHub attestation as `tuidev update --packages` does, and fails when one exists and does not verify. And when `compaudit` fails, it takes group and other write off the completion dirs it reports that you own (`chmod go-w`, the mode only). Those owned by root keep their `sudo chmod go-w` command, which `tuidev install` (or `"$(tuidev home)/scripts/fix_completions.sh"`) runs for you when sudo can ask at a terminal or needs no password; an install with no terminal to ask on (a script, CI) leaves it as a to-do. Dirs owned by another user, such as a Homebrew prefix another account installed, are never changed by any of them, and no `chown` is ever suggested: taking them over would break that account's `brew` and only move the failure there, and your shell already skips them. `tuidev check` notes them with their owner and does not fail on them. The same goes for `/`, your home directory and sticky dirs like `/tmp`, which are named but never changed. A repair that changed something removes zsh's completion dump (`~/.cache/zsh/zcompdump-*`, which the shipped `.zshrc` trusts for a day): open a new terminal and it loads the completions it skipped.
 
 **Skipped, already inside a sandbox.** Seatbelt doesn't nest. Run from inside an agent's sandbox, `sandbox-exec` is refused with `sandbox_apply: Operation not permitted`, which says nothing about Seatbelt itself. That one probe prints `skipped, already inside a sandbox` and counts as neither a pass nor a failure. Any other failure of it counts. Run `tuidev check` from your own shell for the full answer.
 
@@ -170,7 +170,7 @@ check` and `tuidev update` skip those packs. `suggest_key=` is the key that
 accepts zsh's grey suggestion (`--suggest-key right|tab`,
 [profiles.md](profiles.md)); it is there once chosen, and every later run and
 update keeps it. When an update finds packs that
-the profile gained since your install, it prints `Add them anytime: tuidev
+the profile gained since your install, a `full` profile installs them and adds them to `extra_packs=` (as an update re-runs a pack: a container runtime is installed, not started); any other prints `Add them anytime: tuidev
 install --pack a --pack b`; that run names only those packs, so exclusions stay
 as they are.
 
@@ -216,7 +216,10 @@ tuidev uninstall --purge-history   # also delete the agents history, without ask
 It removes only what the manifest records:
 
 - managed blocks, including the `tuidev-theme` blocks (content outside the markers stays);
-- helpers in `~/.local/bin`, and the `agents` modules in `~/.local/lib/tuidev`;
+- helpers in `~/.local/bin`, and the `agents` modules in `~/.local/lib/tuidev`,
+  after Herdr's `tuidev.link` plugin is unlinked (Herdr unlinks only while its
+  server runs; with none running, uninstall prints the `herdr plugin unlink
+  tuidev.link` to run if a server you start still lists it);
 - global git keys tuidev set, and only while they still hold tuidev's value;
 - optionally, the config files tuidev created (each one backed up first). A
   file tuidev adopted is never removed, and neither is a whole CLI home, so auth
@@ -228,7 +231,15 @@ It removes only what the manifest records:
   recorded it as a `file` are treated the same). It stays while a Herdr server
   runs from it, or when uninstall can't tell which binary a running server
   uses: then it prints `rm ~/.local/bin/herdr` for after you have stopped the
-  server. Say no and it is kept, with the same command;
+  server. Say no and it is kept, with the same command. The same step removes
+  the herdr-core the herdr-core pack installed: `~/.local/bin/herdr-core`, the
+  `hc` link it made, and on macOS the app bundle in `~/.local/share/herdr-core`
+  (its settings in `~/.config/herdr-core` and its state stay). Nothing of it
+  goes while a core runs from it, or when uninstall can't read the process
+  list: it prints `rm` for after `herdr-core server stop`. A recorded path
+  that holds something else now (a file of yours where tuidev's link was) is
+  kept and named. A tree recorded under another data dir (an install made
+  with a different `XDG_DATA_HOME`) is still found and removed;
 - tuidev's state dir, except `backups/`;
 - the releases `get.sh` downloaded (`versions/` and `current` in the home the
   uninstall runs from, `~/.local/share/tuidev` unless you set `TUIDEV_HOME`)
@@ -262,6 +273,8 @@ tuidev perf --fix              # the same, then each fix, one question each (--y
 `tuidev update --check` and `tuidev update --all` end with the performance report, so a package store that crept back into the Spotlight index or a new backup disk shows up the next time you update. It only reports there; `tuidev perf --fix` (or `tuidev update --perf`) applies. What it checks and why is in [performance.md](performance.md#let-tuidev-check).
 
 `tuidev update --configs` also finds a copy of a block's lines outside the block, which an install from before managed blocks wrote straight into the file (`~/.zshrc`, `starship.toml`, `tmux.conf`). It removes that copy and nothing else: your lines above and below it stay, a linked file stays a link, a read-only file is left alone with a warning, and `--dry-run` names the lines it would remove.
+
+An update ends with what its packs left for you to do by hand (start a container runtime, log an agent CLI in, …), numbered, as an install does.
 
 `tuidev update` with any of `update.sh`'s flags runs that mode. In a clone, a bare `./scripts/update.sh` gives an interactive menu with the same actions.
 Every mode honors `--dry-run`. `update.sh` runs under macOS's stock bash 3.2.
@@ -333,7 +346,13 @@ runs `~/.local/bin/herdr update` with stdin closed, outside any Herdr pane:
 It never stops a server: with stdin closed, Herdr answers each "stop the old
 server?" prompt no. A server it couldn't hand over keeps running and picks up
 the new binary at its next start; a release that needs a server restart is
-then not installed at all, and Herdr says so.
+then not installed at all, and Herdr says so. When a new binary is in place,
+the update then names a server still on the old one, with the command that
+moves it (`herdr update --handoff`, which `tuidev check --fix` also runs from a
+plain shell) or why none runs from here. It also asks the server to reload
+its agent manifests and re-syncs tuidev's
+[detection overrides](agent-workflows.md#agent-detection-overrides) against
+the new binary.
 
 On Linux, when a systemd user unit runs a server (`herdr.service`,
 `herdr-session@NAME.service`, or any unit a running server sits in),
@@ -360,6 +379,22 @@ A Homebrew herdr is switched instead (after asking): `--packages` installs the
 release binary in its place, as the `202610161843_herdr_direct_install`
 migration does, and prints what is left by hand. A failed download is retried
 on the next `--packages`, or by `tuidev install --pack herdr`.
+
+### herdr-core
+
+herdr-core updates itself too. With the herdr-core pack active and a release
+herdr-core in `~/.local/bin` (whether tuidev, Herdr's own installer or its
+desktop app put it there), `--packages` (after asking; for one tuidev did not
+install, the question says Herdr's latest release replaces it) runs
+`~/.local/bin/herdr-core update` with stdin closed: it swaps in the latest
+release the planned way and restarts a running core, whose terminals keep
+running. `--check` says it would. One installed elsewhere (a package manager)
+is left to that, and so is a plain file there on macOS, where Herdr's
+installer and app always link into their signed bundle: that is a build of
+your own. On Linux tuidev can't tell Herdr's binary from one you built and
+copied in, so answer no to keep yours. The pack itself never downloads
+herdr-core again once one is there, so the pack re-run of every `tuidev
+update` costs no download ([remote.md](remote.md#herdrs-phone-app-agents-hc)).
 
 ### Shipped configs you may have edited
 

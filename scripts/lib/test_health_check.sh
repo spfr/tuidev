@@ -255,6 +255,38 @@ out="$(cooling cooling_run)"
 [[ "$out" != *"sudo '"* && "$out" != *"✓ cooling pack complete"* && "$out" == *"cooling pack done, with the follow-up above"* ]] || fail "no terminal: a raw sudo line or a false success: $out"
 [[ "$(cat "$BUILT")" == "$(file_sha256 "$FAN/tuidev-fan.swift")" ]] || fail "the build stamp was not written"
 cooling cooling_outdated || fail "after a root step that did not happen the daemon is still outdated"
+# tuidev check --fix's configs repair (TUIDEV_CONFIGS_ONLY=1): no sudo, no
+# build, and no warning; the command for the root step is named.
+printf 'four\n' > "$FAN/tuidev-fan.swift"; : > "$FAN/sudo.log"; cp "$BUILT" "$tmp/built.before"
+out="$(TUIDEV_CONFIGS_ONLY=1 cooling cooling_run)"
+[[ "$out" == *"never does: tuidev install --pack cooling"* && "$out" != *"⚠"* && ! -s "$FAN/sudo.log" ]] || fail "configs only: $out $(cat "$FAN/sudo.log")"
+cmp -s "$BUILT" "$tmp/built.before" || fail "configs only: tuidev-fan was built"
+# The tmux pack under TUIDEV_CONFIGS_ONLY=1: TPM is there but a plugin is
+# missing; install_plugins (a download) is not run. Without it, it is.
+TM="$tmp/tmux"; mkdir -p "$TM/tpm/.git" "$TM/tpm/bin"
+printf '#!/bin/sh\necho ran >> "%s/calls"\n' "$TM" > "$TM/tpm/bin/install_plugins"; chmod +x "$TM/tpm/bin/install_plugins"
+tmux_plugins() (   # tmux_plugins [ENV=1]: _tmux_bootstrap_plugins with a stand-in TPM under $TM
+    set +eu
+    # shellcheck source=../install/packs/tmux.sh disable=SC1091
+    . "$LIB_DIR/../install/packs/tmux.sh" >/dev/null 2>&1
+    set +e
+    mkdir -p "$TM/home/.config/tmux/plugins"; rm -rf "$TM/home/.config/tmux/plugins/tpm"; ln -s "$TM/tpm" "$TM/home/.config/tmux/plugins/tpm"
+    # shellcheck disable=SC2329  # called by the pack
+    _tmux_tpm_run() { shift; "$@"; }
+    # shellcheck disable=SC2329
+    command_exists() { return 0; }
+    # shellcheck disable=SC2329
+    tuidev_manifest_record() { :; }
+    [[ -n "${1:-}" ]] && export TUIDEV_CONFIGS_ONLY=1
+    DRY_RUN=false HOME="$TM/home" _tmux_bootstrap_plugins </dev/null 2>&1
+)
+: > "$TM/calls"
+tmux_plugins configs >/dev/null
+[[ ! -s "$TM/calls" ]] || fail "tmux configs only: install_plugins ran with a plugin missing"
+tmux_plugins >/dev/null
+[[ "$(cat "$TM/calls")" == ran ]] || fail "tmux: install_plugins did not run without TUIDEV_CONFIGS_ONLY (the configs-only case proves nothing)"
+pass "tmux pack: TUIDEV_CONFIGS_ONLY=1 with TPM present and a plugin missing runs no install_plugins; a normal run does"
+printf 'three\n' > "$FAN/tuidev-fan.swift"
 # That build installed by hand after all: current, with no further step.
 cp "$FAN/lib/fan/tuidev-fan" "$FAN/bin"
 ! cooling cooling_outdated || fail "the new build installed by hand still reads as outdated"
@@ -284,7 +316,10 @@ pass "herdr-core: its binary and the job that keeps it up"
 # The fallback, for packs with no probe of their own: what they declare.
 ! probe hunk || fail "hunk without hunk passed"
 stub hunk; probe hunk || fail "hunk with hunk"
-stub nvim; probe nvim || fail "nvim: the neovim formula's command is nvim"
+printf '#!/bin/bash\necho "NVIM v0.12.0"\n' > "$PB/nvim"; chmod +x "$PB/nvim"
+probe nvim || fail "nvim: the neovim formula's command is nvim"
+printf '#!/bin/bash\necho "NVIM v0.9.5"\n' > "$PB/nvim"
+! probe nvim || fail "nvim: an nvim older than the config needs passed on Linux"
 stub actionlint zizmor; ! probe ci || fail "ci with two of its three tools passed"
 stub betterleaks; probe ci || fail "ci with all three"
 stub agents btm; ! probe monitoring || fail "monitoring without its sampler's systemd timer passed"
@@ -530,15 +565,60 @@ mkdir -p "$tmp/other"; printf '#!/bin/sh\n' > "$tmp/other/secret"; chmod +x "$tm
 out="$(PRE="$tmp/other" hc)"
 has "⚠ tuidev: ~/.local/bin/tuidev is not the one in $REPO (1 file(s) differ)"
 has "✗ notify.sh: ~/.local/bin/notify.sh is not installed"
-has "⚠ tuidev: the configs applied are 0.0.1's, the files in $REPO are $(cat "$REPO/VERSION") (fix: tuidev update --configs)"
+has "⚠ tuidev: the configs applied are 0.0.1's, the files in $REPO are $(cat "$REPO/VERSION") (fix: tuidev update --configs; tuidev check --fix does it)"
 has "⚠ secret: PATH finds $tmp/other/secret before ~/.local/bin/secret (fix: remove $tmp/other/secret, or put ~/.local/bin earlier in PATH)"
 has "rc=1"
+out="$(PRE="$tmp/other" hc --fix --dry-run)"; has "[DRY RUN] tuidev update --configs: these files' migrations and configs"
+[[ "$(cat "$HS/version")" == 0.0.1 ]] || fail "--fix --dry-run recorded a version"
+# This release's configs applied: the copies alone are put back (the
+# configs repair, with the real update.sh, is the clone's test below).
+cp "$REPO/VERSION" "$HS/version"
 out="$(PRE="$tmp/other" hc --fix)"
 { cmp -s "$H/.local/bin/tuidev" "$REPO/bin/tuidev" && cmp -s "$H/.local/bin/notify.sh" "$REPO/scripts/notify.sh"; } || fail "--fix did not put the commands back"
 has "✓ notify.sh: ~/.local/bin/notify.sh is the one in these files"
-[[ "$(cat "$HS/version")" == 0.0.1 ]] || fail "--fix wrote the installed version (an unfinished update would look finished)"
+hasnt "tuidev update --configs: these files'" "--fix ran update --configs with this release's configs applied"
 has "⚠ secret: PATH finds $tmp/other/secret"; [[ -e "$tmp/other/secret" ]] || fail "--fix touched a file on PATH that is not tuidev's"
 pass "version drift: an edited or missing copy, configs from another release, another copy first on PATH; --fix reinstalls tuidev's own"
+
+# Files that moved without their configs (tuidev update --repo, a pull by
+# hand, an update that stopped early): --fix runs these files' update.sh
+# --configs, hands it the lock, and asks again. A clone whose update.sh
+# records how it ran and writes the version, as the real one does last.
+CU="$tmp/clone-upd"; mkdir -p "$CU"; cp -R "$REPO/scripts" "$REPO/bin" "$REPO/lib" "$REPO/configs" "$CU/"; echo 9.9.9 > "$CU/VERSION"
+cat > "$CU/scripts/update.sh" <<'UPD'
+#!/bin/bash
+lock=free; [[ ! -e "$TUIDEV_STATE_DIR/update.lock" ]] || lock=held
+echo "update.sh $* from_check=${TUIDEV_FROM_CHECK:-} configs_only=${TUIDEV_CONFIGS_ONLY:-} lock=$lock stdin=$([[ -t 0 ]] && echo tty || echo closed)" >> "$RTM.update"
+[[ -z "${UPD_FAIL:-}" ]] || { echo "⚠ a migration failed"; exit 1; }
+cat "$(dirname "$0")/../VERSION" > "$TUIDEV_STATE_DIR/version"
+UPD
+chmod +x "$CU/scripts/update.sh"
+rt_fixture ""; echo 3.0.0 > "$HS/version"; echo "# edited" >> "$H/.local/bin/tuidev"
+# A migration still to run: --fix leaves it, and the configs, to tuidev update.
+out="$(HC="$CU/scripts/health_check.sh" hc --fix)"
+has "--fix: $(find "$CU/scripts/migrations" -maxdepth 1 -name '[0-9]*_*.sh' | grep -c .) migration(s) to run first; run: tuidev update --configs"
+[[ ! -e "$RT.update" && "$(cat "$HS/version")" == 3.0.0 ]] || fail "--fix ran update.sh with migrations pending: $(cat "$RT.update" 2>&1)"
+find "$CU/scripts/migrations" -maxdepth 1 -name '[0-9]*_*.sh' -exec basename {} .sh \; > "$HS/migrations"
+out="$(HC="$CU/scripts/health_check.sh" hc)"
+has "⚠ tuidev: the configs applied are 3.0.0's, the files in $CU are 9.9.9 (fix: tuidev update --configs; tuidev check --fix does it)"
+out="$(HC="$CU/scripts/health_check.sh" hc --fix --dry-run)"
+[[ ! -e "$RT.update" && "$(cat "$HS/version")" == 3.0.0 ]] || fail "--fix --dry-run ran update.sh: $(cat "$RT.update" 2>&1)"
+# update.sh fails: the row stays, and fix_cli, which puts tuidev back, never
+# records a version (an unfinished update would look finished).
+out="$(HC="$CU/scripts/health_check.sh" UPD_FAIL=1 hc --fix)"
+has "--fix: tuidev update --configs: these files' migrations and configs"; has "⚠ a migration failed"
+has "⚠ tuidev: the configs applied are 3.0.0's, the files in $CU are 9.9.9"
+cmp -s "$H/.local/bin/tuidev" "$CU/bin/tuidev" || fail "--fix did not put tuidev back"
+[[ "$(cat "$HS/version")" == 3.0.0 ]] || fail "--fix recorded a version its configs did not apply"
+rm -f "$RT.update"
+out="$(HC="$CU/scripts/health_check.sh" hc --fix)"
+[[ "$(cat "$RT.update")" == "update.sh --configs --yes --no-check from_check=1 configs_only=1 lock=free stdin=closed" ]] || fail "--fix ran update.sh as: $(cat "$RT.update" 2>&1)"
+has "✓ tuidev 9.9.9: the configs applied are this release's"; has "rc=0"
+[[ ! -e "$HS/update.lock" ]] || fail "--fix left its lock after handing it to update.sh"
+rm "$HS/version"
+out="$(HC="$CU/scripts/health_check.sh" hc)"; has "⚠ tuidev 9.9.9: no installed version recorded ($HS/version) (fix: tuidev update --configs; tuidev check --fix does it)"
+out="$(HC="$CU/scripts/health_check.sh" hc --fix)"; has "✓ tuidev 9.9.9: the configs applied are this release's"
+pass "configs from another release: --fix leaves pending migrations to tuidev update, else runs these files' update.sh --configs (lock handed over, stdin closed, tuidev's own lines only, TUIDEV_CONFIGS_ONLY: no package or download), then probes again; --dry-run runs nothing"
 
 # agents' modules are compared on what the monitoring pack installs only: a
 # stray file in a clone (.DS_Store, notes) is no drift --fix could never clear.
@@ -666,6 +746,28 @@ out="$(PRE="$tmp/dr" hc --fix --dry-run)"; grep -q "agents doctor --tsv --fix -n
 out="$(DOCTOR_RC=2 PRE="$tmp/dr" hc)"; has "agents doctor: skipped: this agents has no doctor"
 out="$(DOCTOR_RC=1 PRE="$tmp/dr" hc)"; has "⚠ agents doctor gave no answer (exit 1; agents --help says why)"
 pass "agents doctor's rows: counted as the check's own, --fix and -n passed on, an agents without doctor is a skip"
+
+# A doctor row whose repair is tuidev update --configs (a menu plugin the
+# release before installed): --fix runs that (the clone's recording
+# update.sh), then asks the doctor again.
+mkdir -p "$tmp/dr2"
+cat > "$tmp/dr2/agents" <<'EOF'
+#!/bin/bash
+case "$1" in
+    doctor) if [[ -e "$RTM.update" ]]; then printf 'ok\tmenu plugin\ttuidev 9.9.9s, at ~/p\t\n'
+            else printf 'warn\tmenu plugin\tinstalled from tuidev 3.0.0, older than the tuidev installed now\ttuidev update --configs\n'; fi ;;
+esac
+exit 0
+EOF
+chmod +x "$tmp/dr2/agents"
+rt_fixture monitoring; echo 9.9.9 > "$HS/version"; rm -f "$RT.update"
+find "$CU/scripts/migrations" -maxdepth 1 -name '[0-9]*_*.sh' -exec basename {} .sh \; > "$HS/migrations"
+out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc)"; has "⚠ menu plugin: installed from tuidev 3.0.0, older than the tuidev installed now (fix: tuidev update --configs)"
+out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc --fix --dry-run)"; [[ ! -e "$RT.update" ]] || fail "--fix --dry-run ran update.sh for the doctor's row"
+out="$(HC="$CU/scripts/health_check.sh" PRE="$tmp/dr2" hc --fix)"
+[[ "$(cat "$RT.update" 2>/dev/null)" == "update.sh --configs --yes --no-check from_check=1 configs_only=1 lock=free stdin=closed" ]] || fail "the doctor's configs row: $(cat "$RT.update" 2>&1)"
+has "✓ menu plugin: tuidev 9.9.9s, at ~/p"; hasnt "⚠ menu plugin"
+pass "a doctor row whose repair is tuidev update --configs: --fix runs it once, then asks the doctor again"
 
 # 6b. An account with no desktop login (SSH only, macOS): the LaunchAgents
 # wait for the next login, and so do the sampler and the guard doctor finds

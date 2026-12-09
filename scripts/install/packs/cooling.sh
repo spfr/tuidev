@@ -13,6 +13,8 @@
 # itself to /Library/PrivilegedHelperTools, root-owned, so nothing you can
 # write runs as root. It runs again only when the source changed or the
 # daemon is gone, so `update --configs` doesn't ask for a password each time.
+# A configs-only run (TUIDEV_CONFIGS_ONLY=1: tuidev check --fix) never
+# builds it or runs sudo.
 #
 # Entrypoint: cooling_install
 # Invoked via: ./install.sh --pack cooling
@@ -104,6 +106,13 @@ cooling_install() {
         rm -rf "$tmp"
         print_info "cooling: the fan daemon is current (agents cool shows it)"
         print_success "cooling pack complete"
+        return 0
+    fi
+    # A configs-only run (TUIDEV_CONFIGS_ONLY=1: tuidev check --fix) never
+    # runs sudo, so it builds nothing it could not put in place.
+    if [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 ]]; then
+        rm -rf "$tmp"
+        print_info "cooling: the fan daemon is installed as root, which a configs-only run (tuidev check --fix) never does: tuidev install --pack cooling"
         return 0
     fi
 

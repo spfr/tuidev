@@ -28,9 +28,19 @@
 # hosted in herdr-core by itself (`agents hc auto`), and starts the plain way
 # whenever that cannot work. With the setting off it defines nothing.
 #
-# Install policy: herdr-core itself is not installed here. Its releases are
-# checked against a sha256 from the same server and, on macOS, installed as a
-# signed app bundle by its own installer; the pack prints where that is.
+# Install policy: herdr-core itself is installed when no herdr-core is there,
+# the way its own installer does it but without piping that into a shell
+# (scripts/lib/herdr_core.sh): the release manifest from releases.herdr.dev,
+# the archive checked against its sha256, and on macOS the signed app bundle
+# (codesign must accept Herdr's identity), which installs itself under
+# ~/.local/share/herdr-core with ~/.local/bin/herdr-core linking into it.
+# Elsewhere the binary goes to ~/.local/bin/herdr-core. Recorded as `tool`s
+# for uninstall. A herdr-core already there (Herdr's installer or app, a
+# package manager) is left alone, and a re-run downloads nothing:
+# `tuidev update --packages` runs `herdr-core update` for the one tuidev
+# installed. Installing never starts a core; the job below does. A
+# configs-only run (TUIDEV_CONFIGS_ONLY=1: tuidev check --fix) downloads
+# nothing.
 #
 # Entrypoint: herdr_core_install
 # Invoked via: tuidev install --pack monitoring --pack herdr-core   (install.sh
@@ -45,6 +55,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/../../lib/ui.sh"
 # shellcheck source=../../lib/config_write.sh disable=SC1091
 . "$SCRIPT_DIR/../../lib/config_write.sh"
+# shellcheck source=../../lib/herdr_core.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/herdr_core.sh"
 # _monitoring_launchagent and _monitoring_systemd_units: agents' own jobs are
 # installed one way; MONITORING_REPO: where configs/agents/ is.
 # shellcheck source=./monitoring.sh disable=SC1091
@@ -96,17 +108,34 @@ _herdr_core_fragment() {
     install_config "$TUIDEV_STATE_DIR/shell.d/hc-auto.zsh" "$src" --overwrite
 }
 
+# herdr-core itself: left alone when one is there (no download), else the
+# latest release installed (scripts/lib/herdr_core.sh), never started.
+_herdr_core_ensure() {
+    local dest ver
+    dest="$(herdr_core_path)"
+    case "$(herdr_core_install_kind)" in
+        tuidev|release)
+            ver="$(herdr_core_version "$dest")"
+            print_success "herdr-core ${ver:-(version unknown)}: $dest (herdr-core update keeps it current)"
+            return 0 ;;
+        other)
+            print_success "herdr-core: $(_herdr_core_bin || echo "$dest") is installed another way; left alone"
+            return 0 ;;
+    esac
+    [[ "${TUIDEV_CONFIGS_ONLY:-}" == 1 ]] || print_step "herdr-core: installing the latest release to $dest"
+    if herdr_core_install_release; then
+        [[ "$DRY_RUN" == true || "$HERDR_CORE_SKIPPED" == true ]] || print_info "  Not started now: the job below starts it."
+        return 0
+    fi
+    print_warning "herdr-core was not installed: ${HERDR_CORE_INSTALL_ERROR:-the install failed} (continuing)."
+    print_info "  tuidev install --pack herdr-core tries again; its own installer, and what it does, are at $HERDR_CORE_URL"
+    print_todo "Install herdr-core: tuidev install --pack herdr-core (or see $HERDR_CORE_URL), then check it with: agents hc"
+}
+
 herdr_core_install() {
     print_header "Pack: herdr-core"
 
-    if [[ -z "$(_herdr_core_bin)" ]]; then
-        print_warning "herdr-core is not installed (continuing)."
-        print_info "Its installer, and what it does, are at $HERDR_CORE_URL; Herdr's desktop app brings it too."
-        print_info "  Then: agents hc   (is it running, and in your desktop login?)"
-        print_todo "Install herdr-core ($HERDR_CORE_URL), then check it with: agents hc"
-    else
-        print_success "herdr-core: $("$(_herdr_core_bin)" --version 2>/dev/null || echo present)"
-    fi
+    _herdr_core_ensure
     if [[ ! -x "$HOME/.local/bin/agents" && "$DRY_RUN" != true ]]; then
         print_warning "agents is not installed: tuidev install --pack monitoring brings it. Until then the job fails, at login and every 5 minutes (continuing)."
         print_todo "Install agents, which the herdr-core job runs: tuidev install --pack monitoring"

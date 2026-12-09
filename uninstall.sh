@@ -49,6 +49,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/scripts/lib/packs.sh"
 # shellcheck source=scripts/lib/herdr.sh disable=SC1091
 . "$SCRIPT_DIR/scripts/lib/herdr.sh"
+# shellcheck source=scripts/lib/herdr_core.sh disable=SC1091
+. "$SCRIPT_DIR/scripts/lib/herdr_core.sh"
 # shellcheck source=scripts/lib/version.sh disable=SC1091
 . "$SCRIPT_DIR/scripts/lib/version.sh"
 
@@ -117,8 +119,9 @@ M_DIRS="$(tuidev_manifest_values dir)"
 M_GIT="$(tuidev_manifest_values gitconfig)"
 M_FORMULAE="$(tuidev_manifest_values formula)"
 M_CASKS="$(tuidev_manifest_values cask)"
-# Herdr's binary is a `tool`: removed only in its own optional step. Installs
-# from before that recorded it as a `file`, so those records move over.
+# Herdr's binary and herdr-core (its binary or link, `hc`, and on macOS its
+# bundle dir) are `tool`s: removed only in their own optional step. Installs
+# of Herdr from before that recorded it as a `file`, so those records move over.
 M_TOOLS="$(printf '%s\n%s\n' "$(tuidev_manifest_values tool)" \
     "$(printf '%s\n' "$M_FILES" | grep -x '.*/bin/herdr' || true)" | awk 'NF && !seen[$0]++')"
 M_FILES="$(printf '%s\n' "$M_FILES" | grep -vx '.*/bin/herdr' || true)"
@@ -228,7 +231,16 @@ fi
 if [[ -d "$TUIDEV_LIB_DIR/herdr-plugins/tuidev-link" ]]; then
     herdr_bin="$(herdr_direct_path)"; [[ -x "$herdr_bin" ]] || herdr_bin="herdr"
     if command_exists "$herdr_bin"; then
-        run_cmd "$herdr_bin" plugin unlink tuidev.link || true
+        if [[ "$DRY_RUN" == true ]]; then
+            run_cmd "$herdr_bin" plugin unlink tuidev.link
+        elif ! hp_out="$("$herdr_bin" plugin unlink tuidev.link 2>&1 < /dev/null)"; then
+            # Herdr answers in JSON; its plugin list lives in the server.
+            case "$hp_out" in
+                *server_not_running*) print_info "no Herdr server is running to unlink the tuidev.link plugin from; if a server you start still lists it: herdr plugin unlink tuidev.link" ;;
+                *not_found*|*"not linked"*|*"no plugin"*) ;;
+                *) print_warning "herdr plugin unlink tuidev.link failed: $(printf '%s' "$hp_out" | head -n 1)" ;;
+            esac
+        fi
     fi
 fi
 # The agent detection overrides tuidev wrote (their first line says so);
@@ -462,24 +474,84 @@ if [[ "$ANSWER" == "y" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 5. Optional: tools tuidev downloaded (Herdr's release binary).
+# 5. Optional: tools tuidev downloaded (Herdr's release binary, herdr-core).
 # ---------------------------------------------------------------------------
 
-# Never one a Herdr server runs from (or one that can't be told apart from
-# it): removing it would leave that server's next start, and every client,
-# without a binary. Then only the command is printed.
+# Never one a Herdr server or a herdr-core core runs from (or one that can't
+# be told apart from it): removing it would leave that server's next start,
+# and every client, without a binary. Then only the command is printed.
+# herdr-core's records (scripts/lib/herdr_core.sh) include a link and, on
+# macOS, its bundle dir; `hc` and the bundle go only once its binary has.
+# _tool_tree PATH: PATH is a tree reltree.sh unpacked, recorded as a tool:
+# under this data dir's tuidev/, or under a tuidev/ dir of a data dir the
+# install had (XDG_DATA_HOME set differently then).
+_tool_tree() {
+    case "$1" in
+        "${XDG_DATA_HOME:-$HOME/.local/share}"/tuidev/?*) return 0 ;;
+        */tuidev/*/*) return 1 ;;
+        /?*/tuidev/?*) grep -qxF -- "$1" <<< "$M_TOOLS" ;;
+        *) return 1 ;;
+    esac
+}
+# _tool_link LINK: LINK points into one of those trees.
+_tool_link() {
+    local t tree
+    t="$(readlink "$1")"
+    case "$t" in "${XDG_DATA_HOME:-$HOME/.local/share}"/tuidev/?*) return 0 ;; esac
+    while IFS= read -r tree; do
+        if [[ -n "$tree" ]] && _tool_tree "$tree"; then
+            case "$t" in "$tree"/?*) return 0 ;; esac
+        fi
+    done <<< "$M_TOOLS"
+    return 1
+}
 _remove_tool() {
     local path="$1"
-    [[ -f "$path" && ! -L "$path" ]] || return 0
-    if [[ "${path##*/}" == herdr ]] && herdr_server_uses "$path"; then
+    if herdr_core_is_tool "$path"; then
+        herdr_core_remove_tool "$path"
+        return 0
+    fi
+    # A tree unpacked from a release (hunk, nvim: reltree.sh) and its links.
+    if [[ -d "$path" && ! -L "$path" ]]; then
+        if _tool_tree "$path"; then run_cmd rm -rf "$path"; done_msg "removed $path"; else _tool_not_ours "$path"; fi
+        return 0
+    fi
+    if [[ -L "$path" ]]; then
+        if _tool_link "$path"; then run_cmd rm -f "$path"; done_msg "removed $path"; else _tool_not_ours "$path"; fi
+        return 0
+    fi
+    # The only tool recorded as a plain file is Herdr's release binary; any
+    # other plain file at a recorded path (a link of ours the user replaced,
+    # say with an AppImage) is theirs now.
+    [[ -f "$path" && "${path##*/}" == herdr ]] || { _tool_not_ours "$path"; return 0; }
+    if herdr_server_uses "$path"; then
         print_warning "kept $path: a Herdr server runs from it. Once you have stopped it (herdr server stop ends its panes): rm $path"
         return 0
     fi
     run_cmd rm -f "$path"
     done_msg "removed $path"
 }
+# _tool_not_ours PATH: a recorded path that holds something tuidev did not put
+# there any more; it is left alone and said so.
+_tool_not_ours() {
+    [[ -e "$1" || -L "$1" ]] && print_info "kept $1 (not tuidev's any more)"
+    return 0
+}
 _print_kept_tool() {
-    [[ -f "$1" && ! -L "$1" ]] && print_info "kept $1 (rm $1 removes it)"
+    if herdr_core_is_tool "$1"; then
+        :
+    elif [[ -L "$1" ]]; then
+        _tool_link "$1" || { _tool_not_ours "$1"; return 0; }
+    elif [[ -d "$1" ]]; then
+        _tool_tree "$1" || { _tool_not_ours "$1"; return 0; }
+    elif [[ -f "$1" && "${1##*/}" != herdr ]]; then
+        _tool_not_ours "$1"; return 0
+    fi
+    if [[ -d "$1" && ! -L "$1" ]]; then
+        print_info "kept $1 (rm -rf $1 removes it)"
+    elif [[ -f "$1" || -L "$1" ]]; then
+        print_info "kept $1 (rm $1 removes it)"
+    fi
     return 0
 }
 
