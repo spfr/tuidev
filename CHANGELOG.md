@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The prompt marks whether a project pins its runtime version.** After the Node, Ruby, Python (also under `uv run`, with its icon) and Java versions,  when a version file such as `.nvmrc` or `mise.toml` picks it,  when none does; Ruby's version is now shown, and Java's, Go's and Rust's only in a project's folder. [Version pins in the prompt](docs/toolbox.md#version-pins-in-the-prompt)
+
 ## [3.32.6] - 2026-12-09
 
 ### Fixed
