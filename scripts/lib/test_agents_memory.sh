@@ -4,6 +4,8 @@
 # decisions with every probe and the kill stubbed. Nothing is signalled and
 # no real process is read.
 # Run: bash scripts/lib/test_agents_memory.sh  -> exit 0 on pass.
+# Stubs set REPLY inside the tests' ( ) subshells on purpose (SC2030, SC2031).
+# shellcheck disable=SC2030,SC2031
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -692,7 +694,7 @@ pass "one warning per process and step: not again when it returns to the candida
 reset
 mkdir -p "$AGENTS_RUN_DIR/memguard.lock"
 echo "4242 Wed_Oct_14_06:00:00_2026" > "$AGENTS_RUN_DIR/memguard.lock/holder"
-# shellcheck disable=SC2329  # the stub is called by _agents_mem_guard_state
+# shellcheck disable=SC2329  # the stubs are called by _agents_mem_guard_state
 gstate() { ( _agents_holder_check() { return "${HOLDER_RC:-0}"; }; _agents_mem_woke() { REPLY="${WOKE:-}"; }; AGENTS_NOW="$1" _agents_mem_guard_state ); }
 [[ "$(gstate 1000)" == "on 4242" ]] || fail "no heartbeat yet (a guard from before it had one): on"
 echo "1000 5" > "$AGENTS_RUN_DIR/memguard.beat"
