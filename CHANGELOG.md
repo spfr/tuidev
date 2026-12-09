@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.34.2] - 2026-12-09
+## [3.34.3] - 2026-12-09
+
+3.34.2 was tagged but never released: CI's shellcheck failed on its tests. This release carries its fix.
 
 ### Fixed
 
