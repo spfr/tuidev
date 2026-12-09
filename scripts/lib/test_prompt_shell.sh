@@ -22,7 +22,13 @@ REAL_STARSHIP="$(command -v starship 2>/dev/null || true)"
 export HOME="$tmp/home" TUIDEV_STATE_DIR="$tmp/home/.config/tuidev" TUIDEV_NO_COLOR=1 DRY_RUN=false
 export TUIDEV_MANIFEST_FILE="$TUIDEV_STATE_DIR/manifest"
 mkdir -p "$HOME/.config" "$TUIDEV_STATE_DIR"
-SYS_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+# The probes' PATH: only the tools they run, so a starship of the system's
+# (a Linux image has one in /usr/bin) never stands in for the stub's.
+SYS_PATH="$tmp/sysbin"; mkdir -p "$SYS_PATH"
+for c in sh bash env grep head readlink mktemp rm cat ln; do
+    c_path="$(PATH=/usr/bin:/bin:/usr/sbin:/sbin command -v "$c")" || fail "no $c here"
+    ln -s "$c_path" "$SYS_PATH/$c"
+done
 
 # shellcheck source=ui.sh disable=SC1091
 . "$LIB_DIR/ui.sh"
@@ -46,6 +52,13 @@ dash_ok()   { printf '#!/bin/sh\nexec /bin/sh "$@"\n' > "$FAKEDASH"; chmod +x "$
 dash_gone() { rm -f "$FAKEDASH"; }
 dash_bad()  { printf '#!/bin/sh\nexit 1\n' > "$FAKEDASH"; chmod +x "$FAKEDASH"; }
 dash_ok
+# /bin/sh's: a shell that runs under any name, or a multi-call binary that
+# takes its job from the name it is run by, as busybox (Alpine's /bin/sh) does.
+FAKESH="$tmp/sh"; export _TUIDEV_SH="$FAKESH"
+sh_ok()        { printf '#!/bin/sh\nexec /bin/sh "$@"\n' > "$FAKESH"; chmod +x "$FAKESH"; }
+# shellcheck disable=SC2016  # the stand-in's own $0 and $@
+sh_multicall() { printf '#!/bin/sh\ncase ${0##*/} in sh) exec /bin/sh "$@" ;; esac\necho "$0: applet not found" >&2; exit 127\n' > "$FAKESH"; chmod +x "$FAKESH"; }
+sh_ok
 
 # --- tuidev_install_prompt_shell ---------------------------------------------
 # shellcheck disable=SC2034  # read by manifest.sh
@@ -56,9 +69,13 @@ grep -qxF "file $LINK" "$TUIDEV_MANIFEST_FILE" || fail "the link is not recorded
 out="$(tuidev_install_prompt_shell 2>&1)"
 [[ -z "$out" && "$(grep -cxF "file $LINK" "$TUIDEV_MANIFEST_FILE")" == 1 ]] || fail "a second run said [$out] or recorded twice"
 dash_gone; tuidev_install_prompt_shell >/dev/null
-[[ "$(readlink "$LINK")" == /bin/sh ]] || fail "no dash: link is $(readlink "$LINK")"
+[[ "$(readlink "$LINK")" == "$FAKESH" ]] || fail "no dash: link is $(readlink "$LINK")"
 dash_bad; tuidev_install_prompt_shell >/dev/null
-[[ "$(readlink "$LINK")" == /bin/sh ]] || fail "a dash that fails: link is $(readlink "$LINK")"
+[[ "$(readlink "$LINK")" == "$FAKESH" ]] || fail "a dash that fails: link is $(readlink "$LINK")"
+# A /bin/sh that only runs by its own name, and no dash: no link at all.
+dash_gone; sh_multicall; tuidev_install_prompt_shell >/dev/null
+[[ ! -e "$LINK" && ! -L "$LINK" ]] || fail "busybox's sh: link is $(readlink "$LINK")"
+sh_ok
 dash_ok; tuidev_install_prompt_shell >/dev/null
 [[ "$(readlink "$LINK")" == "$FAKEDASH" ]] || fail "dash installed later: link is $(readlink "$LINK")"
 rm -f "$LINK"
@@ -72,7 +89,7 @@ out="$(tuidev_install_prompt_shell 2>&1)"
 [[ "$(readlink "$LINK")" == "$tmp/myshell" && "$out" == *"not tuidev's link"* ]] || fail "a link of the user's: [$out] $(readlink "$LINK")"
 rm -f "$LINK"
 unset TUIDEV_MANIFEST_ENABLED
-pass "tuidev-sh: dash where it runs, else /bin/sh, pointed again on each run; recorded once; no link under --dry-run; a file or link of yours is kept"
+pass "tuidev-sh: dash where it runs, else /bin/sh, none where neither runs by that name (busybox), pointed again on each run; recorded once; no link under --dry-run; a file or link of yours is kept"
 
 # --- the checks, with a stub starship ----------------------------------------
 B="$(tuidev_block_begin tuidev-starship)"; E="$(tuidev_block_end tuidev-starship)"
@@ -103,8 +120,13 @@ probe probe_prompt_shell "$ON"; [[ "$REPLY" == "ok|"*"run in $FAKEDASH"* ]] || f
 probe probe_prompt_shell; [[ "$REPLY" == "warn|"*"not on PATH"* ]] || fail "not on PATH: $REPLY"
 mkdir -p "$tmp/other"; ln -s /bin/sh "$tmp/other/tuidev-sh"
 probe probe_prompt_shell "$STUB:$tmp/other:$HOME/.local/bin:$SYS_PATH"; [[ "$REPLY" == "warn|prompt: PATH finds $tmp/other/tuidev-sh"* ]] || fail "another first: $REPLY"
-ln -sfn /bin/sh "$LINK"
-probe probe_prompt_shell "$ON"; [[ "$REPLY" == "warn|"*"is /bin/sh, and $FAKEDASH is the one"*"|prompt-sh" ]] || fail "sh where dash is: $REPLY"
+ln -sfn "$FAKESH" "$LINK"
+probe probe_prompt_shell "$ON"; [[ "$REPLY" == "warn|"*"is $FAKESH, and $FAKEDASH is the one"*"|prompt-sh" ]] || fail "sh where dash is: $REPLY"
+dash_gone; sh_multicall
+probe probe_prompt_shell "$ON"; [[ "$REPLY" == "warn|"*"can't run under that name"*"|prompt-sh" ]] || fail "a link busybox can't run: $REPLY"
+rm -f "$LINK"
+probe probe_prompt_shell "$ON"; [[ "$REPLY" == "ok|"*"fallback sh"* ]] || fail "no link, busybox: $REPLY"
+dash_ok; sh_ok
 ln -sfn "$FAKEDASH" "$LINK"; dash_gone   # dash removed since
 probe probe_prompt_shell "$ON"; [[ "$REPLY" == "warn|"*"which is not there"*"|prompt-sh" ]] || fail "dangling: $REPLY"
 dash_ok
@@ -115,7 +137,7 @@ probe probe_prompt_shell "$ON"; [[ "$REPLY" == "warn|"*"not tuidev's link"*"|" ]
 rm -f "$LINK"
 # A recorded link that is gone is the prompt row's to put back, not dropped.
 path_owner "$LINK" && [[ "$REPLY" == prompt-sh ]] || fail "path_owner: [$REPLY]"
-pass "tuidev-sh check: missing, dangling or not the shell to use (fixable), a file or link of yours, PATH; the manifest row leaves it to this one"
+pass "tuidev-sh check: missing, dangling or not the shell to use (fixable), none needed with busybox, a file or link of yours, PATH; the manifest row leaves it to this one"
 
 # --- uninstall removes only tuidev's link ---------------------------------------
 body="$(sed -n '/^_remove_helper() [{]/,/^[}]/p' "$REPO_ROOT/uninstall.sh")"; eval "$body"
@@ -141,7 +163,12 @@ if [[ -n "$REAL_STARSHIP" ]]; then
     probe probe_prompt_marks "$ON"; [[ "$REPLY" == "ok|"* ]] || fail "with the link: $REPLY"
     dash_gone; tuidev_install_prompt_shell >/dev/null
     probe probe_prompt_marks "$ON"; [[ "$REPLY" == "ok|"* ]] || fail "linked to /bin/sh: $REPLY"
-    dash_ok
+    # Linked as tuidev-sh, a multi-call sh draws nothing: why none is made.
+    sh_multicall; ln -sfn "$FAKESH" "$LINK"
+    probe probe_prompt_marks "$ON"; [[ "$REPLY" == "warn|"* ]] || fail "a multi-call sh linked: $REPLY"
+    tuidev_install_prompt_shell >/dev/null; [[ ! -L "$LINK" ]] || fail "the link busybox can't run stayed"
+    probe probe_prompt_marks "$ON"; [[ "$REPLY" == "ok|"* ]] || fail "busybox, no link (fallback): $REPLY"
+    dash_ok; sh_ok
     TUIDEV_PIN=off probe probe_prompt_marks "$ON"; [[ "$REPLY" == "ok|"* ]] || fail "with TUIDEV_PIN=off here: $REPLY"
     # A block from before the pin marks: none drawn.
     # shellcheck disable=SC2016  # Starship's $directory

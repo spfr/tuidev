@@ -1605,7 +1605,11 @@ probe_prompt_shell() {
     _p none
     prompt_ours || return 0
     tuidev_prompt_shell_target
-    if [[ -e "$dest" || -L "$dest" ]] && ! tuidev_prompt_shell_ours "$dest"; then
+    if [[ -z "$REPLY" && ! -e "$dest" && ! -L "$dest" ]]; then
+        _p ok "prompt: the pin marks run in Starship's fallback sh (no shell here runs as tuidev-sh: busybox's takes its job from its name)"
+    elif [[ -z "$REPLY" ]] && tuidev_prompt_shell_ours "$dest"; then
+        _p warn "prompt: ~/.local/bin/tuidev-sh is $(readlink "$dest"), which can't run under that name here" "tuidev update --configs" prompt-sh
+    elif [[ -e "$dest" || -L "$dest" ]] && ! tuidev_prompt_shell_ours "$dest"; then
         _p warn "prompt: ~/.local/bin/tuidev-sh is not tuidev's link, and the pin marks run in it" "remove it, then: tuidev update --configs"
     elif [[ ! -L "$dest" ]]; then
         _p warn "prompt: no ~/.local/bin/tuidev-sh, so $slow" "tuidev update --configs" prompt-sh
