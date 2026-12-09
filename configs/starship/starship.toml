@@ -176,18 +176,41 @@ detect_files = ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "
 command = '''
 case ${TUIDEV_PIN:-both} in pin|alert|both) ;; *) exit 0 ;; esac
 # haskey FILE NAME...: a line of FILE has one of the NAMEs as its key (node 22,
-# java=21, toolchain go1.23; in TOML, node = "22" under [tools], a
-# [tools.node] table or tools.node = "22", not a key of another table).
-# Read by the shell.
+# java=21, toolchain go1.23; in a .toml, node = "22" under [tools], a
+# [tools.node] table, tools.node = "22" or tools = { node = "22" }, not a key
+# of another table or of the top level). Read by the shell.
 haskey() {
   [ -f "$1" ] || return 1
-  hf=$1 tb=''; shift
+  hf=$1 tb='' tm=''; shift
+  case $hf in *.toml) tm=1 ;; esac
   while IFS= read -r l || [ -n "$l" ]; do
     l=${l#"${l%%[![:space:]]*}"}
     case $l in
-      '['*) tb=${l#'['}; tb=${tb%%']'*}; k=${tb#tools.} ;;
+      '['*) tb=${l#'['}; tb=${tb%%']'*}
+            tb=${tb#"${tb%%[![:space:]]*}"}; tb=${tb%"${tb##*[![:space:]]}"}
+            k=${tb#tools.} ;;
       *) k=${l%%[[:space:]=]*}
-         case $tb in tools) ;; '') k=${k#tools.} ;; *) continue ;; esac ;;
+         case $tb in
+           tools) ;;
+           '') if [ -n "$tm" ]; then
+                 case $k in
+                   tools.*) k=${k#tools.} ;;
+                   tools) # the keys of the inline table, between { , and =
+                          r=${l#*'{'} dl='[,{}]'
+                          while [ -n "$r" ]; do
+                            sk=${r%%$dl*}
+                            case $r in *$dl*) r=${r#*$dl} ;; *) r='' ;; esac
+                            case $sk in *=*) sk=${sk%%=*} ;; *) continue ;; esac
+                            sk=${sk#"${sk%%[![:space:]]*}"}; sk=${sk%"${sk##*[![:space:]]}"}
+                            sk=${sk#[\"\']}; sk=${sk%[\"\']}
+                            for n; do [ "$sk" = "$n" ] && return 0; done
+                          done
+                          continue ;;
+                   *) continue ;;
+                 esac
+               fi ;;
+           *) continue ;;
+         esac ;;
     esac
     k=${k#[\"\']}; k=${k%[\"\']}
     for n; do [ "$k" = "$n" ] && [ "$k" != "$tb" ] && return 0; done
@@ -202,44 +225,46 @@ nonblank() {
   done < "$1"
   return 1
 }
-# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty. Per
-# language: its own pin files, its keys in .tool-versions and mise's files,
-# and a key in one more file (xf, xk).
+# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty (also
+# in $HOME itself, which is no project). Per language: its own pin files, its
+# keys in .tool-versions and mise's files, and a key in more files (xf, xk).
 mark() {
   xf='' xk=''
   case $1 in
     node) own='.nvmrc .node-version' keys='node nodejs' ;;
     ruby) own='.ruby-version' keys='ruby' ;;
-    python) own='.python-version' keys='python' ;;
+    python) own='.python-version .python-versions' keys='python' ;;
     java) own='.java-version' keys='java' xf='.sdkmanrc' xk='java' ;;
-    go) own='.go-version' keys='go golang' xf='go.mod' xk='toolchain' ;;
+    go) own='.go-version' keys='go golang' xf='go.work go.mod' xk='toolchain' ;;
     rust) own='rust-toolchain rust-toolchain.toml' keys='rust' ;;
   esac
-  pinned='' h=${HOME%/} d=$PWD
+  pinned='' h=${HOME%/} d=$PWD M=''
+  [ "$d" = "$h" ] && return 0
   while [ -z "$pinned" ] && [ "$d" != "$h" ]; do
     for f in $own; do nonblank "$d/$f" && pinned=1; done
-    [ -n "$xf" ] && haskey "$d/$xf" $xk && pinned=1
+    for f in $xf; do haskey "$d/$f" $xk && pinned=1; done
     for f in .tool-versions mise.toml .mise.toml mise.local.toml .mise.local.toml .config/mise.toml .config/mise/config.toml; do
       haskey "$d/$f" $keys && pinned=1
     done
     [ "$d" = / ] && break
     d=${d%/*}; d=${d:-/}
   done
-  M=''
   if [ -n "$pinned" ]; then
     case ${TUIDEV_PIN:-both} in pin|both) M='\033[32m\033[0m' ;; esac
   else
     case ${TUIDEV_PIN:-both} in alert|both) M='\033[33m\033[0m' ;; esac
   fi
 }
-# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS; Python only in a virtualenv,
-# where its version shows).
+# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS).
 want() {
   case " ${TUIDEV_PIN_LANGS:-node ruby python java} " in *" $1 "*) ;; *) return 1 ;; esac
-  [ "$1" != python ] || [ -n "${VIRTUAL_ENV:-}" ]
 }
 # ---- the module's own part
-want python && mark python && printf '%b' "$M"
+# Python's version shows only in an active virtualenv; elsewhere (uv run, say)
+# the mark comes with Python's icon.
+want python && mark python && [ -n "$M" ] || exit 0
+[ -n "${VIRTUAL_ENV:-}" ] || printf '%b' '\033[1;33m\033[0m '
+printf '%b' "$M"
 '''
 shell = ["sh"]
 unsafe_no_escape = true
@@ -250,18 +275,41 @@ detect_files = ["package.json", ".node-version", ".nvmrc", "!bunfig.toml", "!bun
 command = '''
 case ${TUIDEV_PIN:-both} in pin|alert|both) ;; *) exit 0 ;; esac
 # haskey FILE NAME...: a line of FILE has one of the NAMEs as its key (node 22,
-# java=21, toolchain go1.23; in TOML, node = "22" under [tools], a
-# [tools.node] table or tools.node = "22", not a key of another table).
-# Read by the shell.
+# java=21, toolchain go1.23; in a .toml, node = "22" under [tools], a
+# [tools.node] table, tools.node = "22" or tools = { node = "22" }, not a key
+# of another table or of the top level). Read by the shell.
 haskey() {
   [ -f "$1" ] || return 1
-  hf=$1 tb=''; shift
+  hf=$1 tb='' tm=''; shift
+  case $hf in *.toml) tm=1 ;; esac
   while IFS= read -r l || [ -n "$l" ]; do
     l=${l#"${l%%[![:space:]]*}"}
     case $l in
-      '['*) tb=${l#'['}; tb=${tb%%']'*}; k=${tb#tools.} ;;
+      '['*) tb=${l#'['}; tb=${tb%%']'*}
+            tb=${tb#"${tb%%[![:space:]]*}"}; tb=${tb%"${tb##*[![:space:]]}"}
+            k=${tb#tools.} ;;
       *) k=${l%%[[:space:]=]*}
-         case $tb in tools) ;; '') k=${k#tools.} ;; *) continue ;; esac ;;
+         case $tb in
+           tools) ;;
+           '') if [ -n "$tm" ]; then
+                 case $k in
+                   tools.*) k=${k#tools.} ;;
+                   tools) # the keys of the inline table, between { , and =
+                          r=${l#*'{'} dl='[,{}]'
+                          while [ -n "$r" ]; do
+                            sk=${r%%$dl*}
+                            case $r in *$dl*) r=${r#*$dl} ;; *) r='' ;; esac
+                            case $sk in *=*) sk=${sk%%=*} ;; *) continue ;; esac
+                            sk=${sk#"${sk%%[![:space:]]*}"}; sk=${sk%"${sk##*[![:space:]]}"}
+                            sk=${sk#[\"\']}; sk=${sk%[\"\']}
+                            for n; do [ "$sk" = "$n" ] && return 0; done
+                          done
+                          continue ;;
+                   *) continue ;;
+                 esac
+               fi ;;
+           *) continue ;;
+         esac ;;
     esac
     k=${k#[\"\']}; k=${k%[\"\']}
     for n; do [ "$k" = "$n" ] && [ "$k" != "$tb" ] && return 0; done
@@ -276,41 +324,39 @@ nonblank() {
   done < "$1"
   return 1
 }
-# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty. Per
-# language: its own pin files, its keys in .tool-versions and mise's files,
-# and a key in one more file (xf, xk).
+# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty (also
+# in $HOME itself, which is no project). Per language: its own pin files, its
+# keys in .tool-versions and mise's files, and a key in more files (xf, xk).
 mark() {
   xf='' xk=''
   case $1 in
     node) own='.nvmrc .node-version' keys='node nodejs' ;;
     ruby) own='.ruby-version' keys='ruby' ;;
-    python) own='.python-version' keys='python' ;;
+    python) own='.python-version .python-versions' keys='python' ;;
     java) own='.java-version' keys='java' xf='.sdkmanrc' xk='java' ;;
-    go) own='.go-version' keys='go golang' xf='go.mod' xk='toolchain' ;;
+    go) own='.go-version' keys='go golang' xf='go.work go.mod' xk='toolchain' ;;
     rust) own='rust-toolchain rust-toolchain.toml' keys='rust' ;;
   esac
-  pinned='' h=${HOME%/} d=$PWD
+  pinned='' h=${HOME%/} d=$PWD M=''
+  [ "$d" = "$h" ] && return 0
   while [ -z "$pinned" ] && [ "$d" != "$h" ]; do
     for f in $own; do nonblank "$d/$f" && pinned=1; done
-    [ -n "$xf" ] && haskey "$d/$xf" $xk && pinned=1
+    for f in $xf; do haskey "$d/$f" $xk && pinned=1; done
     for f in .tool-versions mise.toml .mise.toml mise.local.toml .mise.local.toml .config/mise.toml .config/mise/config.toml; do
       haskey "$d/$f" $keys && pinned=1
     done
     [ "$d" = / ] && break
     d=${d%/*}; d=${d:-/}
   done
-  M=''
   if [ -n "$pinned" ]; then
     case ${TUIDEV_PIN:-both} in pin|both) M='\033[32m\033[0m' ;; esac
   else
     case ${TUIDEV_PIN:-both} in alert|both) M='\033[33m\033[0m' ;; esac
   fi
 }
-# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS; Python only in a virtualenv,
-# where its version shows).
+# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS).
 want() {
   case " ${TUIDEV_PIN_LANGS:-node ruby python java} " in *" $1 "*) ;; *) return 1 ;; esac
-  [ "$1" != python ] || [ -n "${VIRTUAL_ENV:-}" ]
 }
 # ---- the module's own part
 want node && mark node && printf '%b' "$M"
@@ -324,18 +370,41 @@ detect_files = ["Gemfile", ".ruby-version"]
 command = '''
 case ${TUIDEV_PIN:-both} in pin|alert|both) ;; *) exit 0 ;; esac
 # haskey FILE NAME...: a line of FILE has one of the NAMEs as its key (node 22,
-# java=21, toolchain go1.23; in TOML, node = "22" under [tools], a
-# [tools.node] table or tools.node = "22", not a key of another table).
-# Read by the shell.
+# java=21, toolchain go1.23; in a .toml, node = "22" under [tools], a
+# [tools.node] table, tools.node = "22" or tools = { node = "22" }, not a key
+# of another table or of the top level). Read by the shell.
 haskey() {
   [ -f "$1" ] || return 1
-  hf=$1 tb=''; shift
+  hf=$1 tb='' tm=''; shift
+  case $hf in *.toml) tm=1 ;; esac
   while IFS= read -r l || [ -n "$l" ]; do
     l=${l#"${l%%[![:space:]]*}"}
     case $l in
-      '['*) tb=${l#'['}; tb=${tb%%']'*}; k=${tb#tools.} ;;
+      '['*) tb=${l#'['}; tb=${tb%%']'*}
+            tb=${tb#"${tb%%[![:space:]]*}"}; tb=${tb%"${tb##*[![:space:]]}"}
+            k=${tb#tools.} ;;
       *) k=${l%%[[:space:]=]*}
-         case $tb in tools) ;; '') k=${k#tools.} ;; *) continue ;; esac ;;
+         case $tb in
+           tools) ;;
+           '') if [ -n "$tm" ]; then
+                 case $k in
+                   tools.*) k=${k#tools.} ;;
+                   tools) # the keys of the inline table, between { , and =
+                          r=${l#*'{'} dl='[,{}]'
+                          while [ -n "$r" ]; do
+                            sk=${r%%$dl*}
+                            case $r in *$dl*) r=${r#*$dl} ;; *) r='' ;; esac
+                            case $sk in *=*) sk=${sk%%=*} ;; *) continue ;; esac
+                            sk=${sk#"${sk%%[![:space:]]*}"}; sk=${sk%"${sk##*[![:space:]]}"}
+                            sk=${sk#[\"\']}; sk=${sk%[\"\']}
+                            for n; do [ "$sk" = "$n" ] && return 0; done
+                          done
+                          continue ;;
+                   *) continue ;;
+                 esac
+               fi ;;
+           *) continue ;;
+         esac ;;
     esac
     k=${k#[\"\']}; k=${k%[\"\']}
     for n; do [ "$k" = "$n" ] && [ "$k" != "$tb" ] && return 0; done
@@ -350,41 +419,39 @@ nonblank() {
   done < "$1"
   return 1
 }
-# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty. Per
-# language: its own pin files, its keys in .tool-versions and mise's files,
-# and a key in one more file (xf, xk).
+# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty (also
+# in $HOME itself, which is no project). Per language: its own pin files, its
+# keys in .tool-versions and mise's files, and a key in more files (xf, xk).
 mark() {
   xf='' xk=''
   case $1 in
     node) own='.nvmrc .node-version' keys='node nodejs' ;;
     ruby) own='.ruby-version' keys='ruby' ;;
-    python) own='.python-version' keys='python' ;;
+    python) own='.python-version .python-versions' keys='python' ;;
     java) own='.java-version' keys='java' xf='.sdkmanrc' xk='java' ;;
-    go) own='.go-version' keys='go golang' xf='go.mod' xk='toolchain' ;;
+    go) own='.go-version' keys='go golang' xf='go.work go.mod' xk='toolchain' ;;
     rust) own='rust-toolchain rust-toolchain.toml' keys='rust' ;;
   esac
-  pinned='' h=${HOME%/} d=$PWD
+  pinned='' h=${HOME%/} d=$PWD M=''
+  [ "$d" = "$h" ] && return 0
   while [ -z "$pinned" ] && [ "$d" != "$h" ]; do
     for f in $own; do nonblank "$d/$f" && pinned=1; done
-    [ -n "$xf" ] && haskey "$d/$xf" $xk && pinned=1
+    for f in $xf; do haskey "$d/$f" $xk && pinned=1; done
     for f in .tool-versions mise.toml .mise.toml mise.local.toml .mise.local.toml .config/mise.toml .config/mise/config.toml; do
       haskey "$d/$f" $keys && pinned=1
     done
     [ "$d" = / ] && break
     d=${d%/*}; d=${d:-/}
   done
-  M=''
   if [ -n "$pinned" ]; then
     case ${TUIDEV_PIN:-both} in pin|both) M='\033[32m\033[0m' ;; esac
   else
     case ${TUIDEV_PIN:-both} in alert|both) M='\033[33m\033[0m' ;; esac
   fi
 }
-# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS; Python only in a virtualenv,
-# where its version shows).
+# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS).
 want() {
   case " ${TUIDEV_PIN_LANGS:-node ruby python java} " in *" $1 "*) ;; *) return 1 ;; esac
-  [ "$1" != python ] || [ -n "${VIRTUAL_ENV:-}" ]
 }
 # ---- the module's own part
 want ruby && mark ruby && printf '%b' "$M"
@@ -398,18 +465,41 @@ detect_files = ["Cargo.toml"]
 command = '''
 case ${TUIDEV_PIN:-both} in pin|alert|both) ;; *) exit 0 ;; esac
 # haskey FILE NAME...: a line of FILE has one of the NAMEs as its key (node 22,
-# java=21, toolchain go1.23; in TOML, node = "22" under [tools], a
-# [tools.node] table or tools.node = "22", not a key of another table).
-# Read by the shell.
+# java=21, toolchain go1.23; in a .toml, node = "22" under [tools], a
+# [tools.node] table, tools.node = "22" or tools = { node = "22" }, not a key
+# of another table or of the top level). Read by the shell.
 haskey() {
   [ -f "$1" ] || return 1
-  hf=$1 tb=''; shift
+  hf=$1 tb='' tm=''; shift
+  case $hf in *.toml) tm=1 ;; esac
   while IFS= read -r l || [ -n "$l" ]; do
     l=${l#"${l%%[![:space:]]*}"}
     case $l in
-      '['*) tb=${l#'['}; tb=${tb%%']'*}; k=${tb#tools.} ;;
+      '['*) tb=${l#'['}; tb=${tb%%']'*}
+            tb=${tb#"${tb%%[![:space:]]*}"}; tb=${tb%"${tb##*[![:space:]]}"}
+            k=${tb#tools.} ;;
       *) k=${l%%[[:space:]=]*}
-         case $tb in tools) ;; '') k=${k#tools.} ;; *) continue ;; esac ;;
+         case $tb in
+           tools) ;;
+           '') if [ -n "$tm" ]; then
+                 case $k in
+                   tools.*) k=${k#tools.} ;;
+                   tools) # the keys of the inline table, between { , and =
+                          r=${l#*'{'} dl='[,{}]'
+                          while [ -n "$r" ]; do
+                            sk=${r%%$dl*}
+                            case $r in *$dl*) r=${r#*$dl} ;; *) r='' ;; esac
+                            case $sk in *=*) sk=${sk%%=*} ;; *) continue ;; esac
+                            sk=${sk#"${sk%%[![:space:]]*}"}; sk=${sk%"${sk##*[![:space:]]}"}
+                            sk=${sk#[\"\']}; sk=${sk%[\"\']}
+                            for n; do [ "$sk" = "$n" ] && return 0; done
+                          done
+                          continue ;;
+                   *) continue ;;
+                 esac
+               fi ;;
+           *) continue ;;
+         esac ;;
     esac
     k=${k#[\"\']}; k=${k%[\"\']}
     for n; do [ "$k" = "$n" ] && [ "$k" != "$tb" ] && return 0; done
@@ -424,41 +514,39 @@ nonblank() {
   done < "$1"
   return 1
 }
-# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty. Per
-# language: its own pin files, its keys in .tool-versions and mise's files,
-# and a key in one more file (xf, xk).
+# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty (also
+# in $HOME itself, which is no project). Per language: its own pin files, its
+# keys in .tool-versions and mise's files, and a key in more files (xf, xk).
 mark() {
   xf='' xk=''
   case $1 in
     node) own='.nvmrc .node-version' keys='node nodejs' ;;
     ruby) own='.ruby-version' keys='ruby' ;;
-    python) own='.python-version' keys='python' ;;
+    python) own='.python-version .python-versions' keys='python' ;;
     java) own='.java-version' keys='java' xf='.sdkmanrc' xk='java' ;;
-    go) own='.go-version' keys='go golang' xf='go.mod' xk='toolchain' ;;
+    go) own='.go-version' keys='go golang' xf='go.work go.mod' xk='toolchain' ;;
     rust) own='rust-toolchain rust-toolchain.toml' keys='rust' ;;
   esac
-  pinned='' h=${HOME%/} d=$PWD
+  pinned='' h=${HOME%/} d=$PWD M=''
+  [ "$d" = "$h" ] && return 0
   while [ -z "$pinned" ] && [ "$d" != "$h" ]; do
     for f in $own; do nonblank "$d/$f" && pinned=1; done
-    [ -n "$xf" ] && haskey "$d/$xf" $xk && pinned=1
+    for f in $xf; do haskey "$d/$f" $xk && pinned=1; done
     for f in .tool-versions mise.toml .mise.toml mise.local.toml .mise.local.toml .config/mise.toml .config/mise/config.toml; do
       haskey "$d/$f" $keys && pinned=1
     done
     [ "$d" = / ] && break
     d=${d%/*}; d=${d:-/}
   done
-  M=''
   if [ -n "$pinned" ]; then
     case ${TUIDEV_PIN:-both} in pin|both) M='\033[32m\033[0m' ;; esac
   else
     case ${TUIDEV_PIN:-both} in alert|both) M='\033[33m\033[0m' ;; esac
   fi
 }
-# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS; Python only in a virtualenv,
-# where its version shows).
+# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS).
 want() {
   case " ${TUIDEV_PIN_LANGS:-node ruby python java} " in *" $1 "*) ;; *) return 1 ;; esac
-  [ "$1" != python ] || [ -n "${VIRTUAL_ENV:-}" ]
 }
 # ---- the module's own part
 want rust && mark rust && printf '%b' "$M"
@@ -472,18 +560,41 @@ detect_files = ["go.mod", "go.work"]
 command = '''
 case ${TUIDEV_PIN:-both} in pin|alert|both) ;; *) exit 0 ;; esac
 # haskey FILE NAME...: a line of FILE has one of the NAMEs as its key (node 22,
-# java=21, toolchain go1.23; in TOML, node = "22" under [tools], a
-# [tools.node] table or tools.node = "22", not a key of another table).
-# Read by the shell.
+# java=21, toolchain go1.23; in a .toml, node = "22" under [tools], a
+# [tools.node] table, tools.node = "22" or tools = { node = "22" }, not a key
+# of another table or of the top level). Read by the shell.
 haskey() {
   [ -f "$1" ] || return 1
-  hf=$1 tb=''; shift
+  hf=$1 tb='' tm=''; shift
+  case $hf in *.toml) tm=1 ;; esac
   while IFS= read -r l || [ -n "$l" ]; do
     l=${l#"${l%%[![:space:]]*}"}
     case $l in
-      '['*) tb=${l#'['}; tb=${tb%%']'*}; k=${tb#tools.} ;;
+      '['*) tb=${l#'['}; tb=${tb%%']'*}
+            tb=${tb#"${tb%%[![:space:]]*}"}; tb=${tb%"${tb##*[![:space:]]}"}
+            k=${tb#tools.} ;;
       *) k=${l%%[[:space:]=]*}
-         case $tb in tools) ;; '') k=${k#tools.} ;; *) continue ;; esac ;;
+         case $tb in
+           tools) ;;
+           '') if [ -n "$tm" ]; then
+                 case $k in
+                   tools.*) k=${k#tools.} ;;
+                   tools) # the keys of the inline table, between { , and =
+                          r=${l#*'{'} dl='[,{}]'
+                          while [ -n "$r" ]; do
+                            sk=${r%%$dl*}
+                            case $r in *$dl*) r=${r#*$dl} ;; *) r='' ;; esac
+                            case $sk in *=*) sk=${sk%%=*} ;; *) continue ;; esac
+                            sk=${sk#"${sk%%[![:space:]]*}"}; sk=${sk%"${sk##*[![:space:]]}"}
+                            sk=${sk#[\"\']}; sk=${sk%[\"\']}
+                            for n; do [ "$sk" = "$n" ] && return 0; done
+                          done
+                          continue ;;
+                   *) continue ;;
+                 esac
+               fi ;;
+           *) continue ;;
+         esac ;;
     esac
     k=${k#[\"\']}; k=${k%[\"\']}
     for n; do [ "$k" = "$n" ] && [ "$k" != "$tb" ] && return 0; done
@@ -498,41 +609,39 @@ nonblank() {
   done < "$1"
   return 1
 }
-# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty. Per
-# language: its own pin files, its keys in .tool-versions and mise's files,
-# and a key in one more file (xf, xk).
+# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty (also
+# in $HOME itself, which is no project). Per language: its own pin files, its
+# keys in .tool-versions and mise's files, and a key in more files (xf, xk).
 mark() {
   xf='' xk=''
   case $1 in
     node) own='.nvmrc .node-version' keys='node nodejs' ;;
     ruby) own='.ruby-version' keys='ruby' ;;
-    python) own='.python-version' keys='python' ;;
+    python) own='.python-version .python-versions' keys='python' ;;
     java) own='.java-version' keys='java' xf='.sdkmanrc' xk='java' ;;
-    go) own='.go-version' keys='go golang' xf='go.mod' xk='toolchain' ;;
+    go) own='.go-version' keys='go golang' xf='go.work go.mod' xk='toolchain' ;;
     rust) own='rust-toolchain rust-toolchain.toml' keys='rust' ;;
   esac
-  pinned='' h=${HOME%/} d=$PWD
+  pinned='' h=${HOME%/} d=$PWD M=''
+  [ "$d" = "$h" ] && return 0
   while [ -z "$pinned" ] && [ "$d" != "$h" ]; do
     for f in $own; do nonblank "$d/$f" && pinned=1; done
-    [ -n "$xf" ] && haskey "$d/$xf" $xk && pinned=1
+    for f in $xf; do haskey "$d/$f" $xk && pinned=1; done
     for f in .tool-versions mise.toml .mise.toml mise.local.toml .mise.local.toml .config/mise.toml .config/mise/config.toml; do
       haskey "$d/$f" $keys && pinned=1
     done
     [ "$d" = / ] && break
     d=${d%/*}; d=${d:-/}
   done
-  M=''
   if [ -n "$pinned" ]; then
     case ${TUIDEV_PIN:-both} in pin|both) M='\033[32m\033[0m' ;; esac
   else
     case ${TUIDEV_PIN:-both} in alert|both) M='\033[33m\033[0m' ;; esac
   fi
 }
-# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS; Python only in a virtualenv,
-# where its version shows).
+# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS).
 want() {
   case " ${TUIDEV_PIN_LANGS:-node ruby python java} " in *" $1 "*) ;; *) return 1 ;; esac
-  [ "$1" != python ] || [ -n "${VIRTUAL_ENV:-}" ]
 }
 # ---- the module's own part
 want go && mark go && printf '%b' "$M"
@@ -546,18 +655,41 @@ detect_files = ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle"
 command = '''
 case ${TUIDEV_PIN:-both} in pin|alert|both) ;; *) exit 0 ;; esac
 # haskey FILE NAME...: a line of FILE has one of the NAMEs as its key (node 22,
-# java=21, toolchain go1.23; in TOML, node = "22" under [tools], a
-# [tools.node] table or tools.node = "22", not a key of another table).
-# Read by the shell.
+# java=21, toolchain go1.23; in a .toml, node = "22" under [tools], a
+# [tools.node] table, tools.node = "22" or tools = { node = "22" }, not a key
+# of another table or of the top level). Read by the shell.
 haskey() {
   [ -f "$1" ] || return 1
-  hf=$1 tb=''; shift
+  hf=$1 tb='' tm=''; shift
+  case $hf in *.toml) tm=1 ;; esac
   while IFS= read -r l || [ -n "$l" ]; do
     l=${l#"${l%%[![:space:]]*}"}
     case $l in
-      '['*) tb=${l#'['}; tb=${tb%%']'*}; k=${tb#tools.} ;;
+      '['*) tb=${l#'['}; tb=${tb%%']'*}
+            tb=${tb#"${tb%%[![:space:]]*}"}; tb=${tb%"${tb##*[![:space:]]}"}
+            k=${tb#tools.} ;;
       *) k=${l%%[[:space:]=]*}
-         case $tb in tools) ;; '') k=${k#tools.} ;; *) continue ;; esac ;;
+         case $tb in
+           tools) ;;
+           '') if [ -n "$tm" ]; then
+                 case $k in
+                   tools.*) k=${k#tools.} ;;
+                   tools) # the keys of the inline table, between { , and =
+                          r=${l#*'{'} dl='[,{}]'
+                          while [ -n "$r" ]; do
+                            sk=${r%%$dl*}
+                            case $r in *$dl*) r=${r#*$dl} ;; *) r='' ;; esac
+                            case $sk in *=*) sk=${sk%%=*} ;; *) continue ;; esac
+                            sk=${sk#"${sk%%[![:space:]]*}"}; sk=${sk%"${sk##*[![:space:]]}"}
+                            sk=${sk#[\"\']}; sk=${sk%[\"\']}
+                            for n; do [ "$sk" = "$n" ] && return 0; done
+                          done
+                          continue ;;
+                   *) continue ;;
+                 esac
+               fi ;;
+           *) continue ;;
+         esac ;;
     esac
     k=${k#[\"\']}; k=${k%[\"\']}
     for n; do [ "$k" = "$n" ] && [ "$k" != "$tb" ] && return 0; done
@@ -572,41 +704,39 @@ nonblank() {
   done < "$1"
   return 1
 }
-# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty. Per
-# language: its own pin files, its keys in .tool-versions and mise's files,
-# and a key in one more file (xf, xk).
+# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty (also
+# in $HOME itself, which is no project). Per language: its own pin files, its
+# keys in .tool-versions and mise's files, and a key in more files (xf, xk).
 mark() {
   xf='' xk=''
   case $1 in
     node) own='.nvmrc .node-version' keys='node nodejs' ;;
     ruby) own='.ruby-version' keys='ruby' ;;
-    python) own='.python-version' keys='python' ;;
+    python) own='.python-version .python-versions' keys='python' ;;
     java) own='.java-version' keys='java' xf='.sdkmanrc' xk='java' ;;
-    go) own='.go-version' keys='go golang' xf='go.mod' xk='toolchain' ;;
+    go) own='.go-version' keys='go golang' xf='go.work go.mod' xk='toolchain' ;;
     rust) own='rust-toolchain rust-toolchain.toml' keys='rust' ;;
   esac
-  pinned='' h=${HOME%/} d=$PWD
+  pinned='' h=${HOME%/} d=$PWD M=''
+  [ "$d" = "$h" ] && return 0
   while [ -z "$pinned" ] && [ "$d" != "$h" ]; do
     for f in $own; do nonblank "$d/$f" && pinned=1; done
-    [ -n "$xf" ] && haskey "$d/$xf" $xk && pinned=1
+    for f in $xf; do haskey "$d/$f" $xk && pinned=1; done
     for f in .tool-versions mise.toml .mise.toml mise.local.toml .mise.local.toml .config/mise.toml .config/mise/config.toml; do
       haskey "$d/$f" $keys && pinned=1
     done
     [ "$d" = / ] && break
     d=${d%/*}; d=${d:-/}
   done
-  M=''
   if [ -n "$pinned" ]; then
     case ${TUIDEV_PIN:-both} in pin|both) M='\033[32m\033[0m' ;; esac
   else
     case ${TUIDEV_PIN:-both} in alert|both) M='\033[33m\033[0m' ;; esac
   fi
 }
-# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS; Python only in a virtualenv,
-# where its version shows).
+# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS).
 want() {
   case " ${TUIDEV_PIN_LANGS:-node ruby python java} " in *" $1 "*) ;; *) return 1 ;; esac
-  [ "$1" != python ] || [ -n "${VIRTUAL_ENV:-}" ]
 }
 # ---- the module's own part
 want java && mark java && printf '%b' "$M"
@@ -621,18 +751,41 @@ require_repo = true
 command = '''
 case ${TUIDEV_PIN:-both} in pin|alert|both) ;; *) exit 0 ;; esac
 # haskey FILE NAME...: a line of FILE has one of the NAMEs as its key (node 22,
-# java=21, toolchain go1.23; in TOML, node = "22" under [tools], a
-# [tools.node] table or tools.node = "22", not a key of another table).
-# Read by the shell.
+# java=21, toolchain go1.23; in a .toml, node = "22" under [tools], a
+# [tools.node] table, tools.node = "22" or tools = { node = "22" }, not a key
+# of another table or of the top level). Read by the shell.
 haskey() {
   [ -f "$1" ] || return 1
-  hf=$1 tb=''; shift
+  hf=$1 tb='' tm=''; shift
+  case $hf in *.toml) tm=1 ;; esac
   while IFS= read -r l || [ -n "$l" ]; do
     l=${l#"${l%%[![:space:]]*}"}
     case $l in
-      '['*) tb=${l#'['}; tb=${tb%%']'*}; k=${tb#tools.} ;;
+      '['*) tb=${l#'['}; tb=${tb%%']'*}
+            tb=${tb#"${tb%%[![:space:]]*}"}; tb=${tb%"${tb##*[![:space:]]}"}
+            k=${tb#tools.} ;;
       *) k=${l%%[[:space:]=]*}
-         case $tb in tools) ;; '') k=${k#tools.} ;; *) continue ;; esac ;;
+         case $tb in
+           tools) ;;
+           '') if [ -n "$tm" ]; then
+                 case $k in
+                   tools.*) k=${k#tools.} ;;
+                   tools) # the keys of the inline table, between { , and =
+                          r=${l#*'{'} dl='[,{}]'
+                          while [ -n "$r" ]; do
+                            sk=${r%%$dl*}
+                            case $r in *$dl*) r=${r#*$dl} ;; *) r='' ;; esac
+                            case $sk in *=*) sk=${sk%%=*} ;; *) continue ;; esac
+                            sk=${sk#"${sk%%[![:space:]]*}"}; sk=${sk%"${sk##*[![:space:]]}"}
+                            sk=${sk#[\"\']}; sk=${sk%[\"\']}
+                            for n; do [ "$sk" = "$n" ] && return 0; done
+                          done
+                          continue ;;
+                   *) continue ;;
+                 esac
+               fi ;;
+           *) continue ;;
+         esac ;;
     esac
     k=${k#[\"\']}; k=${k%[\"\']}
     for n; do [ "$k" = "$n" ] && [ "$k" != "$tb" ] && return 0; done
@@ -647,49 +800,48 @@ nonblank() {
   done < "$1"
   return 1
 }
-# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty. Per
-# language: its own pin files, its keys in .tool-versions and mise's files,
-# and a key in one more file (xf, xk).
+# mark LANG: M = LANG's colored mark from $PWD for TUIDEV_PIN, or empty (also
+# in $HOME itself, which is no project). Per language: its own pin files, its
+# keys in .tool-versions and mise's files, and a key in more files (xf, xk).
 mark() {
   xf='' xk=''
   case $1 in
     node) own='.nvmrc .node-version' keys='node nodejs' ;;
     ruby) own='.ruby-version' keys='ruby' ;;
-    python) own='.python-version' keys='python' ;;
+    python) own='.python-version .python-versions' keys='python' ;;
     java) own='.java-version' keys='java' xf='.sdkmanrc' xk='java' ;;
-    go) own='.go-version' keys='go golang' xf='go.mod' xk='toolchain' ;;
+    go) own='.go-version' keys='go golang' xf='go.work go.mod' xk='toolchain' ;;
     rust) own='rust-toolchain rust-toolchain.toml' keys='rust' ;;
   esac
-  pinned='' h=${HOME%/} d=$PWD
+  pinned='' h=${HOME%/} d=$PWD M=''
+  [ "$d" = "$h" ] && return 0
   while [ -z "$pinned" ] && [ "$d" != "$h" ]; do
     for f in $own; do nonblank "$d/$f" && pinned=1; done
-    [ -n "$xf" ] && haskey "$d/$xf" $xk && pinned=1
+    for f in $xf; do haskey "$d/$f" $xk && pinned=1; done
     for f in .tool-versions mise.toml .mise.toml mise.local.toml .mise.local.toml .config/mise.toml .config/mise/config.toml; do
       haskey "$d/$f" $keys && pinned=1
     done
     [ "$d" = / ] && break
     d=${d%/*}; d=${d:-/}
   done
-  M=''
   if [ -n "$pinned" ]; then
     case ${TUIDEV_PIN:-both} in pin|both) M='\033[32m\033[0m' ;; esac
   else
     case ${TUIDEV_PIN:-both} in alert|both) M='\033[33m\033[0m' ;; esac
   fi
 }
-# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS; Python only in a virtualenv,
-# where its version shows).
+# want LANG: LANG gets a mark (TUIDEV_PIN_LANGS).
 want() {
   case " ${TUIDEV_PIN_LANGS:-node ruby python java} " in *" $1 "*) ;; *) return 1 ;; esac
-  [ "$1" != python ] || [ -n "${VIRTUAL_ENV:-}" ]
 }
 # ---- the module's own part
 # Below a project's folder (src/main/java/...) no version shows, so the mark
 # carries the language's icon: per language, from the nearest folder above
-# with its project files, up to the git root, never $HOME. Not Python: its
-# version shows in every folder of a virtualenv, and its mark with it.
+# with its project files, up to the git root, never $HOME.
 # TUIDEV_PIN_VERSIONS=on adds the version, from each runtime run here, each
-# given 0.4 s (a slower one shows none; Starship's own limit is 0.5 s).
+# given 0.3 s (a slower one shows none; Starship's own limit is 0.5 s). Not
+# Python's: in a virtualenv the prompt shows it, and outside one `python`
+# may not be the one uv or the version manager would run.
 # At the git root there is nothing above to look at.
 [ -e "$PWD/.git" ] && exit 0
 # proj LANG DIR: 0 when DIR holds LANG's project files (pin_LANG's
@@ -711,9 +863,14 @@ proj() {
 }
 t=''
 # With versions on, the shell's notes about stopped jobs go nowhere too.
-case ${TUIDEV_PIN_VERSIONS:-off} in on|1|yes|true) t=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/tuidev-pin.$$; exec 2>/dev/null ;; esac
+# The runtimes write into a folder of their own (mktemp -d).
+case ${TUIDEV_PIN_VERSIONS:-off} in
+  on|1|yes|true) exec 2>/dev/null
+    t=$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/tuidev-pin.XXXXXX") || t=''
+    [ -z "$t" ] || { td=$t; trap 'rm -rf "$td"' EXIT; t=$t/v; } ;;
+esac
 hits='' jobs=''
-for L in node ruby rust go java; do
+for L in python node ruby rust go java; do
   want $L || continue
   proj $L "$PWD"; [ $? = 1 ] || continue
   d=${PWD%/*} found=''
@@ -727,21 +884,24 @@ for L in node ruby rust go java; do
   [ -n "$found" ] || continue
   mark $L
   [ -n "$M" ] || continue
+  # Python's too, in a virtualenv where its version shows: a mark without
+  # its icon here would read as the language before it.
   hits="$hits $L:$M"
   # The runtime starts now and runs while the next languages are looked at.
-  if [ -n "$t" ]; then
+  if [ -n "$t" ] && [ $L != python ]; then
     case $L in
-      node) node --version ;; ruby) ruby --version ;; java) java -version 2>&1 ;;
-      go) go version ;; rust) rustc --version ;;
+      node) exec node --version ;; ruby) exec ruby --version ;;
+      java) exec java -version 2>&1 ;; go) exec go version ;; rust) exec rustc --version ;;
     esac > "$t.$L" 2>/dev/null &
     jobs="$jobs $!"
   fi
 done
 [ -n "$hits" ] || exit 0
 if [ -n "$jobs" ]; then
-  # A runtime still running after 0.4 s is stopped; its version stays out.
+  # A runtime still running after 0.3 s is stopped; its version stays out
+  # (exec above: the job is the runtime itself, not a shell around it).
   # Its output goes nowhere: Starship reads until the last holder closes it.
-  ( sleep 0.4; kill $jobs ) >/dev/null 2>&1 & w=$!
+  ( sleep 0.3; kill $jobs ) >/dev/null 2>&1 & w=$!
   wait $jobs 2>/dev/null
   kill $w 2>/dev/null
 fi
@@ -750,7 +910,7 @@ out=''
 for e in $hits; do
   L=${e%%:*} M=${e#*:}
   case $L in
-    node) g='' c='1;32' ;;
+    python) g='' c='1;33' ;; node) g='' c='1;32' ;;
     ruby) g='' c='1;31' ;; rust) g='' c='1;31' ;;
     go) g='' c='1;36' ;; java) g='' c='2;31' ;;
   esac
@@ -767,11 +927,12 @@ for e in $hits; do
       esac
       case $v in [0-9]*) break ;; *) v='' ;; esac
     done < "$t.$L"
+    # Only a version's characters reach printf %b.
+    case $v in *[!0-9A-Za-z._+-]*) v='' ;; esac
   fi
   out="$out${out:+ }\033[${c}m$g${v:+ v$v}\033[0m $M"
 done
 set +f
-[ -z "$t" ] || rm -f "$t".*
 printf '%b' "$out"
 '''
 shell = ["sh"]

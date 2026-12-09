@@ -135,18 +135,18 @@ So every tool here is picked for one of three roles, and the setup keeps them ap
 
 #### Version pins in the prompt
 
-After a language's version, the prompt marks whether the project pins it:  (green) when a version file picks it,  (yellow) when none does, so whatever is first on `PATH` runs, such as Homebrew's `node`. The files are the ones fnm, nvm, rbenv, pyenv, jenv, sdkman, asdf and mise read, in the current folder or one above it, up to but not including your home folder (a `~/.nvmrc` is a global default, not a project's pin):
+After a language's version, the prompt marks whether the project pins it:  (green) when a version file picks it,  (yellow) when none does, so whatever is first on `PATH` runs, such as Homebrew's `node`. The files are the ones fnm, nvm, rbenv, pyenv, uv, jenv, sdkman, asdf and mise read, in the current folder or one above it, up to but not including your home folder (a `~/.nvmrc` is a global default, not a project's pin, and in the home folder itself no mark shows):
 
 | Language | Pinned by |
 |----------|-----------|
 | Node | `.nvmrc`, `.node-version` (with more than white space in them) |
 | Ruby | `.ruby-version` (a `ruby` line in a `Gemfile` is a check Bundler makes, not a pin) |
-| Python | `.python-version`; the mark shows only in a virtualenv, where the prompt shows Python's version |
+| Python | `.python-version` or `.python-versions`, as `uv` reads them (`requires-python` in `pyproject.toml` is a range, not a pin). Python's version shows only in an active virtualenv; elsewhere, as under `uv run`, the mark comes with Python's icon |
 | Java | `.java-version`, a `java=` line in `.sdkmanrc` |
-| Go, Rust (when listed) | `.go-version` or a `toolchain` line in `go.mod`; `rust-toolchain(.toml)` |
-| Any of them | the tool's line in `.tool-versions`, or its key under `[tools]` (or a `[tools.node]` table) in `mise.toml`, `.mise.toml`, `mise.local.toml`, `.mise.local.toml`, `.config/mise.toml` or `.config/mise/config.toml` |
+| Go, Rust (when listed) | `.go-version` or a `toolchain` line in `go.work` or `go.mod`; `rust-toolchain(.toml)` |
+| Any of them | the tool's line in `.tool-versions`, or its key under `[tools]` (or a `[tools.node]` table, or `tools = { node = … }`) in `mise.toml`, `.mise.toml`, `mise.local.toml`, `.mise.local.toml`, `.config/mise.toml` or `.config/mise/config.toml` |
 
-No version manager is called: it is a check for files, so a file your manager ignores still counts (mise reads `.nvmrc` and `.ruby-version` only for the tools in its `idiomatic_version_file_enable_tools`). In a folder below a project's own, such as `src/main/java/com/acme`, the prompt shows no version, so each mark comes with its language's icon, from the nearest folder above with that language's project files, up to the git root (a Bun or Deno package ends Node's search; Python is left out, as its version and mark show in every folder of a virtualenv). Versions show in a project's own folder: Ruby's, new to the prompt, for a `Gemfile` or `.ruby-version`; Java's for a build file (`pom.xml`, `build.gradle`, …); Go's for `go.mod` or `go.work`; Rust's for `Cargo.toml`. A stray `.jar`, `.java`, `.go` or `.rs` file no longer shows one.
+No version manager is called: it is a check for files, so a file your manager ignores still counts (mise reads `.nvmrc` and `.ruby-version` only for the tools in its `idiomatic_version_file_enable_tools`). In a folder below a project's own, such as `src/main/java/com/acme`, the prompt shows no version, so each mark comes with its language's icon, from the nearest folder above with that language's project files, up to the git root (a Bun or Deno package ends Node's search). Versions show in a project's own folder: Ruby's, new to the prompt, for a `Gemfile` or `.ruby-version`; Java's for a build file (`pom.xml`, `build.gradle`, …); Go's for `go.mod` or `go.work`; Rust's for `Cargo.toml`. A stray `.jar`, `.java`, `.go` or `.rs` file no longer shows one.
 
 Set these in `~/.zshrc.local`, exported:
 
@@ -156,7 +156,7 @@ export TUIDEV_PIN_LANGS="node ruby python java"   # the default; add go and rust
 export TUIDEV_PIN_VERSIONS=on               # below a project's folder, the version too (off by default)
 ```
 
-A mark costs one `sh` per prompt where its language is detected, plus one inside git repos for subfolders (also everywhere in your home folder if it is a git repo itself, for dotfiles): a few milliseconds. `TUIDEV_PIN_VERSIONS=on` also runs each runtime there (`node --version`, `java -version`, … at once), about 15 to 35 ms more per prompt through mise's shims on a recent Mac, more on older ones; a runtime that takes longer than 0.4 s shows no version, and the marks stay.
+A mark costs one `sh` per prompt where its language is detected, plus one inside git repos for subfolders (also everywhere in your home folder if it is a git repo itself, for dotfiles): a few milliseconds. `TUIDEV_PIN_VERSIONS=on` also runs each runtime there (`node --version`, `java -version`, … at once), about 15 to 35 ms more per prompt through mise's shims on a recent Mac, more on older ones; a runtime that takes longer than 0.3 s is stopped and shows no version, and the marks stay. Python's version is never run for this: outside a virtualenv `python` may not be the one uv would pick.
 
 ### tuidev's own commands
 

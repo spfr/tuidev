@@ -116,8 +116,17 @@ put p/miseinline/package.json '{}'; put p/miseinline/mise.toml '[tools]\nnode = 
 put p/miseenv/package.json '{}'; put p/miseenv/mise.toml '[env]\nnode = "22"\n[tasks.node]\nrun = "x"\n[node]\nx = 1\n'
 put p/mono/package.json '{}'; put p/mono/.nvmrc '22\n'; mk p/mono/.git
 put p/mono/bunpkg/package.json '{}'; put p/mono/bunpkg/bun.lock; mk p/mono/bunpkg/src
+put p/misespaced/package.json '{}'; put p/misespaced/mise.toml '[ tools ]\nnode = "22"\n'
+put p/miseinltab/package.json '{}'; put p/miseinltab/mise.toml 'tools = { python = "3.12", node = "22" }\n'
+put p/miseinlfalse/package.json '{}'; put p/miseinlfalse/mise.toml 'tools = { python = "node", ruby = { version = "3", note = "see node docs" } } # node = "22"\n'
+put p/miseinlnest/package.json '{}'; put p/miseinlnest/mise.toml 'tools = { ruby = "3", "node" = { version = "22" } }\n'
+put p/misetop/package.json '{}'; put p/misetop/mise.toml 'node = "22"\n'
+put p/gowork/go.work 'go 1.23\ntoolchain go1.23.4\nuse ./a\n'
+put p/uvmulti/pyproject.toml; put p/uvmulti/uv.lock; put p/uvmulti/.python-versions '3.12\n3.13\n'
+put p/uvbare/pyproject.toml; put p/uvbare/uv.lock
 put p/pyrepo/pyproject.toml; put p/pyrepo/.python-version '3.12\n'; mk p/pyrepo/.git; mk p/pyrepo/src/pkg
 
+JAVA='' NODE='' PY=''   # the java, nodejs and python symbols
 # colors: ANSI green and yellow as G: and Y:, other codes dropped.
 colors() { sed -e $'s/\033\\[32m/G:/g' -e $'s/\033\\[33m/Y:/g' -e $'s/\033\\[[0-9;]*m//g'; }
 # run MODULE DIR [VAR=VALUE...]: the module's output there, through colors.
@@ -152,20 +161,32 @@ expect node p/misedotted "G:$PIN"
 expect node p/misequoted "G:$PIN"
 expect node p/miseinline "G:$PIN"
 expect node p/miseenv "Y:$ALERT"
-pass "pinned and unpinned: own version files, .tool-versions, mise.toml ([tools], [tools.node], tools.node, quoted keys, CRLF), .sdkmanrc; not an empty or blank file, another tool's line, a key of another table or a Gemfile ruby line"
+expect node p/misespaced "G:$PIN"
+expect node p/miseinltab "G:$PIN"
+expect node p/misetop "Y:$ALERT"
+expect node p/miseinlfalse "Y:$ALERT"
+expect node p/miseinlnest "G:$PIN"
+pass "pinned and unpinned: own version files, .tool-versions, mise.toml ([tools], [ tools ], [tools.node], tools.node, tools = { node = ... }, quoted keys, CRLF), .sdkmanrc; not an empty or blank file, another tool's line, a key of another table or of a mise.toml's top level, or a Gemfile ruby line"
 
 expect node p/homeonly "Y:$ALERT"
+# In $HOME itself (Node's version shows for ~/.nvmrc), no mark: no project.
+got="$(cd "$H" && env -i HOME="$H" PWD="$H" PATH="$PATH" sh "$tmp/pin_node.sh" | colors)"
+[[ -z "$got" ]] || fail "pin_node in \$HOME: got [$got], want none"
 expect java p/javaunpin "Y:$ALERT"
 pass "the search stops before \$HOME: ~/.nvmrc and ~/.tool-versions are no project pins"
 
-expect python p/pyproj ""
+expect python p/pyproj "$PY G:$PIN"
 expect python p/pyproj "G:$PIN" VIRTUAL_ENV=/venv
+expect python p/uvmulti "$PY G:$PIN"
+expect python p/uvbare "$PY Y:$ALERT"
+expect python p/uvbare "" TUIDEV_PIN_LANGS=node
 expect go p/gomod ""
 expect go p/gomod "G:$PIN" TUIDEV_PIN_LANGS=go
 expect go p/gobare "Y:$ALERT" TUIDEV_PIN_LANGS=go
+expect go p/gowork "G:$PIN" TUIDEV_PIN_LANGS=go
 expect rust p/rustproj "Y:$ALERT" TUIDEV_PIN_LANGS="node rust"
 expect node p/nodepin "" TUIDEV_PIN_LANGS="java"
-pass "languages: python only in a virtualenv; go and rust only when listed; a go.mod toolchain line pins"
+pass "languages: python with its icon outside a virtualenv (uv run), .python-version(s); go and rust only when listed; a go.mod or go.work toolchain line pins"
 
 expect node p/nodepin "G:$PIN" TUIDEV_PIN=pin
 expect node p/nodeunpin "" TUIDEV_PIN=pin
@@ -176,7 +197,6 @@ expect node p/nodeunpin "" TUIDEV_PIN=nonsense
 pass "TUIDEV_PIN: both by default, pin, alert, off (anything else is off)"
 
 # pin_up: below a project's folder, the language's icon with its mark.
-JAVA='' NODE=''   # the java and nodejs symbols
 expect up p/jrepo/svc/src/main/java/com/acme "$JAVA G:$PIN"
 expect up p/jrepo/web/src/app "$NODE Y:$ALERT $JAVA G:$PIN"
 expect up p/jrepo/web "$JAVA G:$PIN"
@@ -185,10 +205,12 @@ expect up p/jrepo/svc ""
 expect up outer/inner/src ""
 expect up outer/inner ""
 expect up p/mono/bunpkg/src ""
-expect up p/pyrepo/src/pkg "" VIRTUAL_ENV=/venv
+expect up p/pyrepo/src/pkg "$PY G:$PIN"
+expect up p/pyrepo/src/pkg "$PY G:$PIN" VIRTUAL_ENV=/venv
+expect up p/pyrepo "" VIRTUAL_ENV=/venv
 expect up p/jrepo/web/src/app "$JAVA G:$PIN" TUIDEV_PIN=pin
 expect up p/jrepo/web/src/app "" TUIDEV_PIN=off
-pass "pin_up: icon and mark from the nearest project folder up to the git root; none where the version shows, at or above the root, below a Bun package or for Python"
+pass "pin_up: icon and mark from the nearest project folder up to the git root; none where the version shows, at or above the root or below a Bun package; Python with or without a virtualenv"
 
 # TUIDEV_PIN_VERSIONS=on: the version too, from runtimes run here. Fake ones:
 # java prints the JAVA_TOOL_OPTIONS line first, as a JDK does when it is set,
@@ -200,19 +222,26 @@ printf '#!/bin/sh\necho "mise WARN  a warning before the version"\necho v24.19.0
 printf '#!/bin/sh\necho "Picked up JAVA_TOOL_OPTIONS: -Dx=y" >&2\necho '"'"'openjdk version "25.0.5" 2025-10-21'"'"' >&2\n' > "$FAKEBIN/java"
 cp "$FAKEBIN/java" "$FAKEBIN_NONODE/java"
 FAKEBIN_SLOW="$tmp/bin-slow"; mkdir -p "$FAKEBIN_SLOW"; cp "$FAKEBIN/node" "$FAKEBIN_SLOW/node"
-printf '#!/bin/sh\nsleep 3\necho '"'"'openjdk version "25.0.5"'"'"' >&2\n' > "$FAKEBIN_SLOW/java"
-chmod +x "$FAKEBIN"/* "$FAKEBIN_NONODE"/* "$FAKEBIN_SLOW"/*
+printf '#!/bin/sh\necho $$ > "%s"\nsleep 3\necho '"'"'openjdk version "25.0.5"'"'"' >&2\n' "$tmp/slow.pid" > "$FAKEBIN_SLOW/java"
+FAKEBIN_ESC="$tmp/bin-esc"; mkdir -p "$FAKEBIN_ESC"; cp "$FAKEBIN/java" "$FAKEBIN_ESC/java"
+printf '#!/bin/sh\nprintf '"'"'v24.1\\033]0;owned\\007\\n'"'"'\n' > "$FAKEBIN_ESC/node"
+chmod +x "$FAKEBIN"/* "$FAKEBIN_NONODE"/* "$FAKEBIN_SLOW"/* "$FAKEBIN_ESC"/*
 RUNPATH="$FAKEBIN:/usr/bin:/bin" expect up p/jrepo/svc/src/main/java/com/acme "$JAVA v25.0.5 G:$PIN" TUIDEV_PIN_VERSIONS=on
 RUNPATH="$FAKEBIN:/usr/bin:/bin" expect up p/jrepo/web/src/app "$NODE v24.19.0 Y:$ALERT $JAVA v25.0.5 G:$PIN" TUIDEV_PIN_VERSIONS=on
 RUNPATH="$FAKEBIN_NONODE:/usr/bin:/bin" expect up p/jrepo/web/src/app "$NODE Y:$ALERT $JAVA v25.0.5 G:$PIN" TUIDEV_PIN_VERSIONS=on
 RUNPATH="$FAKEBIN:/usr/bin:/bin" expect up p/jrepo/web/src/app "$NODE Y:$ALERT $JAVA G:$PIN"
+RUNPATH="$FAKEBIN:/usr/bin:/bin" expect up p/pyrepo/src/pkg "$PY G:$PIN" TUIDEV_PIN_VERSIONS=on VIRTUAL_ENV=/venv
 # A runtime slower than 0.4 s: no version for it, the marks stay, well under
 # Starship's 0.5 s limit.
 began=$(date +%s)
 RUNPATH="$FAKEBIN_SLOW:/usr/bin:/bin" expect up p/jrepo/web/src/app "$NODE v24.19.0 Y:$ALERT $JAVA G:$PIN" TUIDEV_PIN_VERSIONS=on
 (( $(date +%s) - began < 2 )) || fail "TUIDEV_PIN_VERSIONS=on waited for a slow runtime"
+# The slow runtime itself is stopped, not just a shell around it.
+for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$(cat "$tmp/slow.pid")" 2>/dev/null || break; sleep 0.1; done
+! kill -0 "$(cat "$tmp/slow.pid")" 2>/dev/null || fail "the slow runtime still runs after the prompt"
+RUNPATH="$FAKEBIN_ESC:/usr/bin:/bin" expect up p/jrepo/web/src/app "$NODE Y:$ALERT $JAVA v25.0.5 G:$PIN" TUIDEV_PIN_VERSIONS=on
 [[ -z "$(find "$tmp" -maxdepth 1 -name 'tuidev-pin.*' -print -quit)" ]] || fail "TUIDEV_PIN_VERSIONS=on left temp files"
-pass "TUIDEV_PIN_VERSIONS=on: the version from the runtime run here (none when it is missing or slower than 0.4 s); off by default; no temp files left"
+pass "TUIDEV_PIN_VERSIONS=on: the version from the runtime run here (none when it is missing, slower than 0.3 s or not a version); off by default; no temp files left"
 
 # A Bun project: no Node version, so no mark, even with an .nvmrc. That is
 # detect_files' negations, so only a Starship run shows it.
