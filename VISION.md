@@ -23,7 +23,7 @@ Priorities, in order:
 
 **Your editor is a GUI; the terminal runs agents.** VS Code and Cursor do review, debugging and navigation better than a terminal editor. The terminal's job is a fast shell and an agent CLI, side by side. Neovim and Vim come with `--profile full` for when a terminal editor is what you want, and `$EDITOR` stays your GUI editor (VS Code or Cursor) at the machine you sit at; over SSH it is Neovim.
 
-**Durability where it matters.** A laptop session survives a reboot because the CLIs save their own state. Durability earns its keep on a machine that has to outlive your laptop lid, an always-on node you reach over Tailscale or SSH, where tmux, Herdr or herdr-core keep an agent running while you are away. So tmux is a pack, included by the `remote` profile, not baked into every install.
+**Durability where it matters.** A laptop session survives a reboot because the CLIs save their own state. Durability earns its keep on a machine that has to outlive your laptop lid, an always-on node you reach over Tailscale or SSH, where tmux, Herdr or herdr-core keep an agent running while you are away; on Linux a systemd user timer keeps herdr-core up, checked on a Raspberry Pi that stays on. So tmux is a pack, included by the `remote` profile, not baked into every install.
 
 **Layered and reversible.** Profiles are shortcuts over packs, and every optional tool is a pack. Config is written as managed blocks or adopted, never clobbered. Every install is recorded, so uninstall removes exactly that, and migrations repair the past once per machine. A first install looks small; depth is there when you look for it.
 

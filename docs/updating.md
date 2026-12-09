@@ -216,7 +216,10 @@ tuidev uninstall --purge-history   # also delete the agents history, without ask
 It removes only what the manifest records:
 
 - managed blocks, including the `tuidev-theme` blocks (content outside the markers stays);
-- helpers in `~/.local/bin`, and the `agents` modules in `~/.local/lib/tuidev`;
+- helpers in `~/.local/bin`, and the `agents` modules in `~/.local/lib/tuidev`,
+  after Herdr's `tuidev.link` plugin is unlinked (Herdr unlinks only while its
+  server runs; with none running, uninstall prints the `herdr plugin unlink
+  tuidev.link` to run if a server you start still lists it);
 - global git keys tuidev set, and only while they still hold tuidev's value;
 - optionally, the config files tuidev created (each one backed up first). A
   file tuidev adopted is never removed, and neither is a whole CLI home, so auth
@@ -233,7 +236,10 @@ It removes only what the manifest records:
   `hc` link it made, and on macOS the app bundle in `~/.local/share/herdr-core`
   (its settings in `~/.config/herdr-core` and its state stay). Nothing of it
   goes while a core runs from it, or when uninstall can't read the process
-  list: it prints `rm` for after `herdr-core server stop`;
+  list: it prints `rm` for after `herdr-core server stop`. A recorded path
+  that holds something else now (a file of yours where tuidev's link was) is
+  kept and named. A tree recorded under another data dir (an install made
+  with a different `XDG_DATA_HOME`) is still found and removed;
 - tuidev's state dir, except `backups/`;
 - the releases `get.sh` downloaded (`versions/` and `current` in the home the
   uninstall runs from, `~/.local/share/tuidev` unless you set `TUIDEV_HOME`)
@@ -267,6 +273,8 @@ tuidev perf --fix              # the same, then each fix, one question each (--y
 `tuidev update --check` and `tuidev update --all` end with the performance report, so a package store that crept back into the Spotlight index or a new backup disk shows up the next time you update. It only reports there; `tuidev perf --fix` (or `tuidev update --perf`) applies. What it checks and why is in [performance.md](performance.md#let-tuidev-check).
 
 `tuidev update --configs` also finds a copy of a block's lines outside the block, which an install from before managed blocks wrote straight into the file (`~/.zshrc`, `starship.toml`, `tmux.conf`). It removes that copy and nothing else: your lines above and below it stay, a linked file stays a link, a read-only file is left alone with a warning, and `--dry-run` names the lines it would remove.
+
+An update ends with what its packs left for you to do by hand (start a container runtime, log an agent CLI in, …), numbered, as an install does.
 
 `tuidev update` with any of `update.sh`'s flags runs that mode. In a clone, a bare `./scripts/update.sh` gives an interactive menu with the same actions.
 Every mode honors `--dry-run`. `update.sh` runs under macOS's stock bash 3.2.
@@ -376,11 +384,15 @@ on the next `--packages`, or by `tuidev install --pack herdr`.
 
 herdr-core updates itself too. With the herdr-core pack active and a release
 herdr-core in `~/.local/bin` (whether tuidev, Herdr's own installer or its
-desktop app put it there), `--packages` (after asking) runs
+desktop app put it there), `--packages` (after asking; for one tuidev did not
+install, the question says Herdr's latest release replaces it) runs
 `~/.local/bin/herdr-core update` with stdin closed: it swaps in the latest
 release the planned way and restarts a running core, whose terminals keep
 running. `--check` says it would. One installed elsewhere (a package manager)
-is left to that. The pack itself never downloads
+is left to that, and so is a plain file there on macOS, where Herdr's
+installer and app always link into their signed bundle: that is a build of
+your own. On Linux tuidev can't tell Herdr's binary from one you built and
+copied in, so answer no to keep yours. The pack itself never downloads
 herdr-core again once one is there, so the pack re-run of every `tuidev
 update` costs no download ([remote.md](remote.md#herdrs-phone-app-agents-hc)).
 

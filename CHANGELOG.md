@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`tuidev update` lists what its packs left for you to do by hand at the end**, as an install does; the packs it re-ran or added printed those steps only in passing. [Updating](docs/updating.md#everything-else-updatesh-does)
+- **On macOS a plain `herdr-core` file in `~/.local/bin` is taken for your own build and left alone**, not updated as Herdr's release; on Linux, where the two can't be told apart, the update question says Herdr's release replaces it. [herdr-core](docs/updating.md#herdr-core)
+- **`tuidev uninstall` removes a tool tree recorded under another `XDG_DATA_HOME`** instead of passing over it without a word. [Uninstall](docs/updating.md#uninstall)
+- **herdr-core's Linux install no longer hands its report pipe to the binary it runs.**
+- **A fresh Linux install no longer ends with "no sampler has run yet"**: the monitoring pack takes one sample as it enables the timer, as the LaunchAgent does on macOS, so the install's own check finds it. [Memory guard](docs/agent-workflows.md#memory-guard-agents-mem)
+- **`tuidev uninstall` with no Herdr server running says how to unlink the `tuidev.link` plugin later**, instead of printing Herdr's JSON error. [Uninstall](docs/updating.md#uninstall)
+
+### Changed
+
+- **A full install was run for real on Linux**, on a Raspberry Pi 5 (Debian 13, with systemd) and in an Ubuntu 24.04 container: the herdr, herdr-core, Neovim and hunk releases installed with their sha256 checked, herdr-core's timer started a real core, `tuidev check` passed, `tuidev update` re-ran clean and `tuidev uninstall` removed them. [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+
 ## [3.32.5] - 2026-12-08
 
 ### Fixed
@@ -35,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`tuidev check` no longer says the configs are a release behind after an update.** An update that stops before its configs (`--repo`, a pull by hand, a failed step) now says so and how to finish, and `tuidev check --fix` runs `tuidev update --configs` for you, configs only: it installs, downloads and sudos nothing. [Updating](docs/updating.md)
+- **`tuidev check` no longer says the configs are a release behind after an update.** An update that stops before its configs (`--repo`, a pull by hand, a failed step) now says so and how to finish, and `tuidev check --fix` runs `tuidev update --configs` for you, configs only: no package step, release download or sudo. [Updating](docs/updating.md)
 - **Herdr's checks heal themselves.** The sampler rebuilds a detection override Herdr's newer manifests left behind, `tuidev check --fix` hands a Herdr server on an old binary over (and attests a herdr it installed), and an update re-syncs both. [Agent detection overrides](docs/agent-workflows.md#agent-detection-overrides)
 - **A full install picks up packs added to `--profile full`.** `tuidev update` installs them, except those you left out with `--without`. [Profiles](docs/profiles.md)
 - **A failed `notify.sh` install is reported again**, and copying `tuidev` or `notify.sh` can no longer stop an update before it records its version. [Updating](docs/updating.md)
