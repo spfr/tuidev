@@ -21,7 +21,7 @@
 #                                                   over a new THEIRS value
 #   tuidev_block_begin / tuidev_block_end BLOCK_ID [FILE]   the marker lines themselves
 #   tuidev_backup      PATH [PREFIX]
-#   tuidev_install_notify REPO / tuidev_install_cli REPO
+#   tuidev_install_notify REPO / tuidev_install_cli REPO / tuidev_install_prompt_shell
 #                      the helpers in ~/.local/bin that install.sh and
 #                      `update.sh --configs` both put in place
 #
@@ -974,6 +974,65 @@ tuidev_install_notify() {
     [[ "${DRY_RUN:-false}" != true ]] || return "$rc"
     [[ ! -f "$HOME/.local/bin/notify.sh" ]] || chmod +x "$HOME/.local/bin/notify.sh" || rc=1
     return "$rc"
+}
+
+# tuidev_prompt_shell_target — REPLY: the shell ~/.local/bin/tuidev-sh should
+# point at: /bin/dash (macOS from 10.15, Debian and Ubuntu), which starts
+# about twice as fast as a bash-backed /bin/sh (macOS's), else /bin/sh
+# (Fedora, Arch: bash). Each is tried as Starship runs it: through a link
+# named tuidev-sh, with "-s" and the script on stdin. A multi-call binary
+# (busybox, Alpine's /bin/sh) takes its job from that name and fails, so
+# REPLY is empty when neither runs: no link, and Starship's fallback sh runs
+# the marks.
+tuidev_prompt_shell_target() {
+    local c d
+    REPLY=""
+    d="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-sh.XXXXXX")" || return 0
+    # The tests' stand-ins for /bin/dash and /bin/sh.
+    for c in "${_TUIDEV_DASH:-/bin/dash}" "${_TUIDEV_SH:-/bin/sh}"; do
+        if [[ ! -x "$c" ]] || ! ln -s "$c" "$d/tuidev-sh" 2>/dev/null; then continue; fi
+        if [[ "$(printf 'echo ok\n' | "$d/tuidev-sh" -s 2>/dev/null)" == ok ]]; then REPLY="$c"; fi
+        rm -f "$d/tuidev-sh"
+        [[ -z "$REPLY" ]] || break
+    done
+    rm -rf "$d"
+}
+
+# tuidev_prompt_shell_ours PATH — PATH is a link tuidev makes: to /bin/dash or
+# /bin/sh (there or not). Anything else at PATH is yours.
+tuidev_prompt_shell_ours() {
+    [[ -L "$1" ]] || return 1
+    case "$(readlink "$1")" in /bin/sh|/bin/dash|"${_TUIDEV_SH:-/bin/sh}"|"${_TUIDEV_DASH:-/bin/dash}") return 0 ;; esac
+    return 1
+}
+
+# tuidev_install_prompt_shell — ~/.local/bin/tuidev-sh, the shell the Starship
+# prompt's version-pin marks run in (configs/starship/starship.toml: shell =
+# ["tuidev-sh", "-s"]; without the link Starship falls back to sh, and
+# there is none where no shell runs under that name). A link,
+# so no process is added per prompt; pointed again by every install,
+# `update --configs` and `tuidev check --fix`, so a dash installed later is
+# used. A file of yours at that path, or a link to another shell, is left alone.
+tuidev_install_prompt_shell() {
+    local dest="$HOME/.local/bin/tuidev-sh"
+    tuidev_prompt_shell_target
+    if [[ -e "$dest" || -L "$dest" ]] && ! tuidev_prompt_shell_ours "$dest"; then
+        print_warning "$dest is not tuidev's link, so it was left as it is (the prompt's pin marks run in it)"
+        return 0
+    fi
+    if [[ -z "$REPLY" ]]; then
+        # No shell here runs under that name: Starship's fallback sh does.
+        [[ ! -L "$dest" ]] || run_cmd rm -f "$dest" || return 1
+        return 0
+    fi
+    if [[ -L "$dest" && "$(readlink "$dest")" == "$REPLY" ]]; then
+        tuidev_manifest_record file "$dest"
+        return 0
+    fi
+    run_cmd mkdir -p "$HOME/.local/bin" || return 1
+    run_cmd ln -sfn "$REPLY" "$dest" || return 1
+    tuidev_manifest_record file "$dest"
+    [[ "${DRY_RUN:-false}" == true ]] || print_success "$dest -> $REPLY (the shell of the prompt's pin marks)"
 }
 
 # tuidev_install_cli REPO — ~/.local/bin/tuidev from REPO's bin/tuidev (tuidev
