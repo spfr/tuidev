@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.32.5] - 2026-12-08
+
+### Fixed
+
+- **`tuidev check --fix` no longer downloads missing tmux plugins**; with configs one release behind it re-applies configs only, as documented. [Updating](docs/updating.md)
+- **`tuidev uninstall` keeps a file you put where tuidev's link was** (an nvim AppImage over `~/.local/bin/nvim`, say) and says so, instead of removing it in the tools step. [Updating](docs/updating.md)
+- **A pack that `tuidev update` adds to a full install no longer starts a container runtime**; it installs it and prints how to start it, as an update does for the packs you had. [Profiles](docs/profiles.md)
+- **herdr-core's install checks the signature of the binary it runs as well as `Herdr Core.app`'s.** [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+
+### Changed
+
+- **The pack's first install of herdr-core is checked against the real release** on a Mac. [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
+
 ## [3.32.4] - 2026-12-08
 
 ### Changed
