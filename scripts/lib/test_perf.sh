@@ -74,6 +74,41 @@ stub id      'if [[ "$*" == "-u" ]]; then cat "'"$tmp"'/state/uid" 2>/dev/null |
 # shipped ulimit line to ~/.zshrc when $tmp/state/tuidev.adds exists.
 stub tuidev  'echo "tuidev $*" >> "'"$tmp"'/state/tuidev.calls"
   if [[ "$1 $2" == "update --configs" && -f "'"$tmp"'/state/tuidev.adds" ]]; then echo "  ulimit -n 65536" >> "$HOME/.zshrc"; fi'
+# Spotlight helper stub: defaults to unavailable (exit 3, testing fallback)
+# unless $tmp/state/spotlight.avail == 1, so the real Spotlight Privacy list
+# is never read or changed.
+cat > "$tmp/bin/spotlight-helper" <<EOF
+#!/bin/bash
+set -euo pipefail
+avail="$tmp/state/spotlight.avail"
+list="$tmp/state/spotlight.excluded"
+if [[ ! -f "\$avail" || "\$(cat "\$avail")" != "1" ]]; then
+    exit 3
+fi
+canon() {
+    local p="\$1"
+    while [[ "\$p" == ?*/ ]]; do p="\${p%/}"; done
+    if [[ -d "\$p" && ! -L "\$p" ]]; then (cd "\$p" && pwd -P) 2>/dev/null || printf '%s\n' "\$p"
+    else printf '%s\n' "\$p"; fi
+}
+case "\${1:-}" in
+    probe) exit 0 ;;
+    list) [[ -f "\$list" ]] && cat "\$list" || true ;;
+    add)
+        c="\$(canon "\${2:-}")"; touch "\$list"
+        if grep -Fxq "\$c" "\$list"; then echo "already excluded: \$c"
+        else printf '%s\n' "\$c" >> "\$list"; echo "added: \$c"; fi ;;
+    remove)
+        c="\$(canon "\${2:-}")"; touch "\$list"
+        if grep -Fxq "\$c" "\$list"; then
+            grep -Fxv "\$c" "\$list" > "\$list.tmp" || true; mv "\$list.tmp" "\$list"
+            echo "removed: \$c"
+        else echo "not in the exclusion list: \$c"; fi ;;
+    *) exit 2 ;;
+esac
+EOF
+chmod +x "$tmp/bin/spotlight-helper"
+export TUIDEV_SPOTLIGHT_HELPER="$tmp/bin/spotlight-helper"
 }
 export PATH="$tmp/bin:$PATH"
 
@@ -781,6 +816,65 @@ audit
 [[ "$out" == *"⚠ Spotlight has used 20.0% of a core since boot"* ]] || fail "corespotlightd and spotlightknowledged are not counted as Spotlight: $out"
 rm -f "$tmp/state/ps"
 pass "daemons: corespotlightd and spotlightknowledged count as Spotlight"
+
+# 26. CoreServices Search Privacy API available: flagged store is CONFIRM
+#     (skipped by --yes, applied at a terminal with readback, logged to
+#     disk.log, and immediately clears on re-check even before mdfind drains).
+echo 1 > "$tmp/state/spotlight.avail"
+: > "$tmp/state/spotlight.excluded"
+_SPOTLIGHT_AVAIL=""
+echo 270240 > "$tmp/state/indexed.store"
+echo 98000 > "$tmp/state/indexed.workspace"
+audit
+[[ "$out" == *"fix (CONFIRM, --fix asks at a terminal): tuidev spotlight add"* ]] \
+    || fail "Spotlight store not CONFIRM when API available: $out"
+[[ "$out" == *"undo: tuidev spotlight remove"* ]] || fail "Spotlight undo missing when API available: $out"
+[[ "$out" == *"tuidev perf --fix"* && "$out" == *"tuidev spotlight pick"* ]] \
+    || fail "perf_spotlight_list missing CLI summary when API available: $out"
+findings="$(perf_findings)"
+[[ "$findings" == *"[CONFIRM] Spotlight indexes 270240 files in ~/Library/pnpm/store"* \
+    && "$findings" == *"tuidev spotlight add PATH"* ]] \
+    || fail "perf_findings missing CLI hints when API available: $findings"
+
+# --dry-run previews CONFIRM Spotlight fix without mutating or logging.
+rm -f "$TUIDEV_STATE_DIR/disk.log"
+dry
+out="$(perf_apply 2>&1)"
+[[ "$out" == *"[DRY RUN] would run: tuidev spotlight add"* \
+    && ! -s "$tmp/state/spotlight.excluded" && ! -e "$TUIDEV_STATE_DIR/disk.log" ]] \
+    || fail "--dry-run failed to preview or mutated Spotlight state: $out"
+
+# --yes must NOT apply CONFIRM Spotlight exclusions.
+with_yes
+out="$(perf_apply 2>&1)"
+[[ "$out" == *"skipped (CONFIRM): tuidev spotlight add"* && ! -s "$tmp/state/spotlight.excluded" ]] \
+    || fail "--yes ran or failed to skip CONFIRM Spotlight fix: $out"
+
+# Terminal yes applies it, logs to disk.log, and _perf_measure_again clears it
+# via the exclusion list even while mdfind still reports 270240.
+at_terminal
+out="$(perf_apply 2>&1 <<< $'y\nn\n')"
+[[ "$out" == *"Spotlight skips ~/Library/pnpm/store (verified in Search Privacy)"* ]] \
+    || fail "terminal perf_apply did not exclude Spotlight store: $out"
+[[ "$out" == *"no longer flagged: tuidev spotlight add"* ]] \
+    || fail "_perf_measure_again did not clear excluded folder via Search Privacy list: $out"
+grep -q $'\tperf\tspotlight\ttuidev spotlight add ' "$TUIDEV_STATE_DIR/disk.log" \
+    || fail "Spotlight fix not logged to disk.log"
+
+# A child folder under an excluded parent is also treated as excluded.
+mkdir -p "$HOME/Library/pnpm/store/subcache"
+audit
+[[ "$out" != *"Spotlight indexes"*"pnpm/store"* ]] || fail "excluded store still flagged: $out"
+
+# Optional code/hotspot walkthrough in _perf_spotlight_guide excludes on 'y'.
+out="$(_perf_spotlight_guide 2>&1 <<< $'y\ny\n')"
+[[ "$out" == *"Spotlight skips ~/workspace (verified in Search Privacy)"* ]] \
+    || fail "optional code walkthrough did not exclude ~/workspace: $out"
+grep -Fxq "$(cd "$HOME/workspace" && pwd -P)" "$tmp/state/spotlight.excluded" \
+    || fail "workspace not in excluded list after walkthrough"
+rm -f "$tmp/state/spotlight.avail" "$tmp/state/spotlight.excluded" "$tmp/state/indexed.store" "$tmp/state/indexed.workspace"
+_SPOTLIGHT_AVAIL=""
+pass "Spotlight API mode: CONFIRM fix, --yes skip, readback re-check, ancestor match, and optional walkthrough"
 
 echo ""
 echo "All perf lib tests passed."

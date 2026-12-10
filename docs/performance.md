@@ -12,6 +12,8 @@ tuidev perf --fix        # each fix: what it does, its undo, one question each (
 tuidev perf --fix --yes  # apply the SAFE fixes without asking (for scripts); nothing else
 tuidev perf --dry-run    # the plan, the commands and the log lines --fix would produce; runs nothing
 tuidev perf --agent      # write a prompt with the findings for an agent CLI; print the command to start it
+tuidev spotlight         # macOS: Spotlight status, Search Privacy exclusions, and indexed candidates
+tuidev spotlight pick    # macOS: browse indexed folders with counts and exclude selected ones
 tuidev tune              # perf, mem and disk in one run, with the same flags
 ```
 
@@ -23,17 +25,17 @@ tuidev tune              # perf, mem and disk in one run, with the same flags
     fix (SAFE, --fix does this): tmutil addexclusion ~/go/pkg/mod
     undo: tmutil removeexclusion ~/go/pkg/mod
 ⚠ Spotlight indexes 270240 files in ~/Library/pnpm/store/v11, a package store no one searches
-    fix (NEVER automated: macOS has no command for the Search Privacy list, and its file is root's): System Settings > Spotlight > Search Privacy > + > ~/Library/pnpm/store/v11
-    undo: System Settings > Spotlight > Search Privacy > select it > -
+    fix (CONFIRM, --fix asks at a terminal): tuidev spotlight add /Users/NAME/Library/pnpm/store/v11
+    undo: tuidev spotlight remove /Users/NAME/Library/pnpm/store/v11   (or System Settings > Spotlight > Search Privacy > select it > -)
 ⚠ Low Power Mode is on while plugged in (about half the CPU throughput)
     how: pmset -g batt (on the charger?) and pmset -g (lowpowermode, powermode): wants it off on AC
     fix (NEVER automated: it needs sudo, which tuidev never runs): sudo pmset -c lowpowermode 0   (or System Settings > Battery > Low Power Mode > Only on Battery)
     undo: sudo pmset -c lowpowermode 1
-ℹ 3 to change: 1 SAFE via 'tuidev perf --fix', 2 by hand. Why: tuidev docs performance
-ℹ Spotlight, by hand (macOS has no command for the Search Privacy list, and its file is root's):
-    System Settings > Spotlight > Search Privacy > +   then Cmd-Shift-G in the file dialog, paste one path, Enter
+ℹ 3 to change: 1 SAFE via 'tuidev perf --fix', 1 CONFIRM (asked at a terminal), 1 by hand. Why: tuidev docs performance
+ℹ Spotlight: 1 folder(s) ready to exclude via 'tuidev perf --fix' or 'tuidev spotlight pick' (CoreServices Search Privacy API):
       /Users/NAME/Library/pnpm/store/v11
-    Check: 'tuidev perf' counts an excluded folder as 0. Undo: select it in that list, then -
+    Tip: for configurable stores or a worktrees folder, a name ending in .noindex (e.g. ~/worktrees.noindex) skips Spotlight permanently without Search Privacy
+    Inspect: 'tuidev spotlight' shows your Search Privacy list and indexed counts. Undo: 'tuidev spotlight remove PATH'
 ```
 
 Every line says how it was measured (the command, and the threshold it is compared against), so the report has numbers even when everything is right; every fix has its tier and its undo, or says it has none.
@@ -54,8 +56,8 @@ Every line says how it was measured (the command, and the threshold it is compar
 | Tier | What is in it | Who can say yes |
 |------|---------------|-----------------|
 | **SAFE** | Can be undone, or comes back by itself, and holds none of your data: a tool's own cache command, a git setting you had left unset, a Time Machine exclusion, restarting the memory guard. | You at a terminal, or `--yes`. |
-| **CONFIRM** | Frees real space or changes behaviour: an old runtime, a folder removed with `rm`, a clean idle worktree, `brew cleanup`, stale processes stopped, snapshots thinned, a git setting you chose undone. | Only you, typing `y` at a terminal, one at a time. `--yes` never runs one, and `a` does not cover one. |
-| **NEVER** | Could lose your work, needs `sudo`, or has no supported command: worktrees and repos that hold work, Docker and Podman volumes, transcripts, Spotlight's privacy list, `pmset`, `sysctl`. | No one, through tuidev: it prints the reason and the exact command or setting, and has no code that runs it. |
+| **CONFIRM** | Frees real space or changes behaviour: an old runtime, a folder removed with `rm`, a clean idle worktree, `brew cleanup`, stale processes stopped, snapshots thinned, a git setting you chose undone, Spotlight Search Privacy exclusions on macOS. | Only you, typing `y` at a terminal, one at a time. `--yes` never runs one, and `a` does not cover one. |
+| **NEVER** | Could lose your work, needs `sudo`, or has no supported command: worktrees and repos that hold work, Docker and Podman volumes, transcripts, Spotlight's privacy list when CoreServices is unavailable, `pmset`, `sysctl`. | No one, through tuidev: it prints the reason and the exact command or setting, and has no code that runs it. |
 
 Each change is logged in `~/.config/tuidev/disk.log` (time, command, exit code, bytes before and after, and the undo), and the same checks run again afterwards, so the summary is measured: what was flagged before and what is flagged now, the bytes `du` and `df` report before and after. Whether there is a terminal is read from the terminal itself, never from the environment: `yes | tuidev disk --fix` answers nothing.
 
@@ -70,17 +72,17 @@ For `tuidev perf`:
 | A global `core.fsmonitor` that is on (a setting you chose) | `git config --global --unset core.fsmonitor` | CONFIRM | No |
 | An open-files limit that is still the system's, when `~/.zshrc` has tuidev's block | `tuidev update --configs` (inside `tuidev update --perf` or the update menu, which hold the update lock, it is advice for after the run) | CONFIRM | No |
 | Local Time Machine snapshots, when free disk is below 10% | `tmutil thinlocalsnapshots / 10000000000 4` | CONFIRM | No |
+| A package store, dev cache or worktrees folder in the Spotlight index | `tuidev spotlight add PATH` (via CoreServices Search Privacy API; fallback to System Settings if unavailable) | CONFIRM (NEVER if API unavailable) | No |
 | Low Power Mode on the charger (macOS) | `sudo pmset -c lowpowermode 0` | NEVER: printed | Yes |
 | Low inotify limits (Linux, not in a container) | a drop-in `/etc/sysctl.d/zz-tuidev-inotify.conf`, then `sudo sysctl --system` | NEVER: printed | Yes |
-| A package store or a repos folder in the Spotlight index | System Settings > Spotlight > Search Privacy | NEVER: listed to paste | |
 
-The CONFIRM fixes are not for `--yes` because `--yes` cannot stand in for the person: a global `core.fsmonitor` is a setting you chose, and unsetting it turns fsmonitor off in the large repos you may have set it for; thinning snapshots cannot be undone (they may hold the only copy of files changed since the last backup); and `tuidev update --configs` runs migrations that ask their own questions. tuidev runs no `sudo`: the two lines that need it are printed for you to paste. For Spotlight it prints the folders as absolute paths, one per line, ready to paste into the file dialog, and at a terminal offers to open the pane.
+The CONFIRM fixes are not for `--yes` because `--yes` cannot stand in for the person: a global `core.fsmonitor` is a setting you chose, and unsetting it turns fsmonitor off in the large repos you may have set it for; thinning snapshots cannot be undone (they may hold the only copy of files changed since the last backup); Spotlight Search Privacy exclusions use an undocumented Apple CoreServices API and hide folders from Finder search and launchers; and `tuidev update --configs` runs migrations that ask their own questions. tuidev runs no `sudo`: the two lines that need it are printed for you to paste. When the CoreServices Spotlight API is unavailable (e.g. inside a sandbox or on a future macOS that removes the symbols), Spotlight falls back to listing the absolute paths to paste into System Settings and offering to open the pane.
 
 The same report closes every install, `tuidev update --check` and `tuidev update --all` (there without the `how:` lines and without what is fine; an install's `--dry-run` skips it, since the machine it would measure is the one before the plan, and an install does not count its findings among its warnings), so the machine is checked again whenever you update: a new package manager's store, a backup disk you added, a limit a reinstall reset.
 
 | It checks | It fixes | Otherwise | How to undo |
 |-----------|----------|-----------|-------------|
-| Package stores, dev caches, worktrees, repo folders, unexpected `~` hotspots, busy app data in `~/Library/Application Support` and toolchains outside `~` in the Spotlight index (`mdutil -s /`, then `mdfind -onlyin DIR -count`, and `kMDItemFSContentChangeDate` for what changed in a day or a week) | | Lists the folders to add in System Settings, ready to paste, with `.noindex` guidance; at a terminal `--fix` offers to open Spotlight Settings, step through copying each path to the clipboard (or revealing it in Finder to drag-and-drop), and re-checks `mdfind` afterwards | Search Privacy: select it, then − |
+| Package stores, dev caches, worktrees, repo folders, unexpected `~` hotspots, busy app data in `~/Library/Application Support` and toolchains outside `~` in the Spotlight index (`mdutil -s /`, CoreServices `_MDCopyExclusionList`, `mdfind -onlyin DIR -count`, and `kMDItemFSContentChangeDate` for what changed in a day or a week) | `tuidev spotlight add PATH` (CONFIRM) for package stores, dev caches and worktrees via CoreServices `_MDSetExclusion` with readback verification; at a terminal `--fix` also walks through optional code/hotspot/app-data folders, and `tuidev spotlight pick` offers an interactive picker | If the CoreServices API is unavailable, lists the folders to add in System Settings, ready to paste, with `.noindex` guidance and the clipboard/Finder walkthrough | `tuidev spotlight remove PATH` (or Search Privacy: select it, then −) |
 | Package stores, dev caches, toolchains, VM disks and worktrees in Time Machine backups, when a backup disk is set up | `tmutil addexclusion`: SAFE for stores, caches and toolchains, which a command brings back; CONFIRM for worktrees folders, container VM disks and Xcode's simulators, which hold uncommitted work, volumes and app data | | `tmutil removeexclusion PATH` |
 | `core.untrackedCache`, `feature.manyFiles`, and a global `core.fsmonitor` | Sets `core.untrackedCache` while it is unset (SAFE, recorded for uninstall); unsets global `core.fsmonitor` (CONFIRM: it undoes a setting you chose) | Notes `feature.manyFiles` as an optional setting for large repos | `git config --global --unset core.untrackedCache`; `git config --global core.fsmonitor true` |
 | The open-files limit in your shell | `tuidev update --configs` refreshes the shipped `.zshrc` block (CONFIRM), only when that block exists | Without the block, says to add `ulimit -n 65536` to `~/.zshrc.local` | Delete the `ulimit` line |
@@ -94,7 +96,7 @@ The same report closes every install, `tuidev update --check` and `tuidev update
 
 The 15% threshold: on the test Mac, busy with agents, Spotlight averaged about 4% of one core. Averaged over the whole uptime, 15% means a service spent a seventh of every hour flat out: an index rebuild, a package store churning inside the index, or a scanner chasing every file a build writes. A sandbox that denies `ps` or `sysctl` makes those checks say nothing rather than guess.
 
-It finds your package stores and build caches (pnpm, Go module & build caches, uv, npm, bun, Cargo, Yarn, Deno, Gradle, Maven, CocoaPods), heavy dev directories (Xcode DerivedData, CoreSimulator, DeviceSupport, Playwright, Cypress, Homebrew downloads, version managers, container VM disks), worktree roots (`~/worktrees`, `~/.claude/worktrees`, `~/.codex/worktrees`, `~/.cursor/worktrees`), and repos in the usual folders (`~/workspace`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/projects`, `~/repos`, `~/work`). On macOS it also scans immediate visible folders in `~` (skipping standard user folders and `*.noindex`) to surface unexpected Spotlight hotspots (`TUIDEV_PERF_HOTSPOT_MIN`, default 10,000 indexed files), checks `/Library/Developer/CommandLineTools`, `/usr/local`, `/opt/homebrew` and `/opt/local` against the same number, and lists each app folder in `~/Library/Application Support` where 1,000 or more indexed files changed in the last week (Apple's own are left alone). From two such apps, the list to paste names `~/Library/Application Support` whole in their place: one entry that also covers apps installed later, at the cost that Spotlight and Finder find nothing inside it, which matters for an app that keeps documents there or searches its own data through Spotlight (some of Apple's do). Those app folders are chosen by change, not size: on the test Mac one browser's profiles were 100,000 indexed files and four in five of everything Spotlight imported again in a day, while a 90,000-file toolchain that never changes costs index size only and is marked low priority. Every line says how many files changed, so you know which exclusion pays. Name other code folders in `TUIDEV_PERF_DIRS`, colon-separated. It runs no `sudo`, in any mode, and it never edits Spotlight's own files or plants marker files: [why](#1-spotlight). Asking npm for its cache folder would create `~/.npm`, so npm is asked only when that folder already exists.
+It finds your package stores and build caches (pnpm, Go module & build caches, uv, npm, bun, Cargo, Yarn, Deno, Gradle, Maven, CocoaPods), heavy dev directories (Xcode DerivedData, CoreSimulator, DeviceSupport, Playwright, Cypress, Homebrew downloads, version managers, container VM disks), worktree roots (`~/worktrees`, `~/.claude/worktrees`, `~/.codex/worktrees`, `~/.cursor/worktrees`), and repos in the usual folders (`~/workspace`, `~/code`, `~/src`, `~/dev`, `~/Developer`, `~/projects`, `~/repos`, `~/work`). On macOS it also scans immediate visible folders in `~` (skipping standard user folders and `*.noindex`) to surface unexpected Spotlight hotspots (`TUIDEV_PERF_HOTSPOT_MIN`, default 10,000 indexed files), checks `/Library/Developer/CommandLineTools`, `/usr/local`, `/opt/homebrew` and `/opt/local` against the same number, and lists each app folder in `~/Library/Application Support` where 1,000 or more indexed files changed in the last week (Apple's own are left alone). From two such apps, the list to paste names `~/Library/Application Support` whole in their place: one entry that also covers apps installed later, at the cost that Spotlight and Finder find nothing inside it, which matters for an app that keeps documents there or searches its own data through Spotlight (some of Apple's do). Those app folders are chosen by change, not size: on the test Mac one browser's profiles were 100,000 indexed files and four in five of everything Spotlight imported again in a day, while a 90,000-file toolchain that never changes costs index size only and is marked low priority. Every line says how many files changed, so you know which exclusion pays. Name other code folders in `TUIDEV_PERF_DIRS`, colon-separated. It runs no `sudo`, in any mode, and it never edits `.Spotlight-V100` directly or plants marker files: [why](#1-spotlight). Asking npm for its cache folder would create `~/.npm`, so npm is asked only when that folder already exists.
 
 ### Hand-off to an agent
 
@@ -314,16 +316,28 @@ On the test Mac, 77 minutes after boot with agents running, Spotlight (`mds`, `m
 |--------|--------|-------|
 | System Settings › Spotlight › Search Privacy | Yes | The supported way. There is no supported command for it: `mdutil` has no exclusion verb. |
 | A directory name ending in `.noindex` | Yes | No sudo; undo by renaming. [Eclectic Light, Jan 2026](https://eclecticlight.co/2026/01/06/exclude-or-include-items-in-backup-search-icloud-drive-and-quicklook-preview/) |
-| A dot-prefixed directory | Hidden from search | Whether its contents still cost indexing time is disputed; don't count on it for CPU. |
+| A dot-prefixed directory | Hidden from search | Costs little indexing CPU (measured by [mdexclude](https://github.com/mattt/mdexclude): copying a 34k-file `node_modules` into a dot-folder used 5–7 s of Spotlight CPU vs 134–177 s in a visible folder), though Spotlight still stores index entries for it. |
 | `.metadata_never_index` file | **No** | Stopped working in a folder in recent macOS ([Eclectic Light, 2025](https://eclecticlight.co/2025/06/16/spotlight-search-can-be-blocked-by-extended-attributes/); its [January 2026 list](https://eclecticlight.co/2026/01/06/exclude-or-include-items-in-backup-search-icloud-drive-and-quicklook-preview/) of what still excludes a folder has only the `.noindex` suffix and the dot prefix). Tools built on it no longer help, and tuidev does not plant it. |
 | `sudo mdutil -i off /Volumes/NAME` | Yes, per volume | Suits a separate APFS volume for code. Clones can't cross volumes, so the package stores must move there too. |
 | Editing `VolumeConfiguration.plist` with PlistBuddy | Unsupported | Needs root, and sources disagree on whether `mds` reads it before a reboot. Not something to script. |
 
-**So can a command line manage it?** Reading, yes; writing, no. `mdutil -s /` checks whether indexing is enabled and `mdfind -onlyin DIR -count …` says how many files Spotlight holds under a folder, without root, and that is what `tuidev perf` runs on every update: an exclusion that works reads as zero. Adding to the list has one supported route, the Settings window. tuidev stops there on purpose, so Spotlight is a NEVER fix: `tuidev perf` prints the Settings path and the folders as absolute paths, one per line, to paste into the file dialog (Cmd-Shift-G). At a terminal, `tuidev perf --fix` offers to open Spotlight Settings and walk through each path — copying it to the clipboard (`pbcopy`) or revealing it in Finder (`open -R`) to drag-and-drop into Search Privacy — then re-checks `mdfind` on each folder. What was checked for an automatic fix, on macOS 27.2:
+**So can a command line manage it?** Reading via public tools (`mdutil -s /`, `mdfind -onlyin DIR -count …`) works without root, and there is no public Apple CLI for the Search Privacy list (`mdutil` only turns indexing on or off for a whole volume with `sudo`, `.Spotlight-V100` is `root:_mds_stores`, and `.metadata_never_index` is no longer honoured). However, System Settings itself talks to `mds` through two undocumented CoreServices C functions — `_MDCopyExclusionList` and `_MDSetExclusion` (demonstrated by [mdexclude](https://github.com/mattt/mdexclude)) — which work without `sudo` or special entitlements.
+
+tuidev ships a zero-dependency JXA bridge (`scripts/lib/spotlight.jxa`, invoked via macOS's built-in `osascript -l JavaScript` and wrapped by `tuidev spotlight`) that resolves those two symbols at run time, resolves parent symlinks via `NSURLCanonicalPathKey`, refuses leaf symlinks, retries transient `NULL` reads from `mds`, and verifies every `add` or `remove` by reading the list back and confirming no unrelated entries disappeared. If a future macOS removes the symbols or a sandbox blocks Mach IPC to `mds` (exit `3`), `tuidev perf` automatically falls back to printing the absolute paths for System Settings › Spotlight › Search Privacy and running the interactive clipboard/Finder walkthrough.
+
+```bash
+tuidev spotlight                 # indexing status, live Search Privacy list, and unexcluded candidates
+tuidev spotlight list            # print each excluded canonical path on its own line
+tuidev spotlight pick            # interactive fzf/numbered picker for indexed folders
+tuidev spotlight add ~/workspace # exclude a folder (with readback verification)
+tuidev spotlight remove ~/workspace
+```
+
+What was checked alongside the CoreServices API, on macOS 27.2:
 
 - `mdutil` has verbs for a whole volume (`-i on|off`, `-E`, `-d`) and none for a folder; `mdutil -P` (print the volume's configuration) answers "Must be root".
-- The privacy list is kept in `/System/Volumes/Data/.Spotlight-V100`, which is `root:_mds_stores`, mode `drwx--x---`: writing it needs `sudo`, and no source shows the edit taking effect on macOS 26 or 27 without a reboot.
-- A `.metadata_never_index` file in a folder is the only thing a tool could place without root and remove again, and the sources above say it no longer excludes a folder. It was not shipped as a fix because it could not be confirmed to work; renaming a store to `NAME.noindex` works, but breaks the tool that owns the store.
+- The privacy list is kept in `/System/Volumes/Data/.Spotlight-V100`, which is `root:_mds_stores`, mode `drwx--x---`: writing it directly needs `sudo`, and no source shows a raw plist edit taking effect on macOS 26 or 27 without a reboot.
+- A `.metadata_never_index` file in a folder is no longer honoured on recent macOS, and renaming a store to `NAME.noindex` breaks the tool that owns the store.
 
 **What to do.**
 
@@ -528,9 +542,9 @@ The memory guard, the link watcher, the fan daemon and the phone mirrors (with h
 | An open-files limit of 65,536 for the shell and what it starts | the shipped `.zshrc` |
 | `core.untrackedCache`, while you have not set it | the git defaults |
 | Time Machine exclusions for package stores, and the git settings above (SAFE: when you say yes, or with `--yes`) | `tuidev perf --fix` |
-| The open-files refresh and snapshot thinning (CONFIRM: each after a yes typed at a terminal) | `tuidev perf --fix` |
+| The open-files refresh, snapshot thinning and Spotlight Search Privacy exclusions for stores, caches and worktrees (CONFIRM: each after a yes typed at a terminal) | `tuidev perf --fix` / `tuidev spotlight` |
 | Tools' own cache cleanups (SAFE: when you say yes, or with `--yes`) | `tuidev disk --fix` |
 | Superseded runtimes, Homebrew, the Go module cache, container images, build folders and clean worktrees (CONFIRM: each after a yes typed at a terminal) | `tuidev disk --fix` or `--pick` |
 | A stopped memory guard started again (SAFE); stale processes that `agents` calls safe to stop (CONFIRM) | `tuidev mem --fix` |
 
-It never edits Spotlight's list (it prints the folders and can open the pane), it runs no `sudo`, and it does not touch Gatekeeper. Power settings and sysctls are yours to change: `tuidev perf` prints the exact line and tells you where everything stands.
+Spotlight exclusions use CoreServices `_MDCopyExclusionList` / `_MDSetExclusion` via `tuidev spotlight` when available (and fall back to printing the folders and opening System Settings when not); tuidev runs no `sudo` and does not touch Gatekeeper. Power settings and sysctls are yours to change: `tuidev perf` prints the exact line and tells you where everything stands.

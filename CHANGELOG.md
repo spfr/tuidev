@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`tuidev spotlight` and Spotlight exclusions in `tuidev perf --fix` (macOS)**: inspect Search Privacy exclusions, interactively pick indexed hotspots (`tuidev spotlight pick`), and add or remove folders from the command line (`tuidev spotlight add|remove|list`) via macOS's built-in JXA bridge over CoreServices `_MDCopyExclusionList` / `_MDSetExclusion` with readback verification and automatic System Settings fallback ([Performance](docs/performance.md#1-spotlight)).
+
 ## [3.34.3] - 2026-12-09
 
 3.34.2 was tagged but never released: CI's shellcheck failed on its tests. This release carries its fix.

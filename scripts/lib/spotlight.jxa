@@ -1,0 +1,255 @@
+// scripts/lib/spotlight.jxa — macOS Spotlight Search Privacy bridge.
+//
+// Uses the private CoreServices functions _MDCopyExclusionList and
+// _MDSetExclusion (the same API System Settings uses) via JXA ObjC bridging.
+// No compilation, Xcode CLT, or elevated privileges required.
+//
+// Usage:
+//   osascript -l JavaScript spotlight.jxa probe
+//   osascript -l JavaScript spotlight.jxa list
+//   osascript -l JavaScript spotlight.jxa add PATH
+//   osascript -l JavaScript spotlight.jxa remove PATH
+//
+// Exit codes:
+//   0  success (including already excluded / not in list)
+//   1  invalid path, CoreServices call failed, or readback verification failed
+//   2  invalid CLI arguments
+//   3  CoreServices API unavailable or Spotlight server unreachable
+
+ObjC.import("Foundation");
+ObjC.import("CoreServices");
+ObjC.import("stdlib");
+ObjC.import("unistd");
+
+function writeOut(s) {
+    $.NSFileHandle.fileHandleWithStandardOutput.writeData(
+        $(s).dataUsingEncoding($.NSUTF8StringEncoding)
+    );
+}
+
+function writeErr(s) {
+    $.NSFileHandle.fileHandleWithStandardError.writeData(
+        $(s).dataUsingEncoding($.NSUTF8StringEncoding)
+    );
+}
+
+function fail(msg, code) {
+    writeErr("spotlight: " + msg + "\n");
+    $.exit(code === undefined ? 1 : code);
+}
+
+function bindSpotlightAPI() {
+    try {
+        ObjC.bindFunction("_MDCopyExclusionList", ["id", []]);
+        ObjC.bindFunction("_MDSetExclusion", ["int", ["id", "unsigned char"]]);
+    } catch (e) {
+        fail("unsupported: CoreServices exclusion API not available (" + e + ")", 3);
+    }
+}
+
+function readExclusions() {
+    var attempts = 3;
+    var list = null;
+    for (var i = 1; i <= attempts; i++) {
+        var raw = $._MDCopyExclusionList();
+        if (raw && !raw.isNil()) {
+            list = raw;
+            break;
+        }
+        if (i < attempts) {
+            $.usleep(100000 * i);
+        }
+    }
+    if (!list) {
+        fail("unsupported: _MDCopyExclusionList returned NULL (Spotlight server unreachable)", 3);
+    }
+    if (!list.isKindOfClass($.NSArray)) {
+        fail("_MDCopyExclusionList did not return an NSArray", 1);
+    }
+    var count = list.count;
+    var out = [];
+    for (var j = 0; j < count; j++) {
+        var item = list.objectAtIndex(j);
+        if (!item || item.isNil() || !item.isKindOfClass($.NSString)) {
+            fail("_MDCopyExclusionList returned a non-string entry", 1);
+        }
+        out.push(ObjC.unwrap(item));
+    }
+    return out;
+}
+
+function expandTilde(path) {
+    var home = ObjC.unwrap($.NSHomeDirectory());
+    if (path === "~") return home;
+    if (path.indexOf("~/") === 0) return home + path.slice(1);
+    if (path.indexOf("~") === 0) {
+        return ObjC.unwrap($(path).stringByExpandingTildeInPath);
+    }
+    return path;
+}
+
+function stripTrailingSlashes(path) {
+    var p = path;
+    while (p.length > 1 && p.charAt(p.length - 1) === "/") {
+        p = p.slice(0, -1);
+    }
+    return p;
+}
+
+function resolvePath(rawPath, existingList, allowMissingInList) {
+    if (rawPath === undefined || rawPath === null || String(rawPath).trim() === "") {
+        fail("path must not be empty", 1);
+    }
+    var fm = $.NSFileManager.defaultManager;
+    var expanded = expandTilde(String(rawPath));
+    var cwd = ObjC.unwrap(fm.currentDirectoryPath);
+    var absolute = expanded.charAt(0) === "/" ? expanded : cwd + "/" + expanded;
+    var leaf = stripTrailingSlashes(absolute);
+
+    var attrs = fm.attributesOfItemAtPathError($(leaf), null);
+    if (!attrs || attrs.isNil()) {
+        if (allowMissingInList && existingList) {
+            var std = ObjC.unwrap($(leaf).stringByStandardizingPath);
+            if (existingList.indexOf(std) !== -1) {
+                return std;
+            }
+            var parent = ObjC.unwrap($(std).stringByDeletingLastPathComponent);
+            var base = ObjC.unwrap($(std).lastPathComponent);
+            var pAttrs = fm.attributesOfItemAtPathError($(parent), null);
+            if (pAttrs && !pAttrs.isNil()) {
+                var pUrl = $.NSURL.fileURLWithPath($(parent));
+                var pRef = Ref();
+                if (pUrl.getResourceValueForKeyError(pRef, $.NSURLCanonicalPathKey, null) && pRef[0] && !pRef[0].isNil()) {
+                    var canonParent = ObjC.unwrap(pRef[0]);
+                    var candidate = canonParent === "/" ? "/" + base : canonParent + "/" + base;
+                    if (existingList.indexOf(candidate) !== -1) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        fail("directory does not exist: " + rawPath, 1);
+    }
+
+    var ftype = ObjC.unwrap(attrs.objectForKey($.NSFileType));
+    var linkType = ObjC.unwrap($.NSFileTypeSymbolicLink);
+    var dirType = ObjC.unwrap($.NSFileTypeDirectory);
+    if (ftype === linkType) {
+        fail("refusing symbolic link: " + rawPath, 1);
+    }
+    if (ftype !== dirType) {
+        fail("not a directory: " + rawPath, 1);
+    }
+
+    var url = $.NSURL.fileURLWithPath($(leaf));
+    var ref = Ref();
+    if (!url.getResourceValueForKeyError(ref, $.NSURLCanonicalPathKey, null) || !ref[0] || ref[0].isNil()) {
+        fail("cannot resolve canonical path: " + rawPath, 1);
+    }
+    return ObjC.unwrap(ref[0]);
+}
+
+function checkPreserved(expected, after, changedPath) {
+    var afterMap = {};
+    for (var i = 0; i < after.length; i++) {
+        afterMap[after[i]] = true;
+    }
+    var dropped = [];
+    for (var j = 0; j < expected.length; j++) {
+        if (!afterMap[expected[j]]) {
+            dropped.push(expected[j]);
+        }
+    }
+    if (dropped.length > 0) {
+        fail(
+            "unrelated Search Privacy entries disappeared after changing " +
+                changedPath + ": " + dropped.join(", "),
+            1
+        );
+    }
+}
+
+function usageErr(msg) {
+    if (msg) writeErr("spotlight: " + msg + "\n");
+    writeErr("usage: spotlight.jxa <probe|list|add PATH|remove PATH>\n");
+    $.exit(2);
+}
+
+function run(argv) {
+    if (!argv || argv.length === 0) {
+        usageErr("missing command");
+    }
+    var cmd = argv[0];
+    switch (cmd) {
+        case "probe": {
+            if (argv.length !== 1) usageErr("probe takes no arguments");
+            bindSpotlightAPI();
+            readExclusions();
+            $.exit(0);
+            break;
+        }
+        case "list": {
+            if (argv.length !== 1) usageErr("list takes no arguments");
+            bindSpotlightAPI();
+            var list = readExclusions();
+            for (var i = 0; i < list.length; i++) {
+                writeOut(list[i] + "\n");
+            }
+            $.exit(0);
+            break;
+        }
+        case "add": {
+            if (argv.length !== 2) usageErr("add requires exactly one path");
+            bindSpotlightAPI();
+            var before = readExclusions();
+            var resolved = resolvePath(argv[1], before, false);
+            if (resolved === "/") {
+                fail("refusing root directory / (disabling indexing on the boot volume breaks Spotlight, app search, and Time Machine)", 1);
+            }
+            if (before.indexOf(resolved) !== -1) {
+                writeOut("already excluded: " + resolved + "\n");
+                $.exit(0);
+            }
+            var status = $._MDSetExclusion($(resolved), 1);
+            if (status !== 0) {
+                fail("_MDSetExclusion failed to add " + resolved + " (status " + status + ")", 1);
+            }
+            var after = readExclusions();
+            if (after.indexOf(resolved) === -1) {
+                fail("Spotlight did not keep " + resolved + " in the exclusion list on readback", 1);
+            }
+            checkPreserved(before, after, resolved);
+            writeOut("added: " + resolved + "\n");
+            $.exit(0);
+            break;
+        }
+        case "remove": {
+            if (argv.length !== 2) usageErr("remove requires exactly one path");
+            bindSpotlightAPI();
+            var beforeRem = readExclusions();
+            var resolvedRem = resolvePath(argv[1], beforeRem, true);
+            if (beforeRem.indexOf(resolvedRem) === -1) {
+                writeOut("not in the exclusion list: " + resolvedRem + "\n");
+                $.exit(0);
+            }
+            var statusRem = $._MDSetExclusion($(resolvedRem), 0);
+            if (statusRem !== 0) {
+                fail("_MDSetExclusion failed to remove " + resolvedRem + " (status " + statusRem + ")", 1);
+            }
+            var afterRem = readExclusions();
+            if (afterRem.indexOf(resolvedRem) !== -1) {
+                fail("Spotlight kept " + resolvedRem + " in the exclusion list after removal", 1);
+            }
+            var expected = [];
+            for (var k = 0; k < beforeRem.length; k++) {
+                if (beforeRem[k] !== resolvedRem) expected.push(beforeRem[k]);
+            }
+            checkPreserved(expected, afterRem, resolvedRem);
+            writeOut("removed: " + resolvedRem + "\n");
+            $.exit(0);
+            break;
+        }
+        default:
+            usageErr("unknown command: " + cmd);
+    }
+}

@@ -505,7 +505,8 @@ for want in "Memory" "Memory: muted programs" "Settings in effect" "Settings: ed
 done
 [[ "$rows" == *$'\t'"agents mem mutes"$'\n'* && "$rows" == *$'\t'"agents config --edit"$'\n'* && "$rows" == *$'\t'"tuidev mem"$'\n'* \
    && "$rows" == *$'\t'"tuidev tune"$'\n'* && "$rows" == *$'\t'"tuidev remote-status"$'\n'* ]] || fail "palette commands: $rows"
-[[ "$(uname -s)" != Darwin || "$rows" == *$'\t'"agents bar guide"$'\n'* ]] || fail "the menu bar guide row is missing on macOS"
+[[ "$(uname -s)" != Darwin || ( "$rows" == *$'\t'"agents bar guide"$'\n'* && "$rows" == *$'\t'"tuidev spotlight"$'\n'* && "$rows" == *$'\t'"tuidev spotlight pick"$'\n'* ) ]] \
+    || fail "macOS palette rows (menu bar guide / spotlight) missing"
 # No agents: no agents row.
 reset; fixture "$tmp/clone" 3.9.0; export TUIDEV_REPO="$tmp/clone"
 rows="$(tuidev palette --list)"
@@ -671,7 +672,7 @@ pass "uninstall passes through, unknown commands exit 2, usage is the command li
 # --- 10. each command's --help names the command you typed, not a script path ----------
 # The real scripts: what `tuidev X --help` prints is what a first-time user reads.
 reset; export TUIDEV_REPO="$REPO_DIR"
-for c in perf disk mem tune check update; do
+for c in perf spotlight disk mem tune check update; do
     rc=0; out="$(tuidev "$c" --help 2>&1 </dev/null)" || rc=$?
     [[ "$rc" == 0 && "$out" == *"tuidev $c"* ]] || fail "tuidev $c --help: rc=$rc, no 'tuidev $c' in: $out"
     [[ "$out" != *"./scripts/"* && "$out" != *"Usage: $c.sh"* && "$out" != *"health_check.sh ["* && "$out" != *"update.sh [OPTIONS]"* ]] \
@@ -680,7 +681,7 @@ done
 out="$(tuidev update --help)"
 [[ "$out" == *"With no mode, tuidev update updates tuidev itself (--self)"* && "$out" == *"--rollback"* && "$out" == *"--ask"* \
     && "$out" != *"default is an interactive menu"* ]] || fail "update --help: the default and tuidev's own modes: $out"
-pass "perf, disk, mem, tune, check and update --help name the tuidev command; update's says what no mode does"
+pass "perf, spotlight, disk, mem, tune, check and update --help name the tuidev command; update's says what no mode does"
 
 echo ""
 echo "All tuidev CLI tests passed."

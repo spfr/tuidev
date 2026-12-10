@@ -19,14 +19,15 @@
 #            true while it is unset, and tmutil addexclusion of the stores.
 #            --fix asks; --fix --yes runs them.
 #   CONFIRM  git config --global --unset core.fsmonitor (a setting you chose),
-#            tuidev update --configs (only with tuidev's block in ~/.zshrc) and
-#            tmutil thinlocalsnapshots / 10000000000 4 (thinned snapshots
-#            cannot be restored). Only after a yes typed at a terminal, one at
-#            a time; --yes never runs them.
+#            tuidev spotlight add on a package store, dev cache or worktrees
+#            folder (via CoreServices), tuidev update --configs (only with
+#            tuidev's block in ~/.zshrc) and tmutil thinlocalsnapshots /
+#            10000000000 4 (thinned snapshots cannot be restored). Only after a
+#            yes typed at a terminal, one at a time; --yes never runs them.
 #   NEVER    what needs sudo (pmset -c lowpowermode 0, the inotify sysctl
-#            drop-in), Spotlight's Search Privacy list (macOS has no command
-#            for it), your shell profile, your repos. Printed with the reason
-#            and the exact command or setting, for you.
+#            drop-in), Spotlight's Search Privacy list when CoreServices is
+#            unavailable, your shell profile, your repos. Printed with the
+#            reason and the exact command or setting, for you.
 #
 # Without a terminal and without --yes nothing runs and nothing is asked: the
 # plan is printed with the command to run. An empty answer, or end of input,

@@ -245,6 +245,21 @@ done
 echo ""
 
 # ============================================================================
+# JXA (macOS Spotlight bridge; skipped on Linux)
+# ============================================================================
+if command_exists osacompile; then
+    print_step "JXA (osacompile -l JavaScript)"
+    jxa_out="$(mktemp "${TMPDIR:-/tmp}/tuidev-jxa.XXXXXX.scpt")"
+    if err=$(osacompile -l JavaScript -o "$jxa_out" "$REPO_DIR/scripts/lib/spotlight.jxa" 2>&1); then
+        pass "scripts/lib/spotlight.jxa"
+    else
+        fail "scripts/lib/spotlight.jxa - $err"
+    fi
+    rm -f "$jxa_out"
+    echo ""
+fi
+
+# ============================================================================
 # Ghostty
 # ============================================================================
 print_step "Ghostty"

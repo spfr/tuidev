@@ -9,16 +9,18 @@
 #            unset core.untrackedCache, tmutil addexclusion on a store or
 #            cache a command brings back. --fix asks; --fix --yes runs them.
 #   confirm  tmutil addexclusion on a worktrees folder or a container VM disk
-#            (they hold work no command brings back), unsetting a global
+#            (they hold work no command brings back), tuidev spotlight add on
+#            a package store, dev cache or worktrees folder (calls private
+#            CoreServices API, verified by readback), unsetting a global
 #            core.fsmonitor (a setting you chose),
 #            tuidev update --configs (it runs migrations that ask their own
 #            questions) and thinning Time Machine's local snapshots (thinned
 #            snapshots cannot be restored). Only after a yes typed at a
 #            terminal; --yes never runs them.
 #   never    what needs sudo (pmset, the inotify drop-in, updatedb, swap),
-#            what has no supported command (Spotlight's Search Privacy list)
-#            and what is yours to move or edit. Printed with the reason; no
-#            function here runs one.
+#            Spotlight's Search Privacy list when the CoreServices API is
+#            unavailable (fallback to System Settings), and what is yours to
+#            move or edit. Printed with the reason; no function here runs one.
 # Reading is always safe: perf_collect changes nothing.
 #
 # Every finding says how it was measured (the command, and the threshold it
@@ -47,6 +49,8 @@
 _PERF_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./fix.sh disable=SC1091
 declare -F fix_allows >/dev/null || . "$_PERF_LIB_DIR/fix.sh"
+# shellcheck source=./spotlight.sh disable=SC1091
+declare -F spotlight_available >/dev/null || . "$_PERF_LIB_DIR/spotlight.sh"
 
 # One finding per index, across parallel arrays (bash 3.2: no associative
 # arrays). LEVEL is ok, warn or note. FIX_TEXT is what the person reads: the
@@ -70,9 +74,14 @@ PERF_AUTO_TOTAL=0       # warnings with a SAFE fix
 PERF_CONFIRM_TOTAL=0    # warnings with a CONFIRM fix
 PERF_NEVER_TOTAL=0      # warnings whose fix is never automated
 # The folders Spotlight indexes that belong in its Search Privacy list:
-# package stores (flagged) and code folders (a suggestion).
+# package stores (flagged) and code folders (a suggestion), plus
+# tab-separated metadata rows (KIND<TAB>PATH<TAB>COUNT<TAB>CHURN) for
+# `tuidev spotlight`.
 PERF_SPOTLIGHT_STORES=()
 PERF_SPOTLIGHT_CODE=()
+PERF_SPOTLIGHT_ROWS=()
+_PERF_SPOTLIGHT_AVAIL=false
+_PERF_SPOTLIGHT_EXCLUDED=""
 
 # Where the Linux checks read kernel settings and system config; tests point
 # these at fixtures.
@@ -741,14 +750,28 @@ _perf_indexed() {
     mdfind -onlyin "$1" -count "kMDItemContentTypeTree == 'public.item'" 2>/dev/null | awk '/^[0-9]+$/ { print; exit }' || true
 }
 
-# Spotlight has no supported command to exclude a folder: the Search Privacy
-# list in System Settings is the only one (mdutil turns indexing on or off
-# for a whole volume, with sudo; the list's own file is root's, inside
-# .Spotlight-V100; a .metadata_never_index file in a folder is no longer
-# honoured: docs/performance.md#1-spotlight). So this check measures (a
-# search scoped to the folder says how much of it is indexed), names the
-# folder, and keeps the list for perf_spotlight_list to print in one piece.
+# Spotlight has no public CLI command to exclude a folder: `mdutil` turns
+# indexing on or off for a whole volume with sudo, `.metadata_never_index` is no
+# longer honoured, and `.Spotlight-V100` is root-owned (docs/performance.md#1-spotlight).
+# When CoreServices' private _MDCopyExclusionList / _MDSetExclusion API is
+# available (scripts/lib/spotlight.sh), `tuidev perf --fix` offers Search
+# Privacy exclusions as CONFIRM fixes with readback verification; otherwise it
+# falls back to listing the paths for System Settings.
 _PERF_SPOTLIGHT_WHY="macOS has no command for the Search Privacy list, and its file is root's"
+
+_perf_fix_spotlight() {
+    local out rc=0
+    if [[ "${DRY_RUN:-false}" == true ]]; then
+        spotlight_add "$1"
+        return 0
+    fi
+    out="$(spotlight_add "$1" 2>&1)" || rc=$?
+    if (( rc != 0 )); then
+        [[ -z "$out" ]] || print_warning "$out"
+        return "$rc"
+    fi
+    print_success "Spotlight skips $(_perf_tilde "$1") (verified in Search Privacy)"
+}
 
 # _perf_changed DIR [SECONDS] — indexed files under DIR whose content changed
 # in the last day (or SECONDS): what Spotlight had to import again, so the
@@ -765,7 +788,7 @@ _perf_changed() {
 # you know whether you search it). Uses _perf_check_spotlight's seen, asked,
 # flagged and apps (the app data folders found, which it lists itself).
 _perf_spotlight_scan() {
-    local kind="$1" min="$2" d id n ch churn what win=86400 span=day add="System Settings > Spotlight > Search Privacy > + >"
+    local kind="$1" min="$2" d id n ch churn what win=86400 span=day add="System Settings > Spotlight > Search Privacy > + >" qd
     # App data is chosen by a week of changes, so that is what its line says.
     if [[ "$kind" == appdata ]]; then win=604800; span=week; fi
     while IFS= read -r d; do
@@ -773,6 +796,10 @@ _perf_spotlight_scan() {
         id="$(_perf_file_id "$d")"; [[ -n "$id" ]] || id="$d"
         case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
         seen="$seen$id"$'\n'
+        if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]] && spotlight_excluded_by "$d" "$_PERF_SPOTLIGHT_EXCLUDED" >/dev/null; then
+            asked=1
+            continue
+        fi
         n="$(_perf_indexed "$d")" || true
         [[ -n "$n" ]] || continue
         asked=1
@@ -781,6 +808,7 @@ _perf_spotlight_scan() {
         ch="$(_perf_changed "$d" "$win")" || true
         churn=""
         if [[ "${ch:-0}" -gt 0 ]]; then churn=", $ch changed in the last $span"; fi
+        qd="$(printf '%q' "$d")"
         case "$kind" in
             store|cache|worktrees)
                 case "$kind" in
@@ -789,13 +817,29 @@ _perf_spotlight_scan() {
                     *)     what="a worktrees folder" ;;
                 esac
                 PERF_SPOTLIGHT_STORES+=("$d")
-                _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), $what no one searches$churn" \
-                    "$add $(_perf_tilde "$d")" \
-                    "" "" "System Settings > Spotlight > Search Privacy > select it > -" never "$_PERF_SPOTLIGHT_WHY" ;;
+                PERF_SPOTLIGHT_ROWS+=("$kind"$'\t'"$d"$'\t'"$n"$'\t'"$churn")
+                if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+                    _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), $what no one searches$churn" \
+                        "tuidev spotlight add $qd" \
+                        _perf_fix_spotlight "$d" \
+                        "tuidev spotlight remove $qd   (or System Settings > Spotlight > Search Privacy > select it > -)" \
+                        confirm \
+                        "adds it to macOS Search Privacy via CoreServices (_MDSetExclusion, verified by readback); Spotlight and Finder stop searching inside it"
+                else
+                    _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), $what no one searches$churn" \
+                        "$add $(_perf_tilde "$d")" \
+                        "" "" "System Settings > Spotlight > Search Privacy > select it > -" never "$_PERF_SPOTLIGHT_WHY"
+                fi ;;
             code)
                 PERF_SPOTLIGHT_CODE+=("$d")
-                _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d")$churn. If you never search code with Spotlight, exclude it" \
-                    "$add $(_perf_tilde "$d")" ;;
+                PERF_SPOTLIGHT_ROWS+=("$kind"$'\t'"$d"$'\t'"$n"$'\t'"$churn")
+                if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+                    _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d")$churn. If you never search code with Spotlight, exclude it" \
+                        "tuidev spotlight add $qd   (or tuidev spotlight pick)"
+                else
+                    _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d")$churn. If you never search code with Spotlight, exclude it" \
+                        "$add $(_perf_tilde "$d")"
+                fi ;;
             *)
                 case "$kind" in
                     appdata) what="app data" ;;
@@ -804,9 +848,20 @@ _perf_spotlight_scan() {
                 esac
                 # No change in a day: it costs index size and rebuild time, not daily CPU.
                 [[ -n "$churn" ]] || churn=", none changed in the last $span (low priority)"
-                if [[ "$kind" == appdata ]]; then apps+=("$d"); else PERF_SPOTLIGHT_CODE+=("$d"); fi
-                _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d") ($what)$churn. Exclude it if you never search it with Spotlight" \
-                    "$add $(_perf_tilde "$d")" ;;
+                if [[ "$kind" == appdata ]]; then
+                    apps+=("$d")
+                    app_rows+=("$kind"$'\t'"$d"$'\t'"$n"$'\t'"$churn")
+                else
+                    PERF_SPOTLIGHT_CODE+=("$d")
+                    PERF_SPOTLIGHT_ROWS+=("$kind"$'\t'"$d"$'\t'"$n"$'\t'"$churn")
+                fi
+                if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+                    _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d") ($what)$churn. Exclude it if you never search it with Spotlight" \
+                        "tuidev spotlight add $qd   (or tuidev spotlight pick)"
+                else
+                    _perf_add note "Spotlight indexes $n files in $(_perf_tilde "$d") ($what)$churn. Exclude it if you never search it with Spotlight" \
+                        "$add $(_perf_tilde "$d")"
+                fi ;;
         esac
     done
     return 0
@@ -866,7 +921,17 @@ _perf_system_dirs() {
 _perf_check_spotlight() {
     command_exists mdfind || return 0
     local min="${TUIDEV_PERF_INDEX_MIN:-1000}" hot_min="${TUIDEV_PERF_HOTSPOT_MIN:-10000}"
-    _perf_how "mdutil -s / and mdfind -onlyin DIR -count for package stores, dev caches, worktrees and code folders ($min+ files), folders in ~ and toolchains outside ~ ($hot_min+ files), and apps in ~/Library/Application Support ($PERF_APPDATA_WEEK_MIN+ files changed in a week, by kMDItemFSContentChangeDate)"
+    _PERF_SPOTLIGHT_AVAIL=false
+    _PERF_SPOTLIGHT_EXCLUDED=""
+    if spotlight_available; then
+        _PERF_SPOTLIGHT_AVAIL=true
+        _PERF_SPOTLIGHT_EXCLUDED="$(spotlight_list 2>/dev/null || true)"
+    fi
+    if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+        _perf_how "mdutil -s /, CoreServices Search Privacy list (_MDCopyExclusionList) and mdfind -onlyin DIR -count for package stores, dev caches, worktrees and code folders ($min+ files), folders in ~ and toolchains outside ~ ($hot_min+ files), and apps in ~/Library/Application Support ($PERF_APPDATA_WEEK_MIN+ files changed in a week, by kMDItemFSContentChangeDate)"
+    else
+        _perf_how "mdutil -s / and mdfind -onlyin DIR -count for package stores, dev caches, worktrees and code folders ($min+ files), folders in ~ and toolchains outside ~ ($hot_min+ files), and apps in ~/Library/Application Support ($PERF_APPDATA_WEEK_MIN+ files changed in a week, by kMDItemFSContentChangeDate)"
+    fi
     if command_exists mdutil; then
         case "$(mdutil -s / 2>/dev/null || true)" in
             *"Indexing disabled."*)
@@ -874,7 +939,7 @@ _perf_check_spotlight() {
                 return 0 ;;
         esac
     fi
-    local flagged=0 asked=0 seen=$'\n' changed apps=()
+    local flagged=0 asked=0 seen=$'\n' changed apps=() app_rows=() app_parent_n=""
     _perf_spotlight_scan store "$min" < <(perf_store_dirs)
     _perf_spotlight_scan cache "$min" < <(perf_extra_exclude_dirs; perf_vm_dirs)
     _perf_spotlight_scan worktrees "$min" < <(perf_worktree_dirs)
@@ -885,10 +950,26 @@ _perf_check_spotlight() {
     # that also covers the apps installed later. One app stays as it is.
     if (( ${#apps[@]} >= 2 )); then
         PERF_SPOTLIGHT_CODE+=("$HOME/Library/Application Support")
-        _perf_add note "Spotlight: one entry covers those ${#apps[@]} apps and any installed later: exclude ~/Library/Application Support whole. Spotlight and Finder then find nothing inside it, which matters for an app that keeps documents there or searches its own data through Spotlight (some of Apple's do)" \
-            "System Settings > Spotlight > Search Privacy > + > ~/Library/Application Support"
+        app_parent_n="$(_perf_indexed "$HOME/Library/Application Support")" || true
+        if [[ -z "$app_parent_n" || "$app_parent_n" == 0 ]]; then
+            local app_row app_cnt app_sum=0
+            for app_row in ${app_rows[@]+"${app_rows[@]}"}; do
+                IFS=$'\t' read -r _ _ app_cnt _ <<< "$app_row"
+                [[ "$app_cnt" =~ ^[0-9]+$ ]] && app_sum=$((app_sum + app_cnt))
+            done
+            (( app_sum == 0 )) || app_parent_n="$app_sum"
+        fi
+        PERF_SPOTLIGHT_ROWS+=("appdata"$'\t'"$HOME/Library/Application Support"$'\t'"${app_parent_n:-many}"$'\t'", ${#apps[@]} busy apps")
+        if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+            _perf_add note "Spotlight: one entry covers those ${#apps[@]} apps and any installed later: exclude ~/Library/Application Support whole. Spotlight and Finder then find nothing inside it, which matters for an app that keeps documents there or searches its own data through Spotlight (some of Apple's do)" \
+                "tuidev spotlight add ~/Library/Application\\ Support   (or tuidev spotlight pick)"
+        else
+            _perf_add note "Spotlight: one entry covers those ${#apps[@]} apps and any installed later: exclude ~/Library/Application Support whole. Spotlight and Finder then find nothing inside it, which matters for an app that keeps documents there or searches its own data through Spotlight (some of Apple's do)" \
+                "System Settings > Spotlight > Search Privacy > + > ~/Library/Application Support"
+        fi
     elif (( ${#apps[@]} == 1 )); then
         PERF_SPOTLIGHT_CODE+=("${apps[0]}")
+        PERF_SPOTLIGHT_ROWS+=("${app_rows[0]}")
     fi
     _perf_spotlight_scan system "$hot_min" < <(_perf_system_dirs)
     if (( asked == 1 && flagged == 0 )); then
@@ -1111,10 +1192,15 @@ _perf_check_updatedb() {
 # Collect, report, apply
 # ----------------------------------------------------------------------------
 
-perf_collect() {
+_perf_reset_findings() {
     PERF_LEVEL=(); PERF_TITLE=(); PERF_FIX_TEXT=(); PERF_FIX_FN=(); PERF_FIX_ARG=(); PERF_HOW=(); PERF_UNDO=()
-    PERF_TIER=(); PERF_IMPACT=(); PERF_SPOTLIGHT_STORES=(); PERF_SPOTLIGHT_CODE=()
+    PERF_TIER=(); PERF_IMPACT=(); PERF_SPOTLIGHT_STORES=(); PERF_SPOTLIGHT_CODE=(); PERF_SPOTLIGHT_ROWS=()
+    _PERF_SPOTLIGHT_AVAIL=false; _PERF_SPOTLIGHT_EXCLUDED=""
     PERF_WARN_TOTAL=0; PERF_AUTO_TOTAL=0; PERF_CONFIRM_TOTAL=0; PERF_NEVER_TOTAL=0
+}
+
+perf_collect() {
+    _perf_reset_findings
     _PERF_PS="$(ps -Ao pcpu,time,comm 2>/dev/null)" || _PERF_PS=""
     if is_macos; then
         _perf_check_spotlight
@@ -1183,11 +1269,25 @@ perf_report() {
 }
 
 # perf_spotlight_list — the folders to add to Spotlight's Search Privacy
-# list, one absolute path per line, ready to paste into the file dialog.
-# Nothing when Spotlight indexes none of them.
+# list. When the CoreServices API is available, prints a short summary pointing
+# to `tuidev perf --fix` and `tuidev spotlight`; otherwise prints the full
+# absolute paths ready to paste into System Settings.
 perf_spotlight_list() {
     local d n="${#PERF_SPOTLIGHT_STORES[@]}" m="${#PERF_SPOTLIGHT_CODE[@]}"
     (( n + m > 0 )) || return 0
+    if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+        if (( n > 0 )); then
+            print_info "Spotlight: $n folder(s) ready to exclude via 'tuidev perf --fix' or 'tuidev spotlight pick' (CoreServices Search Privacy API):"
+            for d in ${PERF_SPOTLIGHT_STORES[@]+"${PERF_SPOTLIGHT_STORES[@]}"}; do echo "      $d"; done
+        fi
+        if (( m > 0 )); then
+            print_info "Spotlight: optional folders (exclude via 'tuidev spotlight pick' or 'tuidev spotlight add PATH' only if you never search them with Spotlight):"
+            for d in "${PERF_SPOTLIGHT_CODE[@]}"; do echo "      $d"; done
+        fi
+        echo "    Tip: for configurable stores or a worktrees folder, a name ending in .noindex (e.g. ~/worktrees.noindex) skips Spotlight permanently without Search Privacy"
+        echo "    Inspect: 'tuidev spotlight' shows your Search Privacy list and indexed counts. Undo: 'tuidev spotlight remove PATH'"
+        return 0
+    fi
     print_info "Spotlight, by hand ($_PERF_SPOTLIGHT_WHY):"
     echo "    System Settings > Spotlight > Search Privacy > +   then Cmd-Shift-G in the file dialog, paste one path, Enter"
     for d in ${PERF_SPOTLIGHT_STORES[@]+"${PERF_SPOTLIGHT_STORES[@]}"}; do echo "      $d"; done
@@ -1201,12 +1301,45 @@ perf_spotlight_list() {
 }
 
 # _perf_spotlight_guide — interactive terminal helper for Spotlight's Search
-# Privacy list: opens the Settings pane, optionally steps through copying each
-# path to the clipboard (or revealing it in Finder to drag-and-drop), then
-# re-measures each folder with mdfind.
+# Privacy list. When CoreServices is available, stores/caches/worktrees were
+# already offered in perf_apply, so only optional folders (code, app data,
+# toolchains) are walked through with direct `spotlight_add`. Otherwise falls
+# back to System Settings + pbcopy / Finder reveal + live mdfind re-check.
 _perf_spotlight_guide() {
     [[ "$FIX_MODE" == ask && "$FIX_QUIT" != true ]] || return 0
     local d clean reply="" i=0 total n min="${TUIDEV_PERF_INDEX_MIN:-1000}" paths=()
+    if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+        (( ${#PERF_SPOTLIGHT_CODE[@]} > 0 )) || return 0
+        total="${#PERF_SPOTLIGHT_CODE[@]}"
+        echo ""
+        print_info "Spotlight indexes $total optional folder(s) (code, app data, toolchains). Exclude them only if you never search them with Spotlight."
+        _perf_yesno "Review optional Spotlight folders one by one (or run 'tuidev spotlight pick' later)?" || return 0
+        local out rc qd
+        for d in "${PERF_SPOTLIGHT_CODE[@]}"; do
+            i=$((i + 1))
+            clean="$(agent_handoff_clean "$d")"
+            echo "  [$i/$total] $(_perf_tilde "$clean")"
+            tuidev_drain_input
+            read -r -p "    Exclude from Spotlight? [y=exclude, N=skip, o=System Settings, q=stop] " reply || true
+            case "$reply" in
+                y|Y|yes|Yes|YES)
+                    qd="$(printf '%q' "$d")"
+                    out="" rc=0
+                    out="$(spotlight_add "$d" 2>&1)" || rc=$?
+                    perf_log perf spotlight "tuidev spotlight add $qd" "$rc" - - "tuidev spotlight remove $qd"
+                    if (( rc == 0 )); then
+                        print_success "Spotlight skips $(_perf_tilde "$d") (verified in Search Privacy)"
+                    else
+                        print_warning "could not exclude $(_perf_tilde "$d"): $out"
+                    fi ;;
+                o|O)
+                    open "x-apple.systempreferences:com.apple.Spotlight-Settings.extension" 2>/dev/null || true ;;
+                q|Q|quit|Quit|QUIT)
+                    break ;;
+            esac
+        done
+        return 0
+    fi
     paths=(${PERF_SPOTLIGHT_STORES[@]+"${PERF_SPOTLIGHT_STORES[@]}"})
     if (( ${#paths[@]} > 0 )); then
         echo ""
@@ -1318,15 +1451,23 @@ perf_findings() {
         [[ -z "${PERF_UNDO[$i]}" ]] || echo "  undo: ${PERF_UNDO[$i]}"
         [[ "${PERF_TIER[$i]}" != never ]] || echo "  not automated because: ${PERF_IMPACT[$i]:-it is yours to decide}"
     done
-    if (( ${#PERF_SPOTLIGHT_STORES[@]} > 0 )); then
-        echo ""
-        echo "Folders to add to System Settings > Spotlight > Search Privacy (no command exists for that list; walk me through it):"
-        for d in "${PERF_SPOTLIGHT_STORES[@]}"; do echo "  $(_perf_tilde "$d")"; done
-    fi
-    if (( ${#PERF_SPOTLIGHT_CODE[@]} > 0 )); then
-        echo ""
-        echo "Code/hotspot folders Spotlight indexes (optional for Search Privacy if you never search code with Spotlight):"
-        for d in "${PERF_SPOTLIGHT_CODE[@]}"; do echo "  $(_perf_tilde "$d")"; done
+    if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+        if (( ${#PERF_SPOTLIGHT_CODE[@]} > 0 )); then
+            echo ""
+            echo "Optional code/hotspot folders Spotlight indexes (exclude with 'tuidev spotlight add PATH' only if you never search them with Spotlight):"
+            for d in "${PERF_SPOTLIGHT_CODE[@]}"; do echo "  $(_perf_tilde "$d")"; done
+        fi
+    else
+        if (( ${#PERF_SPOTLIGHT_STORES[@]} > 0 )); then
+            echo ""
+            echo "Folders to add to System Settings > Spotlight > Search Privacy (no command exists for that list; walk me through it):"
+            for d in "${PERF_SPOTLIGHT_STORES[@]}"; do echo "  $(_perf_tilde "$d")"; done
+        fi
+        if (( ${#PERF_SPOTLIGHT_CODE[@]} > 0 )); then
+            echo ""
+            echo "Code/hotspot folders Spotlight indexes (optional for Search Privacy if you never search code with Spotlight):"
+            for d in "${PERF_SPOTLIGHT_CODE[@]}"; do echo "  $(_perf_tilde "$d")"; done
+        fi
     fi
     return 0
 }
@@ -1424,7 +1565,8 @@ perf_apply() {
         fi
     fi
     [[ "$FIX_MODE" != dry ]] || return 0
-    if is_macos && (( ${#PERF_SPOTLIGHT_STORES[@]} + ${#PERF_SPOTLIGHT_CODE[@]} > 0 )) && command_exists open && [[ -t 0 ]]; then
+    if is_macos && (( ${#PERF_SPOTLIGHT_STORES[@]} + ${#PERF_SPOTLIGHT_CODE[@]} > 0 )) && [[ -t 0 ]] \
+        && { [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]] || command_exists open; }; then
         _perf_spotlight_guide
     fi
     fix_offer_handoff "$(( left + PERF_NEVER_TOTAL ))" perf_findings perf "performance findings"

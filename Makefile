@@ -8,7 +8,7 @@
         install install-minimal install-desktop install-remote install-full install-dry \
         uninstall \
         update update-check update-packages update-configs update-migrations update-all \
-        update-security perf perf-fix disk disk-fix disk-agent mem tune \
+        update-security perf perf-fix spotlight disk disk-fix disk-agent mem tune \
         test test-core test-ui test-all test-lib \
         check check-minimal check-desktop check-remote check-full \
         lint validate-configs validate check-links check-paths \
@@ -95,6 +95,9 @@ perf: ## Performance audit: Spotlight, Time Machine, limits, git (changes nothin
 
 perf-fix: ## Performance audit, then each fix, one question each: SAFE ones, then CONFIRM ones at a terminal
 	@./scripts/perf.sh --fix
+
+spotlight: ## Spotlight status and Search Privacy exclusions (macOS; changes nothing)
+	@./scripts/spotlight.sh
 
 disk: ## Disk audit: what tools and agents left behind, grouped by what to do about it (deletes nothing)
 	@./scripts/disk.sh
