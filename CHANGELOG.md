@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.34.5] - 2026-12-10
+
 ### Added
 
 - **Default Spotlight exclusions for caches, package managers, agent dirs, and companion apps + `tuidev spotlight --fix`**: detects raw `mds_stores` entries inside dot-folders (`kMDItemFSName == '*'`), covers `~/Library/Caches`, `~/.cache`, coding-agent data dirs (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.grok`, `~/.agy`, `~/.copilot`, `~/.cursor`, `~/.local/share/opencode`, `~/.paseo`, `~/.amp`, `~/.pi`), agent desktop app dirs, and extra package/version-manager caches (`~/.rbenv`, `~/.asdf`, `~/.sdkman`, `~/.volta`, `~/.sbt`, `~/.ivy2/cache`, `~/.nuget/packages`, `~/.pub-cache`, `~/.composer/cache`, `~/.gem`) with parent deduplication, and adds `tuidev spotlight --fix` ([Performance](docs/performance.md#1-spotlight)).
