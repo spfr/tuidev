@@ -295,7 +295,11 @@ perf_extra_exclude_dirs() {
             "$HOME/.gradle/wrapper/dists" "$HOME/.gradle/jdks" \
             "${FNM_DIR:-$HOME/.local/share/fnm}" "${NVM_DIR:-$HOME/.nvm}" \
             "${RUSTUP_HOME:-$HOME/.rustup}" "${PYENV_ROOT:-$HOME/.pyenv}" \
-            "${MISE_DATA_DIR:-$HOME/.local/share/mise}"
+            "${MISE_DATA_DIR:-$HOME/.local/share/mise}" \
+            "${RBENV_ROOT:-$HOME/.rbenv}" "${ASDF_DATA_DIR:-$HOME/.asdf}" \
+            "${SDKMAN_DIR:-$HOME/.sdkman}" "${VOLTA_HOME:-$HOME/.volta}" \
+            "$HOME/.sbt" "$HOME/.ivy2/cache" "$HOME/.nuget/packages" \
+            "$HOME/.pub-cache" "$HOME/.composer/cache" "$HOME/.gem"
         if is_macos; then
             printf '%s\n' \
                 "$c/Homebrew" "$c/pnpm" "$c/node-gyp" \
@@ -333,6 +337,59 @@ perf_worktree_dirs() {
     local d id seen=$'\n'
     for d in "$HOME/worktrees" "$HOME/Worktrees" \
         "$HOME/.claude/worktrees" "$HOME/.codex/worktrees" "$HOME/.cursor/worktrees"; do
+        [[ -n "$d" && -d "$d" ]] || continue
+        id="$(_perf_file_id "$d")"
+        [[ -n "$id" ]] || id="$d"
+        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
+        seen="$seen$id"$'\n'
+        printf '%s\n' "$d"
+    done
+    return 0
+}
+
+# perf_spotlight_cache_roots — OS/XDG cache roots on disk, deduplicated by
+# device:inode. Spotlight-only: Time Machine already excludes ~/Library/Caches.
+perf_spotlight_cache_roots() {
+    local d id seen=$'\n' roots=()
+    if is_macos; then roots+=("$HOME/Library/Caches"); fi
+    roots+=("${XDG_CACHE_HOME:-$HOME/.cache}")
+    for d in "${roots[@]}"; do
+        [[ -n "$d" && -d "$d" ]] || continue
+        id="$(_perf_file_id "$d")"
+        [[ -n "$id" ]] || id="$d"
+        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
+        seen="$seen$id"$'\n'
+        printf '%s\n' "$d"
+    done
+    return 0
+}
+
+# perf_agent_dirs — hidden coding-agent state directories (transcripts,
+# checkpoints, snapshots, worktrees, caches), deduplicated by device:inode.
+# Kept in Time Machine backups; recommended out of Spotlight.
+perf_agent_dirs() {
+    local d id seen=$'\n'
+    for d in "$HOME/.claude" "$HOME/.codex" "$HOME/.gemini" "$HOME/.grok" \
+        "$HOME/.agy" "$HOME/.copilot" "$HOME/.cursor" \
+        "${XDG_DATA_HOME:-$HOME/.local/share}/opencode" \
+        "$HOME/.paseo" "$HOME/.amp" "$HOME/.pi"; do
+        [[ -n "$d" && -d "$d" ]] || continue
+        id="$(_perf_file_id "$d")"
+        [[ -n "$id" ]] || id="$d"
+        case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
+        seen="$seen$id"$'\n'
+        printf '%s\n' "$d"
+    done
+    return 0
+}
+
+# perf_agent_app_dirs — desktop companion app data directories in
+# ~/Library/Application Support (automatically skipped when the parent folder
+# is already in Search Privacy).
+perf_agent_app_dirs() {
+    is_macos || return 0
+    local d id seen=$'\n' root="$HOME/Library/Application Support"
+    for d in "$root/Claude" "$root/Codex" "$root/Cursor" "$root/Antigravity"; do
         [[ -n "$d" && -d "$d" ]] || continue
         id="$(_perf_file_id "$d")"
         [[ -n "$id" ]] || id="$d"
@@ -743,11 +800,30 @@ _perf_check_store_volume() {
 # macOS
 # ----------------------------------------------------------------------------
 
-# _perf_indexed DIR — files Spotlight has indexed under DIR; empty when it
-# cannot be asked (no mdfind, or a sandbox in the way).
+# _perf_indexed DIR — files Spotlight has content-indexed under DIR; empty
+# when it cannot be asked (no mdfind, or a sandbox in the way).
 _perf_indexed() {
     command_exists mdfind || return 0
     mdfind -onlyin "$1" -count "kMDItemContentTypeTree == 'public.item'" 2>/dev/null | awk '/^[0-9]+$/ { print; exit }' || true
+}
+
+# _perf_indexed_raw DIR — raw mds_stores entries under DIR (counts files
+# inside dot-directories where Spotlight skips public.item content indexing).
+_perf_indexed_raw() {
+    command_exists mdfind || return 0
+    mdfind -onlyin "$1" -count "kMDItemFSName == '*'" 2>/dev/null | awk '/^[0-9]+$/ { print; exit }' || true
+}
+
+# _perf_under_planned CANON — 0 when CANON equals or lies inside a folder
+# already queued in _perf_check_spotlight's planned_roots.
+_perf_under_planned() {
+    local p="$1" r
+    for r in ${planned_roots[@]+"${planned_roots[@]}"}; do
+        if [[ "$p" == "$r" || "$r" == "/" || "$p" == "$r"/* ]]; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 # Spotlight has no public CLI command to exclude a folder: `mdutil` turns
@@ -783,12 +859,13 @@ _perf_changed() {
 
 # _perf_spotlight_scan KIND MIN — one folder per line on stdin: counts what
 # Spotlight holds under each, once per folder (by device:inode), and adds a
-# finding from MIN files. KIND is store, cache or worktrees (a warning, kept
-# for the Search Privacy list) or code, home, appdata or system (a note: only
-# you know whether you search it). Uses _perf_check_spotlight's seen, asked,
-# flagged and apps (the app data folders found, which it lists itself).
+# finding from MIN files (or for any present recommended folder when the
+# CoreServices Search Privacy API is available). KIND is cacheroot, agent,
+# agentapp, store, cache or worktrees (a warning, kept for Search Privacy) or
+# code, home, appdata or system (a note: only you know whether you search it).
+# Uses _perf_check_spotlight's seen, asked, flagged, planned_roots and apps.
 _perf_spotlight_scan() {
-    local kind="$1" min="$2" d id n ch churn what win=86400 span=day add="System Settings > Spotlight > Search Privacy > + >" qd
+    local kind="$1" min="$2" d id n ch churn what verb used_raw win=86400 span=day add="System Settings > Spotlight > Search Privacy > + >" qd canon
     # App data is chosen by a week of changes, so that is what its line says.
     if [[ "$kind" == appdata ]]; then win=604800; span=week; fi
     while IFS= read -r d; do
@@ -796,41 +873,107 @@ _perf_spotlight_scan() {
         id="$(_perf_file_id "$d")"; [[ -n "$id" ]] || id="$d"
         case "$seen" in *$'\n'"$id"$'\n'*) continue ;; esac
         seen="$seen$id"$'\n'
-        if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]] && spotlight_excluded_by "$d" "$_PERF_SPOTLIGHT_EXCLUDED" >/dev/null; then
+        if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+            if spotlight_excluded_by "$d" "$_PERF_SPOTLIGHT_EXCLUDED" >/dev/null; then
+                asked=1
+                continue
+            fi
+            canon="$(spotlight_canonical "$d")"
+            if _perf_under_planned "$canon"; then
+                asked=1
+                continue
+            fi
+        fi
+        qd="$(printf '%q' "$d")"
+        if [[ "$kind" == cacheroot && "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
+            # Cache roots hold hundreds of thousands of files; avoid a 20s raw
+            # mdfind count and flag any present unexcluded root directly.
             asked=1
+            flagged=1
+            PERF_SPOTLIGHT_STORES+=("$d")
+            PERF_SPOTLIGHT_ROWS+=("cacheroot"$'\t'"$d"$'\t'"cache root"$'\t'"")
+            planned_roots+=("$canon")
+            _perf_add warn "Spotlight tracks $(_perf_tilde "$d") in its metadata store (cache root, not in Search Privacy)" \
+                "tuidev spotlight add $qd" \
+                _perf_fix_spotlight "$d" \
+                "tuidev spotlight remove $qd   (or System Settings > Spotlight > Search Privacy > select it > -)" \
+                confirm \
+                "adds it to macOS Search Privacy via CoreServices (_MDSetExclusion, verified by readback); Spotlight and Finder stop tracking files inside it"
             continue
         fi
+        used_raw=false
         n="$(_perf_indexed "$d")" || true
-        [[ -n "$n" ]] || continue
-        asked=1
-        (( n >= min )) || continue
-        flagged=1
-        ch="$(_perf_changed "$d" "$win")" || true
-        churn=""
-        if [[ "${ch:-0}" -gt 0 ]]; then churn=", $ch changed in the last $span"; fi
-        qd="$(printf '%q' "$d")"
+        if [[ "$_PERF_SPOTLIGHT_AVAIL" == true && "${n:-0}" == 0 ]]; then
+            case "$d" in
+                */.*) n="$(_perf_indexed_raw "$d")" || true; [[ -z "$n" || "$n" == 0 ]] || used_raw=true ;;
+            esac
+        fi
         case "$kind" in
-            store|cache|worktrees)
-                case "$kind" in
-                    store) what="a package store" ;;
-                    cache) what="a dev cache" ;;
-                    *)     what="a worktrees folder" ;;
-                esac
-                PERF_SPOTLIGHT_STORES+=("$d")
-                PERF_SPOTLIGHT_ROWS+=("$kind"$'\t'"$d"$'\t'"$n"$'\t'"$churn")
+            cacheroot|store|cache|worktrees|agent|agentapp)
                 if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
-                    _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), $what no one searches$churn" \
-                        "tuidev spotlight add $qd" \
-                        _perf_fix_spotlight "$d" \
-                        "tuidev spotlight remove $qd   (or System Settings > Spotlight > Search Privacy > select it > -)" \
-                        confirm \
-                        "adds it to macOS Search Privacy via CoreServices (_MDSetExclusion, verified by readback); Spotlight and Finder stop searching inside it"
+                    asked=1
+                    flagged=1
+                    ch=""
+                    if [[ "${n:-0}" -gt 0 ]]; then ch="$(_perf_changed "$d" "$win")" || true; fi
+                    churn=""
+                    if [[ "${ch:-0}" -gt 0 ]]; then churn=", $ch changed in the last $span"; fi
+                    case "$kind" in
+                        cacheroot) what="a cache root" ;;
+                        store)     what="a package store" ;;
+                        cache)     what="a dev cache" ;;
+                        worktrees) what="a worktrees folder" ;;
+                        agent)     what="an agent data folder" ;;
+                        agentapp)  what="an agent desktop app folder" ;;
+                    esac
+                    PERF_SPOTLIGHT_STORES+=("$d")
+                    PERF_SPOTLIGHT_ROWS+=("$kind"$'\t'"$d"$'\t'"${n:-0}"$'\t'"$churn")
+                    planned_roots+=("$canon")
+                    if [[ "${n:-0}" -gt 0 ]]; then
+                        if [[ "$used_raw" == true ]]; then verb="tracks"; else verb="indexes"; fi
+                        _perf_add warn "Spotlight $verb $n files in $(_perf_tilde "$d"), $what no one searches$churn" \
+                            "tuidev spotlight add $qd" \
+                            _perf_fix_spotlight "$d" \
+                            "tuidev spotlight remove $qd   (or System Settings > Spotlight > Search Privacy > select it > -)" \
+                            confirm \
+                            "adds it to macOS Search Privacy via CoreServices (_MDSetExclusion, verified by readback); Spotlight and Finder stop searching inside it"
+                    else
+                        _perf_add warn "$(_perf_tilde "$d") ($what) is not in Spotlight Search Privacy yet" \
+                            "tuidev spotlight add $qd" \
+                            _perf_fix_spotlight "$d" \
+                            "tuidev spotlight remove $qd   (or System Settings > Spotlight > Search Privacy > select it > -)" \
+                            confirm \
+                            "adds it to macOS Search Privacy via CoreServices (_MDSetExclusion, verified by readback); Spotlight and Finder stop tracking files inside it"
+                    fi
                 else
+                    [[ -n "$n" ]] || continue
+                    asked=1
+                    (( n >= min )) || continue
+                    flagged=1
+                    ch="$(_perf_changed "$d" "$win")" || true
+                    churn=""
+                    if [[ "${ch:-0}" -gt 0 ]]; then churn=", $ch changed in the last $span"; fi
+                    case "$kind" in
+                        cacheroot) what="a cache root" ;;
+                        store)     what="a package store" ;;
+                        cache)     what="a dev cache" ;;
+                        worktrees) what="a worktrees folder" ;;
+                        agent)     what="an agent data folder" ;;
+                        agentapp)  what="an agent desktop app folder" ;;
+                    esac
+                    PERF_SPOTLIGHT_STORES+=("$d")
+                    PERF_SPOTLIGHT_ROWS+=("$kind"$'\t'"$d"$'\t'"$n"$'\t'"$churn")
                     _perf_add warn "Spotlight indexes $n files in $(_perf_tilde "$d"), $what no one searches$churn" \
                         "$add $(_perf_tilde "$d")" \
                         "" "" "System Settings > Spotlight > Search Privacy > select it > -" never "$_PERF_SPOTLIGHT_WHY"
                 fi ;;
             code)
+                [[ -n "$n" ]] || continue
+                asked=1
+                (( n >= min )) || continue
+                flagged=1
+                ch="$(_perf_changed "$d" "$win")" || true
+                churn=""
+                if [[ "${ch:-0}" -gt 0 ]]; then churn=", $ch changed in the last $span"; fi
                 PERF_SPOTLIGHT_CODE+=("$d")
                 PERF_SPOTLIGHT_ROWS+=("$kind"$'\t'"$d"$'\t'"$n"$'\t'"$churn")
                 if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
@@ -841,6 +984,13 @@ _perf_spotlight_scan() {
                         "$add $(_perf_tilde "$d")"
                 fi ;;
             *)
+                [[ -n "$n" ]] || continue
+                asked=1
+                (( n >= min )) || continue
+                flagged=1
+                ch="$(_perf_changed "$d" "$win")" || true
+                churn=""
+                if [[ "${ch:-0}" -gt 0 ]]; then churn=", $ch changed in the last $span"; fi
                 case "$kind" in
                     appdata) what="app data" ;;
                     system)  what="tools outside ~" ;;
@@ -928,7 +1078,7 @@ _perf_check_spotlight() {
         _PERF_SPOTLIGHT_EXCLUDED="$(spotlight_list 2>/dev/null || true)"
     fi
     if [[ "$_PERF_SPOTLIGHT_AVAIL" == true ]]; then
-        _perf_how "mdutil -s /, CoreServices Search Privacy list (_MDCopyExclusionList) and mdfind -onlyin DIR -count for package stores, dev caches, worktrees and code folders ($min+ files), folders in ~ and toolchains outside ~ ($hot_min+ files), and apps in ~/Library/Application Support ($PERF_APPDATA_WEEK_MIN+ files changed in a week, by kMDItemFSContentChangeDate)"
+        _perf_how "mdutil -s /, CoreServices Search Privacy list (_MDCopyExclusionList) and mdfind -onlyin DIR -count (public.item, plus kMDItemFSName for dot-dirs) for cache roots, agent dirs, package stores, dev caches, worktrees, code folders ($min+ files), ~ hotspots and toolchains ($hot_min+ files), and ~/Library/Application Support apps ($PERF_APPDATA_WEEK_MIN+ changed in a week)"
     else
         _perf_how "mdutil -s / and mdfind -onlyin DIR -count for package stores, dev caches, worktrees and code folders ($min+ files), folders in ~ and toolchains outside ~ ($hot_min+ files), and apps in ~/Library/Application Support ($PERF_APPDATA_WEEK_MIN+ files changed in a week, by kMDItemFSContentChangeDate)"
     fi
@@ -939,7 +1089,10 @@ _perf_check_spotlight() {
                 return 0 ;;
         esac
     fi
-    local flagged=0 asked=0 seen=$'\n' changed apps=() app_rows=() app_parent_n=""
+    local flagged=0 asked=0 seen=$'\n' changed apps=() app_rows=() planned_roots=() app_parent_n=""
+    _perf_spotlight_scan cacheroot "$min" < <(perf_spotlight_cache_roots)
+    _perf_spotlight_scan agent "$min" < <(perf_agent_dirs)
+    _perf_spotlight_scan agentapp "$min" < <(perf_agent_app_dirs)
     _perf_spotlight_scan store "$min" < <(perf_store_dirs)
     _perf_spotlight_scan cache "$min" < <(perf_extra_exclude_dirs; perf_vm_dirs)
     _perf_spotlight_scan worktrees "$min" < <(perf_worktree_dirs)

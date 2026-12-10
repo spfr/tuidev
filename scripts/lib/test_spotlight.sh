@@ -93,7 +93,7 @@ export TUIDEV_SPOTLIGHT_HELPER="$tmp/bin/spotlight-helper"
     stub npm    'exit 1'
     stub uname  'case "${1:-}" in ""|-s) echo "${FAKE_UNAME:-Darwin}" ;; *) exec /usr/bin/uname "$@" ;; esac'
     stub mdutil 'echo "/:"; echo "	Indexing enabled."'
-    stub mdfind 'dir="$2"; k=indexed; case "$4" in *"ContentChangeDate >= \$time.now(-"*) k=changed ;; esac
+    stub mdfind 'dir="$2"; k=indexed; case "$4" in *"ContentChangeDate >= \$time.now(-"*) k=changed ;; *"kMDItemFSName == '\''*'\''"*) k=raw ;; esac
       f="'"$tmp"'/state/$k.$(basename "$dir")"; [[ -f "$f" ]] && cat "$f" || echo 0'
     stub ps 'printf "%%CPU     TIME COMM\n 1.0  0:30.00 /System/Library/Metadata.framework/Support/mds_stores\n"'
     stub sysctl 'case "$2" in kern.boottime) echo "{ sec = $(( $(date +%s) - 36000 )), usec = 0 }" ;; esac'
@@ -189,6 +189,40 @@ out="$("$REPO_DIR/scripts/spotlight.sh" remove "$HOME/Library/Application Suppor
 [[ "$out" == *"Removed ~/Library/Application Support/My App"* ]] || fail "CLI remove with spaces failed: $out"
 rm -rf "$HOME/Library/Application Support"
 pass "spotlight CLI: status, list, add, remove, spaces, dry-run, and disk.log"
+
+# 4b. Cache roots, agent dirs, agent desktop apps, parent deduplication, and --fix.
+mkdir -p "$HOME/Library/Caches/Homebrew" "$HOME/.cache/pip" "$HOME/.claude/worktrees" "$HOME/.grok" "$HOME/Library/Application Support/Claude"
+echo 15001 > "$tmp/state/raw..claude"
+echo 6193 > "$tmp/state/changed..claude"
+out="$("$REPO_DIR/scripts/spotlight.sh" status)"
+[[ "$out" == *"~/Library/Caches — not excluded (cache root)"* ]] || fail "status missing Library/Caches: $out"
+[[ "$out" == *"~/.cache — not excluded (cache root)"* ]] || fail "status missing ~/.cache: $out"
+[[ "$out" == *"~/.claude — 15001 files (agent data, 6193 changed in the last day)"* ]] || fail "status missing ~/.claude raw count: $out"
+[[ "$out" == *"~/.grok — not excluded (agent data)"* ]] || fail "status missing ~/.grok: $out"
+[[ "$out" == *"~/Library/Application Support/Claude — not excluded (agent desktop app)"* ]] || fail "status missing Claude desktop app: $out"
+[[ "$out" != *"Caches/Homebrew"* && "$out" != *".claude/worktrees"* ]] || fail "parent deduplication failed: $out"
+[[ "$out" == *"tuidev spotlight --fix"* ]] || fail "status missing --fix next hint: $out"
+
+# --fix --dry-run and non-TTY --fix change nothing.
+out="$("$REPO_DIR/scripts/spotlight.sh" --fix --dry-run)"
+[[ "$out" == *"[DRY RUN] would run: tuidev spotlight add"* && ! -s "$tmp/state/excluded" ]] \
+    || fail "--fix --dry-run modified exclusions: $out"
+out="$("$REPO_DIR/scripts/spotlight.sh" --fix </dev/null)"
+[[ "$out" == *"Not a terminal and no --yes: nothing changed"* && ! -s "$tmp/state/excluded" ]] \
+    || fail "non-TTY --fix modified exclusions: $out"
+
+# --fix --yes excludes all present recommended folders (and skips optional workspace).
+out="$("$REPO_DIR/scripts/spotlight.sh" --fix --yes)"
+[[ "$out" == *"Excluded ~/Library/Caches"* && "$out" == *"Excluded ~/.claude"* && "$out" == *"Excluded ~/.grok"* ]] \
+    || fail "--fix --yes missed recommended folders: $out"
+! spotlight_is_excluded "$HOME/workspace" || fail "--fix --yes should not exclude optional code folder"
+# A second --fix --yes finds nothing left to exclude.
+out="$("$REPO_DIR/scripts/spotlight.sh" --fix --yes)"
+[[ "$out" == *"All detected caches, package stores, worktrees, and agent folders are already excluded"* ]] \
+    || fail "second --fix --yes not idempotent: $out"
+rm -rf "$HOME/Library/Caches" "$HOME/.cache" "$HOME/.claude" "$HOME/.grok" "$HOME/Library/Application Support"
+rm -f "$tmp/state/excluded" "$tmp/state/raw..claude" "$tmp/state/changed..claude"
+pass "spotlight CLI: cache roots, agent dirs, desktop apps, parent deduplication, and --fix"
 
 # 5. CLI fallback on exit 3 and Linux behavior.
 echo 0 > "$tmp/state/avail"

@@ -10,6 +10,9 @@
 # Usage:
 #   tuidev spotlight [status]         show indexing state, exclusions, and candidates
 #   tuidev spotlight list             print excluded paths (one per line)
+#   tuidev spotlight --fix [--yes] [--dry-run]
+#                                     exclude all present recommended folders
+#                                     (caches, package stores, worktrees, agents)
 #   tuidev spotlight add [--dry-run] PATH...
 #                                     exclude folder(s) from Spotlight
 #   tuidev spotlight remove [--dry-run] PATH...
@@ -38,11 +41,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/perf.sh"
 
 _spotlight_usage() {
-    sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 _spotlight_kind_label() {
     case "$1" in
+        cacheroot) echo "cache root" ;;
+        agent)     echo "agent data" ;;
+        agentapp)  echo "agent desktop app" ;;
         store)     echo "package store" ;;
         cache)     echo "dev cache" ;;
         worktrees) echo "worktrees" ;;
@@ -56,8 +62,10 @@ _spotlight_kind_label() {
 
 _spotlight_kind_note() {
     case "$1" in
-        store|cache|worktrees)
-            echo "Recommended: builds and installs churn files here that no one searches with Spotlight." ;;
+        cacheroot|store|cache|worktrees)
+            echo "Recommended: builds, caches, and installs churn files here that no one searches with Spotlight." ;;
+        agent|agentapp)
+            echo "Recommended: coding agent transcripts, checkpoints, and worktrees change constantly (kept in Time Machine backups)." ;;
         code)
             echo "Optional: exclude only if you use rg/fd/editor search rather than Spotlight or Finder for code." ;;
         appdata)
@@ -65,6 +73,21 @@ _spotlight_kind_note() {
         *)
             echo "Optional: exclude only if you never search inside this folder with Spotlight or Finder." ;;
     esac
+}
+
+_spotlight_is_recommended() {
+    case "$1" in
+        cacheroot|store|cache|worktrees|agent|agentapp) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+_spotlight_count_text() {
+    if [[ "$1" =~ ^[1-9][0-9]*$ ]]; then
+        printf '%s files' "$1"
+    else
+        printf 'not excluded'
+    fi
 }
 
 _spotlight_print_settings_fallback() {
@@ -163,26 +186,27 @@ cmd_status() {
     print_step "Indexed folders worth excluding"
     _spotlight_collect_candidates
 
-    local rec=0 opt=0 row kind path n churn label
+    local rec=0 opt=0 row kind path n churn label cnt_txt
     for row in ${PERF_SPOTLIGHT_ROWS[@]+"${PERF_SPOTLIGHT_ROWS[@]}"}; do
         IFS=$'\t' read -r kind path n churn <<< "$row"
         label="$(_spotlight_kind_label "$kind")"
-        case "$kind" in
-            store|cache|worktrees)
-                rec=$((rec + 1))
-                print_warning "$(_perf_tilde "$path") — $n files ($label${churn})" ;;
-            *)
-                opt=$((opt + 1))
-                print_info "$(_perf_tilde "$path") — $n files ($label${churn})" ;;
-        esac
+        cnt_txt="$(_spotlight_count_text "$n")"
+        if _spotlight_is_recommended "$kind"; then
+            rec=$((rec + 1))
+            print_warning "$(_perf_tilde "$path") — $cnt_txt ($label${churn})"
+        else
+            opt=$((opt + 1))
+            print_info "$(_perf_tilde "$path") — $cnt_txt ($label${churn})"
+        fi
     done
     if (( rec + opt == 0 )); then
-        print_success "No unexcluded hotspots or package stores found."
+        print_success "No unexcluded hotspots, caches, or agent folders found."
     fi
 
     echo ""
     print_step "Next"
     if spotlight_available; then
+        (( rec == 0 )) || echo "  tuidev spotlight --fix          exclude all $rec recommended folder(s) now"
         (( rec + opt == 0 )) || echo "  tuidev spotlight pick           browse and exclude indexed folders interactively"
         echo "  tuidev spotlight add PATH       exclude a folder (readback verified)"
         echo "  tuidev spotlight remove PATH    remove a folder from Search Privacy"
@@ -306,7 +330,7 @@ cmd_pick() {
         return 0
     fi
 
-    local selected_paths=() idx=0 tag label disp i activity clean_path
+    local selected_paths=() idx=0 tag label disp i activity clean_path cnt_txt
     if command_exists fzf; then
         local pdir fzf_rows="" sel=""
         _SPOTLIGHT_PICK_TMP=""
@@ -317,25 +341,23 @@ cmd_pick() {
             idx=$((idx + 1))
             IFS=$'\t' read -r kind path n churn <<< "$row"
             label="$(_spotlight_kind_label "$kind")"
-            case "$kind" in
-                store|cache|worktrees) tag="RECOMMENDED" ;;
-                *)                     tag="OPTIONAL" ;;
-            esac
+            if _spotlight_is_recommended "$kind"; then tag="RECOMMENDED"; else tag="OPTIONAL"; fi
             disp="$(_perf_tilde "$path")"
             clean_path="$(agent_handoff_clean "$path")"
+            cnt_txt="$(_spotlight_count_text "$n")"
             activity="${churn#, }"
             [[ -n "$activity" ]] || activity="no changes in the last day"
             {
                 echo "Category: $label ($tag)"
                 echo "Path:     $disp ($clean_path)"
-                echo "Indexed:  $n files"
+                echo "Indexed:  $cnt_txt"
                 echo "Activity: $activity"
                 echo ""
                 _spotlight_kind_note "$kind"
                 echo "Effect:   Spotlight, Finder search, and mdfind stop searching inside it."
                 echo "Undo:     tuidev spotlight remove $(printf '%q' "$path")"
             } > "$pdir/$idx.txt"
-            fzf_rows+="$idx"$'\t'"$tag"$'\t'"$n files"$'\t'"$disp"$'\t'"$label${churn}"$'\n'
+            fzf_rows+="$idx"$'\t'"$tag"$'\t'"$cnt_txt"$'\t'"$disp"$'\t'"$label${churn}"$'\n'
         done
         # shellcheck disable=SC2016  # $TUIDEV_SPOTLIGHT_PICK_DIR expands in fzf's preview subshell
         sel="$(printf '%s' "$fzf_rows" | TUIDEV_SPOTLIGHT_PICK_DIR="$pdir" fzf --multi --delimiter=$'\t' --with-nth=2,3,4,5 \
@@ -356,12 +378,10 @@ cmd_pick() {
             idx=$((idx + 1))
             IFS=$'\t' read -r kind path n churn <<< "$row"
             label="$(_spotlight_kind_label "$kind")"
-            case "$kind" in
-                store|cache|worktrees) tag="RECOMMENDED" ;;
-                *)                     tag="OPTIONAL" ;;
-            esac
-            printf '  %2d) [%-11s] %8s files  %-36s (%s%s)\n' \
-                "$idx" "$tag" "$n" "$(_perf_tilde "$path")" "$label" "$churn"
+            if _spotlight_is_recommended "$kind"; then tag="RECOMMENDED"; else tag="OPTIONAL"; fi
+            cnt_txt="$(_spotlight_count_text "$n")"
+            printf '  %2d) [%-11s] %-14s %-36s (%s%s)\n' \
+                "$idx" "$tag" "$cnt_txt" "$(_perf_tilde "$path")" "$label" "$churn"
         done
         echo ""
         local reply="" tok num seen=" "
@@ -372,9 +392,7 @@ cmd_pick() {
             r|R)
                 for row in "${rows_list[@]}"; do
                     IFS=$'\t' read -r kind path _ _ <<< "$row"
-                    case "$kind" in
-                        store|cache|worktrees) selected_paths+=("$path") ;;
-                    esac
+                    _spotlight_is_recommended "$kind" && selected_paths+=("$path")
                 done ;;
             *)
                 reply="${reply//,/ }"
@@ -420,16 +438,109 @@ cmd_pick() {
     esac
 }
 
+cmd_fix() {
+    local assume_yes=false
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --yes|-y)     assume_yes=true; shift ;;
+            --dry-run|-d) export DRY_RUN=true; shift ;;
+            --help|-h)    _spotlight_usage; return 0 ;;
+            *)            print_error "Unknown option: $1"; return 2 ;;
+        esac
+    done
+    is_macos || { _spotlight_non_macos; return 0; }
+
+    if ! spotlight_available; then
+        print_warning "CoreServices Search Privacy API is unavailable here (sandboxed or unsupported macOS)."
+        _spotlight_print_settings_fallback
+        return 3
+    fi
+
+    print_step "Scanning Spotlight exclusions"
+    _spotlight_collect_candidates
+
+    local rec_paths=() rec_rows=() row kind path n churn label cnt_txt
+    for row in ${PERF_SPOTLIGHT_ROWS[@]+"${PERF_SPOTLIGHT_ROWS[@]}"}; do
+        IFS=$'\t' read -r kind path n churn <<< "$row"
+        if _spotlight_is_recommended "$kind"; then
+            rec_paths+=("$path")
+            rec_rows+=("$row")
+        fi
+    done
+
+    if (( ${#rec_paths[@]} == 0 )); then
+        print_success "All detected caches, package stores, worktrees, and agent folders are already excluded from Spotlight."
+        return 0
+    fi
+
+    echo ""
+    if [[ "${DRY_RUN:-false}" == true ]]; then
+        print_step "Plan (dry run): exclude ${#rec_paths[@]} recommended folder(s) from Spotlight Search Privacy"
+    else
+        print_step "Plan: exclude ${#rec_paths[@]} recommended folder(s) from Spotlight Search Privacy"
+    fi
+    local idx=0
+    for row in "${rec_rows[@]}"; do
+        idx=$((idx + 1))
+        IFS=$'\t' read -r kind path n churn <<< "$row"
+        label="$(_spotlight_kind_label "$kind")"
+        cnt_txt="$(_spotlight_count_text "$n")"
+        echo "  $idx. $(_perf_tilde "$path") — $cnt_txt ($label${churn})"
+        echo "     undo: tuidev spotlight remove $(printf '%q' "$path")"
+    done
+
+    if [[ "${DRY_RUN:-false}" == true ]]; then
+        cmd_mutate add "${rec_paths[@]}"
+        return $?
+    fi
+
+    if [[ "$assume_yes" == true ]]; then
+        echo ""
+        cmd_mutate add "${rec_paths[@]}"
+        return $?
+    fi
+
+    if [[ ! -t 0 ]]; then
+        echo ""
+        print_info "Not a terminal and no --yes: nothing changed. Run 'tuidev spotlight --fix' in a terminal, or 'tuidev spotlight --fix --yes' to apply."
+        return 0
+    fi
+
+    echo ""
+    local reply=""
+    tuidev_drain_input
+    read -r -p "  Exclude all ${#rec_paths[@]} recommended folder(s) from Spotlight? [y=all, s=step one by one, N=cancel] " reply || true
+    case "$reply" in
+        y|Y|yes|Yes|YES)
+            cmd_mutate add "${rec_paths[@]}" ;;
+        s|S|step|Step|STEP)
+            local step_rc=0 p ans
+            for p in "${rec_paths[@]}"; do
+                tuidev_drain_input
+                read -r -p "    Exclude $(_perf_tilde "$p")? [y/N/q] " ans || true
+                case "$ans" in
+                    y|Y|yes|Yes|YES) cmd_mutate add "$p" || step_rc=1 ;;
+                    q|Q|quit|Quit|QUIT) break ;;
+                esac
+            done
+            return "$step_rc" ;;
+        *)
+            print_info "Cancelled; nothing changed."
+            return 0 ;;
+    esac
+}
+
 main() {
     local sub="${1:-status}"
     case "$sub" in
         --help|-h|help) _spotlight_usage; return 0 ;;
-        status) [[ $# -eq 0 ]] || shift; cmd_status "$@" ;;
-        list)   shift; cmd_list "$@" ;;
-        add)    shift; cmd_mutate add "$@" ;;
-        remove) shift; cmd_mutate remove "$@" ;;
-        pick)   shift; cmd_pick "$@" ;;
-        *)      print_error "Unknown spotlight subcommand: $sub"; _spotlight_usage >&2; return 2 ;;
+        status)         [[ $# -eq 0 ]] || shift; cmd_status "$@" ;;
+        list)           shift; cmd_list "$@" ;;
+        fix|--fix|-f)   shift; cmd_fix "$@" ;;
+        add)            shift; cmd_mutate add "$@" ;;
+        remove)         shift; cmd_mutate remove "$@" ;;
+        pick)           shift; cmd_pick "$@" ;;
+        *)              print_error "Unknown spotlight subcommand: $sub"; _spotlight_usage >&2; return 2 ;;
     esac
 }
 

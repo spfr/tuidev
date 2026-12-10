@@ -15,7 +15,7 @@ tuidev docs [TOPIC]                # list the docs, or read one (profiles, remot
 tuidev md [FILE]                   # read Markdown in the pager (rendered with glow from --extras)
 tuidev check [--brief]             # health check
 tuidev perf | mem | disk | tune    # the audits (tune: all three); each: --fix (asks per fix), --fix --yes (SAFE only), --dry-run, --agent
-tuidev spotlight [list|add|remove|pick]  # macOS: Spotlight status, Search Privacy exclusions, and interactive picker
+tuidev spotlight [list|--fix|add|remove|pick]  # macOS: Spotlight status, auto-exclude caches/agents, and picker
 tuidev check --fix [--dry-run]     # repair what runs (jobs, tuidev's files, the manifest), then check again
 tuidev remote-status               # SSH server, Tailscale and tmux sessions; needs no sudo
 tuidev theme [NAME]                # list themes, or apply one

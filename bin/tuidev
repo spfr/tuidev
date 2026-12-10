@@ -20,7 +20,7 @@
 #   tuidev perf | mem | disk | tune
 #                              the audits (tune: all three); each takes --fix,
 #                              --fix --yes, --dry-run and --agent
-#   tuidev spotlight [status|list|add|remove|pick]
+#   tuidev spotlight [status|list|--fix|add|remove|pick]
 #                              inspect and manage macOS Spotlight Search Privacy
 #   tuidev remote-status       SSH server, Tailscale and tmux sessions; needs no sudo
 #   tuidev version | home      the installed version; where its files are
@@ -676,6 +676,7 @@ _tuidev_palette_rows() {
     _tuidev_row "Performance: apply fixes" "one question each: SAFE fixes, then the ones that need your yes" 1 "tuidev perf --fix"
     if [[ "$(uname -s)" == Darwin ]]; then
         _tuidev_row "Spotlight: status & exclusions" "what Spotlight indexes and your Search Privacy list; changes nothing" 1 "tuidev spotlight"
+        _tuidev_row "Spotlight: exclude caches & agents" "add present caches, package stores and agent folders to Search Privacy" 1 "tuidev spotlight --fix"
         _tuidev_row "Spotlight: exclude folders" "browse indexed folders with counts and add them to Search Privacy" 1 "tuidev spotlight pick"
     fi
     _tuidev_row "Disk audit" "what tools and agents left on disk; deletes nothing" 1 "tuidev disk"

@@ -505,7 +505,7 @@ for want in "Memory" "Memory: muted programs" "Settings in effect" "Settings: ed
 done
 [[ "$rows" == *$'\t'"agents mem mutes"$'\n'* && "$rows" == *$'\t'"agents config --edit"$'\n'* && "$rows" == *$'\t'"tuidev mem"$'\n'* \
    && "$rows" == *$'\t'"tuidev tune"$'\n'* && "$rows" == *$'\t'"tuidev remote-status"$'\n'* ]] || fail "palette commands: $rows"
-[[ "$(uname -s)" != Darwin || ( "$rows" == *$'\t'"agents bar guide"$'\n'* && "$rows" == *$'\t'"tuidev spotlight"$'\n'* && "$rows" == *$'\t'"tuidev spotlight pick"$'\n'* ) ]] \
+[[ "$(uname -s)" != Darwin || ( "$rows" == *$'\t'"agents bar guide"$'\n'* && "$rows" == *$'\t'"tuidev spotlight"$'\n'* && "$rows" == *$'\t'"tuidev spotlight --fix"$'\n'* && "$rows" == *$'\t'"tuidev spotlight pick"$'\n'* ) ]] \
     || fail "macOS palette rows (menu bar guide / spotlight) missing"
 # No agents: no agents row.
 reset; fixture "$tmp/clone" 3.9.0; export TUIDEV_REPO="$tmp/clone"

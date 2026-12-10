@@ -40,7 +40,7 @@ stub uv      'exit 1'
 stub npm     'exit 1'
 stub mdfind  'dir="$2"
   if [[ "$3" != -count ]]; then for c in "$dir"/*/; do c="${c%/}"; f="'"$tmp"'/state/changed.$(basename "$c")"; [[ -f "$f" ]] && awk -v n="$(cat "$f")" -v c="$c" "BEGIN { for (i = 0; i < n; i++) print c \"/f\" i }"; done; exit 0; fi
-  k=indexed; case "$4" in *"ContentChangeDate >= \$time.now(-"*) k=changed ;; esac; f="'"$tmp"'/state/$k.$(basename "$dir")"; [[ -f "$f" ]] && cat "$f" || echo 0'
+  k=indexed; case "$4" in *"ContentChangeDate >= \$time.now(-"*) k=changed ;; *"kMDItemFSName == '\''*'\''"*) k=raw ;; esac; f="'"$tmp"'/state/$k.$(basename "$dir")"; [[ -f "$f" ]] && cat "$f" || echo 0'
 stub mdutil  'echo "/:"; echo "	Indexing enabled."'
 stub tmutil  'case "$1" in
   destinationinfo) cat "'"$tmp"'/state/tm.dest" 2>/dev/null || echo "tmutil: No destinations configured." ;;
@@ -247,7 +247,7 @@ audit
 # shellcheck disable=SC2016
 stub mdfind 'dir="$2"
   if [[ "$3" != -count ]]; then for c in "$dir"/*/; do c="${c%/}"; f="'"$tmp"'/state/changed.$(basename "$c")"; [[ -f "$f" ]] && awk -v n="$(cat "$f")" -v c="$c" "BEGIN { for (i = 0; i < n; i++) print c \"/f\" i }"; done; exit 0; fi
-  k=indexed; case "$4" in *"ContentChangeDate >= \$time.now(-"*) k=changed ;; esac; f="'"$tmp"'/state/$k.$(basename "$dir")"; [[ -f "$f" ]] && cat "$f" || echo 0'
+  k=indexed; case "$4" in *"ContentChangeDate >= \$time.now(-"*) k=changed ;; *"kMDItemFSName == '\''*'\''"*) k=raw ;; esac; f="'"$tmp"'/state/$k.$(basename "$dir")"; [[ -f "$f" ]] && cat "$f" || echo 0'
 pass "a failing tool is skipped, not fatal"
 
 # 6c. ps's CPU time, in every form it prints: macOS MM:SS.ss (minutes past
@@ -820,6 +820,7 @@ pass "daemons: corespotlightd and spotlightknowledged count as Spotlight"
 # 26. CoreServices Search Privacy API available: flagged store is CONFIRM
 #     (skipped by --yes, applied at a terminal with readback, logged to
 #     disk.log, and immediately clears on re-check even before mdfind drains).
+rm -rf "$HOME/Library/Caches"
 echo 1 > "$tmp/state/spotlight.avail"
 : > "$tmp/state/spotlight.excluded"
 _SPOTLIGHT_AVAIL=""
@@ -872,9 +873,24 @@ out="$(_perf_spotlight_guide 2>&1 <<< $'y\ny\n')"
     || fail "optional code walkthrough did not exclude ~/workspace: $out"
 grep -Fxq "$(cd "$HOME/workspace" && pwd -P)" "$tmp/state/spotlight.excluded" \
     || fail "workspace not in excluded list after walkthrough"
+
+# Agent data folders (.claude with raw mds_stores entries), cache roots
+# (~/Library/Caches), and parent-covering deduplication (children skipped).
+mkdir -p "$HOME/.claude/worktrees" "$HOME/Library/Caches/Homebrew"
+echo 15000 > "$tmp/state/raw..claude"
+echo 6000 > "$tmp/state/changed..claude"
+audit
+[[ "$out" == *"Spotlight tracks ~/Library/Caches in its metadata store (cache root, not in Search Privacy)"* ]] \
+    || fail "cache root not flagged in API mode: $out"
+[[ "$out" == *"Spotlight tracks 15000 files in ~/.claude, an agent data folder no one searches, 6000 changed in the last day"* ]] \
+    || fail "agent dir raw count not flagged in API mode: $out"
+[[ "$out" != *"Caches/Homebrew"* && "$out" != *".claude/worktrees"* ]] \
+    || fail "child folders not deduplicated under cache root / agent dir: $out"
+rm -rf "$HOME/.claude" "$HOME/Library/Caches"
+rm -f "$tmp/state/raw..claude" "$tmp/state/changed..claude"
 rm -f "$tmp/state/spotlight.avail" "$tmp/state/spotlight.excluded" "$tmp/state/indexed.store" "$tmp/state/indexed.workspace"
 _SPOTLIGHT_AVAIL=""
-pass "Spotlight API mode: CONFIRM fix, --yes skip, readback re-check, ancestor match, and optional walkthrough"
+pass "Spotlight API mode: CONFIRM fix, --yes skip, readback re-check, ancestor match, agent/cache discovery, and optional walkthrough"
 
 echo ""
 echo "All perf lib tests passed."

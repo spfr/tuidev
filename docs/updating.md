@@ -269,7 +269,7 @@ tuidev update --all            # non-interactive: repo first, then packages + co
 tuidev update --security       # audit Tailscale, SSH permissions, Seatbelt profile drift
 tuidev perf                    # performance audit: Spotlight, Time Machine, limits, git
 tuidev perf --fix              # the same, then each fix, one question each (--yes: the SAFE ones only); never sudo
-tuidev spotlight               # macOS: Spotlight indexing status, Search Privacy list, and interactive picker
+tuidev spotlight [--fix]       # macOS: Spotlight status, Search Privacy exclusions, and --fix / pick
 ```
 
 `tuidev update --check` and `tuidev update --all` end with the performance report, so a package store that crept back into the Spotlight index or a new backup disk shows up the next time you update. It only reports there; `tuidev perf --fix` (or `tuidev update --perf`) applies. What it checks and why is in [performance.md](performance.md#let-tuidev-check).
