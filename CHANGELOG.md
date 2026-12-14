@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.34.6] - 2026-12-14
+
 ### Changed
 
 - **Shared SSH multiplexing and faster dead-link recovery**: `agents link watch`, `agents map`, `agents board`, `agents ports`, `agents push` and `agents open` now share one multiplexed SSH connection per machine with 15 s keepalives (45 s dead-link detection), matching the tightened `ServerAliveInterval 15` / `ServerAliveCountMax 3` defaults in the shipped `~/.ssh/config` block ([Remote and Mobile](docs/remote.md#remote-feels-local-ports-links-and-files)).
