@@ -91,6 +91,9 @@ _agents_notify() { :; }
 
 opened() { cat "$FAKE/opened" 2>/dev/null || true; }
 reset() { rm -f "$FAKE/opened" "$FAKE/ssh.log"; }
+ssh_has_mux() {
+    [[ "$1" == *"-o ControlMaster=auto -o ControlPath=$AGENTS_RUN_DIR/ssh/%C -o ControlPersist=120 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"* ]]
+}
 
 # --- 1. Machines -------------------------------------------------------------------------
 [[ "$(_agents_machines)" == "devbox${T}devbox${T}0"$'\n'"workbox${T}workbox${T}0" ]] || fail "machines: $(_agents_machines)"
@@ -121,6 +124,35 @@ EOF
 fi
 pass "machines: Herdr's enabled ones and AGENTS_REMOTE_HOSTS; a target that could be an option is never one"
 
+# --- 1b. SSH multiplexing ------------------------------------------------------------------
+mode_of() {
+    if [[ "${OSTYPE:-}" == darwin* ]]; then /usr/bin/stat -f '%Lp' "$1"; else stat -c '%a' "$1"; fi
+}
+reset
+_agents_ssh_mux devbox true || fail "_agents_ssh_mux failed"
+line="$(cat "$FAKE/ssh.log")"
+ssh_has_mux "$line" || fail "_agents_ssh_mux options: $line"
+[[ "$line" == *"-o ClearAllForwardings=yes"* ]] || fail "_agents_ssh_mux did not clear forwardings: $line"
+[[ "$(mode_of "$AGENTS_RUN_DIR/ssh")" == 700 ]] || fail "_agents_ssh_mux dir mode: $(mode_of "$AGENTS_RUN_DIR/ssh")"
+( reset; : > "$tmp/notadir"
+  AGENTS_RUN_DIR="$tmp/notadir" _agents_ssh_mux devbox true || exit 1
+  line="$(cat "$FAKE/ssh.log")"
+  [[ "$line" == *"-o ServerAliveInterval=15 -o ServerAliveCountMax=3"* && "$line" != *ControlMaster* && "$line" != *ControlPath* ]] ) \
+    || fail "_agents_ssh_mux fallback lost keepalives or kept mux options: $(cat "$FAKE/ssh.log")"
+( reset
+  AGENTS_RUN_DIR="" _agents_ssh_mux devbox true || exit 1
+  line="$(cat "$FAKE/ssh.log")"
+  [[ "$line" == *"-o ServerAliveInterval=15 -o ServerAliveCountMax=3"* && "$line" != *ControlMaster* && "$line" != *ControlPath* ]] ) \
+    || fail "_agents_ssh_mux empty AGENTS_RUN_DIR did not fall back cleanly: $(cat "$FAKE/ssh.log")"
+( reset; mkdir -p "$tmp/symrun" "$tmp/symtarget"
+  ln -s "$tmp/symtarget" "$tmp/symrun/ssh"
+  AGENTS_RUN_DIR="$tmp/symrun" _agents_ssh_mux devbox true || exit 1
+  line="$(cat "$FAKE/ssh.log")"
+  [[ "$line" == *"-o ServerAliveInterval=15 -o ServerAliveCountMax=3"* && "$line" != *ControlMaster* && "$line" != *ControlPath* ]] ) \
+    || fail "_agents_ssh_mux followed symlinked ssh dir: $(cat "$FAKE/ssh.log")"
+reset
+pass "ssh mux: shared ControlMaster socket (0700) with 15s keepalives (45s drop), and safe fallback"
+
 # --- 2. Forwards ---------------------------------------------------------------------------
 out="$(agents_forward open devbox 5173)" || fail "forward open failed: $out"
 [[ "$out" == "http://localhost:5173  ->  devbox:5173" ]] || fail "forward open said: $out"
@@ -129,6 +161,7 @@ grep -q -- "-L 127.0.0.1:5173:localhost:5173 devbox" "$FAKE/ssh.log" || fail "no
 grep -q -- "-o BatchMode=yes" "$FAKE/ssh.log" || fail "ssh could prompt"
 grep -q -- "-o ForwardAgent=no -o ForwardX11=no" "$FAKE/ssh.log" || fail "the tunnel could forward your ssh agent"
 ! grep -q -- "ClearAllForwardings" "$FAKE/ssh.log" || fail "the tunnel's own -L would be cleared"
+! grep -qF -- "ControlPath=$AGENTS_RUN_DIR/ssh/%C" "$FAKE/ssh.log" || fail "a forward shared the mux socket"
 grep -q -- "-o ExitOnForwardFailure=yes" "$FAKE/ssh.log" || fail "ssh could hide a failed forward"
 [[ "$(cat "$AGENTS_RUN_DIR/forward/f.5173")" == "5173${T}devbox${T}devbox${T}5173${T}$NOW${T}yours" ]] || fail "the record: $(cat "$AGENTS_RUN_DIR/forward/f.5173")"
 reset
@@ -400,6 +433,8 @@ printf '%s\n' "tuidev-link 1" ping "open-file${T}/srv/u/notes.md" "open-url${T}h
     "open-file${T}relative.md" "open-file${T}/srv/u/it's.md" > "$FAKE/serve.devbox"
 printf '# remote notes\n' > "$FAKE/file.devbox"
 _agents_link_session devbox devbox 2>"$tmp/err" || fail "session failed: $(cat "$tmp/err")"
+link_line="$(grep -F 'link serve' "$FAKE/ssh.log")" || fail "link session did not run link serve: $(cat "$FAKE/ssh.log")"
+ssh_has_mux "$link_line" && [[ "$link_line" == *" -T "* ]] || fail "link session did not use _agents_ssh_mux -T: $link_line"
 [[ "$(opened)" == "$AGENTS_DATA_DIR/remote/devbox/notes.md"$'\n'"http://127.0.0.1:47000/app"$'\n'"http://127.0.0.1:47001/" ]] || fail "the watcher opened: $(opened)"
 [[ "$(cat "$AGENTS_DATA_DIR/remote/devbox/notes.md")" == "# remote notes" ]] || fail "the fetched file"
 # A port it asks for never becomes the same port here: localhost:5432 stays yours.
@@ -512,14 +547,16 @@ agents_forward close --all >/dev/null
 pass "ports: this machine and the others, each with where it opens; --go forwards and opens"
 
 # --- 7. Files ------------------------------------------------------------------------------
-printf 'png-bytes' > "$tmp/shot 1.png"
+reset; printf 'png-bytes' > "$tmp/shot 1.png"
 out="$(agents_push -m devbox "$tmp/shot 1.png" 2>/dev/null)" || fail "push failed"
 [[ "$out" == "/srv/u/.cache/tuidev/drop/shot_1.png" && "$(cat "$FAKE/pushed.shot_1.png")" == "png-bytes" ]] || fail "push: $out"
+ssh_has_mux "$(cat "$FAKE/ssh.log")" || fail "agents push did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
 agents_push -m devbox "$tmp/absent" >/dev/null 2>&1 && fail "pushed a missing file"
 agents_push "$tmp/shot 1.png" >/dev/null 2>&1 && fail "pushed without knowing which machine"
 reset; printf 'hello\n' > "$FAKE/file.devbox"
 out="$(agents_remote_open devbox /srv/app/report.html)" || fail "open failed"
 [[ "$out" == "$AGENTS_DATA_DIR/remote/devbox/report.html" && "$(opened)" == "$out" ]] || fail "open: $out / $(opened)"
+ssh_has_mux "$(cat "$FAKE/ssh.log")" || fail "agents open did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
 reset; out="$(agents_remote_open devbox /srv/app/tool.sh 2>&1)"
 [[ -z "$(opened)" && "$out" == *"fetched, not opened"* ]] || fail "a script was opened: $out"
 out="$(agents_push -m devbox "$tmp/"'$(id) -rf;.png' 2>/dev/null)" || true
@@ -575,15 +612,18 @@ if [[ "$drop_ok" == true ]]; then
     reset; rm -f "$FAKE/remote.log" "$FAKE"/pushed.*
     AGENTS_CONSENT=no _agents_link_handle devbox devbox "want-file${T}dabc123${T}$real_home/Desktop/shot 1.png" 2>/dev/null
     [[ -z "$(ls "$FAKE"/pushed.* 2>/dev/null)" && "$(sed 's/"$HOME\/.local\/bin\/agents" //' "$FAKE/remote.log")" == "devbox|link reply dabc123 no" ]] || fail "a declined file: $(cat "$FAKE/remote.log" 2>&1)"
+    ssh_has_mux "$(grep -F 'link reply dabc123 no' "$FAKE/ssh.log")" || fail "want-file reply (no) did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
     rm -f "$FAKE/remote.log"
     # After a no, that machine is not asked about again for five minutes: no dialog, whatever the answer would be.
     rm -f "$FAKE/remote.log"; _AGENTS_LINK_ASKED=0
     AGENTS_CONSENT=yes AGENTS_CONSENT_SLEEP=1 AGENTS_NOW=$((NOW + 100)) _agents_link_handle devbox devbox "want-file${T}dabc12a${T}$real_home/Desktop/shot 1.png" 2>/dev/null
     [[ "$_AGENTS_LINK_ASKED" -eq 0 && -z "$(ls "$FAKE"/pushed.* 2>/dev/null)" && "$(cat "$FAKE/remote.log")" == *"link reply dabc12a no" ]] || fail "asked again within five minutes of a no: asked=$_AGENTS_LINK_ASKED $(cat "$FAKE/remote.log" 2>&1)"
-    rm -f "$FAKE/remote.log"
+    reset; rm -f "$FAKE/remote.log"
     AGENTS_CONSENT=yes AGENTS_NOW=$((NOW + 400)) _agents_link_handle devbox devbox "want-file${T}dabc124${T}$real_home/Desktop/shot 1.png" 2>/dev/null
     [[ "$(cat "$FAKE/pushed.shot_1.png")" == png ]] || fail "an approved file was not sent"
     [[ "$(sed 's/"$HOME\/.local\/bin\/agents" //' "$FAKE/remote.log")" == "devbox|link reply dabc124 ok /srv/u/.cache/tuidev/drop/shot_1.png" ]] || fail "the answer to an approved file: $(cat "$FAKE/remote.log")"
+    ssh_has_mux "$(grep -F 'cat > ' "$FAKE/ssh.log")" || fail "want-file push did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
+    ssh_has_mux "$(grep -F 'link reply dabc124 ok' "$FAKE/ssh.log")" || fail "want-file reply (ok) did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
     # A file that may not be offered is refused before anyone is asked, whatever the answer would be.
     rm -f "$FAKE/remote.log" "$FAKE"/pushed.*
     _AGENTS_LINK_ASKED=0
@@ -609,6 +649,8 @@ if [[ "$drop_ok" == true ]]; then
     ( PATH="$tmp/osa:$PATH"; AGENTS_CONSENT=osascript _agents_link_consent devbox "$real_home/Desktop/shot 1.png"; [[ $? -ne 0 && "$_AGENTS_LINK_WHY" == "the dialog could not be shown: no window server" ]] ) || fail "a dialog that could not be shown: $_AGENTS_LINK_WHY"
     HOME="$keep_home"
 fi
+reset; _agents_link_want devbox devbox dabc129 /nonexistent/file.txt 2>/dev/null
+ssh_has_mux "$(grep -F 'link reply dabc129 skip' "$FAKE/ssh.log")" || fail "want-file reply (skip) did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
 # The answer, on the machine that asked: only an id and a path of the right shape.
 mkdir -p "$AGENTS_RUN_DIR/link"
 # (Only while a hook waits for it: an answer that comes too late is not kept.)

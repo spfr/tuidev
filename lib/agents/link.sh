@@ -376,14 +376,14 @@ _agents_link_want() {
             _agents_link_complain "$label: ${path##*/} changed while you were asked: not sent"
         elif out="$(_agents_push_one "$real" 2>/dev/null </dev/null)"; then
             # shellcheck disable=SC2016,SC2029  # $HOME is the remote's; id and path are checked
-            _agents_ssh "$target" '"$HOME/.local/bin/agents"' link reply "$id" ok "$out" </dev/null >/dev/null 2>&1 || true
+            _agents_ssh_mux "$target" '"$HOME/.local/bin/agents"' link reply "$id" ok "$out" </dev/null >/dev/null 2>&1 || true
             return 0
         else
             _agents_link_complain "$label: could not send ${path##*/}"
         fi
     fi
     # shellcheck disable=SC2016,SC2029
-    _agents_ssh "$target" '"$HOME/.local/bin/agents"' link reply "$id" "$ans" </dev/null >/dev/null 2>&1 || true
+    _agents_ssh_mux "$target" '"$HOME/.local/bin/agents"' link reply "$id" "$ans" </dev/null >/dev/null 2>&1 || true
 }
 
 # _agents_link_state LABEL STATE — the watcher's note about one machine.
@@ -505,7 +505,7 @@ _agents_link_session() {
             continue
         fi
         [[ "$line" == ping ]] || _agents_link_handle "$label" "$target" "$line"
-    done < <(_agents_ssh -T -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "$target" "$_AGENTS_LINK_REMOTE" </dev/null 2>/dev/null)
+    done < <(_agents_ssh_mux -T "$target" "$_AGENTS_LINK_REMOTE" </dev/null 2>/dev/null)
     [[ "$first" == false ]] || { _agents_link_state "$label" unreachable; return 1; }
     _agents_link_state "$label" disconnected
 }

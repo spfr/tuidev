@@ -33,17 +33,21 @@ _AGENTS_OPEN_MAX=$((50 * 1024 * 1024))   # bytes of one fetched file
 # _agents_ssh_fwd is the same for the one call that is itself a forward
 # (ClearAllForwardings would clear its -L too).
 _agents_ssh() { _agents_ssh_fwd -o ClearAllForwardings=yes "$@"; }
-# _agents_ssh_mux ARGS... — the same for short commands asked again and again
-# (a port list, a preview as the cursor moves): they share one connection a
-# machine, kept two minutes after its last use, so only the first pays for
-# the handshake. Never for a forward or its control commands: those name
-# their own socket, and ssh takes the first ControlPath it is given.
+# _agents_ssh_mux ARGS... — the same over one shared connection a machine,
+# kept two minutes after its last use (with 15 s keepalives, 45 s to drop a
+# dead link or sleep): short commands (`ports`, `map`, `board`, `push`, `open`,
+# `link reply`) and `agents link watch` reuse one handshake. Never for a forward
+# or its control commands: those name their own socket, and ssh takes the first
+# ControlPath it is given.
 _agents_ssh_mux() {
-    local dir="$AGENTS_RUN_DIR/ssh"
-    if { mkdir -p "$dir" && chmod 700 "$dir"; } 2>/dev/null; then
-        _agents_ssh -o ControlMaster=auto -o "ControlPath=$dir/%C" -o ControlPersist=120 "$@"
+    local dir="${AGENTS_RUN_DIR:-}/ssh"
+    if [[ -n "${AGENTS_RUN_DIR:-}" && ! -L "$dir" ]] \
+        && { [[ -d "$dir" ]] || ( umask 077; mkdir -p "$dir" ); } 2>/dev/null \
+        && [[ -d "$dir" && ! -L "$dir" ]] && chmod 700 "$dir" 2>/dev/null; then
+        _agents_ssh -o ControlMaster=auto -o "ControlPath=$dir/%C" -o ControlPersist=120 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "$@"
     else
-        _agents_ssh "$@"
+        _agents_ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "$@"
     fi
 }
 _agents_ssh_fwd() {
@@ -417,7 +421,7 @@ _agents_push_one() {
     [[ -n "$base" ]] || base="file"
     # shellcheck disable=SC2016  # the remote shell expands $HOME
     dest='"$HOME/.cache/tuidev/drop"'
-    if out="$(_agents_ssh "$_AGENTS_M_TARGET" "umask 077; mkdir -p $dest && cat > $dest/$base && printf '%s\n' $dest/$base" < "$f" 2>&1)" \
+    if out="$(_agents_ssh_mux "$_AGENTS_M_TARGET" "umask 077; mkdir -p $dest && cat > $dest/$base && printf '%s\n' $dest/$base" < "$f" 2>&1)" \
         && [[ "$out" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
         printf '%s\n' "$out"
     else
@@ -493,7 +497,7 @@ _agents_remote_fetch_open() {
     # The cap is applied here, not trusted to the other machine: head stops
     # reading at one byte past it, whatever is sent, and the fetch is given
     # two minutes. stdin is /dev/null: a caller may be reading its own.
-    _agents_timeout 120 _agents_ssh "$_AGENTS_M_TARGET" "[ -f $q ] && cat < $q" 2>/dev/null \
+    _agents_timeout 120 _agents_ssh_mux "$_AGENTS_M_TARGET" "[ -f $q ] && cat < $q" 2>/dev/null \
         | head -c $((_AGENTS_OPEN_MAX + 1)) > "$dest.part"
     rc="${PIPESTATUS[0]}"
     size="$(wc -c < "$dest.part" | tr -d ' ')"

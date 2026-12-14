@@ -18,8 +18,8 @@ Include ~/.ssh/config.local*
 
 # Global defaults - keep Tailscale and other long-lived connections alive
 Host *
-    ServerAliveInterval 60
-    ServerAliveCountMax 5
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
     TCPKeepAlive yes
     AddKeysToAgent yes
     # UseKeychain is Apple-only; IgnoreUnknown keeps Linux OpenSSH from

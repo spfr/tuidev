@@ -4,11 +4,13 @@
 # Owns: agents_classify (one awk pass over a snapshot: agent trees, stale
 #   helpers, dev-server candidates, hogs, what each session runs, jobs) and
 #   agents_enrich (cwds, Herdr status, projects, flags), the rule for a
-#   session's project name, and which processes belong to a test run.
+#   session's project name, and which processes are test runs or other
+#   non-preview listeners.
 # Uses: config.sh (the patterns), util.sh (_agents_awk, _agents_now), mcp.sh
 #   (_agents_mcp_needles: which MCP server is which); awk/classify.awk,
 #   awk/enrich.awk and the lib_*.awk they need.
-# Public: agents_classify, agents_enrich, agents_project, _agents_test_pids.
+# Public: agents_classify, agents_enrich, agents_project, _agents_test_pids,
+#   _agents_non_preview_pids.
 
 # agents_classify LISTENERS KEEP_PIDS [PANES] < SNAPSHOT
 # LISTENERS: "pid port" lines. KEEP_PIDS: pids never flagged (our own
@@ -59,6 +61,27 @@ _agents_test_pids() {
         END {
             n = split(ENVIRON["_AGENTS_PIDS"], w, " ")
             for (i = 1; i <= n; i++) if (w[i] ~ /^[0-9]+$/ && !(w[i] in said) && in_test_run(w[i])) { said[w[i]] = 1; print w[i] }
+        }'
+}
+
+# _agents_non_preview_pids "PID…" ["MCP_PID…"] < SNAPSHOT — of those processes,
+# the ones that are not previews or dev servers, one a line: nested agent CLIs
+# and daemons (self only, so a dev server a nested agent starts still counts),
+# test runners/binaries, lint/format daemons, language servers, build daemons,
+# MCP servers (including MCP_PID… from agents_collect) and headless browsers,
+# plus anything they started (awk/lib_proc.awk's in_non_preview). A snapshot
+# that is empty names none.
+_agents_non_preview_pids() {
+    # shellcheck disable=SC2016  # awk, not the shell, reads the program
+    _AGENTS_PIDS="$1" _AGENTS_MCP_PIDS="${2:-}" AGENTS_NAMES="$AGENTS_NAMES" _agents_awk_eval lib_proc '
+        BEGIN {
+            n = split(ENVIRON["_AGENTS_MCP_PIDS"], m, " ")
+            for (i = 1; i <= n; i++) if (m[i] ~ /^[0-9]+$/) mcp_root[m[i] + 0] = 1
+        }
+        $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { pp[$1 + 0] = $2 + 0; av[$1 + 0] = argv($0) }
+        END {
+            n = split(ENVIRON["_AGENTS_PIDS"], w, " ")
+            for (i = 1; i <= n; i++) if (w[i] ~ /^[0-9]+$/ && !(w[i] in said) && in_non_preview(w[i])) { said[w[i]] = 1; print w[i] }
         }'
 }
 

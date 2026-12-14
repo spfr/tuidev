@@ -42,6 +42,8 @@ mosh devbox -- tmux attach -t myproject
 
 mosh needs UDP 60000–61000 open on the server. Its scrollback is only partly synced, so use tmux copy mode (`Ctrl+a [`) for history. A server reboot kills mosh but not tmux: always run mosh around tmux.
 
+**When Eternal Terminal (`et`) fits better:** if a firewall blocks UDP 60000–61000, or you want roaming and sleep survival with native terminal scrollback, `et` runs over single-port TCP (default 2022). Pick mosh for local echo on high-latency cellular links, `et` for TCP-only networks or native scrollback, and Tailscale SSH for everything else. `et` is a separate install on both machines (`brew install MisterTea/et/et` on macOS).
+
 ## Always-on machines
 
 A cheap box that stays awake (a Raspberry Pi, a NUC, a VM) is where work goes that must outlive your laptop lid. `--profile remote` installs on Debian and Ubuntu without Homebrew ([profiles.md](profiles.md)). Herdr adds one sidebar across machines:
@@ -88,16 +90,16 @@ Your machines are the ones saved in Herdr (`herdr machine list`), any ssh hosts 
 - **Sessions**: one line per agent session, with its kind's [mark](agent-workflows.md#marks-by-kind-of-session), its status and a count of what it runs.
 - **Machines**: each machine's CPU, free memory and counts.
 
-The other machines answer over one shared ssh connection each, so the list comes up in a second or two. `agents map workbox` or `agents map local` narrows it to one machine; piped, it prints the list.
+The other machines answer over one shared ssh connection each (reusing `agents link watch`'s warm connection when it is up), so the list comes up in a second or two. `agents map workbox` or `agents map local` narrows it to one machine; piped, it prints the list.
 
 **What counts as a preview or dev server**, here and in the menu bar's Machines row: a TCP port one of your processes listens on, when that process
 
-- is not an agent session itself (the CLIs listen for their own tools),
+- is not an agent CLI or daemon itself — top-level or nested under another session (the CLIs listen on internal ports, while a dev server a nested agent starts still counts),
 - is not an app, a system service or a packaged daemon (by its binary's path),
 - was started in a project directory, not `/` or your home directory, where daemons live, and
-- does not belong to a test run.
+- does not belong to a test run, linter/formatter, language server, build daemon, MCP server or headless browser.
 
-A test's listener is there for the test and gone with it, sometimes seconds later, so it is not listed: the binary `go test` builds (`PKG.test` run with `-test.*` flags; its `httptest` servers), the one `cargo test` builds (`…/debug/deps/NAME-HASH`), `node --test`, and anything one of those starts. The test stays a command of its session (ctrl-e) and a line in `agents ports`, which lists every port of yours. What a command is called decides nothing else: a server `go run` builds into a temp directory is listed, and so is one started seconds ago on a port the system picked. Each machine decides for its own rows, so one on an older tuidev still lists its tests.
+Internal tool listeners and test listeners aren't pages you open in a browser, so they stay out of Previews: test binaries and runners (`go test`, `cargo test`/`nextest`, `node --test`, `vitest`, `jest`, `pytest`, `playwright test`, `npm`/`pnpm`/`yarn`/`bun` `test` and similar), lint/format daemons (`eslint_d`, `prettierd`, `biome`, `ruff`, `pyright`, `tsc`), language servers (`gopls`, `tsserver`, `rust-analyzer`, `language_server*`), build daemons (`watchman`, `turbo`/`nx` daemons, `bazel`, Gradle/Kotlin daemons), MCP servers, headless browsers, and anything one of those starts. They stay commands of their session (`ctrl-e`) and lines in `agents ports`, which lists every port of yours. Matching uses the executable or script name and subcommand rather than arbitrary directory names, so a real dev server (`vite`, `go run`, `python -m http.server`, `playwright show-report`), including one started seconds ago on a port the system picked, is still listed. Each machine decides for its own rows, so one on an older tuidev uses its own rules.
 
 | Key | On a preview or dev server | On something left behind | On a session | On a machine |
 |---|---|---|---|---|
@@ -133,7 +135,7 @@ Rex is asked about another host only when you press a key on one of its sessions
 Ctrl-click a `localhost` URL in a Herdr pane of another machine and it opens in the browser of the machine you sit at, through a tunnel made on the spot. Ctrl-click a file link an agent printed (a `.md`, `.html`, image or PDF) and the file is fetched and opened here.
 
 - **The plugin** (`tuidev.link`, linked by `--pack herdr`). Herdr runs a plugin on the machine that owns the pane, so the click is handled over there; the plugin hands it to `agents link click`.
-- **The watcher** (`agents link watch`: a LaunchAgent on macOS, a tmux pane or systemd user service on Linux). The machine you sit at keeps one ssh to each of your machines and reads requests from it. Nothing listens anywhere, and the other machine never connects to yours.
+- **The watcher** (`agents link watch`: a LaunchAgent on macOS, a tmux pane or systemd user service on Linux). The machine you sit at keeps one ssh to each of your machines and reads requests from it; while connected, `agents map`, `agents board`, `agents ports`, `agents push` and `agents open` reuse that warm connection with no fresh handshake. Nothing listens anywhere, and the other machine never connects to yours.
 - With no watcher connected, a click opens on the machine itself. Turn the watcher off on a machine you don't work from (`AGENTS_LINK=0`).
 
 `agents link` shows the watcher and each machine it follows. `--pack herdr` binds the plugin's keys in `~/.config/herdr/config.toml`: prefix+m for the map and prefix+shift+o for the ports popup, beside prefix+space for the [board](agent-workflows.md#the-board-every-session-one-screen) and prefix+a and prefix+u for the [palette and updates](agent-workflows.md#herdr-which-agent-needs-you---pack-herdr).
@@ -291,7 +293,7 @@ Tips:
 
 ## Personal hosts stay local
 
-`devbox` and `workbox` are placeholders. Real hostnames, Tailscale addresses and usernames go in `~/.ssh/config.local`. The shipped SSH block starts with `Match all` and then `Include ~/.ssh/config.local*`, so the include applies even when the block lands after your own `Host` stanzas, and a missing file is ignored. You can also put hosts outside the tuidev markers in `~/.ssh/config`. The shipped block keeps connections alive (`ServerAliveInterval 60`) and adds `IgnoreUnknown UseKeychain`, so the same file works with Linux OpenSSH.
+`devbox` and `workbox` are placeholders. Real hostnames, Tailscale addresses and usernames go in `~/.ssh/config.local`. The shipped SSH block starts with `Match all` and then `Include ~/.ssh/config.local*`, so the include applies even when the block lands after your own `Host` stanzas, and a missing file is ignored. You can also put hosts outside the tuidev markers in `~/.ssh/config`. The shipped block keeps connections alive (`ServerAliveInterval 15`, `ServerAliveCountMax 3` — 45 s dead-link detection) and adds `IgnoreUnknown UseKeychain`, so the same file works with Linux OpenSSH.
 
 ## Anti-patterns
 

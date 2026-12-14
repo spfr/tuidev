@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Shared SSH multiplexing and faster dead-link recovery**: `agents link watch`, `agents map`, `agents board`, `agents ports`, `agents push` and `agents open` now share one multiplexed SSH connection per machine with 15 s keepalives (45 s dead-link detection), matching the tightened `ServerAliveInterval 15` / `ServerAliveCountMax 3` defaults in the shipped `~/.ssh/config` block ([Remote and Mobile](docs/remote.md#remote-feels-local-ports-links-and-files)).
+- **Faster `agents map` recent-file scans**: Claude Code transcript scans pre-filter with `grep` before `jq` and cache per-transcript candidates by path, mtime and size ([The map](docs/remote.md#the-map-what-runs-where-and-one-key-to-stop-it)).
+- **Documented Eternal Terminal (`et`) alongside mosh** for TCP-only networks and native scrollback ([Remote and Mobile](docs/remote.md#mosh-for-flaky-networks)).
+
+### Fixed
+
+- **`agents map` no longer lists internal tool or test ports as preview servers**: nested agent CLIs and daemons (such as `agy` run under Claude Code), test runners (`vitest`, `jest`, `pytest`, `playwright test`, `npm`/`bun` `test` and their children), lint/format daemons, language servers, build daemons, MCP servers and headless browsers stay out of Previews and dev servers (while remaining in `agents ports`, and real dev servers spawned by nested agents still appear) ([The map](docs/remote.md#the-map-what-runs-where-and-one-key-to-stop-it)).
+
 ## [3.34.5] - 2026-12-10
 
 ### Added

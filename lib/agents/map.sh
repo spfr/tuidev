@@ -20,9 +20,10 @@
 #
 # Owns: `agents map`, its rows, list, actions and preview, and the menu
 #   bar's copy of the board (map.tsv).
-# Uses: config.sh, util.sh, glyph.sh (_agents_glyph_map), awk/lib_maprows.awk
+# Uses: config.sh, util.sh, glyph.sh (_agents_glyph_map), desktop.sh
+#   (_agents_stat_mz), transcript.sh (_agents_session_of), awk/lib_maprows.awk
 #   (the checks for a row from another machine), snapshot.sh (agents_collect,
-#   agents_snapshot), classify.sh (_agents_test_pids), pick.sh
+#   agents_snapshot), classify.sh (_agents_non_preview_pids), pick.sh
 #   (_agents_pick_list, _agents_fzf), remote.sh (machines, ssh, ports),
 #   forward.sh, link.sh (agents_link_click), system.sh (agents_system),
 #   where.sh (_agents_rex_remote_pane, _agents_rex_remote_show,
@@ -39,33 +40,135 @@ _AGENTS_MAP_REMOTE='a="$HOME/.local/bin/agents"; [ -x "$a" ] && "$a" map --rows 
 # takes the same), as an ERE both bash and awk read.
 _AGENTS_MAP_PATH_RE='^/[A-Za-z0-9._ @+,=/~-]+$'
 _AGENTS_MAP_FILES_TAIL=2097152   # bytes of a transcript read for the files it wrote
+_AGENTS_MAP_FILES_CACHE_V='#v1'
+_AGENTS_MAP_FILES_CACHE_MAX=64
+
+# _agents_map_tx_extract TX [SIZE] — deduplicated Write/Edit/NotebookEdit
+# paths from the last _AGENTS_MAP_FILES_TAIL bytes of TX, newest first.
+# Pre-filters lines with grep under LC_ALL=C so jq only parses lines that can
+# carry one of those tool calls; skips tail/sed when the whole file fits.
+_agents_map_tx_extract() {
+    local tx="$1" size="${2:-}" raw=""
+    [[ "$size" != 0 ]] || return 0
+    if [[ "$size" =~ ^[0-9]+$ && $size -le $_AGENTS_MAP_FILES_TAIL ]]; then
+        raw="$(LC_ALL=C grep -aE '"(Write|Edit|NotebookEdit)"' -- "$tx" 2>/dev/null || true)" 2>/dev/null
+    else
+        raw="$(tail -c "$_AGENTS_MAP_FILES_TAIL" -- "$tx" 2>/dev/null | sed 1d \
+            | LC_ALL=C grep -aE '"(Write|Edit|NotebookEdit)"' || true)" 2>/dev/null
+    fi
+    [[ -n "$raw" ]] || return 0
+    printf '%s\n' "$raw" \
+        | { jq -r 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and (.name == "Write" or .name == "Edit" or .name == "NotebookEdit")) | .input.file_path // .input.notebook_path // empty' 2>/dev/null || true; } \
+        | LC_ALL=C awk '{ l[NR] = $0 } END { for (i = NR; i >= 1; i--) if (!seen[l[i]]++) print l[i] }'
+}
+
+# _agents_map_files_cache_write FILE MTIME SIZE TX CAND — atomically write a
+# transcript's candidate paths under a stamp header; false on write failure.
+_agents_map_files_cache_write() {
+    local cfile="$1" mtime="$2" size="$3" tx="$4" cand="$5" tmp
+    tmp="${cfile%/*}/.tmp.$$.$RANDOM"
+    if ( umask 077; printf '%s\t%s\t%s\t%s\n%s' "$_AGENTS_MAP_FILES_CACHE_V" "$mtime" "$size" "$tx" "$cand" > "$tmp" ) 2>/dev/null \
+        && mv -f "$tmp" "$cfile" 2>/dev/null; then
+        return 0
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+}
+
+# _agents_map_files_prune DIR — drop stale cache files (>1 day) and orphan
+# temps, and cap DIR at _AGENTS_MAP_FILES_CACHE_MAX entries (oldest first).
+_agents_map_files_prune() {
+    local dir="$1" max="${_AGENTS_MAP_FILES_CACHE_MAX:-64}" f files=() drop p
+    [[ -d "$dir" && ! -L "$dir" && -w "$dir" ]] || return 0
+    find "$dir" -maxdepth 1 -type f \( -name '*.cache' -mtime +1 -o -name '.tmp.*' -mmin +10 \) -exec rm -f -- {} + 2>/dev/null || true
+    for f in "$dir"/*.cache; do
+        [[ -f "$f" && ! -L "$f" ]] || continue
+        files+=("$f")
+    done
+    [[ ${#files[@]} -gt $max ]] || return 0
+    drop=$(( ${#files[@]} - max ))
+    while IFS=$'\t' read -r _ _ p; do
+        [[ -n "$p" && $drop -gt 0 ]] || break
+        rm -f -- "$p" 2>/dev/null || true
+        drop=$((drop - 1))
+    done < <(_agents_stat_mz "${files[@]}" | LC_ALL=C sort -n)
+}
 
 # _agents_map_files < RECORDS — "file<TAB>PATH<TAB>SESSION" for what the
 # sessions here wrote lately and a viewer shows: from the last 2 MiB of each
 # Claude Code transcript (a few long command outputs fill less, so a file
-# written before them is still found), the files its Write and Edit calls
-# named, newest first, that still exist, changed in the last
-# day; five a session. Nothing without jq.
+# written before them is still found), the files its Write, Edit and
+# NotebookEdit calls named, newest first, that still exist, changed in the last
+# day; five a session. Per-transcript candidates are cached under
+# $AGENTS_RUN_DIR/map-files/ by path + mtime + size; existence and recency
+# are re-checked on every call. Nothing without jq.
 _agents_map_files() {
     local pid kind age name tx key val f n seen
+    local cache_dir="" mtime size _p crc clen cfile hit ver cm cs cpath cand wrote=0
     command -v jq >/dev/null 2>&1 || return 0
+    if [[ -n "${AGENTS_RUN_DIR:-}" ]]; then
+        cache_dir="$AGENTS_RUN_DIR/map-files"
+        if [[ ! -e "$cache_dir" && ! -L "$cache_dir" ]]; then
+            ( umask 077; mkdir -p "$cache_dir" ) 2>/dev/null || true
+        fi
+        if [[ ! -d "$cache_dir" || -L "$cache_dir" || ! -w "$cache_dir" ]] \
+            || ! chmod 700 "$cache_dir" 2>/dev/null; then
+            cache_dir=""
+        fi
+    fi
     while IFS=$'\t' read -r pid kind age name; do
         [[ "$kind" == claude && "$pid" =~ ^[0-9]+$ ]] || continue
         tx=""
         while IFS=$'\t' read -r key val; do [[ "$key" != transcript ]] || tx="$val"; done < <(_agents_session_of "$pid" "$kind" "$age")
-        [[ -n "$tx" && -r "$tx" ]] || continue
-        n=0 seen=$'\n'
-        while IFS= read -r f; do
-            if [[ ! "$f" =~ $_AGENTS_MAP_PATH_RE ]] || ! _agents_open_ext "$f"; then continue; fi
-            case "$seen" in *$'\n'"$f"$'\n'*) continue ;; esac
-            seen+="$f"$'\n'
-            [[ -f "$f" && -n "$(find "$f" -maxdepth 0 -mtime -1 2>/dev/null)" ]] || continue
-            printf 'file\t%s\t%s\n' "$f" "${name:--}"
-            n=$((n + 1)); [[ $n -lt 5 ]] || break
-        done < <(tail -c "$_AGENTS_MAP_FILES_TAIL" "$tx" 2>/dev/null | sed 1d \
-            | jq -r 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use" and (.name == "Write" or .name == "Edit" or .name == "NotebookEdit")) | .input.file_path // .input.notebook_path // empty' 2>/dev/null \
-            | awk '{ l[NR] = $0 } END { for (i = NR; i >= 1; i--) print l[i] }')
+        [[ -n "$tx" && -r "$tx" && -f "$tx" ]] || continue
+        mtime="" size="" cfile="" hit=0 n=0 seen=$'\n'
+        if [[ ! -L "$tx" ]]; then
+            IFS=$'\t' read -r mtime size _p < <(_agents_stat_mz "$tx") || true
+            [[ "$mtime" =~ ^[0-9]+$ && "$size" =~ ^[0-9]+$ ]] || { mtime=""; size=""; }
+        fi
+        if [[ -n "$cache_dir" && -n "$mtime" && -n "$size" ]]; then
+            crc="" clen=""
+            read -r crc clen _ < <(printf '%s' "$tx" | cksum) || true
+            if [[ "$crc" =~ ^[0-9]+$ && "$clen" =~ ^[0-9]+$ ]]; then
+                cfile="$cache_dir/${crc}_${clen}.cache"
+                if [[ -f "$cfile" && -r "$cfile" && ! -L "$cfile" ]]; then
+                    {
+                        {
+                            if IFS=$'\t' read -r ver cm cs cpath \
+                                && [[ "$ver" == "$_AGENTS_MAP_FILES_CACHE_V" && "$cm" == "$mtime" && "$cs" == "$size" && "$cpath" == "$tx" ]]; then
+                                hit=1
+                                while IFS= read -r f; do
+                                    [[ "$f" =~ $_AGENTS_MAP_PATH_RE ]] || continue
+                                    case "$seen" in *$'\n'"$f"$'\n'*) continue ;; esac
+                                    seen+="$f"$'\n'
+                                    [[ -f "$f" && -n "$(find "$f" -maxdepth 0 -mtime -1 2>/dev/null)" ]] || continue
+                                    printf 'file\t%s\t%s\n' "$f" "${name:--}"
+                                    n=$((n + 1)); [[ $n -lt 5 ]] || break
+                                done
+                            fi
+                        } < "$cfile"
+                    } 2>/dev/null || true
+                fi
+            fi
+        fi
+        if [[ $hit -eq 0 ]]; then
+            cand=""
+            while IFS= read -r f; do
+                if [[ ! "$f" =~ $_AGENTS_MAP_PATH_RE ]] || ! _agents_open_ext "$f"; then continue; fi
+                cand+="$f"$'\n'
+            done < <(_agents_map_tx_extract "$tx" "$size")
+            if [[ -n "$cfile" ]]; then
+                _agents_map_files_cache_write "$cfile" "$mtime" "$size" "$tx" "$cand" && wrote=1 || true
+            fi
+            while IFS= read -r f; do
+                [[ -n "$f" ]] || continue
+                [[ -f "$f" && -n "$(find "$f" -maxdepth 0 -mtime -1 2>/dev/null)" ]] || continue
+                printf 'file\t%s\t%s\n' "$f" "${name:--}"
+                n=$((n + 1)); [[ $n -lt 5 ]] || break
+            done <<<"$cand"
+        fi
     done < <(awk -F '\t' '$1 == "agent" { print $2 "\t" $3 "\t" $4 "\t" ($15 == "" ? "-" : $15) }')
+    [[ $wrote -eq 0 || -z "$cache_dir" ]] || _agents_map_files_prune "$cache_dir"
 }
 
 # _agents_map_rows — this machine, as rows another machine can read:
@@ -112,27 +215,29 @@ _agents_map_rows() {
 # servers, as "port" rows (_agents_map_rows). The one place that says what
 # is one: the list, the menu bar's board and another machine's map all read
 # these rows. A TCP listener of yours (_agents_ports_local) is one when it is
-#   - not a session's own port (the agent CLIs listen for their tools),
+#   - not a session's own port (top-level or nested agent CLIs and their
+#     MCP servers),
 #   - not an app or a system service (AGENTS_SYSTEM_PATTERN, by its binary's
 #     path),
 #   - started in a project directory (not / and not your home directory,
 #     where daemons live; under ROOT when one is given),
-#   - not a test run's: a test binary or runner, or what one started
-#     (_agents_test_pids), listens for its own test and is gone with it.
-#     Nobody opens that, so it stays what it was: a command of its session,
-#     and a line of `agents ports`.
+#   - not an internal tool listener: a nested agent CLI/daemon, a test binary
+#     or runner, a lint/format daemon, a language server, a build daemon, an
+#     MCP server, a headless browser, or what one of those started
+#     (_agents_non_preview_pids). Nobody opens those in a browser, so they
+#     stay lines of `agents ports`.
 # A port's number and a process's age decide nothing: an agent's dev server
 # may be seconds old and on a port the system picked.
 # The process table is read (agents_snapshot) only when a listener got as
 # far as the last check.
 _agents_map_ports() {
-    local root="${1:-}" r ports pids paths cand tests
+    local root="${1:-}" r ports pids paths cand skip mcp_pids
     r="$(cat)"
     ports="$(_agents_ports_local)"
     [[ -n "$ports" ]] || return 0
     pids="$(printf '%s\n' "$ports" | cut -f2 | LC_ALL=C sort -un | tr '\n' ',')"
     paths="$(LC_ALL=C ps -o pid=,comm= -p "${pids%,}" 2>/dev/null)"
-    cand="$({ printf '%s\n' "$r" | awk -F '\t' '$1 == "agent" { print "A\t" $2 }'
+    cand="$({ printf '%s\n' "$r" | awk -F '\t' '$1 == "agent" || ($1 == "act" && ($3 == "session" || $3 == "mcp")) { print "A\t" $2 }'
       printf '%s\n' "$paths" | sed 's/^ *\([0-9][0-9]*\) */B\t\1\t/'
       printf '%s\n' "$ports" | sed 's/^/P\t/'
     } | _AGENTS_SYS="$AGENTS_SYSTEM_PATTERN" _AGENTS_ROOT="$root" LC_ALL=C awk -F '\t' '
@@ -141,8 +246,9 @@ _agents_map_ports() {
         $1 == "P" && ENVIRON["_AGENTS_ROOT"] != "" && $5 != ENVIRON["_AGENTS_ROOT"] && index($5, ENVIRON["_AGENTS_ROOT"] "/") != 1 { next }
         $1 == "P" && !agent[$3] && !sys[$3] && $5 != "/" && $5 != "-" && $5 != ENVIRON["HOME"] { print "port\t" $2 "\t" $3 "\t" $4 "\t" $5 }')"
     [[ -n "$cand" ]] || return 0
-    tests="$(agents_snapshot | _agents_test_pids "$(printf '%s\n' "$cand" | cut -f3 | tr '\n' ' ')" | tr '\n' ' ')"
-    printf '%s\n' "$cand" | LC_ALL=C awk -F '\t' -v t=" $tests" '!index(t, " " $3 " ")'
+    mcp_pids="$(printf '%s\n' "$r" | awk -F '\t' '$1 == "act" && $3 == "mcp" { printf "%s ", $2 }')"
+    skip="$(agents_snapshot | _agents_non_preview_pids "$(printf '%s\n' "$cand" | cut -f3 | tr '\n' ' ')" "$mcp_pids" | tr '\n' ' ')"
+    printf '%s\n' "$cand" | LC_ALL=C awk -F '\t' -v t=" $skip" '!index(t, " " $3 " ")'
 }
 
 # _agents_map_all [--cached] [MACHINE|local] — every machine's rows, each
