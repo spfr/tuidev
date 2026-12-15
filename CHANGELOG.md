@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.34.7] - 2026-12-15
+
+### Fixed
+
+- **Multi-model usage limits in the SwiftBar menu and `agents limits`**: Antigravity windows with separate model pools (such as `Claude and GPT` at 100% and `Gemini` at 53%) now show the least-spent pool's gauge bar (remaining headroom) and the range across models (`53–100%`), carry per-model pace in the submenu, and keep the menu-bar warning icon and top-level pick aligned with remaining headroom; 100%-spent windows read `over pace, at the limit` even early in the window ([Usage limits](docs/agent-workflows.md#usage-limits-agents-limits)).
+- **Antigravity quota probing and SwiftBar idle performance**: `agy -p /quota` now probes after either `agy` CLI or Antigravity Desktop IDE activity (with a bounded `find` depth and idle-sampler wake-up), static `>=95%` limits no longer disable SwiftBar's idle fast path, and machine `cpu_pct` is clamped to `0–100` in both `agents tsv` and `agents --json` ([Menu bar](docs/agent-workflows.md#menu-bar-swiftbar-macos)).
+
 ## [3.34.6] - 2026-12-14
 
 ### Changed
