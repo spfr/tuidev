@@ -120,12 +120,14 @@ _agents_parse_batt() {
 
 # _agents_cpu_pct CORES RECORDS — machine CPU% (0-100) from the total record.
 _agents_cpu_pct() {
-    local type cpu cores="${1:-1}"
+    local type cpu pct cores="${1:-1}"
     [[ "$cores" =~ ^[1-9][0-9]*$ ]] || cores=1
     while IFS=$'\t' read -r type _ _ _ cpu _; do
         [[ "$type" == total ]] || continue
         cpu="${cpu%%.*}"
-        echo $(( (${cpu:-0} + cores / 2) / cores ))
+        pct=$(( (${cpu:-0} + cores / 2) / cores ))
+        (( pct <= 100 )) || pct=100
+        echo "$pct"
         return
     done <<<"$2"
     echo -

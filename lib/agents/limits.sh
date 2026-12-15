@@ -35,7 +35,7 @@
 #   (_agents_data_dir), history.sh (_agents_sample_when, _agents_sampler_say);
 #   awk/limits.awk.
 # Public: agents_limits, _agents_limits_put, _agents_limits_prune,
-#   _agents_limits_probe, _agents_limits_lines.
+#   _agents_limits_probe, _agents_limits_probe_due, _agents_limits_lines.
 
 _AGENTS_LIMITS_PROBES="agy"
 _AGENTS_LIMITS_EVERY=600
@@ -143,6 +143,25 @@ _agents_limits_prune() {
     )
 }
 
+# _agents_limits_probe_due NOW — true when at least one probe would run right
+# now (CLI installed, cooldown elapsed, and used since its last stamp). Used by
+# _agents_tokens_idle so a quiet sample does not skip a due quota probe.
+_agents_limits_probe_due() {
+    [[ "$AGENTS_HISTORY" == 1 ]] || return 1
+    [[ -z "${AGENTS_TESTING:-}" || "${AGENTS_TEST_PROBES:-}" == 1 ]] || return 1
+    local now="$1" p age
+    for p in $_AGENTS_LIMITS_PROBES; do
+        command -v "$p" >/dev/null 2>&1 || continue
+        _agents_stamp_age age "$AGENTS_RUN_DIR/limits.$p.stamp" "$now"
+        [[ $age -ge $_AGENTS_LIMITS_EVERY ]] || continue
+        if [[ -f "$AGENTS_RUN_DIR/limits.$p.stamp" ]] && declare -F "_agents_limits_used_$p" >/dev/null; then
+            "_agents_limits_used_$p" "$AGENTS_RUN_DIR/limits.$p.stamp" || continue
+        fi
+        return 0
+    done
+    return 1
+}
+
 # _agents_limits_probe NOW — run each probe in _AGENTS_LIMITS_PROBES whose
 # CLI is installed and whose last run is _AGENTS_LIMITS_EVERY seconds old
 # (a stamp per probe in the run dir, written first: a failing probe waits
@@ -177,12 +196,21 @@ _agents_limits_probe() {
 # nothing is used: it is then just now + the window), label: the group's
 # name ("Gemini Models" → Gemini). It runs as "agents-probe-agy" (exec -a),
 # so a refresh that catches it never lists it as a session. Needs jq.
-# _agents_limits_used_agy STAMP — Antigravity was used since STAMP: a
-# conversation of it changed. (Its quota probe writes a log, no conversation.)
+# _agents_limits_used_agy STAMP — Antigravity was used since STAMP: a CLI
+# conversation or the Antigravity Desktop IDE's conversation DB changed. (Its
+# quota probe writes a log, no conversation.)
 _AGENTS_AGY_CONVERSATIONS="${_AGENTS_AGY_CONVERSATIONS:-$HOME/.gemini/antigravity-cli/conversations}"
 _agents_limits_used_agy() {
-    [[ -d "$_AGENTS_AGY_CONVERSATIONS" ]] || return 1
-    [[ -n "$(find "$_AGENTS_AGY_CONVERSATIONS" -type f -newer "$1" 2>/dev/null | head -1)" ]]
+    local stamp="$1" ide="${AGENTS_ANTIGRAVITY_DIR:-$HOME/.gemini/antigravity}" f
+    if [[ -d "$_AGENTS_AGY_CONVERSATIONS" ]] \
+        && [[ -n "$(find "$_AGENTS_AGY_CONVERSATIONS" -maxdepth 2 -type f -newer "$stamp" -print -quit 2>/dev/null)" ]]; then
+        return 0
+    fi
+    for f in "$ide/conversation_summaries.db" "$ide/conversation_summaries.db-wal"; do
+        [[ -f "$f" && "$f" -nt "$stamp" ]] && return 0
+    done
+    [[ -d "$ide/conversations" ]] \
+        && [[ -n "$(find "$ide/conversations" -maxdepth 1 -type f -newer "$stamp" -print -quit 2>/dev/null)" ]]
 }
 
 _agents_limits_probe_agy() {

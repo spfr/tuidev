@@ -276,6 +276,18 @@ $NOW${T}agy:gemini-argon-wtu${T}2${T}10080${T}1792738849${T}Gemini 4 Argon"
     sleep 1; : > "$conv/c.db"
     ( export PATH="$tmp/bin:$PATH" AGENTS_TEST_PROBES=1 _AGENTS_AGY_CONVERSATIONS="$conv"; _agents_limits_probe "$((NOW + 700))" )
     [[ "$(wc -l < "$tmp/agy.runs" | tr -d ' ')" == 2 ]] || fail "the probe's throttle: $(wc -l < "$tmp/agy.runs") runs"
+    # Antigravity Desktop IDE activity (conversation_summaries.db and -wal) also
+    # marks Antigravity used, makes _agents_limits_probe_due true after cooldown,
+    # and wakes _agents_tokens_idle.
+    ide="$tmp/agy-ide"; mkdir -p "$ide"
+    : > "$D/tokens.stamp"; printf '%s\n' "$NOW" > "$D/tokens.full"
+    ( export PATH="$tmp/bin:$PATH" AGENTS_TEST_PROBES=1 _AGENTS_AGY_CONVERSATIONS="$conv" AGENTS_ANTIGRAVITY_DIR="$ide"
+      ! _agents_limits_probe_due "$((NOW + 1400))" && _agents_tokens_idle "$((NOW + 1400))" ) || fail "probe due with no new activity"
+    sleep 1; : > "$ide/conversation_summaries.db-wal"
+    ( export PATH="$tmp/bin:$PATH" AGENTS_TEST_PROBES=1 _AGENTS_AGY_CONVERSATIONS="$conv" AGENTS_ANTIGRAVITY_DIR="$ide"
+      _agents_limits_probe_due "$((NOW + 1400))" && ! _agents_tokens_idle "$((NOW + 1400))" && _agents_limits_probe "$((NOW + 1400))" )
+    [[ "$(wc -l < "$tmp/agy.runs" | tr -d ' ')" == 3 ]] || fail "IDE activity did not trigger probe: $(wc -l < "$tmp/agy.runs") runs"
+    rm -f "$D/tokens.stamp" "$D/tokens.full"
     # A failing or hanging agy writes nothing and never holds up the sample.
     printf '#!/bin/bash\nsleep 30\n' > "$tmp/bin/agy"
     before="$(cat "$L")"; t0=$(date +%s)
@@ -386,7 +398,8 @@ printf 'limit%sClaude%s5h%s23%s14:05%sclaude%s60\n' "$T" "$T" "$T" "$T" "$T" "$T
 pass "menu: without pace rows (an older agents) a plain limit row"
 
 # Accounts (claude:work, old and new names), a CLI by model collapsed to each
-# window's highest model, windows shortest first, 0% gray, 95% red.
+# window's least-spent model with its range when models differ, windows shortest
+# first, 0% gray, 95% red.
 printf '%s\n' "limit${T}Claude${T}week${T}10${T}Wed 08:00${T}claude${T}30
 limit${T}Claude${T}5h${T}40${T}16:30${T}claude${T}30
 limit${T}Claude · work${T}5h${T}97${T}15:10${T}claude:work${T}120
@@ -405,14 +418,70 @@ lines="$(printf '%s\n' "$sec" | grep -v '^----' | sed 's/ | .*//')"
 --Claude (home) 5h 5%
 --Codex wk 0%
 --Antigravity 5h 81%
---Antigravity wk 7%" ]] || fail "limit rows:"$'\n'"$lines"
+--Antigravity wk 3–7%" ]] || fail "limit rows:"$'\n'"$lines"
 [[ "$sec" == "Claude (work) 5h 97% +6 | $G.100percent $red $L"$'\n'* && "$sec" == *$'\n'"--Claude (work) 5h 97% | $G.100percent $red $L"$'\n'* ]] || fail "95%: red"
 [[ "$sec" == *$'\n'"--Codex wk 0% | $G.0percent $gray $L"$'\n'* ]] || fail "0%: gray"
-[[ "$sec" == *$'\n'"--Antigravity 5h 81% | $G.67percent $orange $L"$'\n'"----resets 17:10 | $L"$'\n'"----Gemini 81% · resets 17:10 | $G.67percent $orange $L"$'\n'"----updated 29m ago | size=11"$'\n'"--Antigravity wk 7% | "*$'\n'"----Claude and GPT 3% | "*$'\n'"----Gemini 4 Argon 7% · resets Fri 03:00 | "* ]] \
+[[ "$sec" == *$'\n'"--Antigravity 5h 81% | $G.67percent $orange $L"$'\n'"----resets 17:10 | $L"$'\n'"----Gemini 81% · resets 17:10 | $G.67percent $orange $L"$'\n'"----updated 29m ago | size=11"$'\n'"--Antigravity wk 3–7% | "*$'\n'"----Claude and GPT 3% | "*$'\n'"----Gemini 4 Argon 7% · resets Fri 03:00 | "* ]] \
     || fail "models in the submenu:"$'\n'"$sec"
 [[ "$sec" == *$'\n'"----updated 1h6m ago | size=11"* ]] || fail "the reading's age"
 [[ "$(printf '%s\n' "$m" | head -1)" == ":terminal: :gauge.with.dots.needle.100percent: 97% | sfcolor=#FF9F0A sfcolor1=#1D1D1F,#F2F2F5" ]] || fail "95% title: $(printf '%s\n' "$m" | head -1)"
-pass "menu: each account its own, Antigravity's models collapsed to each window's highest, shortest window first; gray at 0%, orange from 80%, red and an orange icon from 95%; the limit title token"
+pass "menu: each account its own, Antigravity's models show least-spent bar and range, shortest window first; gray at 0%, orange from 80%, red and an orange icon from 95%; the limit title token"
+
+# Multi-model CLI with one pool spent (100%) and another with headroom (53%):
+# must not look spent on top, must not hide Claude 97%, must omit the
+# unqualified group-level reset line, carry per-model pace, and must not tint
+# the menubar icon orange when only Antigravity is present.
+printf '%s\n' "limit${T}Claude${T}week${T}97${T}Fri 18:00${T}claude${T}60
+pace${T}70${T}over${T}3600${T}BARC
+limit${T}Antigravity · Claude and GPT${T}week${T}100${T}Fri 13:21${T}agy:3p${T}840
+pace${T}65${T}over${T}0${T}BAR3P
+limit${T}Antigravity · Gemini${T}week${T}53${T}Sat 18:26${T}agy:gemini${T}840
+pace${T}60${T}under${T}-${T}BARGEM" > "$tmp/tsv"
+m="$(menu)"; sec="$(usage "$m")"
+[[ "$sec" == "Claude wk      BARC  97% +1 | $G.100percent $red $M"$'\n'* ]] || fail "one spent agy pool beat Claude 97%:"$'\n'"$sec"
+[[ "$sec" == *$'\n'"--Antigravity wk BARGEM  53–100% | $G.50percent $M"$'\n'"----Claude and GPT 100% · resets Fri 13:21 · over pace, at the limit | $G.100percent $red $L"$'\n'"----Gemini 53% · resets Sat 18:26 · under pace | $G.50percent $L"* ]] \
+    || fail "agy multi-model range row:"$'\n'"$sec"
+# One pool at 0%, another at 20% (0–20%): not gray ($TINT_IDLE) because another
+# pool has usage.
+printf '%s\n' "limit${T}Antigravity · Claude and GPT${T}5h${T}20${T}19:00${T}agy:3p${T}60
+pace${T}10${T}under${T}-${T}BAR3P
+limit${T}Antigravity · Gemini${T}5h${T}0${T}-${T}agy:gemini${T}60
+pace${T}-1${T}-${T}-${T}BARGEM" > "$tmp/tsv"
+m="$(menu)"; sec="$(usage "$m")"
+[[ "$sec" == "Antigravity 5h BARGEM   0–20% | $G.0percent $M"$'\n'* && "$sec" != *"Antigravity 5h BARGEM   0–20% | $G.0percent $gray"* ]] \
+    || fail "0–20% multi-model should not be gray:"$'\n'"$sec"
+# Only Antigravity present (53% Gemini, 100% Claude and GPT): effective limit is
+# 53% (no orange menubar icon, limit title shows 53%).
+printf '%s\n' "limit${T}Antigravity · Claude and GPT${T}week${T}100${T}Fri 13:21${T}agy:3p${T}840
+pace${T}65${T}over${T}0${T}BAR3P
+limit${T}Antigravity · Gemini${T}week${T}53${T}Sat 18:26${T}agy:gemini${T}840
+pace${T}60${T}under${T}-${T}BARGEM
+conf${T}AGENTS_BAR_TITLE${T}count limit" > "$tmp/tsv"
+m="$(menu)"
+[[ "$(printf '%s\n' "$m" | head -1)" == ":terminal: :gauge.with.dots.needle.50percent: 53%" ]] || fail "half-spent agy tinted icon or showed 100%: $(printf '%s\n' "$m" | head -1)"
+# When all pools hit 100%, it is at the limit (not "0 m left at this rate").
+printf '%s\n' "limit${T}Antigravity · Claude and GPT${T}week${T}100${T}Fri 13:21${T}agy:3p${T}840
+pace${T}65${T}over${T}0${T}BAR3P
+limit${T}Antigravity · Gemini${T}week${T}100${T}Sat 18:26${T}agy:gemini${T}840
+pace${T}60${T}over${T}0${T}BARGEM" > "$tmp/tsv"
+m="$(menu)"; sec="$(usage "$m")"
+[[ "$sec" == "Antigravity wk BAR3P 100% | $G.100percent $red $M"$'\n'"--Claude and GPT 100% · resets Fri 13:21 · over pace, at the limit | $G.100percent $red $L"* ]] \
+    || fail "all pools at 100%:"$'\n'"$sec"
+[[ "$(printf '%s\n' "$m" | head -1)" == ":terminal: | sfcolor=#FF9F0A" ]] || fail "all pools 100% did not tint icon: $(printf '%s\n' "$m" | head -1)"
+# Single-model window at 100% in its first 5% still says "at the limit" (not
+# "at the limit at this rate") in both `agents limits` CLI and the menu.
+printf '%s\n' "$NOW${T}claude${T}100${T}10080${T}$((NOW + 10079 * 60))${T}-" > "$D/limits.tsv"
+cli_out="$(AGENTS_WIDTH=120 agents_limits)"
+[[ "$cli_out" == *"! over pace, at the limit"* && "$cli_out" != *"at the limit at this rate"* ]] \
+    || fail "agents limits CLI 100% early in window:"$'\n'"$cli_out"
+pass "menu & CLI: Antigravity multi-model range/submenu/0–20% tint, effective limit_max, and 'at the limit' at 100%"
+
+# _agents_cpu_pct and json.awk clamp above 100% (ps decaying average sum can exceed 100 * cores).
+[[ "$(_agents_cpu_pct 4 $'total\t0\t-\t0\t420.5\t0')" == 100 ]] || fail "_agents_cpu_pct did not clamp >100%"
+[[ "$(_agents_cpu_pct 4 $'total\t0\t-\t0\t200.0\t0')" == 50 ]] || fail "_agents_cpu_pct 50%"
+j_out="$(printf 'total\t0\t-\t0\t420.5\t0\t0\t0\t-\t-\t-\t-\t-\t-\n' | AW_PID="" SYS="1.0${T}4${T}50${T}normal${T}-${T}-" LID='{"active":false}' TH="" TH_NAME="unknown" PM="automatic" SAMPLED="" _agents_awk "lib_json json")"
+[[ "$j_out" == *'"cpu_pct":100,'* ]] || fail "json.awk did not clamp cpu_pct >100: $j_out"
+pass "_agents_cpu_pct & json.awk: clamp cpu_pct to 100%"
 
 # Nothing to say: no section; hostile text stays text.
 printf 'denials\t0\t-\n' > "$tmp/tsv"

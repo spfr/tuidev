@@ -227,6 +227,7 @@ _agents_tokens_idle() {
     if [[ -d "$g" && -f "$dir/grok.stamp" ]]; then
         [[ -z "$(find "$g" -mindepth 3 -maxdepth 3 -type f -name usage.json -newer "$dir/grok.stamp" -print -quit 2>/dev/null)" ]] || return 1
     fi
+    ! _agents_limits_probe_due "$now" || return 1
     [[ ! -r "$dir/tokens.hot" ]] \
         || ! LC_ALL=C awk -F '\t' -v t="$((now - _AGENTS_TOKENS_QUIET - 60))" '($5 + 0) > t { f = 1; exit } END { exit !f }' "$dir/tokens.hot"
 }

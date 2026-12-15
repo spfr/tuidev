@@ -212,6 +212,13 @@ for row in $'agent\t300\tclaude\t60\t1.0\t0.1\t1000\t0\tWed_Oct_14_08:00:00_2026
     mbar; [[ "$(calls)" == 2 ]] || fail "a timed run took the fast path after a ${row%%$'\t'*} row"
 done
 idle_tsv; mbar; [[ -e "$M/cache/last.idle" ]] || fail "back to idle, no mark"
+# A usage limit >= 95% tints the icon orange, but does not move while idle:
+# the idle fast path stays active.
+idle_tsv; printf 'limit\tClaude\tweek\t97\tFri 18:00\tclaude\t60\n' >> "$M/tsv"; rm -f "$M/calls"
+mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme
+[[ -e "$M/cache/last.idle" ]] || fail "a static 97% limit defeated the idle fast path"
+[[ "$(head -1 "$M/out")" == ":terminal: | sfcolor=#FF9F0A" ]] || fail "97% limit did not tint icon: $(head -1 "$M/out")"
+idle_tsv; mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; [[ -e "$M/cache/last.idle" ]] || fail "back to idle after limit check"
 # Memory an app holds outside every agent tree (a hog row marked mem) is not
 # going on: it is listed, on plain rows, and the menu stays idle, its icon
 # and title as they were. The same memory in an agent tree (the row names

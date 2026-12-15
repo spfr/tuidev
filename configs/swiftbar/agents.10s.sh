@@ -238,7 +238,8 @@ fi
 # what the mark was for), so a poke that comes in during this run stays marked.
 if [[ "${SWIFTBAR:-}" == 1 && -e "$BAR_RUN/bar.busy" ]]; then
     _t=""; read -r _t < "$BAR_RUN/bar.busy" 2>/dev/null || true
-    if [[ ! "$_t" =~ ^[0-9]+$ ]] || [[ $(( $(date +%s) - _t )) -ge 10 ]]; then rm -f "$BAR_RUN/bar.busy" "$BAR_RUN/bar.dirty"; fi
+    NOW_S="$(date +%s)"
+    if [[ ! "$_t" =~ ^[0-9]+$ ]] || [[ $(( NOW_S - _t )) -ge 10 ]]; then rm -f "$BAR_RUN/bar.busy" "$BAR_RUN/bar.dirty"; fi
     unset _t
 fi
 # Under SwiftBar, `agents` is told which file runs: its health row says when
@@ -1091,7 +1092,6 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
         # denials COUNT TOP · compacts COUNT
         limit)   if num "$age_s"; then
                      usage_rows+="$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$avg"$'\t'"$rss"$'\n'
-                     [[ $age_s -le $limit_max ]] || limit_max="$age_s"
                  fi ;;
         pace)    [[ -z "$usage_rows" ]] || usage_rows="${usage_rows%$'\n'}"$'\t'"$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\n' ;;
         denials)  num "$pid" && { n_denials="$pid"; denials_top="$kind"; } ;;
@@ -1407,9 +1407,10 @@ fi
 # running or a usage limit at 95%; the need tint for heavy thermal or critical
 # memory pressure, or sleep disabled with nothing to restore it.
 
-attention=""
-if [[ "$mempress" == warn || $mem_recent -eq 1 || "$mem_state" == stopped || "$mem_state" == stalled || $limit_max -ge 95 ]]; then attention="$HUE_WARN"; fi
-if { num "$thermal" && [[ $thermal -ge 2 ]]; } || [[ "$mempress" == critical || "$lid_state" == stale ]]; then attention="$HUE_NEED"; fi
+machine_attention=""
+if [[ "$mempress" == warn || $mem_recent -eq 1 || "$mem_state" == stopped || "$mem_state" == stalled ]]; then machine_attention="$HUE_WARN"; fi
+if { num "$thermal" && [[ $thermal -ge 2 ]]; } || [[ "$mempress" == critical || "$lid_state" == stale ]]; then machine_attention="$HUE_NEED"; fi
+attention="$machine_attention"
 
 # title_sym NAME [TINT] — a symbol in the title. SwiftBar colors them by position,
 # and one past the last color takes the last: so with any tint, each has its own.
@@ -1806,11 +1807,12 @@ section_today() {
 # is, from the limit and pace rows (`agents limits` has them all, with how old
 # each reading is). Each account is a CLI of its own (Claude, then Claude (work):
 # cli claude:work), and a CLI whose quotas go by model (USAGE_BY_MODEL) has one
-# row per window, its highest model's, the rest in the row's submenu. The symbol
-# turns the warn tint from 80% or over pace, the need tint from 95% (and the icon
-# with it: bar_title), gray while nothing is used. Swap joins them only while it
-# is high. The top level shows one of these rows (section_limits), the rest one
-# hover away.
+# row per window showing its least-spent model's bar (what headroom remains) and
+# the range across models when they differ (`53–100%`), with every model in the
+# row's submenu. The symbol turns the warn tint from 80% or over pace, the need
+# tint from 95% (and the icon with it: bar_title), gray while nothing is used.
+# Swap joins them only while it is high. The top level shows one of these rows
+# (section_limits), the rest one hover away.
 MONO="font=Menlo size=12"
 
 # CLIs (limits.tsv's family, the cli before its ":") whose cli FAMILY:NAME
@@ -1845,17 +1847,19 @@ gauge() {
     REPLY="sfimage=gauge.with.dots.needle.${s}percent"
     if [[ $p -ge 95 ]]; then REPLY+=" $TINT_NEED"
     elif [[ $p -ge 80 || "${2:-}" == over ]]; then REPLY+=" $TINT_WARN"
-    elif [[ $p -eq 0 ]]; then REPLY+=" $TINT_IDLE"; fi
+    elif [[ $p -eq 0 && ${3:-0} -eq 0 ]]; then REPLY+=" $TINT_IDLE"; fi
 }
 
 # usage_lines — the limit rows. Groups go by index (U*_N: key, title, how many
-# windows, the oldest reading), each window by group and index (UW/UP/UR/UE/UV/UL/
-# UB/US_N_M: its name, highest %, that one's reset, the time gone, its pace, the
-# seconds left, the bar and the submenu); bash 3.2 has no associative arrays. One
-# pass over the rows, then one over the groups: no subshell, no fork.
+# windows, the oldest reading), each window by group and index (UW/UP/UH/UC/UR/
+# UV/UL/UB/US_N_M: its name, lowest %, highest %, model count, the least-spent
+# model's reset, its pace, seconds left, bar and the submenu); bash 3.2 has no
+# associative arrays. Sets limit_max to the highest effective window % (for the
+# title and attention). One pass over the rows, then one over the groups: no
+# subshell, no fork.
 usage_lines() {
-    local name win pct rst cli age pv left bar fam key title model i j k n x ng=0 v p w line used best bm lw=0 lab sub
-    U_ROWS=0 PICK_P=-1 PICK_TEXT="" PICK_PARAMS="" PICK_OVER=""
+    local name win pct rst cli age pv left bar fam key title model i j k n x ng=0 v vh vc p hi cnt w line used best bm lw=0 lab sub
+    U_ROWS=0 PICK_P=-1 PICK_TEXT="" PICK_PARAMS="" PICK_OVER="" limit_max=-1
     while IFS=$'\t' read -r name win pct rst cli age _ pv left bar; do
         num "$pct" || continue
         [[ -n "$win" ]] || continue
@@ -1881,22 +1885,35 @@ usage_lines() {
         for ((j = 1; j <= n; j++)); do v="UW_${i}_$j"; [[ "${!v}" == "$win" ]] && { k=$j; break; }; done
         if [[ $k -eq 0 ]]; then
             n=$((n + 1)); k=$n
-            printf -v "UN_$i" '%d' "$n"; printf -v "UW_${i}_$k" '%s' "$win"; printf -v "UP_${i}_$k" '%d' -1; printf -v "US_${i}_$k" '%s' ""
+            printf -v "UN_$i" '%d' "$n"; printf -v "UW_${i}_$k" '%s' "$win"
+            printf -v "UP_${i}_$k" '%d' -1; printf -v "UH_${i}_$k" '%d' -1; printf -v "UC_${i}_$k" '%d' 0
+            printf -v "US_${i}_$k" '%s' ""
         fi
+        vc="UC_${i}_$k"; printf -v "$vc" '%d' "$(( ${!vc} + 1 ))"
         v="UP_${i}_$k"
-        if [[ $pct -gt ${!v} ]]; then
+        if [[ ${!v} -lt 0 || $pct -lt ${!v} ]]; then
             printf -v "$v" '%d' "$pct"; printf -v "UR_${i}_$k" '%s' "$rst"
             printf -v "UV_${i}_$k" '%s' "${pv:--}"; printf -v "UL_${i}_$k" '%s' "${left:--}"; printf -v "UB_${i}_$k" '%s' "$bar"
         fi
+        vh="UH_${i}_$k"
+        if [[ $pct -gt ${!vh} ]]; then printf -v "$vh" '%d' "$pct"; fi
         v="UA_$i"; if num "$age" && [[ $age -gt ${!v} ]]; then printf -v "$v" '%d' "$age"; fi
         # A model's line in the window's submenu.
         if [[ -n "$model" ]]; then
             cl "$model"; line="$REPLY $pct%"
             [[ "$rst" == - || -z "$rst" ]] || { cl "$rst"; line+=" · resets $REPLY"; }
+            case "$pv" in
+                under) line+=" · under pace" ;;
+                over)  line+=" · over pace"
+                       if num "$left"; then
+                           if [[ $left -eq 0 ]]; then line+=", at the limit"
+                           else longv "$left"; line+=", $REPLY left"; fi
+                       fi ;;
+            esac
             gauge "$pct" "$pv"; v="US_${i}_$k"
             printf -v "$v" '%s%s' "${!v}" "--$line | $REPLY $LIMITS symbolize=false"$'\n'
         fi
-        wshort "$win"; cl "$title $REPLY"; [[ ${#REPLY} -le $lw ]] || lw=${#REPLY}
+        v="UT_$i"; wshort "$win"; cl "${!v} $REPLY"; [[ ${#REPLY} -le $lw ]] || lw=${#REPLY}
     done <<<"$usage_rows"
     [[ -z "$swap_pct" || $lw -ge 9 ]] || lw=9
     for ((i = 1; i <= ng; i++)); do
@@ -1910,14 +1927,18 @@ usage_lines() {
             done
             used+="$best "
             v="UT_$i"; w="${!v}"; v="UW_${i}_$best"; win="${!v}"; wshort "$win"; cl "$w $REPLY"; lab="$REPLY"
-            v="UP_${i}_$best"; p="${!v}"; v="UV_${i}_$best"; pv="${!v}"; v="UL_${i}_$best"; left="${!v}"; v="UB_${i}_$best"; bar="${!v}"
-            gauge "$p" "$pv"; sub="$REPLY"
+            v="UP_${i}_$best"; p="${!v}"; vh="UH_${i}_$best"; hi="${!vh}"; vc="UC_${i}_$best"; cnt="${!vc}"
+            v="UV_${i}_$best"; pv="${!v}"; v="UL_${i}_$best"; left="${!v}"; v="UB_${i}_$best"; bar="${!v}"
+            [[ $p -le $limit_max ]] || limit_max="$p"
+            gauge "$p" "$pv" "$hi"; sub="$REPLY"
             if [[ -n "$bar" ]]; then
-                printf -v line '%-*s %s %3d%%' "$lw" "$lab" "$bar" "$p"
+                if [[ $cnt -gt 1 && $p -lt $hi ]]; then printf -v line '%-*s %s %3d–%d%%' "$lw" "$lab" "$bar" "$p" "$hi"
+                else printf -v line '%-*s %s %3d%%' "$lw" "$lab" "$bar" "$p"; fi
                 sub+=" $MONO"
             else
                 # An older `agents`: no bar to draw.
-                line="$lab $p%"
+                if [[ $cnt -gt 1 && $p -lt $hi ]]; then line="$lab ${p}–${hi}%"
+                else line="$lab $p%"; fi
             fi
             put "$line | $sub $LIMITS symbolize=false"
             # The closest to its limit: the highest share, over pace first.
@@ -1926,15 +1947,22 @@ usage_lines() {
                 PICK_P="$p" PICK_TEXT="$line" PICK_PARAMS="$sub $LIMITS symbolize=false" PICK_OVER=""
                 [[ "$pv" != over ]] || PICK_OVER=1
             fi
-            # Its reset and pace, then what it folds, then how old the reading is.
-            v="UR_${i}_$best"; line=""
-            [[ "${!v}" == - || -z "${!v}" ]] || { cl "${!v}"; line="resets $REPLY"; }
-            case "$pv" in
-                under) line+="${line:+ · }under pace" ;;
-                over)  line+="${line:+ · }over pace"
-                       if num "$left"; then longv "$left"; line+=", $REPLY left at this rate"; fi ;;
-            esac
-            [[ -z "$line" ]] || put "--$line | $LIMITS symbolize=false"
+            # Its reset and pace (for a single-model window; multi-model windows
+            # carry each pool's reset and pace on its own line), then what it
+            # folds, then how old the reading is.
+            if [[ $cnt -eq 1 ]]; then
+                v="UR_${i}_$best"; line=""
+                [[ "${!v}" == - || -z "${!v}" ]] || { cl "${!v}"; line="resets $REPLY"; }
+                case "$pv" in
+                    under) line+="${line:+ · }under pace" ;;
+                    over)  line+="${line:+ · }over pace"
+                           if num "$left"; then
+                               if [[ $left -eq 0 ]]; then line+=", at the limit"
+                               else longv "$left"; line+=", $REPLY left at this rate"; fi
+                           fi ;;
+                esac
+                [[ -z "$line" ]] || put "--$line | $LIMITS symbolize=false"
+            fi
             v="US_${i}_$best"; OUT+="${!v}"
             v="UA_$i"
             if [[ ${!v} -lt 60 ]]; then put "--updated just now | size=11"
@@ -1973,8 +2001,8 @@ today_lines() {
 # submenu: every window as usage_lines draws them, then swap. A single row
 # (one window, or swap alone) is shown as it is.
 section_limits() {
-    [[ -n "$usage_rows" || -n "$swap_pct" ]] || return 0
-    usage_lines
+    [[ -n "$LIMITS_OUT" ]] || return 0
+    OUT="$LIMITS_OUT"
     [[ $U_ROWS -gt 1 && $PICK_P -ge 0 ]] || return 0
     indent_out
     OUT="$PICK_TEXT +$((U_ROWS - 1)) | $PICK_PARAMS"$'\n'"$OUT"
@@ -2399,16 +2427,29 @@ if [[ "${SWIFTBAR:-}" == 1 ]]; then
     bar_alive "$NOW_S"
     [[ $next -eq 0 ]] || bar_schedule "$next"
 fi
+# Build the limits rows once before the title so limit_max (and attention) uses
+# each multi-model window's effective share (least-spent model), not one spent
+# pool when another still has headroom.
+LIMITS_OUT=""
+if [[ -n "$usage_rows" || -n "$swap_pct" ]]; then
+    OUT=""
+    usage_lines
+    LIMITS_OUT="$OUT"
+    OUT=""
+fi
+[[ -n "$attention" || $limit_max -lt 95 ]] || attention="$HUE_WARN"
+
 # Idle: nothing that changes on its own, so the next timed runs may print this
 # output again (the idle fast path). Not with a session (a daemon is none), a
 # live command, a run the ledger has open or a reading of one waiting for the
-# sample, a stale process, a hog or a hot streak toward one, a warning in the
-# title, an earlier refresh asked for, or keep-awake or lid sleep on (the cup
-# and its countdown must go when it ends, not up to BAR_IDLE_MAX later).
+# sample, a stale process, a hog or a hot streak toward one, a machine warning
+# in the title (a usage limit alone does not move while idle), an earlier
+# refresh asked for, or keep-awake or lid sleep on (the cup and its countdown
+# must go when it ends, not up to BAR_IDLE_MAX later).
 # Memory held outside every agent tree (n_hogs_quiet) is not going on: its
 # row waits, as it was read, like the rest of an idle menu.
 f="${AGENTS_DATA_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tuidev/agents}/runs.state"
-if [[ $n_agents -eq 0 && $n_tools -eq 0 && $n_stale -eq 0 && $n_hogs -eq $n_hogs_quiet && -z "$attention" && $next -eq 0 \
+if [[ $n_agents -eq 0 && $n_tools -eq 0 && $n_stale -eq 0 && $n_hogs -eq $n_hogs_quiet && -z "$machine_attention" && $next -eq 0 \
       && $ends -lt 0 && "$awake_mode" == off && "$lid_state" == off \
       && ! -s "$f" && ! -s "$BAR_RUN/hog.state" ]]; then
     BAR_IDLE="$NOW_S"

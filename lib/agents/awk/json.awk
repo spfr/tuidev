@@ -115,8 +115,10 @@ END {
     }
     aw = ENVIRON["AW_PID"] == "" ? "{\"active\":false}" : sprintf("{\"active\":true,\"pid\":%d,\"mode\":%s,\"until\":%d}", ENVIRON["AW_PID"], js(ENVIRON["AW_MODE"]), ENVIRON["AW_UNTIL"])
     split(ENVIRON["SYS"], y, "\t")
+    cp = (total == "" ? "" : int(total / (y[2] > 0 ? y[2] : 1) + 0.5))
+    if (cp != "" && cp > 100) cp = 100
     sys = sprintf("{\"cpu_pct\":%s,\"load1\":%s,\"cores\":%s,\"mem_free_pct\":%s,\"mem_pressure\":%s,\"battery_pct\":%s,\"battery_state\":%s}",
-        (total == "" ? "null" : int(total / (y[2] > 0 ? y[2] : 1) + 0.5)), num(y[1]), num(y[2]), num(y[3]), opt(y[4]), num(y[5]), opt(y[6]))
+        (cp == "" ? "null" : cp), num(y[1]), num(y[2]), num(y[3]), opt(y[4]), num(y[5]), opt(y[6]))
     for (i = 1; i <= na; i++) {
         split(ag[i], f, "\t"); s = obj(ag[i])
         o["agent"] = o["agent"] (i > 1 ? "," : "") substr(s, 1, length(s) - 1) ",\"activity\":" activity(f[2], f[5], f[7]) ",\"job\":\"agent\"" \

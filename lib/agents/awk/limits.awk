@@ -69,6 +69,7 @@ function pace(i,   win, at) {
     at = win - (R[i] - E[i])
     PE = 100 * (win - (R[i] - now)) / win
     if (PE < 0) PE = 0
+    if (P[i] >= 100) { PV = "over"; PL = 0; return }
     if (at <= 0 || at > win || 100 * at / win < PACE_EARLY) return
     PV = (P[i] > 100 * at / win + PACE_MARGIN) ? "over" : "under"
     if (PV == "over") {
@@ -148,7 +149,7 @@ function wtag(m) { return m == 10080 ? "wk" : m == 43200 ? "mo" : wname(m) }
 # this rate" the first to go.
 function over_text(room,   t, l) {
     l = PL == "-" ? "" : PL > 0 ? rough(PL) " left" : "at the limit"
-    t = "! over pace" (l == "" ? "" : ", " l " at this rate"); if (dw(t) <= room) return t
+    t = "! over pace" (l == "" ? "" : ", " l (PL > 0 ? " at this rate" : "")); if (dw(t) <= room) return t
     if (l != "") {
         t = "! over pace, " l; if (dw(t) <= room) return t
         t = "! over, " l; if (dw(t) <= room) return t
