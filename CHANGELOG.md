@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.34.9] - 2026-12-21
+
+### Changed
+
+- **Codex complex and review subagents updated to `gpt-6.3-astra`**: `implementor-complex` and `reviewer` now pin `gpt-6.3-astra` at `medium` (replacing `gpt-6.2-astra`), and `lib/agents/prices.tsv` adds `gpt-6.3-astra` ($8/$40) for `agents report` ([Orchestration](docs/orchestration.md)).
+
 ## [3.34.8] - 2026-12-21
 
 ### Changed
