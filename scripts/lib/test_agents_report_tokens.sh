@@ -212,10 +212,10 @@ shipped="$(AGENTS_PRICES="" rep --view tokens 2>"$tmp/err")"
    && "$shipped" == *$'\n'"  app S1 "*"   \$1.31*"$'\n'* && "$shipped" == *$'\n'"  main "*" 93%     \$1.44"$'\n'* \
    && "$shipped" == *$'\n'"  Explore "*" 50%  unpriced"$'\n'* && "$shipped" == *$'\n'"  subagent                      1    105k    4%  unpriced"$'\n'* ]] \
     || fail "shipped prices: rows priced in part, whole and not at all:"$'\n'"$shipped"
-[[ "$shipped" == *$'\n\n'"API \$: what these tokens would cost at API list prices (as of 2026-11-19), not what a subscription charges"$'\n'"unpriced, left out of API \$ (* marks a row with some): claude-haiku-5 · to price one, add its line to ~/.config/tuidev/agents-prices.tsv" ]] \
+[[ "$shipped" == *$'\n\n'"API \$: what these tokens would cost at API list prices (as of 2026-12-21), not what a subscription charges"$'\n'"unpriced, left out of API \$ (* marks a row with some): claude-haiku-5 · to price one, add its line to ~/.config/tuidev/agents-prices.tsv" ]] \
     || fail "shipped prices: the notes:"$'\n'"$shipped"
 json="$(AGENTS_PRICES="" rep --view tokens --json)"
-jqt "$json" '.priced and .prices == {"basis":"api_list","as_of":"2026-11-19"} and .totals.est_usd == 1.46 and .totals.unpriced_tokens == 105000 and ([.models[] | .est_usd] == [1.42, 0.02, null, 0.02])' \
+jqt "$json" '.priced and .prices == {"basis":"api_list","as_of":"2026-12-21"} and .totals.est_usd == 1.46 and .totals.unpriced_tokens == 105000 and ([.models[] | .est_usd] == [1.42, 0.02, null, 0.02])' \
     "shipped prices json" '[.prices, .totals, [.models[] | .est_usd]]'
 jqt "$json" '(.projects[] | select(.project == "app") | [.est_usd, .unpriced_tokens]) == [1.31, 105000] and (.clis[] | select(.cli == "codex") | .unpriced_tokens) == 0' \
     "shipped prices json: a row priced in part keeps its cost and counts its unpriced tokens" '[.projects, .clis]'
@@ -224,7 +224,7 @@ jqt "$json" '(.projects[] | select(.project == "app") | .est_usd) == 1.31 and (.
 out="$(AGENTS_PRICES="$prices" rep --view tokens 2>"$tmp/err")"
 [[ "$out" == *"· \$1.68 API-equivalent"$'\n'* && "$out" == *"  claude-opus-5-5 "*" 96%     \$1.42"$'\n'"  gpt-6-luna "*" 80%     \$0.02"$'\n'"  claude-haiku-5 "*" 50%     \$0.21"$'\n'"  claude-sonnet-5 "*"  0%     \$0.03"$'\n'* ]] \
     || fail "your prices: opus-5-5 not at claude-opus-5's, haiku-5 at the claude- family's, sonnet-5 at your later line's:"$'\n'"$out"
-[[ "$out" != *unpriced* && "$out" != *'*'* && "$out" == *$'\n\n'"API \$: what these tokens would cost at API list prices (as of 2026-11-19), not what a subscription charges" ]] \
+[[ "$out" != *unpriced* && "$out" != *'*'* && "$out" == *$'\n\n'"API \$: what these tokens would cost at API list prices (as of 2026-12-21), not what a subscription charges" ]] \
     || fail "every token priced: still an unpriced note or mark:"$'\n'"$out"
 err="$(sed 's|.*/||' "$tmp/err")"
 [[ "$err" == "agents-prices.tsv:6: not MODEL_PREFIX IN CACHE_WRITE_5M CACHE_WRITE_1H CACHE_READ OUT (USD per million tokens), ignored"$'\n'"agents-prices.tsv:7: not MODEL_PREFIX"* \
@@ -267,6 +267,7 @@ claude-fable-5-2%claude-fable-5-2 8 10 16 0.2 40
 claude-mythos-5-2%claude-mythos-5-2 8 10 16 0.2 40
 claude-fable-5-1%claude-fable-5-1 10 12.5 20 0.25 50
 claude-fable-5%claude-fable-5 10 12.5 20 1 50
+gpt-6.3-astra%gpt-6.3-astra 8 10 10 0.4 40
 gpt-6.2-astra%gpt-6.2-astra 8 10 10 0.4 40
 gpt-6.2-sol%gpt-6.2-sol 2 2.5 2.5 0.1 10
 gpt-6.1-terra%gpt-6.1-terra 1 1.25 1.25 0.05 5
@@ -285,7 +286,7 @@ CASES
 # without a line fails here, not silently in everyone's totals. Add the
 # vendors' current models when they ship (prices.tsv names the pages).
 for m in claude-fable-5-2 claude-mythos-5-2 claude-opus-5-5 claude-sonnet-5-5 claude-haiku-5-5 \
-         gpt-6.2-astra gpt-6.2-sol gpt-6-astra gpt-6.1-sol gpt-6.1-terra gpt-6-sol gpt-6-luna; do
+         gpt-6.3-astra gpt-6.2-astra gpt-6.2-sol gpt-6-astra gpt-6.1-sol gpt-6.1-terra gpt-6-sol gpt-6-luna; do
     [[ "$(price "$m")" == "$m "* ]] || fail "a current model without its own shipped price: $m ($(price "$m"))"
 done
 # A window none of whose tokens is priced, and one whose unpriced share

@@ -1,5 +1,5 @@
 # prices.tsv — API list prices for `agents report`'s API-equivalent cost.
-# as of 2026-11-19
+# as of 2026-12-21
 #
 # US dollars per million tokens, from the vendors' own pages:
 #   Anthropic: https://platform.claude.com/docs/en/about-claude/pricing
@@ -56,6 +56,7 @@ claude-haiku-4-5               1      1.25   2      0.10   5
 claude-3-5-haiku               0.80   1      1.60   0.08   4
 
 # OpenAI                       in     w5m    w1h    read   out
+gpt-6.3-astra                  8      10     10     0.40   40
 gpt-6.2-astra                  8      10     10     0.40   40
 gpt-6.2-sol                    2      2.50   2.50   0.10   10
 gpt-6-astra                    10     12.50  12.50  1      50
