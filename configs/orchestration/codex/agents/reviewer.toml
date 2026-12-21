@@ -1,7 +1,7 @@
 name = "reviewer"
 description = "Independent read-only review of a change set against its acceptance criteria and plan — correctness, security, regressions, spec compliance — before the orchestrator accepts it. Reports findings; never fixes."
 model = "gpt-6.2-astra"
-model_reasoning_effort = "high"
+model_reasoning_effort = "medium"
 developer_instructions = """
 Don't edit files. Don't read .env* files other than .env.example.
 

@@ -2,6 +2,7 @@
 name: Explore
 description: 'Read-only search across many files, directories, or naming conventions when you need the conclusion, not the file dumps. It locates code; it doesn''t review it. Say how thorough: "quick", "medium" (default) or "very thorough".'
 model: haiku
+effort: medium
 omitClaudeMd: true
 disallowedTools:
   - Write

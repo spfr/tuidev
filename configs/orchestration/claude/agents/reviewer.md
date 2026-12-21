@@ -2,7 +2,7 @@
 name: reviewer
 description: Independent read-only review of a change set against its acceptance criteria and plan — correctness, security, regressions, spec compliance — before the orchestrator accepts it. Reports findings; never fixes. For a plain bug hunt on the current diff, /code-review is cheaper.
 model: opus
-effort: high
+effort: medium
 disallowedTools:
   - Write
   - Edit

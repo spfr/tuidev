@@ -2,6 +2,7 @@
 name: executor
 description: Runs high-output commands and returns a digest — full builds, test suites, typecheck sweeps, log processing, browser-automation runs — and exactly specified git or platform operations the user has authorized.
 model: haiku
+effort: low
 disallowedTools:
   - Write
   - Edit
