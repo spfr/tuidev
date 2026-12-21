@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.34.8] - 2026-12-21
+
+### Changed
+
+- **Faster, cheaper orchestration subagent tiers**: Claude's `implementor-complex` moves from `fable` · `high` to `opus` · `medium` (leaving Fable for the main orchestrator at `medium`), `reviewer` moves to `opus` · `medium`, and `executor` (`low`) and `Explore` (`medium`) pin Haiku 5.5 efforts explicitly so they never inherit an escalated session effort; Codex's `implementor-complex` and `reviewer` move from `gpt-6.2-astra` · `high` to `medium` ([Orchestration](docs/orchestration.md)).
+
 ## [3.34.7] - 2026-12-15
 
 ### Fixed
