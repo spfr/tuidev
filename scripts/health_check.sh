@@ -177,10 +177,16 @@ resolve_profile() {
     fi
 
     if [[ "$PROFILE" == custom ]]; then
-        # Pack-only installs record profile=custom; check the core baseline
-        # (packs are covered by the extra_packs section).
-        print_info "Profile is 'custom' (pack-only install): checking the minimal baseline."
-        PROFILE="minimal"
+        if [[ "$TUIDEV_PROFILE_FOUND" == true && "$TUIDEV_PACK_CORE" == false ]]; then
+            # Non-core bundle/pack install (e.g. --bundle care or --bundle guard):
+            # do not force core/shell checks.
+            print_info "Profile is 'custom' (non-core bundle/pack install): skipping core/shell checks."
+        else
+            # Pack-only installs record profile=custom; check the core baseline
+            # (packs are covered by the extra_packs section).
+            print_info "Profile is 'custom' (pack-only install): checking the minimal baseline."
+            PROFILE="minimal"
+        fi
     elif ! tuidev_is_valid_profile "$PROFILE"; then
         print_error "Invalid profile: $PROFILE (expected ${TUIDEV_VALID_PROFILES[*]}|auto)"
         exit 2
@@ -361,6 +367,31 @@ core_tool_check_fn() {
     else
         echo check_required
     fi
+}
+
+check_runtime_base() {
+    section "Base (non-core install)"
+
+    if ! check_bin check_optional tuidev "tuidev on PATH"; then
+        TUIDEV_REACH_SHOWN=true
+        tuidev_reach_fix
+    fi
+
+    local brew_bin
+    if [[ "$TUIDEV_OS" == "Darwin" ]] && ! have_cmd brew; then
+        print_warning "Homebrew not on PATH"
+        OPT_WARN=$((OPT_WARN + 1))
+        for brew_bin in /opt/homebrew/bin/brew /usr/local/bin/brew ""; do
+            [[ -z "$brew_bin" || ! -x "$brew_bin" ]] || break
+        done
+        if [[ -n "$brew_bin" ]]; then
+            print_fix "eval \"\$($brew_bin shellenv)\"" "add that line to your shell's startup file to keep it"
+        else
+            print_info "Homebrew is not installed: its installer is on https://brew.sh (tuidev doesn't run it for you)"
+        fi
+    fi
+
+    check_na "core shell/CLI probes" "core pack not installed (non-core install)"
 }
 
 check_core() {
@@ -2034,7 +2065,11 @@ check_runtime() {
     done <<< "$RT_JOBS"
     check_jobs
     check_versions
-    check_prompt
+    if [[ "$PROFILE" == custom && "$TUIDEV_PROFILE_FOUND" == true && "$TUIDEV_PACK_CORE" == false ]]; then
+        check_na "prompt/starship/tuidev-sh probes" "core pack not installed (non-core install)"
+    else
+        check_prompt
+    fi
     check_hooks
     check_notifier
     check_manifest
@@ -2106,8 +2141,17 @@ in_install() {
 }
 
 run_checks() {
-    # Core is always required.
-    check_core
+    local non_core=false
+    if [[ "$PROFILE" == custom && "$TUIDEV_PROFILE_FOUND" == true && "$TUIDEV_PACK_CORE" == false ]]; then
+        non_core=true
+    fi
+
+    if [[ "$non_core" == true ]]; then
+        check_runtime_base
+    else
+        # Core is always required.
+        check_core
+    fi
 
     # Remote: required only in the `remote` profile, optional elsewhere.
     case "$PROFILE" in
@@ -2130,8 +2174,12 @@ run_checks() {
     # Extras + packs are never required (excluded packs are not listed).
     check_group extras check_extras
     check_packs
-    check_shell_clashes
-    check_zshrc_compinit
+    if [[ "$non_core" == true ]]; then
+        check_na "shell startup clash/compinit probes" "core pack not installed (non-core install)"
+    else
+        check_shell_clashes
+        check_zshrc_compinit
+    fi
     check_power
     check_runtime
 }

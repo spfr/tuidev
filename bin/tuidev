@@ -3,6 +3,9 @@
 #
 #   tuidev [palette]           the palette: everything you can do, searchable
 #   tuidev install [FLAGS]     interactive menu, --list-packs, or add a profile/packs (--dry-run previews)
+#   tuidev bundles             list available bundles and mark active ones
+#   tuidev add <NAME>...       install a bundle or pack (--dry-run, --yes)
+#   tuidev remove <NAME>...    remove a bundle or pack (--dry-run, --yes, --force)
 #   tuidev update              update tuidev itself: the latest release, migrations, configs
 #   tuidev update --check      preview: packages, migrations, config drift, performance
 #   tuidev update --ask        say what is installed and what is out, then ask
@@ -382,6 +385,120 @@ cmd_version() {
     echo "tuidev ${REPLY:-unknown}"
 }
 
+_tuidev_is_bundle() {
+    case "$1" in
+        care|guard|server|shell|fleet) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# _tuidev_active_bundles — REPLY: space-separated bundle names from profile bundles=.
+_tuidev_active_bundles() {
+    local line value
+    REPLY=""
+    [[ -r "$_TUIDEV_STATE/profile" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%%#*}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -n "$line" ]] || continue
+        case "$line" in
+            bundles=*) value="${line#bundles=}" ;;
+            bundles:*) value="${line#bundles:}" ;;
+            *) continue ;;
+        esac
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+        if [[ ${#value} -ge 2 ]] && [[ "${value:0:1}" == "${value: -1}" ]] \
+            && [[ "${value:0:1}" == '"' || "${value:0:1}" == "'" ]]; then
+            value="${value:1:${#value}-2}"
+        fi
+        REPLY="${value//,/ }"
+    done < "$_TUIDEV_STATE/profile"
+}
+
+cmd_bundles() {
+    local a active b mark desc
+    for a in "$@"; do
+        case "$a" in
+            -h|--help)
+                echo "usage: tuidev bundles   list available bundles and mark which are active"
+                return 0 ;;
+            *) _tuidev_err "bundles: unknown argument '$a' (tuidev bundles --help)"; return 2 ;;
+        esac
+    done
+    _tuidev_active_bundles
+    active=" $REPLY "
+    echo "Available bundles (add: tuidev add NAME, remove: tuidev remove NAME):"
+    for b in care guard server shell fleet; do
+        case "$b" in
+            care)   desc="Mac / workstation care: monitoring, cooling" ;;
+            guard)  desc="Security & sandbox guard: sandbox, secret, ai-clis, release-age, ci" ;;
+            server) desc="Always-on / headless server: remote, sandbox, tmux, monitoring" ;;
+            shell)  desc="Modern shell + desktop: core, ui" ;;
+            fleet)  desc="Multi-agent fleet: monitoring, herdr, herdr-core, orchestration" ;;
+        esac
+        mark=""
+        case "$active" in *" $b "*) mark="[active]" ;; esac
+        printf '  %-7s %-9s %s\n' "$b" "$mark" "$desc"
+    done
+}
+
+cmd_add() {
+    local args=() targets=0 a
+    while [[ $# -gt 0 ]]; do
+        a="$1"; shift
+        case "$a" in
+            -h|--help)
+                echo "usage: tuidev add <name>... [--dry-run] [--yes] [--no-check] [--without NAME]"
+                return 0 ;;
+            --dry-run|-n|--yes|-y|--no-check)
+                args+=("$a") ;;
+            --without)
+                [[ $# -gt 0 ]] || _tuidev_die "add: --without requires a value" 2
+                args+=("--without" "$1"); shift ;;
+            --without=*)
+                args+=("$a") ;;
+            --bundle|--pack)
+                [[ $# -gt 0 ]] || _tuidev_die "add: $a requires a value" 2
+                args+=("$a" "$1"); targets=$((targets + 1)); shift ;;
+            --bundle=*|--pack=*)
+                args+=("$a"); targets=$((targets + 1)) ;;
+            --)
+                while [[ $# -gt 0 ]]; do
+                    a="$1"; shift
+                    if _tuidev_is_bundle "$a"; then
+                        args+=("--bundle" "$a")
+                    else
+                        case "$a" in
+                            core|remote|sandbox|ui|extras) args+=("--$a") ;;
+                            *) args+=("--pack" "$a") ;;
+                        esac
+                    fi
+                    targets=$((targets + 1))
+                done ;;
+            -*)
+                _tuidev_die "add: unknown option '$a' (usage: tuidev add <name>... [--dry-run] [--yes] [--no-check] [--without NAME])" 2 ;;
+            *)
+                if _tuidev_is_bundle "$a"; then
+                    args+=("--bundle" "$a")
+                else
+                    case "$a" in
+                        core|remote|sandbox|ui|extras) args+=("--$a") ;;
+                        *) args+=("--pack" "$a") ;;
+                    esac
+                fi
+                targets=$((targets + 1)) ;;
+        esac
+    done
+    if [[ "$targets" -eq 0 ]]; then
+        _tuidev_err "usage: tuidev add <name>... [--dry-run] [--yes] [--no-check] [--without NAME]"
+        return 2
+    fi
+    _tuidev_repo || return 1
+    TUIDEV_VIA_CLI=1 exec "$REPLY/install.sh" "${args[@]}"
+}
+
 # cmd_whatsnew [FROM] — the newest release's changelog section, or every
 # section newer than FROM. The awk's newer() is _tuidev_newer's twin.
 cmd_whatsnew() {
@@ -693,6 +810,9 @@ _tuidev_palette_rows() {
     _tuidev_row "Preview an update" "packages, migrations, config drift; changes nothing" 1 "tuidev update --check"
     _tuidev_row "What's new" "this release's changelog" 1 "tuidev whatsnew | tuidev md"
     _tuidev_row "Docs" "read profiles, sandboxing, remote and the other docs" 1 "tuidev docs"
+    _tuidev_row "Bundles: list installed and available" "what each bundle installs and which are active" 1 "tuidev bundles"
+    _tuidev_row "Add a bundle or pack" "interactive bundle & pack installer" 0 "tuidev install"
+    _tuidev_row "Remove a bundle or pack" "remove a bundle or pack and its configs" 1 "tuidev remove --help"
     _tuidev_row "Add or manage packs" "interactive profile & optional pack installer" 0 "tuidev install"
     _tuidev_row "List profiles and packs" "what every profile and optional pack installs" 1 "tuidev install --list-packs"
     printf -v cmd 'tuidev md %q' "$repo/docs/CHEATSHEET.md"
@@ -822,6 +942,9 @@ main() {
         "")        if [[ -t 0 && -t 1 ]]; then cmd_palette; else usage; fi ;;
         palette)   cmd_palette "$@" ;;
         install)   _tuidev_repo || return 1; TUIDEV_VIA_CLI=1 exec "$REPLY/install.sh" "$@" ;;
+        bundles)   cmd_bundles "$@" ;;
+        add)       cmd_add "$@" ;;
+        remove)    _tuidev_repo || return 1; TUIDEV_VIA_CLI=1 exec "$REPLY/scripts/remove.sh" "$@" ;;
         update)    cmd_update "$@" ;;
         latest)    cmd_latest "$@" ;;
         whatsnew)  cmd_whatsnew "$@" ;;

@@ -1141,5 +1141,33 @@ done < <(sed -n 's/^ℹ Fix: //p' "$FIXES" | LC_ALL=C sort -u)
 [[ $n -ge 10 ]] || fail "too few Fix lines judged ($n): the collection broke"
 pass "every Fix line ($n kinds) is one command line that runs as printed"
 
+# Non-core custom install (core=false): no required core/shell/compaudit/prompt checks.
+rt_fixture ""
+cat > "$HS/profile" <<EOF
+profile=custom
+core=false
+remote=false
+sandbox=false
+ui=false
+extras=false
+extra_packs=
+installed_at=2026-01-01T00:00:00Z
+repo=$REPO
+EOF
+bare_nc="$tmp/bare_nc"; mkdir -p "$bare_nc"
+for b in bash sh cat sed awk grep find env mkdir rm cp chmod ls uname id dirname basename head tail tr wc cut sort date stat cksum mktemp ps od printf readlink; do
+    p="$(PATH="$SYS" command -v "$b" 2>/dev/null)" && ln -sf "$p" "$bare_nc/$b"
+done
+ln -sf "$RS/uname" "$bare_nc/uname"
+out="$(env -i HOME="$H" TUIDEV_STATE_DIR="$HS" TUIDEV_NO_COLOR=1 PATH="$bare_nc:$H/.local/bin" FAKE_OS=Darwin "$BASH" "$HC" 2>&1; echo "rc=$?")"
+has "Base (non-core install)"
+has "core shell/CLI probes: not applicable here"
+has "shell startup clash/compinit probes: not applicable here"
+has "prompt/starship/tuidev-sh probes: not applicable here"
+has "Required failed:   0"
+[[ "$out" != *"compaudit"* && "$out" != *"zsh on PATH (required)"* ]] || fail "non-core install ran core/shell checks: $out"
+rm -rf "$bare_nc"
+pass "non-core custom install (core=false) skips core/shell/compaudit/prompt probes"
+
 echo
 echo "All health check tests passed."

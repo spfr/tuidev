@@ -683,5 +683,45 @@ out="$(tuidev update --help)"
     && "$out" != *"default is an interactive menu"* ]] || fail "update --help: the default and tuidev's own modes: $out"
 pass "perf, spotlight, disk, mem, tune, check and update --help name the tuidev command; update's says what no mode does"
 
+# --- 11. bundles, add, remove --------------------------------------------------------------------
+reset; fixture "$tmp/clone" 3.9.0; export TUIDEV_REPO="$tmp/clone"
+printf '#!/bin/bash\necho "remove.sh $*" >> "$CALLS"\n' > "$tmp/clone/scripts/remove.sh"
+chmod +x "$tmp/clone/scripts/remove.sh"
+
+out="$(tuidev bundles)"
+[[ "$out" == *"care"* && "$out" == *"guard"* && "$out" == *"server"* && "$out" == *"shell"* && "$out" == *"fleet"* ]] || fail "bundles list: $out"
+[[ "$out" != *"[active]"* ]] || fail "bundles marked active without profile: $out"
+printf 'profile=custom\nbundles=care fleet\n' > "$TUIDEV_STATE_DIR/profile"
+out="$(tuidev bundles)"
+[[ "$out" == *"care"*"[active]"* && "$out" == *"fleet"*"[active]"* ]] || fail "active bundles not marked: $out"
+[[ "$(printf '%s\n' "$out" | grep -c '\[active\]')" == 2 ]] || fail "wrong active bundle count: $out"
+rc=0; out="$(tuidev bundles --help 2>&1)" || rc=$?
+[[ "$rc" == 0 && "$out" == *"usage: tuidev bundles"* ]] || fail "bundles --help: rc=$rc $out"
+rc=0; tuidev bundles --bogus >/dev/null 2>&1 || rc=$?
+[[ "$rc" == 2 ]] || fail "bundles --bogus: rc=$rc"
+
+rc=0; tuidev add >/dev/null 2>&1 || rc=$?
+[[ "$rc" == 2 ]] || fail "add with no args should exit 2, got $rc"
+rc=0; out="$(tuidev add --help 2>&1)" || rc=$?
+[[ "$rc" == 0 && "$out" == *"usage: tuidev add"* ]] || fail "add --help: rc=$rc $out"
+
+: > "$CALLS"; tuidev add care --dry-run
+[[ "$(calls)" == "install.sh --bundle care --dry-run" ]] || fail "add care: $(calls)"
+: > "$CALLS"; tuidev add core ui --yes
+[[ "$(calls)" == "install.sh --core --ui --yes" ]] || fail "add core ui: $(calls)"
+: > "$CALLS"; tuidev add tmux --without cooling -y
+[[ "$(calls)" == "install.sh --pack tmux --without cooling -y" ]] || fail "add tmux --without: $(calls)"
+: > "$CALLS"; tuidev add guard monitoring --no-check
+[[ "$(calls)" == "install.sh --bundle guard --pack monitoring --no-check" ]] || fail "add guard monitoring: $(calls)"
+
+: > "$CALLS"; tuidev remove care --dry-run --force
+[[ "$(calls)" == "remove.sh care --dry-run --force" ]] || fail "remove: $(calls)"
+
+rows="$(tuidev palette --list)"
+for want in "Bundles: list installed and available" "Add a bundle or pack" "Remove a bundle or pack"; do
+    [[ "$rows" == "$want"$'\t'* || "$rows" == *$'\n'"$want"$'\t'* ]] || fail "palette row '$want' missing"
+done
+pass "bundles, add, remove: listing, active markers, flag translation, passthrough, palette rows"
+
 echo ""
 echo "All tuidev CLI tests passed."

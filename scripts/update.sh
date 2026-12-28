@@ -208,6 +208,8 @@ MANAGED_BLOCKS=(
 managed_block_applies() {
     local dest="$1" id="$2"
     case "$id" in
+        tuidev-zshrc|tuidev-starship)
+            grep -qx core <<<"$(tuidev_active_packs)" && return 0 ;;
         tuidev-tmux) grep -qx tmux <<<"$(tuidev_active_packs)" && return 0 ;;
         tuidev-keys) ;;
         tuidev-sidebar) ! herdr_has_own_sidebar "$dest" || return 1 ;;
@@ -986,11 +988,15 @@ run_configs_mode() {
     # warns and goes on: under set -e a failed step here would end the run
     # before the version below is recorded, and tuidev check would then say
     # the configs applied are the previous release's.
-    tuidev_git_defaults || print_warning "git defaults not set (continuing)"
+    if grep -qx core <<<"$(tuidev_active_packs)"; then
+        tuidev_git_defaults || print_warning "git defaults not set (continuing)"
+    fi
     # So is the hooks' notify.sh (install.sh writes it outside any pack).
     tuidev_install_notify "$REPO_DIR" || print_warning "$HOME/.local/bin/notify.sh not installed (continuing; tuidev check --fix tries again)"
-    # And the prompt's shell link, pointed at dash where there is one now.
-    tuidev_install_prompt_shell || print_warning "$HOME/.local/bin/tuidev-sh not linked (continuing; the prompt's pin marks run in sh)"
+    if grep -qx core <<<"$(tuidev_active_packs)"; then
+        # And the prompt's shell link, pointed at dash where there is one now.
+        tuidev_install_prompt_shell || print_warning "$HOME/.local/bin/tuidev-sh not linked (continuing; the prompt's pin marks run in sh)"
+    fi
     # And the tuidev command, with the version these files are.
     tuidev_install_cli "$REPO_DIR" || print_warning "$HOME/.local/bin/tuidev not installed (continuing; tuidev check --fix tries again)"
     tuidev_manifest_disable
