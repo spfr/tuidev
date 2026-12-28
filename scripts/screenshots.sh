@@ -13,11 +13,9 @@
 # leaves it out) and NAME.gif is made from it, with ffmpeg and ImageMagick. Each
 # tape gets a throwaway HOME, built by docs/assets/tapes/demo-setup.sh (and
 # demo-shell-setup.sh for the shell shots), and `agents` reads fixture process
-# tables, so nothing from this machine reaches an image. The herdr tape also
-# starts two Linux containers as SSH machines (herdr-demo.sh) and removes
-# them afterwards. macOS only (the sbx shots need Seatbelt, and the demo is
-# only checked there); needs VHS (brew install vhs). See
-# docs/assets/tapes/README.md.
+# tables, so nothing from this machine reaches an image. macOS only (the sbx
+# shots need Seatbelt, and the demo is only checked there); needs VHS
+# (brew install vhs). See docs/assets/tapes/README.md.
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,19 +37,6 @@ if ! ls "$HOME"/Library/Fonts/SymbolsNerdFont* >/dev/null 2>&1 && ! ls /Library/
 fi
 
 cd "$REPO_DIR"
-
-# The herdr tape needs a container runtime and Herdr; without them it is
-# skipped when every tape runs, and an error when asked for by name.
-# shellcheck source=lib/container.sh disable=SC1091
-. "$SCRIPT_DIR/lib/container.sh"
-herdr_ready() {
-    command_exists herdr || return 1
-    case "$(tuidev_container_runtime)" in
-        container) container system status >/dev/null 2>&1 ;;
-        podman) podman info >/dev/null 2>&1 ;;
-        *) return 1 ;;
-    esac
-}
 
 # The remote clip is not a tape: it is cut from the screencast remote.tape
 # records, with the browser shot cut in (remote-cut.mp4, made by hand:
@@ -75,33 +60,26 @@ if [[ $# -gt 0 ]]; then
                 menu=1 remote=1; continue ;;
         esac
         [[ -f "$TAPES_DIR/$name.tape" ]] || die "no tape $TAPES_DIR/$name.tape (or: menu, clip-menu, clip-remote, clips)"
-        [[ "$name" != herdr ]] || herdr_ready || die "the herdr tape needs herdr and a running Apple container (container system start) or podman (podman machine start; TUIDEV_CONTAINER_RUNTIME=podman picks it)"
+        case "$name" in
+            herdr|board) die "the $name tape was retired in v4" ;;
+        esac
         tapes+=("$TAPES_DIR/$name.tape")
     done
 else
     menu=1 remote=1
     for tape in "$TAPES_DIR"/*.tape; do
-        [[ "$(basename "$tape")" == theme.tape ]] && continue   # shared settings, not a shot
-        if [[ "$(basename "$tape")" == herdr.tape ]] && ! herdr_ready; then
-            print_warning "skipping herdr.tape: it needs herdr and a running Apple container or podman (TUIDEV_CONTAINER_RUNTIME)"
-            continue
-        fi
+        case "$(basename "$tape")" in
+            theme.tape|herdr.tape|board.tape) continue ;;   # shared settings or retired tapes
+        esac
         tapes+=("$tape")
     done
 fi
 
-# Under /tmp, not $TMPDIR: a demo home holds the fake Herdr socket `agents`
-# looks for, and macOS's long $TMPDIR would push its path past the 104 bytes
-# a Unix socket path may have (`agents` would then show no Herdr status).
 work="$(mktemp -d /tmp/tuidev-shots.XXXXXX)"
-sbx_home="" fleet=""
+sbx_home=""
 cleanup() {
     rm -rf "$work"
     [[ -z "$sbx_home" ]] || rm -rf "$sbx_home"
-    if [[ -n "$fleet" ]]; then
-        bash "$TAPES_DIR/herdr-demo.sh" down "$fleet/NAME" || true
-        rm -rf "$fleet"
-    fi
 }
 trap cleanup EXIT
 
@@ -194,22 +172,12 @@ for tape in "${tapes[@]}"; do
         [[ ! -e "$demo_home" ]] || die "$demo_home already exists; remove it (a leftover demo home) and re-run"
         sbx_home="$demo_home"
     fi
-    # The Herdr fleet's home holds its sockets, so its path must be short.
-    if [[ "$name" == herdr ]]; then
-        fleet="$(mktemp -d /tmp/tuidev-herdr.XXXXXX)"
-        demo_home="$fleet/NAME"
-        print_info "starting the Herdr fleet: this Mac plus devbox and workbox (containers)"
-        bash "$TAPES_DIR/herdr-demo.sh" up "$demo_home" >"$work/herdr-demo.log" 2>&1 \
-            || { tail -20 "$work/herdr-demo.log" >&2; die "herdr-demo.sh up failed (its log is above)"; }
-    fi
     # Remove the old images, so a shot VHS fails to write can't pass as fresh.
     tape_outputs "$tape" | while IFS= read -r out; do rm -f "$out"; done
     # A tape without its own Output also gets a GIF we don't keep.
     vhs_out=(-o "$work/$name.gif")
     if grep -q '^Output ' "$tape"; then vhs_out=(); fi
-    # Nothing from a Herdr pane this runs in reaches the demo's own Herdr.
-    if ! env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_SESSION \
-        DEMO_HOME="$demo_home" vhs ${vhs_out[@]+"${vhs_out[@]}"} "$tape" >"$work/$name.log" 2>&1; then
+    if ! DEMO_HOME="$demo_home" vhs ${vhs_out[@]+"${vhs_out[@]}"} "$tape" >"$work/$name.log" 2>&1; then
         tail -20 "$work/$name.log" >&2
         if grep -qiE 'randomPort|bind|operation not permitted' "$work/$name.log"; then
             print_info "VHS could not listen on a local port: a sandbox that blocks binding one (Claude Code's native sandbox, by default) does this; run it outside"
@@ -229,10 +197,6 @@ for tape in "${tapes[@]}"; do
         done
     fi
     if [[ -n "$sbx_home" ]]; then rm -rf "$sbx_home"; sbx_home=""; fi
-    if [[ -n "$fleet" ]]; then
-        bash "$TAPES_DIR/herdr-demo.sh" down "$demo_home" || true
-        rm -rf "$fleet"; fleet=""
-    fi
 done
 
 if [[ $menu == 1 ]]; then

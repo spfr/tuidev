@@ -158,8 +158,8 @@ for b in care guard server shell; do
     [[ "$(cat "$rt/args")" == "--bundle $b" ]] || fail "$b.sh passed '$(cat "$rt/args")', want '--bundle $b'"
     rm -rf "$rt/h" "$rt/args"
     INSTALL_ARGS="$rt/args" TUIDEV_RELEASE_URL="file://$rt/rel" TUIDEV_HOME="$rt/h" \
-        detach_run "$SH" "$out/$b.sh" --yes --profile minimal </dev/null >/dev/null 2>&1 || fail "$b.sh --yes --profile minimal failed"
-    [[ "$(cat "$rt/args")" == "--profile minimal" ]] || fail "$b.sh override passed '$(cat "$rt/args")', want '--profile minimal'"
+        detach_run "$SH" "$out/$b.sh" --yes --bundle guard </dev/null >/dev/null 2>&1 || fail "$b.sh --yes --bundle guard failed"
+    [[ "$(cat "$rt/args")" == "--bundle guard" ]] || fail "$b.sh override passed '$(cat "$rt/args")', want '--bundle guard'"
 done
 pass "each bundle script (care, guard, server, shell) passes --bundle <name> and lets explicit flags override"
 

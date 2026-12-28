@@ -4,7 +4,7 @@
 #
 #   curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/get.sh | bash
 #       asks what this machine should get, then asks before it installs
-#   curl -fsSL .../get.sh | bash -s -- --profile full
+#   curl -fsSL .../get.sh | bash -s -- --bundle shell
 #       the installer's flags, for a choice you already made
 #   curl -fsSL .../care.sh | bash
 #       a per-bundle installer (care.sh, guard.sh, server.sh, shell.sh) built
@@ -88,9 +88,10 @@ _get_fetch() {
     trap _get_cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
 
     _get_say "downloading $from/tuidev.tar.gz"
-    "${curl[@]}" -o "$tmp/tuidev.tar.gz" "$from/tuidev.tar.gz" \
+    # curl 8.14.1 on macOS can exit 0 on a missing file:// URL when --retry is set.
+    "${curl[@]}" -o "$tmp/tuidev.tar.gz" "$from/tuidev.tar.gz" && [[ -f "$tmp/tuidev.tar.gz" ]] \
         || _get_die "download failed: $from/tuidev.tar.gz (releases before 3.23.0 have no archive: clone the repo for those)"
-    "${curl[@]}" -o "$tmp/sum" "$from/tuidev.tar.gz.sha256" \
+    "${curl[@]}" -o "$tmp/sum" "$from/tuidev.tar.gz.sha256" && [[ -f "$tmp/sum" ]] \
         || _get_die "download failed: $from/tuidev.tar.gz.sha256"
 
     read -r want _ < "$tmp/sum" || true

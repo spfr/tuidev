@@ -45,8 +45,8 @@ if [[ "${1:-}" == --choose ]]; then
     if [[ -n "${CHOOSE_SAYS+x}" ]]; then printf '%s\n' "$CHOOSE_SAYS"; exit 0; fi
     read -r a || exit 1
     case "$a" in
-        1) echo "--profile full" ;; 2) echo "--profile desktop --pack ai-clis" ;;
-        3) echo "--profile remote --pack ai-clis" ;; 4) echo "--profile minimal" ;;
+        1) echo "--bundle care" ;; 2) echo "--bundle guard" ;;
+        3) echo "--bundle shell" ;; 4) echo "--bundle server" ;;
         *) exit 1 ;;
     esac
     exit 0
@@ -253,10 +253,10 @@ pass "fetching an older release moves current there and keeps the newer as previ
 
 # --- 6. what install.sh is given ---------------------------------------------------
 new_home; release 1.0.0
-out="$(printf 'typed into the pipe' | get --yes --profile 'full x' --pack 'a b' '' --dry-run -- '$HOME;*' 2>&1)" || fail "install run: $out"
+out="$(printf 'typed into the pipe' | get --yes --bundle 'shell x' --pack 'a b' '' --dry-run -- '$HOME;*' 2>&1)" || fail "install run: $out"
 want='argc=8
-[--profile]
-[full x]
+[--bundle]
+[shell x]
 [--pack]
 [a b]
 []
@@ -277,9 +277,9 @@ new_home; release 1.0.0
 get -y --fetch --yes >/dev/null 2>&1 && [[ ! -e "$INSTALL_LOG" ]] || fail "--fetch with --yes ran install.sh"
 get -y >/dev/null 2>&1
 [[ "$(grep -c '^\[' "$INSTALL_LOG" || true)" == 0 && "$(sed -n 1p "$INSTALL_LOG")" == argc=0 ]] || fail "-y or --fetch reached install.sh: $(cat "$INSTALL_LOG")"
-rc=0; ERR="$(STUB_RC=3 get --yes --profile x 2>&1 >/dev/null)" || rc=$?
+rc=0; ERR="$(STUB_RC=3 get --yes --bundle x 2>&1 >/dev/null)" || rc=$?
 [[ "$rc" == 3 ]] || fail "install.sh exit 3 became $rc"
-[[ "$ERR" == *"installer stopped (exit 3)"*"not completely installed"* && "$ERR" == *"run it again: $TUIDEV_HOME/current/install.sh --profile x"* ]] \
+[[ "$ERR" == *"installer stopped (exit 3)"*"not completely installed"* && "$ERR" == *"run it again: $TUIDEV_HOME/current/install.sh --bundle x"* ]] \
     || fail "a failed install does not say so, or how to go on: $ERR"
 [[ "$ERR" != *"--rollback"* ]] || fail "a first install has nothing to roll back to: $ERR"
 # With a release before it, the way back is named too.
@@ -317,10 +317,10 @@ if [[ -z "$HAVE_PERL" ]]; then
     echo "SKIP: no perl to drop the controlling terminal (the no-tty checks)"
 else
     new_home; release 1.0.0
-    rc=0; ERR="$(get --profile full 2>&1 >/dev/null </dev/null)" || rc=$?
+    rc=0; ERR="$(get --bundle shell 2>&1 >/dev/null </dev/null)" || rc=$?
     [[ "$rc" != 0 ]] || fail "without a terminal or --yes, get.sh installed"
-    [[ "$ERR" == *"no terminal to ask on"* && "$ERR" == *"curl -fsSL $TUIDEV_RELEASE_URL/latest/download/get.sh | bash -s -- --yes --profile full"* \
-        && "$ERR" == *"$TUIDEV_HOME/versions/1.0.0/install.sh --profile full --dry-run"* ]] || fail "the refusal does not say how to go on: $ERR"
+    [[ "$ERR" == *"no terminal to ask on"* && "$ERR" == *"curl -fsSL $TUIDEV_RELEASE_URL/latest/download/get.sh | bash -s -- --yes --bundle shell"* \
+        && "$ERR" == *"$TUIDEV_HOME/versions/1.0.0/install.sh --bundle shell --dry-run"* ]] || fail "the refusal does not say how to go on: $ERR"
     [[ ! -e "$INSTALL_LOG" ]] || fail "install.sh ran without a terminal and without --yes"
     [[ -d "$TUIDEV_HOME/versions/1.0.0" && ! -e "$TUIDEV_HOME/current" ]] || fail "the release is unpacked, but current must not be set by a refusal"
     no_leftovers
@@ -338,24 +338,24 @@ if [[ -z "$have_pty" ]]; then
     echo "SKIP: no python3 pty to give get.sh a terminal (the --yes, n, p checks)"
 else
     new_home; release 1.0.0
-    with_tty "$SH" "$GET" --yes --profile x >/dev/null 2>&1 || fail "--yes with a terminal failed"
-    [[ "$(grep '^stdin=' "$INSTALL_LOG")" == stdin=tty && "$(sed -n 2p "$INSTALL_LOG")" == "[--profile]" ]] || fail "with --yes and a terminal, install.sh did not get /dev/tty: $(cat "$INSTALL_LOG")"
+    with_tty "$SH" "$GET" --yes --bundle x >/dev/null 2>&1 || fail "--yes with a terminal failed"
+    [[ "$(grep '^stdin=' "$INSTALL_LOG")" == stdin=tty && "$(sed -n 2p "$INSTALL_LOG")" == "[--bundle]" ]] || fail "with --yes and a terminal, install.sh did not get /dev/tty: $(cat "$INSTALL_LOG")"
     pass "--yes with a terminal: install.sh reads /dev/tty"
 
     # Answering n: nothing runs, current and previous stay.
     new_home; release 1.0.0; get --fetch >/dev/null 2>&1; release 1.1.0
-    rc=0; TTY_INPUT=$'n\n' with_tty "$SH" "$GET" --profile x >/dev/null 2>&1 || rc=$?
+    rc=0; TTY_INPUT=$'n\n' with_tty "$SH" "$GET" --bundle x >/dev/null 2>&1 || rc=$?
     [[ "$rc" == 0 && ! -e "$INSTALL_LOG" ]] || fail "answering n: rc=$rc, install ran: $(cat "$INSTALL_LOG" 2>&1)"
     [[ "$(readlink "$TUIDEV_HOME/current")" == versions/1.0.0 && ! -e "$TUIDEV_HOME/previous" && -d "$TUIDEV_HOME/versions/1.1.0" ]] || fail "answering n moved current: $(readlink "$TUIDEV_HOME/current")"
     no_leftovers
     # p previews from versions/X.Y.Z with --dry-run and still leaves current alone; then n.
-    TTY_INPUT=$'p\nn\n' with_tty "$SH" "$GET" --profile x >/dev/null 2>&1 || fail "preview then n failed"
-    [[ "$(sed -n '2,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "[--profile] [x] " && "$(grep -c '^\[--dry-run\]' "$INSTALL_LOG")" == 1 ]] || fail "the preview did not run --dry-run: $(cat "$INSTALL_LOG")"
+    TTY_INPUT=$'p\nn\n' with_tty "$SH" "$GET" --bundle x >/dev/null 2>&1 || fail "preview then n failed"
+    [[ "$(sed -n '2,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "[--bundle] [x] " && "$(grep -c '^\[--dry-run\]' "$INSTALL_LOG")" == 1 ]] || fail "the preview did not run --dry-run: $(cat "$INSTALL_LOG")"
     [[ "$(grep '^from=' "$INSTALL_LOG")" == "from=$(cd "$TUIDEV_HOME/versions/1.1.0" && pwd -P)" ]] || fail "the preview ran from $(grep '^from=' "$INSTALL_LOG")"
     [[ "$(readlink "$TUIDEV_HOME/current")" == versions/1.0.0 ]] || fail "a preview moved current"
     # y: current moves, previous is recorded, the installer runs from it.
     rm -f "$INSTALL_LOG"
-    TTY_INPUT=$'y\n' with_tty "$SH" "$GET" --profile x >/dev/null 2>&1 || fail "answering y failed"
+    TTY_INPUT=$'y\n' with_tty "$SH" "$GET" --bundle x >/dev/null 2>&1 || fail "answering y failed"
     [[ "$(readlink "$TUIDEV_HOME/current")" == versions/1.1.0 && "$(cat "$TUIDEV_HOME/previous")" == 1.0.0 ]] || fail "answering y: $(readlink "$TUIDEV_HOME/current")"
     [[ "$(grep -c '^\[--dry-run\]' "$INSTALL_LOG")" == 0 && "$(grep '^stdin=' "$INSTALL_LOG")" == stdin=tty ]] || fail "the install after y: $(cat "$INSTALL_LOG")"
     pass "with a terminal: n and p leave current and previous alone; y moves them and installs"
@@ -535,23 +535,23 @@ else
     new_home; release 1.0.0
     TTY_INPUT=$'2\ny\n' with_tty "$SH" "$GET" >/dev/null 2>&1 || fail "chooser answer 2, then y failed"
     [[ "$(grep -c '' "$CHOOSE_LOG")" == 1 && "$(cat "$CHOOSE_LOG")" == asked-on-tty ]] || fail "the chooser was not run once on the terminal: $(cat "$CHOOSE_LOG" 2>&1)"
-    [[ "$(sed -n '1,5p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=4 [--profile] [desktop] [--pack] [ai-clis] " ]] \
-        || fail "answer 2 did not become --profile desktop --pack ai-clis: $(cat "$INSTALL_LOG")"
+    [[ "$(sed -n '1,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=2 [--bundle] [guard] " ]] \
+        || fail "answer 2 did not become --bundle guard: $(cat "$INSTALL_LOG")"
     [[ "$(readlink "$TUIDEV_HOME/current")" == versions/1.0.0 ]] || fail "current after the chosen install"
-    pass "no arguments on a terminal: the chooser's answer 2 reaches install.sh as --profile desktop --pack ai-clis"
+    pass "no arguments on a terminal: the chooser's answer 2 reaches install.sh as --bundle guard"
 
-    for pick in "1|--profile|full" "3|--profile|remote" "4|--profile|minimal"; do
+    for pick in "1|--bundle|care" "3|--bundle|shell" "4|--bundle|server"; do
         IFS='|' read -r n flag val <<< "$pick"
         new_home; release 1.0.0
         TTY_INPUT="$n"$'\ny\n' with_tty "$SH" "$GET" >/dev/null 2>&1 || fail "chooser answer $n failed"
         [[ "$(sed -n 2p "$INSTALL_LOG")" == "[$flag]" && "$(sed -n 3p "$INSTALL_LOG")" == "[$val]" ]] || fail "answer $n: $(cat "$INSTALL_LOG")"
     done
-    pass "answers 1, 3 and 4 give --profile full, remote and minimal"
+    pass "answers 1, 3 and 4 give --bundle care, shell and server"
 
     # Preview then no: the chosen arguments are what the preview ran with; nothing is installed.
     new_home; release 1.0.0
     TTY_INPUT=$'4\np\nn\n' with_tty "$SH" "$GET" >/dev/null 2>&1 || fail "chooser, preview, n"
-    [[ "$(grep -c '^\[--dry-run\]' "$INSTALL_LOG")" == 1 && "$(sed -n 3p "$INSTALL_LOG")" == "[minimal]" && ! -e "$TUIDEV_HOME/current" ]] \
+    [[ "$(grep -c '^\[--dry-run\]' "$INSTALL_LOG")" == 1 && "$(sed -n 3p "$INSTALL_LOG")" == "[server]" && ! -e "$TUIDEV_HOME/current" ]] \
         || fail "preview after the chooser: $(cat "$INSTALL_LOG"); current: $(readlink "$TUIDEV_HOME/current" 2>&1)"
     pass "the preview runs with the chosen arguments and leaves current alone"
 
@@ -573,24 +573,24 @@ else
     # An installer that answers with something that is not flags is refused.
     new_home; release 1.0.0; get --fetch >/dev/null 2>&1; release 1.1.0
     hostile=(
-        '--profile full; rm -rf x'
-        '--profile full && id'
-        '--profile $(id)'
-        '--profile `id`'
-        '--profile full | cat'
-        '--profile "full"'
-        '--profile full --dry-run=x'
-        'profile full'
+        '--bundle care; rm -rf x'
+        '--bundle care && id'
+        '--bundle $(id)'
+        '--bundle `id`'
+        '--bundle care | cat'
+        '--bundle "care"'
+        '--bundle care --dry-run=x'
+        'bundle care'
         '-x'
-        '--Profile full'
-        ' --profile full'
-        '--profile full '
-        '--profile  full'
-        $'--profile full\nrm -rf x'
-        $'--profile full\n--pack tmux'
-        $'\n--profile full'
-        '--profile ../x'
-        '--profile 1'
+        '--Bundle care'
+        ' --bundle care'
+        '--bundle care '
+        '--bundle  care'
+        $'--bundle care\nrm -rf x'
+        $'--bundle care\n--pack tmux'
+        $'\n--bundle care'
+        '--bundle ../x'
+        '--bundle 1'
     )
     for h in "${hostile[@]}"; do
         rm -f "$INSTALL_LOG"
@@ -604,7 +604,7 @@ else
 
     # And the shapes it does take are used as they are.
     new_home; release 1.0.0
-    CHOOSE_SAYS='--profile desktop --pack ai-clis' TTY_INPUT=$'y\n' with_tty "$SH" "$GET" >/dev/null 2>&1 || fail "a well-formed answer"
+    CHOOSE_SAYS='--bundle guard --pack ai-clis' TTY_INPUT=$'y\n' with_tty "$SH" "$GET" >/dev/null 2>&1 || fail "a well-formed answer"
     [[ "$(grep -c '^\[' "$INSTALL_LOG")" == 4 ]] || fail "word splitting of the answer: $(cat "$INSTALL_LOG")"
     pass "a well-formed answer is split into its four words"
 
@@ -615,8 +615,8 @@ else
         || fail "--yes with no arguments asked or gave the installer a terminal: choose=$(cat "$CHOOSE_LOG" 2>&1) install=$(cat "$INSTALL_LOG")"
     # Arguments given: no question either.
     new_home; release 1.0.0
-    TTY_INPUT=$'y\n' with_tty "$SH" "$GET" --profile minimal >/dev/null 2>&1 || fail "arguments on a terminal"
-    [[ ! -e "$CHOOSE_LOG" && "$(sed -n 3p "$INSTALL_LOG")" == "[minimal]" ]] || fail "arguments given, yet the chooser ran: $(cat "$CHOOSE_LOG" 2>&1)"
+    TTY_INPUT=$'y\n' with_tty "$SH" "$GET" --bundle server >/dev/null 2>&1 || fail "arguments on a terminal"
+    [[ ! -e "$CHOOSE_LOG" && "$(sed -n 3p "$INSTALL_LOG")" == "[server]" ]] || fail "arguments given, yet the chooser ran: $(cat "$CHOOSE_LOG" 2>&1)"
     new_home; release 1.0.0
     TTY_INPUT=$'y\n' with_tty "$SH" "$GET" --dry-run >/dev/null 2>&1 || fail "--dry-run on a terminal"
     [[ ! -e "$CHOOSE_LOG" ]] || fail "any installer argument counts as a choice already made"
@@ -643,8 +643,8 @@ TUIDEV_DEFAULT_ARGS="--bundle care" get --yes </dev/null >/dev/null 2>&1 || fail
     || fail "TUIDEV_DEFAULT_ARGS did not reach install.sh: $(cat "$INSTALL_LOG")"
 
 new_home; release 1.0.0
-TUIDEV_DEFAULT_ARGS="--bundle care" get --yes --profile minimal </dev/null >/dev/null 2>&1 || fail "explicit override failed"
-[[ "$(sed -n '1,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=2 [--profile] [minimal] " ]] \
+TUIDEV_DEFAULT_ARGS="--bundle care" get --yes --bundle server </dev/null >/dev/null 2>&1 || fail "explicit override failed"
+[[ "$(sed -n '1,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=2 [--bundle] [server] " ]] \
     || fail "explicit args did not override TUIDEV_DEFAULT_ARGS: $(cat "$INSTALL_LOG")"
 
 if [[ -n "$HAVE_PERL" ]]; then

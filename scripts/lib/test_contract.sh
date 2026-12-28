@@ -18,16 +18,15 @@ pass() { echo "PASS: $1"; }
 
 # 1. Managed-block IDs: every ID install.sh writes must appear in
 #    update.sh's MANAGED_BLOCKS list so drift-detection can find them.
-INSTALL_IDS="$(grep -hE -- '--managed-block' "$REPO_DIR/install.sh" "$REPO_DIR/scripts/install/"*.sh "$REPO_DIR/scripts/install/packs/"*.sh 2>/dev/null \
+INSTALL_IDS="$(grep -hE -- '--managed-block' "$REPO_DIR/install.sh" "$REPO_DIR/scripts/install/packs/"*.sh 2>/dev/null \
     | grep -oE '\-\-managed-block [a-z][a-z0-9-]+' \
     | awk '{print $2}' | sort -u)"
 
 for id in $INSTALL_IDS; do
-    # Pack-owned blocks (Ghostty, the herdr pack's Cmd+P in it, SSH) are
-    # re-applied by re-running their pack, not by update.sh's cross-cutting
-    # drift list.
+    # Pack-owned blocks (Ghostty, SSH, release-age) are re-applied by
+    # re-running their pack, not by update.sh's cross-cutting drift list.
     case "$id" in
-        tuidev-ghostty|tuidev-ghostty-herdr|tuidev-remote) continue ;;
+        tuidev-ghostty|tuidev-remote|tuidev-release-age*) continue ;;
     esac
     if ! grep -qF "|$id\"" "$REPO_DIR/scripts/update.sh"; then
         fail "install.sh writes managed-block '$id' but update.sh MANAGED_BLOCKS doesn't list it"
@@ -40,7 +39,7 @@ pass "managed-block IDs are consistent between installer and updater"
 if ! grep -qF 'configs/sandbox/profiles' "$REPO_DIR/scripts/update.sh"; then
     fail "update.sh should audit configs/sandbox/profiles (what install.sh writes)"
 fi
-for f in scripts/update.sh scripts/install/sandbox.sh; do
+for f in scripts/update.sh scripts/install/packs/sandbox.sh; do
     # shellcheck disable=SC2016  # the literal variable name is what we grep for
     grep -qF '$TUIDEV_STATE_DIR/sandbox' "$REPO_DIR/$f" \
         || fail "$f should use \$TUIDEV_STATE_DIR/sandbox for the installed profiles"
@@ -48,18 +47,12 @@ done
 pass "Seatbelt audit paths match installer"
 
 # 3. Every pack name advertised in README/docs must have a script.
-#    Packs live at scripts/install/packs/<name>.sh. The five "first-class"
-#    packs (core/remote/sandbox/ui/extras) live at scripts/install/<name>.sh
-#    and are invoked via --<name>, not --pack <name>, so they're excluded.
-FIRSTCLASS_PACKS="core remote sandbox ui extras"
-
+#    All packs live at scripts/install/packs/<name>.sh.
 DOCS_PACKS="$(grep -hoE -- '--pack [a-z][a-z0-9-]+' "$REPO_DIR"/{README.md,install.sh,docs/profiles.md} 2>/dev/null \
     | awk '{print $2}' | sort -u)"
 
 for pack in $DOCS_PACKS; do
     [[ "$pack" == "NAME" ]] && continue
-    # Skip first-class packs that happen to also appear via --pack doc wording.
-    case " $FIRSTCLASS_PACKS " in *" $pack "*) continue;; esac
     if [[ ! -f "$REPO_DIR/scripts/install/packs/$pack.sh" ]]; then
         fail "docs advertise --pack $pack but scripts/install/packs/$pack.sh is missing"
     fi
@@ -70,7 +63,7 @@ pass "every documented --pack NAME has a script"
 #    defines the entrypoint packs.sh will call.
 # shellcheck source=./packs.sh disable=SC1091
 . "$SCRIPT_DIR/packs.sh"
-for pack in "${TUIDEV_BUILTIN_PACKS[@]}" "${TUIDEV_VALID_PACKS[@]}"; do
+for pack in "${TUIDEV_VALID_PACKS[@]}"; do
     script="$(pack_script "$pack")" || fail "pack '$pack' has no script"
     grep -qE "^$(pack_entrypoint "$pack")\(\)" "$script" \
         || fail "$script does not define $(pack_entrypoint "$pack")()"
@@ -81,7 +74,7 @@ for script in "$REPO_DIR"/scripts/install/packs/*.sh; do
 done
 pass "every pack is registered, has a script, and defines its entrypoint"
 
-# 4b. `tuidev check` can tell whether each optional pack is in place: its own
+# 4b. `tuidev check` can tell whether each pack is in place: its own
 #     <pack>_check, or packages declared for pack_check to look for.
 for pack in "${TUIDEV_VALID_PACKS[@]}"; do
     script="$(pack_script "$pack")"
@@ -89,14 +82,20 @@ for pack in "${TUIDEV_VALID_PACKS[@]}"; do
         || [[ -n "$(pack_array "$pack" formulae)$(pack_array "$pack" casks)" ]] \
         || fail "$script has no ${pack//-/_}_check() and declares no packages: tuidev check cannot probe it"
 done
-pass "every optional pack has a health-check probe (its own, or its declared packages)"
+pass "every pack has a health-check probe (its own, or its declared packages)"
 
 # 4c. What the installer, update and packs tell you to run works without a
 #     clone: the one-line install has no Makefile to `make` and no ./install.sh
 #     in your directory (tuidev install, or "$(tuidev home)/scripts/...").
-hints="$(cd "$REPO_DIR" && grep -nE '(print_[a-z]+|echo|die)[^#]*(\bmake [a-z]|\./install\.sh|\./uninstall\.sh)' \
-    install.sh uninstall.sh scripts/update.sh scripts/health_check.sh scripts/install/*.sh scripts/install/packs/*.sh \
-    scripts/migrations/*.sh scripts/lib/*.sh | grep -v '^scripts/lib/test_' || true)"
+hints="$(cd "$REPO_DIR" && (
+    shopt -s nullglob
+    files=(
+        install.sh uninstall.sh scripts/remove.sh scripts/update.sh scripts/health_check.sh
+        scripts/install/packs/*.sh scripts/migrations/*.sh scripts/lib/*.sh
+    )
+    grep -nE '(print_[a-z]+|echo|die)[^#]*(\bmake [a-z]|\./install\.sh|\./uninstall\.sh)' "${files[@]}" \
+        | grep -v '^scripts/lib/test_' || true
+))"
 [[ -z "$hints" ]] || fail "hints that need a clone (use tuidev install, tuidev update or \"\$(tuidev home)/scripts/...\"): $hints"
 pass "no printed hint needs a clone (make, ./install.sh)"
 
@@ -136,20 +135,11 @@ check_fingerprinted "$REPO_DIR/configs/claude/shipped.sha256" "$REPO_DIR/configs
 grep -qx "settings $(file_sha256 "$REPO_DIR/configs/claude/settings.linux.json")" "$REPO_DIR/configs/claude/shipped.sha256" \
     || fail "configs/claude/settings.linux.json changed but its hash is not in configs/claude/shipped.sha256 (append: settings $(file_sha256 "$REPO_DIR/configs/claude/settings.linux.json"))"
 check_fingerprinted "$REPO_DIR/configs/codex/shipped.sha256"  "$REPO_DIR/configs/codex/config.toml"
-check_fingerprinted "$REPO_DIR/configs/vim/shipped.sha256"    "$REPO_DIR/configs/vim/vimrc"
-# nvim is a tree: keyed by path relative to configs/nvim (two init.lua files).
-nvim_root="$REPO_DIR/configs/nvim"
-while IFS= read -r src; do
-    rel="${src#"$nvim_root"/}"
-    [[ "$rel" == shipped.sha256 ]] && continue
-    grep -qx "$rel $(file_sha256 "$src")" "$nvim_root/shipped.sha256" \
-        || fail "configs/nvim/$rel changed but its hash is not in configs/nvim/shipped.sha256 (append: $rel $(file_sha256 "$src"))"
-done < <(find "$nvim_root" -type f -not -name '.*')
 # And every --upgrade-shipped call site points at one of those hash files.
 while IFS= read -r ref; do
     [[ -f "$REPO_DIR/$ref" ]] || fail "--upgrade-shipped names $ref, which does not exist"
-done < <(grep -rhoE 'configs/[a-z/]+/shipped\.sha256' "$REPO_DIR/scripts/install" | sort -u)
-pass "every shipped-config version is fingerprinted (sandbox, claude, codex, vim, nvim)"
+done < <(grep -rhoE 'configs/[a-z/]+/shipped\.sha256' "$REPO_DIR/scripts/install/packs" | sort -u)
+pass "every shipped-config version is fingerprinted (sandbox, claude, codex)"
 
 # Claude Code's Linux sandbox enforces literal paths and whole directories
 # (a trailing /**). Any other glob in a Read/Edit rule makes it walk the whole

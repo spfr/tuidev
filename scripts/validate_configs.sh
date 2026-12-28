@@ -2,11 +2,11 @@
 # ============================================================================
 # Configuration Validator — the one config check CI and `make validate-configs`
 # run. Parses every shipped config with a real parser: bash -n / zsh -n for
-# shell, jq for JSON, Python's tomllib for TOML, luac -p for Lua, and
+# shell, jq for JSON, Python's tomllib for TOML, and
 # `ghostty +validate-config` when Ghostty is installed.
 #
 # Usage: scripts/validate_configs.sh [--strict]
-#   --strict  a missing validator (jq, python3 >= 3.11, luac) is an error, not
+#   --strict  a missing validator (jq, python3 >= 3.11) is an error, not
 #             a warning; CI passes it so a skipped check can never pass.
 # Honors NO_COLOR / TUIDEV_NO_COLOR via scripts/lib/ui.sh.
 # ============================================================================
@@ -69,7 +69,6 @@ fi
 for script in "$REPO_DIR"/*.sh \
               "$REPO_DIR"/scripts/*.sh \
               "$REPO_DIR"/scripts/lib/*.sh \
-              "$REPO_DIR"/scripts/install/*.sh \
               "$REPO_DIR"/scripts/install/packs/*.sh \
               "$REPO_DIR"/bin/agents \
               "$REPO_DIR"/bin/secret \
@@ -138,12 +137,6 @@ print_step "TOML (python3 tomllib)"
 toml_files=(
     "$REPO_DIR/configs/starship/starship.toml"
     "$REPO_DIR/configs/codex/config.toml"
-    "$REPO_DIR/configs/herdr/agent-detection/agy.rules.toml"
-    "$REPO_DIR"/configs/orchestration/codex/agents/*.toml
-    "$REPO_DIR/configs/herdr/config.toml"
-    "$REPO_DIR/configs/herdr/keys.toml"
-    "$REPO_DIR/configs/herdr/sidebar.toml"
-    "$REPO_DIR"/configs/herdr/plugins/*/herdr-plugin.toml
     "$REPO_DIR"/configs/themes/*/palette.toml
 )
 if command_exists python3 && python3 -c 'import tomllib' 2>/dev/null; then
@@ -158,51 +151,6 @@ if command_exists python3 && python3 -c 'import tomllib' 2>/dev/null; then
     done
 else
     missing_tool "python3 >= 3.11 (tomllib) not available - TOML configs not checked"
-fi
-echo ""
-
-# ============================================================================
-# Lua (Neovim)
-# ============================================================================
-print_step "Lua (luac -p)"
-
-# luac -p only parses. `lua -e "loadfile(f)"` is not a check: loadfile returns
-# nil plus an error message and lua still exits 0.
-lua_files=()
-while IFS= read -r f; do lua_files+=("$f"); done < <(
-    find "$REPO_DIR/configs/nvim" -name '*.lua' -type f | sort
-)
-if luac=$(first_cmd luac luac5.4 luac5.3 luac5.1); then
-    for f in "${lua_files[@]}"; do
-        if err=$("$luac" -p "$f" 2>&1); then
-            pass "$(rel "$f")"
-        else
-            fail "$(rel "$f") - $err"
-        fi
-    done
-else
-    missing_tool "luac not installed - Lua configs not checked"
-fi
-echo ""
-
-# ============================================================================
-# Vim script (the vim pack's vimrc)
-# ============================================================================
-print_step "Vim script (vim -es)"
-
-# Ex mode exits non-zero when sourcing the vimrc raised any error. State goes
-# to a scratch dir so the check never touches ~/.local/state/vim.
-vimrc="$REPO_DIR/configs/vim/vimrc"
-if command -v vim >/dev/null 2>&1 && grep -q '^VIM' <<<"$(vim --version 2>/dev/null | head -1)"; then
-    vim_state="$(mktemp -d "${TMPDIR:-/tmp}/tuidev-vim.XXXXXX")"
-    if err=$(XDG_STATE_HOME="$vim_state" vim -Nu "$vimrc" -i NONE -es +q </dev/null 2>&1); then
-        pass "$(rel "$vimrc")"
-    else
-        fail "$(rel "$vimrc") - ${err:-vim reported an error}"
-    fi
-    rm -rf "$vim_state"
-else
-    missing_tool "vim not installed - vimrc not checked"
 fi
 echo ""
 
@@ -279,42 +227,31 @@ ghostty_checks=(
     'keybind\s*=\s*[^=]*\+([a-z]+)\+\1\+ :: duplicate modifier in a keybind'
     'keybind\s*=.*=open_scrollback_editor :: open_scrollback_editor is invalid (use write_scrollback_file:open)'
     '^notify-on-command-finish-after\s*=\s*[0-9]+(\s*#.*)?$ :: notify-on-command-finish-after needs a unit (e.g. 10s)'
-)
-# The block every Mac with the ui pack gets binds no key that fires outside
-# the context it was made for: a global key is taken from every other app,
-# and a key that types Herdr's prefix is a literal ctrl+b without Herdr.
-ghostty_base_checks=(
     '^keybind\s*=\s*([a-z_]+:)*global: :: a global key is opt-in: ship it as a commented example'
-    '^keybind\s*=.*=text:\\x02 :: a key that types Herdr'"'"'s prefix belongs in configs/ghostty/herdr-keys (--pack herdr)'
 )
 
-# ghostty/config is the ui pack's block; ghostty/herdr-keys the herdr pack's.
-for ghostty_name in config herdr-keys; do
-    ghostty_config="$REPO_DIR/configs/ghostty/$ghostty_name"
-    if [[ ! -f "$ghostty_config" ]]; then
-        fail "ghostty/$ghostty_name - file not found"
-        continue
-    fi
+ghostty_config="$REPO_DIR/configs/ghostty/config"
+if [[ ! -f "$ghostty_config" ]]; then
+    fail "ghostty/config - file not found"
+else
     ghostty_ok=true
-    ghostty_file_checks=("${ghostty_checks[@]}")
-    [[ "$ghostty_name" != config ]] || ghostty_file_checks+=("${ghostty_base_checks[@]}")
-    for check in "${ghostty_file_checks[@]}"; do
+    for check in "${ghostty_checks[@]}"; do
         if grep -qE "${check%% :: *}" "$ghostty_config"; then
-            fail "ghostty/$ghostty_name - ${check#* :: }"
+            fail "ghostty/config - ${check#* :: }"
             ghostty_ok=false
         fi
     done
-    [[ "$ghostty_ok" == true ]] && pass "ghostty/$ghostty_name - static checks"
+    [[ "$ghostty_ok" == true ]] && pass "ghostty/config - static checks"
 
     # Ghostty's own parser: unknown keys, bad values and bad keybinds all fail.
     if [[ -z "$ghostty_bin" ]]; then
-        print_info "ghostty/$ghostty_name - Ghostty not installed, full parse skipped"
+        print_info "ghostty/config - Ghostty not installed, full parse skipped"
     elif err=$("$ghostty_bin" +validate-config --config-file="$ghostty_config" 2>&1); then
-        pass "ghostty/$ghostty_name - ghostty +validate-config"
+        pass "ghostty/config - ghostty +validate-config"
     else
-        fail "ghostty/$ghostty_name - $err"
+        fail "ghostty/config - $err"
     fi
-done
+fi
 echo ""
 
 # ============================================================================
@@ -337,7 +274,7 @@ fi
 echo ""
 
 # ============================================================================
-# systemd units (the monitoring and herdr-core packs' timers and services). systemd-analyze
+# systemd units (the monitoring pack's timers and services). systemd-analyze
 # runs only on a host with systemd, so this is a structural check that runs
 # everywhere: known sections, Key=value lines with keys from a short list,
 # a known Type=, plain time spans in [Timer], and what each kind needs.
@@ -423,15 +360,14 @@ required_files=(
     uninstall.sh
     Makefile
     configs/zsh/.zshrc
-    configs/nvim/init.lua
     configs/starship/starship.toml
-    configs/herdr/config.toml
     configs/themes/tokyo-night/palette.toml
     configs/themes/catppuccin-mocha/palette.toml
     configs/themes/catppuccin-latte/palette.toml
     configs/ghostty/config
     scripts/health_check.sh
     scripts/notify.sh
+    scripts/remove.sh
     configs/ssh/config
     configs/tmux/tmux.conf
 )

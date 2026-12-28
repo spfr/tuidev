@@ -8,7 +8,7 @@
 #
 # Why Alpine: every tool the suite probes is an apk package, so the toolchain
 # is a single cached layer measured in seconds, and the image is a fraction of
-# the Ubuntu one. The Debian/Ubuntu apt path in scripts/install/core.sh is
+# the Ubuntu one. The Debian/Ubuntu apt path in scripts/install/packs/core.sh is
 # exercised on a real Debian box (see docs/remote.md), not here — this image
 # tests the scripts, configs, and tool contract on Linux, not the installer.
 # ============================================================================

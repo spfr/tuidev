@@ -27,12 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: install shellcheck and validators
-        run: sudo apt-get update && sudo apt-get install -y shellcheck jq lua5.4 zsh
+        run: sudo apt-get update && sudo apt-get install -y shellcheck jq zsh
       # The file list lives in the Makefile, so local `make lint` and CI agree.
       # shellcheck also parses every file, which is why there is no bash -n job.
       - name: shellcheck
         run: make lint
-      # Config syntax: JSON, TOML, Lua (luac -p), shell — one validator, strict.
+      # Config syntax: JSON, TOML, shell — one validator, strict.
       - name: validate configs
         run: scripts/validate_configs.sh --strict
       # No hardcoded user paths leaked into shipped configs or scripts.
@@ -61,6 +61,8 @@ jobs:
             bin/secret
             bin/tuidev
             scripts/dist.sh
+            scripts/remove.sh
+            scripts/install/packs/secret.sh
             bin/agents
             bin/mcp-lazy
             lib/agents/cli.sh
@@ -109,14 +111,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Each profile parses twice: as is, and with the opt-in herdr branch on.
       # `|| exit 1` per call, so any failure fails the step (not just the last).
       - name: parse each .sb
         run: |
           for p in configs/sandbox/profiles/*.sb; do
             sandbox-exec -f "$p" -D HOME_DIR="$HOME" -D PROJECT_DIR="$PWD" -- \
-              /usr/bin/true || exit 1
-            sandbox-exec -f "$p" -D HOME_DIR="$HOME" -D PROJECT_DIR="$PWD" -D ALLOW_HERDR=1 -- \
               /usr/bin/true || exit 1
             echo "✓ $p"
           done
@@ -129,14 +128,18 @@ jobs:
       # Stock macOS bash is 3.2; every script must run under it.
       - name: lib tests under /bin/bash 3.2
         run: TUIDEV_TEST_BASH=/bin/bash /bin/bash scripts/test_lib.sh
-      - name: install dry-run (desktop)
+      - name: install dry-run (care)
         run: |
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
-          /bin/bash ./install.sh --profile desktop --dry-run < /dev/null
-      - name: install dry-run (full)
+          /bin/bash ./install.sh --bundle care --dry-run < /dev/null
+      - name: install dry-run (guard)
         run: |
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
-          /bin/bash ./install.sh --profile full --dry-run < /dev/null
+          /bin/bash ./install.sh --bundle guard --dry-run < /dev/null
+      - name: install dry-run (shell)
+        run: |
+          export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          /bin/bash ./install.sh --bundle shell --dry-run < /dev/null
 
   # ---------------------------------------------------------------------------
   # scripts/lib/ unit tests + cross-file contract checks.
@@ -159,11 +162,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mawk" && ln -s "$(command -v mawk)" "$RUNNER_TEMP/mawk/awk"
           export PATH="$RUNNER_TEMP/mawk:$PATH"
           for t in scripts/lib/test_agents*.sh; do bash "$t" || exit 1; done
-      - name: install dry-run (minimal, remote)
+      - name: install dry-run (server, shell)
         run: |
           export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
-          ./install.sh --profile minimal --dry-run < /dev/null
-          ./install.sh --profile remote --dry-run < /dev/null
+          ./install.sh --bundle server --dry-run < /dev/null
+          ./install.sh --bundle shell --dry-run < /dev/null
 
   # ---------------------------------------------------------------------------
   # Alpine container smoke test for the core pack. UI tests are skipped here.
