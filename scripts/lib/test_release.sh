@@ -4,7 +4,7 @@
 # that is not the tagged commit, a VERSION or CHANGELOG.md that disagrees, a
 # commit off the release branch and an empty section; `notes` prints the
 # section `tuidev whatsnew` shows, less its heading; `publish` creates a
-# release with the three assets, keeps releases/latest on the newest version,
+# release with the seven release assets, keeps releases/latest on the newest version,
 # never changes a release that exists, and with --attach-missing uploads only
 # what it lacks once what it has matches this build (and publishes a draft
 # that a create cut short). gh is a stub that records its calls.
@@ -128,9 +128,12 @@ pass "notes: the section tuidev whatsnew prints, without its heading and the bla
 # --- 3. publish, with a stub gh ---------------------------------------------------------------------
 git -C "$fx" checkout -q v7.8.9 2>/dev/null
 dist="$tmp/dist"; mkdir -p "$dist"
+ASSETS=(tuidev.tar.gz tuidev.tar.gz.sha256 get.sh care.sh guard.sh server.sh shell.sh)
 printf 'archive' > "$dist/tuidev.tar.gz"
 printf 'sum  tuidev.tar.gz\n' > "$dist/tuidev.tar.gz.sha256"
-printf '#!/bin/bash\n' > "$dist/get.sh"
+for s in get.sh care.sh guard.sh server.sh shell.sh; do
+    printf '#!/bin/bash\n# %s\n' "$s" > "$dist/$s"
+done
 rel notes v7.8.9 > "$tmp/notes.md"
 
 gs="$tmp/gh"; mkdir -p "$gs/bin" "$gs/assets"
@@ -178,7 +181,9 @@ calls() { grep -E "^release $1 " "$gs/log" || true; }
 reset_gh
 out="$(pub 2>&1)" || fail "publish: $out"
 c="$(calls create)"
-[[ "$c" == "release create v7.8.9 $dist/tuidev.tar.gz $dist/tuidev.tar.gz.sha256 $dist/get.sh --verify-tag --title v7.8.9 --notes-file $tmp/notes.md --latest" ]] \
+want_files=""
+for a in "${ASSETS[@]}"; do want_files+="$dist/$a "; done
+[[ "$c" == "release create v7.8.9 ${want_files}--verify-tag --title v7.8.9 --notes-file $tmp/notes.md --latest" ]] \
     || fail "the create call: $c"
 cmp -s "$gs/notes" "$tmp/notes.md" || fail "the notes handed to gh"
 [[ -z "$(calls upload)$(calls edit)" ]] || fail "a new release also uploaded or edited: $(cat "$gs/log")"
@@ -200,39 +205,47 @@ pub_refused "an error that is not 'not found'" "could not ask GitHub about v7.8.
 reset_gh; mv "$dist/get.sh" "$tmp/get.sh.away"
 pub_refused "a missing asset" "$dist/get.sh is missing"
 mv "$tmp/get.sh.away" "$dist/get.sh"
+mv "$dist/care.sh" "$tmp/care.sh.away"
+pub_refused "a missing bundle asset" "$dist/care.sh is missing"
+mv "$tmp/care.sh.away" "$dist/care.sh"
 pub_refused "an unknown argument" "unknown argument '--clobber'" --clobber
 PATH="$gs/bin:$PATH" "$SH" "$fx/scripts/release.sh" publish v7.8.9 "$dist" "$tmp/none.md" >/dev/null 2>&1 && fail "publish without notes"
 [[ ! -s "$gs/log" ]] || fail "gh was called for a refused publish: $(cat "$gs/log")"
-pass "publish: a new release gets the three assets, the notes and --verify-tag; it becomes the latest unless a newer one is out; errors create nothing"
+pass "publish: a new release gets all 7 release assets, the notes and --verify-tag; it becomes the latest unless a newer one is out; errors create nothing"
 
 # The release exists: refused, whatever it holds.
 reset_gh; printf 'published\ntuidev.tar.gz\n' > "$gs/view"
 pub_refused "an existing release" "the release v7.8.9 exists already: nothing was uploaded or replaced"
 [[ -z "$(calls create)$(calls upload)$(calls edit)$(calls download)" ]] || fail "an existing release was touched: $(cat "$gs/log")"
 
-# --attach-missing: the asset it has is this build's, the two it lacks go up.
+# --attach-missing: the asset it has is this build's, the six it lacks go up.
 cp "$dist/tuidev.tar.gz" "$gs/assets/"
 out="$(pub --attach-missing 2>&1)" || fail "attach-missing: $out"
-[[ "$(calls upload)" == "release upload v7.8.9 $dist/tuidev.tar.gz.sha256 $dist/get.sh" ]] || fail "the upload: $(calls upload)"
+want_up="$dist/tuidev.tar.gz.sha256 $dist/get.sh $dist/care.sh $dist/guard.sh $dist/server.sh $dist/shell.sh"
+[[ "$(calls upload)" == "release upload v7.8.9 $want_up" ]] || fail "the upload: $(calls upload)"
 [[ -z "$(calls create)$(calls edit)" ]] || fail "attach-missing created or edited: $(cat "$gs/log")"
-[[ "$out" == *"attached tuidev.tar.gz.sha256 get.sh"* ]] || fail "attach-missing's report: $out"
+[[ "$out" == *"attached tuidev.tar.gz.sha256 get.sh care.sh guard.sh server.sh shell.sh"* ]] || fail "attach-missing's report: $out"
 
 # One it has differs from this build: nothing is uploaded.
 reset_gh; printf 'published\ntuidev.tar.gz\n' > "$gs/view"; printf 'other' > "$gs/assets/tuidev.tar.gz"
 pub_refused "an asset that differs" "v7.8.9 has a tuidev.tar.gz that is not this build's: nothing was uploaded" --attach-missing
 [[ -z "$(calls upload)" ]] || fail "uploaded next to a different asset"
+reset_gh; printf 'published\ncare.sh\n' > "$gs/view"; printf 'other' > "$gs/assets/care.sh"
+pub_refused "a bundle asset that differs" "v7.8.9 has a care.sh that is not this build's: nothing was uploaded" --attach-missing
+[[ -z "$(calls upload)" ]] || fail "uploaded next to a different bundle asset"
 
-# It has all three: nothing to do.
-reset_gh; printf 'published\ntuidev.tar.gz\ntuidev.tar.gz.sha256\nget.sh\nsomething-else.txt\n' > "$gs/view"
-cp "$dist/tuidev.tar.gz" "$dist/tuidev.tar.gz.sha256" "$dist/get.sh" "$gs/assets/"
-out="$(pub --attach-missing 2>&1)" || fail "attach-missing with all three: $out"
-[[ -z "$(calls upload)$(calls edit)" && "$out" == *"has all three assets"* ]] || fail "all three present: $(cat "$gs/log") / $out"
+# It has all seven: nothing to do.
+reset_gh
+{ printf 'published\n'; for a in "${ASSETS[@]}"; do printf '%s\n' "$a"; done; printf 'something-else.txt\n'; } > "$gs/view"
+for a in "${ASSETS[@]}"; do cp "$dist/$a" "$gs/assets/"; done
+out="$(pub --attach-missing 2>&1)" || fail "attach-missing with all seven: $out"
+[[ -z "$(calls upload)$(calls edit)" && "$out" == *"has all release assets"* ]] || fail "all seven present: $(cat "$gs/log") / $out"
 
 # A draft left by a create cut short: what it lacks goes up, then it is published.
 reset_gh; printf 'draft\ntuidev.tar.gz\n' > "$gs/view"; cp "$dist/tuidev.tar.gz" "$gs/assets/"
 pub_refused "a draft without --attach-missing" "exists already"
 pub --attach-missing >/dev/null 2>&1 || fail "attach-missing on a draft"
-[[ "$(calls upload)" == "release upload v7.8.9 $dist/tuidev.tar.gz.sha256 $dist/get.sh" ]] || fail "the draft's upload: $(calls upload)"
+[[ "$(calls upload)" == "release upload v7.8.9 $want_up" ]] || fail "the draft's upload: $(calls upload)"
 [[ "$(calls edit)" == "release edit v7.8.9 --draft=false --latest" ]] || fail "the draft was not published: $(calls edit)"
 git -C "$fx" checkout -q main
 pass "publish: an existing release is refused; --attach-missing uploads only what it lacks, refuses one whose assets differ, and publishes a draft"

@@ -636,5 +636,58 @@ if [[ -n "$HAVE_PERL" ]]; then
     pass "no terminal: no question; refused without --yes, plain with it"
 fi
 
+# --- 11. TUIDEV_DEFAULT_ARGS (per-bundle defaults) --------------------------------------
+new_home; release 1.0.0
+TUIDEV_DEFAULT_ARGS="--bundle care" get --yes </dev/null >/dev/null 2>&1 || fail "TUIDEV_DEFAULT_ARGS with --yes failed"
+[[ "$(sed -n '1,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=2 [--bundle] [care] " ]] \
+    || fail "TUIDEV_DEFAULT_ARGS did not reach install.sh: $(cat "$INSTALL_LOG")"
+
+new_home; release 1.0.0
+TUIDEV_DEFAULT_ARGS="--bundle care" get --yes --profile minimal </dev/null >/dev/null 2>&1 || fail "explicit override failed"
+[[ "$(sed -n '1,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=2 [--profile] [minimal] " ]] \
+    || fail "explicit args did not override TUIDEV_DEFAULT_ARGS: $(cat "$INSTALL_LOG")"
+
+if [[ -n "$HAVE_PERL" ]]; then
+    new_home; release 1.0.0
+    rc=0; ERR="$(TUIDEV_DEFAULT_ARGS="--bundle care" get </dev/null 2>&1 >/dev/null)" || rc=$?
+    [[ "$rc" != 0 && "$ERR" == *"--yes --bundle care"* && "$ERR" == *"--bundle care --dry-run"* ]] \
+        || fail "no-tty refusal with TUIDEV_DEFAULT_ARGS did not show --bundle care: $ERR"
+    [[ ! -e "$CHOOSE_LOG" && ! -e "$INSTALL_LOG" && ! -e "$TUIDEV_HOME/current" ]] \
+        || fail "no-tty refusal with TUIDEV_DEFAULT_ARGS ran chooser or installer"
+fi
+
+# Stamped bundle script behaves identically and ignores ambient TUIDEV_DEFAULT_ARGS override only when set in env.
+stamped="$tmp/care.sh"
+awk '$0 == ": \"${TUIDEV_DEFAULT_ARGS:=}\"" { print ": \"${TUIDEV_DEFAULT_ARGS:=--bundle care}\""; next } { print }' "$GET" > "$stamped"
+chmod 0755 "$stamped"
+new_home; release 1.0.0
+detach "$SH" "$stamped" --yes </dev/null >/dev/null 2>&1 || fail "stamped care.sh --yes failed"
+[[ "$(sed -n '1,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=2 [--bundle] [care] " ]] \
+    || fail "stamped care.sh did not pass --bundle care: $(cat "$INSTALL_LOG")"
+new_home; release 1.0.0
+detach "$SH" "$stamped" --yes --bundle guard </dev/null >/dev/null 2>&1 || fail "stamped care.sh override failed"
+[[ "$(sed -n '1,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=2 [--bundle] [guard] " ]] \
+    || fail "explicit args did not override stamped care.sh: $(cat "$INSTALL_LOG")"
+
+if [[ -n "$have_pty" ]]; then
+    new_home; release 1.0.0
+    out="$(TUIDEV_DEFAULT_ARGS="--bundle guard" TTY_INPUT=$'y\n' with_tty "$SH" "$GET" 2>&1)" || fail "TUIDEV_DEFAULT_ARGS on tty failed: $out"
+    [[ ! -e "$CHOOSE_LOG" ]] || fail "TUIDEV_DEFAULT_ARGS should skip --choose: $(cat "$CHOOSE_LOG" 2>&1)"
+    [[ "$out" == *"run ./install.sh --bundle guard now?"* ]] || fail "tty prompt missing --bundle guard: $out"
+    [[ "$(sed -n '1,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=2 [--bundle] [guard] " ]] \
+        || fail "tty confirm did not pass --bundle guard: $(cat "$INSTALL_LOG")"
+
+    new_home; release 1.0.0
+    TTY_INPUT=$'p\nn\n' with_tty env TUIDEV_DEFAULT_ARGS="--bundle guard" "$SH" "$GET" >/dev/null 2>&1 || fail "TUIDEV_DEFAULT_ARGS preview failed"
+    [[ ! -e "$CHOOSE_LOG" && "$(grep -c '^\[--dry-run\]' "$INSTALL_LOG")" == 1 && "$(sed -n 3p "$INSTALL_LOG")" == "[guard]" && ! -e "$TUIDEV_HOME/current" ]] \
+        || fail "preview with TUIDEV_DEFAULT_ARGS: $(cat "$INSTALL_LOG")"
+
+    new_home; release 1.0.0
+    TTY_INPUT=$'y\n' with_tty env TUIDEV_DEFAULT_ARGS="--bundle guard" "$SH" "$GET" --bundle shell >/dev/null 2>&1 || fail "TUIDEV_DEFAULT_ARGS tty override failed"
+    [[ ! -e "$CHOOSE_LOG" && "$(sed -n '1,3p' "$INSTALL_LOG" | tr '\n' ' ')" == "argc=2 [--bundle] [shell] " ]] \
+        || fail "tty explicit flag did not override TUIDEV_DEFAULT_ARGS: $(cat "$INSTALL_LOG")"
+fi
+pass "TUIDEV_DEFAULT_ARGS supplies default installer flags, skips --choose, and yields to explicit CLI flags"
+
 echo ""
 echo "All get.sh tests passed."

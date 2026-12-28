@@ -6,6 +6,9 @@
 #       asks what this machine should get, then asks before it installs
 #   curl -fsSL .../get.sh | bash -s -- --profile full
 #       the installer's flags, for a choice you already made
+#   curl -fsSL .../care.sh | bash
+#       a per-bundle installer (care.sh, guard.sh, server.sh, shell.sh) built
+#       from this file with TUIDEV_DEFAULT_ARGS stamped to --bundle <name>
 #   bash get.sh --fetch            # download only; print where it is
 #
 # What it does, in order:
@@ -30,6 +33,8 @@
 #   TUIDEV_VERSION      a release tag (v3.23.0) instead of the latest
 #   TUIDEV_HOME         where releases are kept (~/.local/share/tuidev)
 #   TUIDEV_RELEASE_URL  the releases base URL (a mirror, or a test's file://)
+#   TUIDEV_DEFAULT_ARGS default installer flags when no CLI flags are given
+#                       (stamped in care.sh, guard.sh, server.sh, shell.sh)
 #
 # The checksum guards against a truncated or mismatched download; that the
 # files are tuidev's rests on HTTPS to github.com, as it does for this script.
@@ -39,6 +44,7 @@
 # test_contract.sh compares.
 
 set -eo pipefail
+: "${TUIDEV_DEFAULT_ARGS:=}"
 
 _GET_TMP="" _GET_DEST=""
 
@@ -170,6 +176,10 @@ _get_main() {
             *)        args+=("$a") ;;
         esac
     done
+    if [[ ${#args[@]} -eq 0 && -n "$TUIDEV_DEFAULT_ARGS" ]]; then
+        # shellcheck disable=SC2206  # word-split intentional for stamped bundle defaults
+        args=($TUIDEV_DEFAULT_ARGS)
+    fi
 
     _get_fetch
     if [[ "$fetch_only" == true ]]; then

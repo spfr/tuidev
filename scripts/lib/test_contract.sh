@@ -438,10 +438,11 @@ while IFS= read -r f; do
 done < <(awk '/^ *required=\($/{f=1; next} f && /^ *\)$/{exit} f {print $1}' "$REPO_DIR/.github/workflows/ci.yml")
 pass "every file CI requires exists"
 
-# A release carries three assets, named alike wherever they are built, signed,
+# A release carries seven assets, named alike wherever they are built, signed,
 # published and downloaded; a mismatch breaks get.sh and `tuidev update`.
 rel_yml="$REPO_DIR/.github/workflows/release.yml"
-want_assets="tuidev.tar.gz tuidev.tar.gz.sha256 get.sh"
+want_assets="tuidev.tar.gz tuidev.tar.gz.sha256 get.sh care.sh guard.sh server.sh shell.sh"
+want_assets_sorted="$(tr ' ' '\n' <<<"$want_assets" | sort | tr '\n' ' ')"
 got="$(sed -n 's/^ASSETS=(\(.*\))$/\1/p' "$REPO_DIR/scripts/release.sh")"
 [[ "$got" == "$want_assets" ]] || fail "scripts/release.sh publishes '$got', not '$want_assets'"
 # The workflows are not in the release archive or the test container: their
@@ -451,9 +452,13 @@ if $have_workflows; then
     got="$(awk '/subject-path: \|/ {f=1; next} f && /^ +dist\// {sub(/^ +dist\//, ""); printf "%s%s", s, $0; s=" "; next} f {exit}' "$rel_yml")"
     [[ "$got" == "$want_assets" ]] || fail "release.yml attests '$got', not '$want_assets'"
 fi
-# shellcheck disable=SC2016  # a literal $out, as dist.sh spells it
-got="$(grep -oE '"\$out/[a-z0-9.]+"' "$REPO_DIR/scripts/dist.sh" | grep -oE '[a-z0-9.]+"$' | tr -d '"' | sort -u | tr '\n' ' ')"
-[[ "$got" == "get.sh tuidev.tar.gz tuidev.tar.gz.sha256 " ]] || fail "scripts/dist.sh writes '$got'"
+# shellcheck disable=SC2016  # literal $out, as dist.sh spells it
+dist_static="$(grep -oE '"\$out/[a-z0-9.]+"' "$REPO_DIR/scripts/dist.sh" | grep -oE '[a-z0-9.]+"$' | tr -d '"')"
+# shellcheck disable=SC2016  # literal $out/$b.sh, as dist.sh spells it
+grep -qF '"$out/$b.sh"' "$REPO_DIR/scripts/dist.sh" || fail "scripts/dist.sh does not write stamped bundle scripts to \$out/\$b.sh"
+dist_bundles="$(sed -n 's/^for b in \([^;]*\); do$/\1/p' "$REPO_DIR/scripts/dist.sh" | tr ' ' '\n' | awk 'NF { print $0 ".sh" }')"
+got="$(printf '%s\n%s\n' "$dist_static" "$dist_bundles" | grep -v '^$' | sort -u | tr '\n' ' ')"
+[[ "$got" == "$want_assets_sorted" ]] || fail "scripts/dist.sh writes '$got', not '$want_assets_sorted'"
 for a in tuidev.tar.gz tuidev.tar.gz.sha256; do
     grep -qF "\"\$from/$a\"" "$REPO_DIR/get.sh" || fail "get.sh does not download $a"
 done

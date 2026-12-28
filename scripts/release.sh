@@ -12,7 +12,7 @@
 #       the release notes: that CHANGELOG section without its heading, as
 #       `tuidev whatsnew` prints it
 #   scripts/release.sh publish TAG DIR NOTES_FILE [--attach-missing]
-#       create the GitHub release TAG with the three assets in DIR. A release
+#       create the GitHub release TAG with the release assets in DIR. A release
 #       that exists is never changed: it is refused, or with --attach-missing
 #       only the assets it lacks are uploaded, once the ones it has are the
 #       same bytes as DIR's. Needs gh, with GH_TOKEN and GH_REPO set.
@@ -27,7 +27,7 @@ cd "$REPO_DIR"
 # shellcheck source=lib/version.sh disable=SC1091
 . "$REPO_DIR/scripts/lib/version.sh"
 
-ASSETS=(tuidev.tar.gz tuidev.tar.gz.sha256 get.sh)
+ASSETS=(tuidev.tar.gz tuidev.tar.gz.sha256 get.sh care.sh guard.sh server.sh shell.sh)
 
 die() { echo "release: $*" >&2; exit 1; }
 say() { echo "release: $*" >&2; }
@@ -152,7 +152,7 @@ cmd_publish() {
         gh release upload "$tag" "${missing[@]}"
         say "$tag: attached ${missing[*]##*/}"
     else
-        say "$tag has all three assets, the same bytes as this build"
+        say "$tag has all release assets, the same bytes as this build"
     fi
     # A draft is what a create cut short leaves: publish it now it is whole.
     if [[ "$state" == draft ]]; then

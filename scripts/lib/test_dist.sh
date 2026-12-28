@@ -60,9 +60,26 @@ sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' '
 out="$tmp/out"
 log="$(build "$out" 2>"$tmp/stderr")" || fail "dist.sh: $log $(cat "$tmp/stderr")"
 [[ ! -s "$tmp/stderr" ]] || fail "a clean tree printed a note: $(cat "$tmp/stderr")"
-[[ -s "$out/tuidev.tar.gz" && -s "$out/tuidev.tar.gz.sha256" && -s "$out/get.sh" ]] || fail "the three files: $(ls "$out")"
+ASSETS=(tuidev.tar.gz tuidev.tar.gz.sha256 get.sh care.sh guard.sh server.sh shell.sh)
+for a in "${ASSETS[@]}"; do
+    [[ -s "$out/$a" ]] || fail "missing asset $a in: $(ls "$out")"
+done
 [[ "$log" == *"$out/tuidev.tar.gz ($version,"* ]] || fail "dist.sh's report: $log"
+for a in tuidev.tar.gz.sha256 get.sh care.sh guard.sh server.sh shell.sh; do
+    [[ "$log" == *"$out/$a"* ]] || fail "dist.sh's report omits $a: $log"
+done
 cmp -s "$out/get.sh" "$REPO_DIR/get.sh" || fail "dist/get.sh is not the committed get.sh"
+[[ -x "$out/get.sh" ]] || fail "dist/get.sh is not executable"
+for b in care guard server shell; do
+    [[ -x "$out/$b.sh" ]] || fail "dist/$b.sh is not executable"
+    grep -qF -- ": \"\${TUIDEV_DEFAULT_ARGS:=--bundle $b}\"" "$out/$b.sh" || fail "dist/$b.sh is not stamped with --bundle $b"
+    diff -u "$out/get.sh" "$out/$b.sh" | grep -E '^[+-][^+-]' > "$tmp/diff-$b" || true
+    [[ "$(wc -l < "$tmp/diff-$b" | tr -d ' ')" == 2 ]] || fail "dist/$b.sh changed more than one line from get.sh: $(cat "$tmp/diff-$b")"
+    "$SH" -n "$out/$b.sh" || fail "dist/$b.sh failed syntax check"
+    if command -v shellcheck >/dev/null 2>&1; then
+        shellcheck -x "$out/$b.sh" || fail "dist/$b.sh failed shellcheck"
+    fi
+done
 [[ "$(wc -l < "$out/tuidev.tar.gz.sha256" | tr -d ' ')" == 1 && "$(cut -d' ' -f3 "$out/tuidev.tar.gz.sha256")" == tuidev.tar.gz \
     && "$(cut -d' ' -f1 "$out/tuidev.tar.gz.sha256")" == "$(sha "$out/tuidev.tar.gz")" ]] || fail "checksum file: $(cat "$out/tuidev.tar.gz.sha256")"
 
@@ -96,9 +113,11 @@ pass "the archive: one tuidev-$version/ top, only committed files, executable bi
 build "$tmp/out2" >/dev/null 2>&1 || fail "second build"
 sleep 1
 build "$tmp/out3" >/dev/null 2>&1 || fail "third build"
-[[ "$(sha "$out/tuidev.tar.gz")" == "$(sha "$tmp/out2/tuidev.tar.gz")" && "$(sha "$out/tuidev.tar.gz")" == "$(sha "$tmp/out3/tuidev.tar.gz")" ]] \
-    || fail "builds of one commit differ: $(sha "$out/tuidev.tar.gz") $(sha "$tmp/out2/tuidev.tar.gz") $(sha "$tmp/out3/tuidev.tar.gz")"
-pass "two builds of the same commit, a second apart, give the same sha256"
+for a in "${ASSETS[@]}"; do
+    [[ "$(sha "$out/$a")" == "$(sha "$tmp/out2/$a")" && "$(sha "$out/$a")" == "$(sha "$tmp/out3/$a")" ]] \
+        || fail "builds of one commit differ for $a: $(sha "$out/$a") $(sha "$tmp/out2/$a") $(sha "$tmp/out3/$a")"
+done
+pass "two builds of the same commit, a second apart, give the same sha256 for all 7 assets"
 
 # --- 3. round trip through get.sh ---------------------------------------------------------------------
 rel="$tmp/rel"; mkdir -p "$rel/latest/download"
@@ -114,6 +133,35 @@ cmp -s "$dest/get.sh" "$REPO_DIR/get.sh" || fail "the release's get.sh differs"
 printf 'x' >> "$rel/latest/download/tuidev.tar.gz"
 if TUIDEV_RELEASE_URL="file://$rel" TUIDEV_HOME="$tmp/h2" "$SH" "$out/get.sh" --fetch >/dev/null 2>&1; then fail "a corrupted archive was taken"; fi
 pass "the built release round-trips through get.sh --fetch, and a corrupted one is refused"
+
+# --- 3b. bundle scripts round-trip through get.sh -----------------------------------------------------
+rt="$tmp/rt"; mkdir -p "$rt/build/tuidev-$version" "$rt/rel/latest/download"
+echo "$version" > "$rt/build/tuidev-$version/VERSION"
+cat > "$rt/build/tuidev-$version/install.sh" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" > "$INSTALL_ARGS"
+EOF
+chmod +x "$rt/build/tuidev-$version/install.sh"
+COPYFILE_DISABLE=1 tar -czf "$rt/rel/latest/download/tuidev.tar.gz" -C "$rt/build" "tuidev-$version"
+printf '%s  tuidev.tar.gz\n' "$(sha "$rt/rel/latest/download/tuidev.tar.gz")" > "$rt/rel/latest/download/tuidev.tar.gz.sha256"
+detach_run() {
+    if command -v perl >/dev/null 2>&1; then
+        perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"' "$@"
+    else
+        "$@"
+    fi
+}
+for b in care guard server shell; do
+    rm -rf "$rt/h" "$rt/args"
+    INSTALL_ARGS="$rt/args" TUIDEV_RELEASE_URL="file://$rt/rel" TUIDEV_HOME="$rt/h" \
+        detach_run "$SH" "$out/$b.sh" --yes </dev/null >/dev/null 2>&1 || fail "$b.sh --yes failed"
+    [[ "$(cat "$rt/args")" == "--bundle $b" ]] || fail "$b.sh passed '$(cat "$rt/args")', want '--bundle $b'"
+    rm -rf "$rt/h" "$rt/args"
+    INSTALL_ARGS="$rt/args" TUIDEV_RELEASE_URL="file://$rt/rel" TUIDEV_HOME="$rt/h" \
+        detach_run "$SH" "$out/$b.sh" --yes --profile minimal </dev/null >/dev/null 2>&1 || fail "$b.sh --yes --profile minimal failed"
+    [[ "$(cat "$rt/args")" == "--profile minimal" ]] || fail "$b.sh override passed '$(cat "$rt/args")', want '--profile minimal'"
+done
+pass "each bundle script (care, guard, server, shell) passes --bundle <name> and lets explicit flags override"
 
 # --- 4. a dirty tree, without --release: builds the commit and says so ---------------------------------
 echo changed >> "$fx/configs/a.conf"

@@ -1,5 +1,5 @@
 # Release: a pushed tag vX.Y.Z becomes the GitHub release that get.sh and
-# `tuidev update` download from releases/latest/download/: the three assets
+# `tuidev update` download from releases/latest/download/: the release assets
 # scripts/dist.sh builds, a signed build provenance for each, and the notes
 # from CHANGELOG.md. The steps are scripts/release.sh, tested by
 # scripts/lib/test_release.sh.
@@ -70,7 +70,7 @@ jobs:
         run: scripts/dist.sh --release
       - name: notes
         run: scripts/release.sh notes "$TAG" > "$RUNNER_TEMP/notes.md"
-      # One attestation for the three: gh attestation verify FILE --repo spfr/tuidev
+      # One attestation for all release assets: gh attestation verify FILE --repo spfr/tuidev
       - name: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -78,6 +78,10 @@ jobs:
             dist/tuidev.tar.gz
             dist/tuidev.tar.gz.sha256
             dist/get.sh
+            dist/care.sh
+            dist/guard.sh
+            dist/server.sh
+            dist/shell.sh
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
