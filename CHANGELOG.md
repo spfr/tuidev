@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-28
+
+Clean v4 redesign focused on workstation care, security guardrails, headless servers, and a minimal opt-in shell baseline. Backward compatibility for dropped profiles, terminal-native fleet glue, and editor packs is removed.
+
+### Breaking
+
+- **Bundle-first CLI replaces `--profile` and built-in pack flags**: `install.sh` and `tuidev install` accept `--bundle care|guard|server|shell`, `--pack NAME`, `--without NAME`, `--list-bundles`, and `--list-packs` instead of `--profile minimal|desktop|remote|full` or `--core`/`--ui`/`--sandbox`/`--remote`/`--extras` ([Bundles and packs](docs/profiles.md)).
+- **Flat pack layout and v4 profile format**: all 13 packs (`monitoring`, `cooling`, `sandbox`, `secret`, `ai-clis`, `release-age`, `ci`, `sandbox-container`, `remote`, `tmux`, `core`, `ui`, `fnm`) live under `scripts/install/packs/<name>.sh`; `~/.config/tuidev/profile` uses `version=4`, `bundles=`, and `packs=` ([Bundles and packs](docs/profiles.md), [Engineering](docs/engineering.md)).
+- **Non-`core` guarantee**: `care`, `guard`, and `server` never touch `~/.zshrc`, `~/.config/starship.toml`, git defaults, `~/.local/bin/tuidev-sh`, `compaudit`, or `chsh` ([Bundles and packs](docs/profiles.md)).
+
+### Removed
+
+- **Dropped `fleet`, Herdr, `herdr-core`, `board`, and `link` watcher**: removed `herdr`, `herdr-core`, and `orchestration` packs, `agents board`/`link`/`herdr`/`hc`, `dev.tuidev.link`, `dev.tuidev.hc`, `sbx --allow-herdr`, `tuidev-ghostty-herdr`, and Herdr theme rendering ([VISION.md](VISION.md), [Roadmap](docs/roadmap.md)).
+- **Dropped editor and window-manager extras**: removed `nvim`, `vim`, `hunk`, and `extras` packs, `docs/nvim.md`, `docs/vim.md`, `docs/orchestration.md`, and Rectangle from `ui` (`ui` now installs Ghostty config only) ([Bundles and packs](docs/profiles.md)).
+- **Dropped pre-v4 migration scripts**: removed historical `scripts/migrations/2026*.sh` scripts while keeping the migration runner and `scripts/migrations/README.md` ([Updating](docs/updating.md)).
+
+### Changed
+
+- **Slimmer `agents` CLI and SwiftBar menu**: focused on desktop and terminal agent processes, verdicts (`agents why`), reaping, memory guard, CPU/token reports, usage limits, `mcp-lazy`, awake, thermal/fan control, and cross-machine `agents map` / `ports` / `forward` ([Agent workflows](docs/agent-workflows.md), [Remote and mobile](docs/remote.md)).
+- **Four-snippet theming**: `scripts/theme.sh` renders `tmux`, `ghostty`, `starship`, and `fzf + glow` from one `palette.toml` ([Theming](docs/theming.md)).
+- **Leaner shell baseline**: `--bundle shell` installs `core`, `ui` (Ghostty config), and `fnm` ([Bundles and packs](docs/profiles.md)).
+
+### Added
+
+- **Seven attested release assets**: `tuidev.tar.gz`, `tuidev.tar.gz.sha256`, `get.sh`, and standalone per-bundle installers `care.sh`, `guard.sh`, `server.sh`, and `shell.sh` ([Updating](docs/updating.md#installed-with-getsh-or-from-a-clone)).
+- **Bundle lifecycle commands**: `tuidev bundles`, `tuidev add <bundle|pack>...`, and `tuidev remove <bundle|pack>... [--dry-run] [--yes] [--force]` manage installed bundles and packs cleanly with shared-pack protection ([Updating](docs/updating.md#removing-a-bundle-or-pack-tuidev-remove)).
+
 ## [3.35.0] - 2026-12-28
 
 ### Added
@@ -26,13 +53,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Codex complex and review subagents updated to `gpt-6.3-astra`**: `implementor-complex` and `reviewer` now pin `gpt-6.3-astra` at `medium` (replacing `gpt-6.2-astra`), and `lib/agents/prices.tsv` adds `gpt-6.3-astra` ($8/$40) for `agents report` ([Orchestration](docs/orchestration.md)).
+- **Codex complex and review subagents updated to `gpt-6.3-astra`**: `implementor-complex` and `reviewer` now pin `gpt-6.3-astra` at `medium` (replacing `gpt-6.2-astra`), and `lib/agents/prices.tsv` adds `gpt-6.3-astra` ($8/$40) for `agents report` (`docs/orchestration.md` (removed in 4.0.0)).
 
 ## [3.34.8] - 2026-12-21
 
 ### Changed
 
-- **Faster, cheaper orchestration subagent tiers**: Claude's `implementor-complex` moves from `fable` · `high` to `opus` · `medium` (leaving Fable for the main orchestrator at `medium`), `reviewer` moves to `opus` · `medium`, and `executor` (`low`) and `Explore` (`medium`) pin Haiku 5.5 efforts explicitly so they never inherit an escalated session effort; Codex's `implementor-complex` and `reviewer` move from `gpt-6.2-astra` · `high` to `medium` ([Orchestration](docs/orchestration.md)).
+- **Faster, cheaper orchestration subagent tiers**: Claude's `implementor-complex` moves from `fable` · `high` to `opus` · `medium` (leaving Fable for the main orchestrator at `medium`), `reviewer` moves to `opus` · `medium`, and `executor` (`low`) and `Explore` (`medium`) pin Haiku 5.5 efforts explicitly so they never inherit an escalated session effort; Codex's `implementor-complex` and `reviewer` move from `gpt-6.2-astra` · `high` to `medium` (`docs/orchestration.md` (removed in 4.0.0)).
 
 ## [3.34.7] - 2026-12-15
 
@@ -135,7 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`--pack herdr-core` installs herdr-core.** It follows Herdr's own install steps without piping its script into a shell: the release manifest from `releases.herdr.dev`, the archive checked against its sha256, and on a Mac only `Herdr Core.app` after `codesign` accepts Herdr's signature. `tuidev update --packages` runs `herdr-core update`, and `tuidev uninstall` never removes one a core runs from. [Herdr's phone app](docs/remote.md#herdrs-phone-app-agents-hc)
-- **Neovim and hunk on Linux.** Where the package manager has no hunk or only an nvim older than 0.11.2, the packs install the upstream release, checked against its GitHub digest and swapped in whole. [Neovim](docs/nvim.md)
+- **Neovim and hunk on Linux.** Where the package manager has no hunk or only an nvim older than 0.11.2, the packs install the upstream release, checked against its GitHub digest and swapped in whole. `docs/nvim.md` (removed in 4.0.0)
 
 ### Fixed
 
@@ -149,8 +176,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **`--profile full` installs every pack.** Herdr's phone app (`herdr-core`), Neovim, Vim, hunk and the container sandbox join it; `tuidev update --check` offers them to an existing full install, and `--without NAME` still leaves one out. A full install now starts a container runtime (Podman's VM when no runtime is there), which `tuidev update` no longer restarts once you stop it, and herdr-core's login job; herdr-core itself still comes from Herdr's installer. [Profiles](docs/profiles.md)
-- **The orchestration policy's approval rule is narrower.** Dependencies, public interfaces, module boundaries and business rules stay your call; design inside the task's scope is the agent's. [Orchestration](docs/orchestration.md)
-- **The Sonnet implementor drops its stop-early line.** Sonnet 5.5 checks in early at `low` effort, and this agent runs at `medium`; its stay-in-scope line stays. [Orchestration](docs/orchestration.md#why-it-looks-like-this)
+- **The orchestration policy's approval rule is narrower.** Dependencies, public interfaces, module boundaries and business rules stay your call; design inside the task's scope is the agent's. `docs/orchestration.md` (removed in 4.0.0)
+- **The Sonnet implementor drops its stop-early line.** Sonnet 5.5 checks in early at `low` effort, and this agent runs at `medium`; its stay-in-scope line stays. `docs/orchestration.md#why-it-looks-like-this` (removed in 4.0.0)
 
 ### Fixed
 
@@ -380,11 +407,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Claude's complex tier runs on Fable**; review stays on Opus, so a hard change is checked by a different model. [Orchestration](docs/orchestration.md#tiers)
+- **Claude's complex tier runs on Fable**; review stays on Opus, so a hard change is checked by a different model. `docs/orchestration.md#tiers` (removed in 4.0.0)
 
 ### Fixed
 
-- **The docs record two checks on the real thing**: the five Codex roles each started on their pinned model on a paid plan, and a pane the phone app was still showing went back to full width when focused. [Orchestration](docs/orchestration.md#tiers) · [Phone](docs/remote.md#herdrs-phone-app-agents-hc)
+- **The docs record two checks on the real thing**: the five Codex roles each started on their pinned model on a paid plan, and a pane the phone app was still showing went back to full width when focused. `docs/orchestration.md#tiers` (removed in 4.0.0) · [Phone](docs/remote.md#herdrs-phone-app-agents-hc)
 
 ## [3.27.0] - 2026-11-19
 
@@ -394,8 +421,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The palette always starts with the update**: "Check for a new release" asks now and offers it; the preview that changes nothing is "Preview an update". [Updating](docs/updating.md)
 - **A dry run of the installer ends with "Dry run complete: nothing was changed"**, not "Installation Complete".
 - **The install clip shows the one-line `curl … | bash` install**: both questions and the `p` preview, served offline from this checkout. [Tapes](docs/assets/tapes/README.md#the-clips)
-- **Codex tiers follow OpenAI's current models**: GPT-6.2 Astra for complex changes and review, GPT-6.2 Sol for routine implementation, GPT-6 Luna for command runs and a new `explorer`. They need a paid plan that lists the 6.2 models. [Orchestration](docs/orchestration.md#tiers)
-- **Leaner agent instructions, checked by the tests**: `Explore`'s frontmatter is valid YAML now, Claude's read-only agents can't spawn editors, and every pin must be on one allow-list. [Orchestration](docs/orchestration.md#choosing-other-models)
+- **Codex tiers follow OpenAI's current models**: GPT-6.2 Astra for complex changes and review, GPT-6.2 Sol for routine implementation, GPT-6 Luna for command runs and a new `explorer`. They need a paid plan that lists the 6.2 models. `docs/orchestration.md#tiers` (removed in 4.0.0)
+- **Leaner agent instructions, checked by the tests**: `Explore`'s frontmatter is valid YAML now, Claude's read-only agents can't spawn editors, and every pin must be on one allow-list. `docs/orchestration.md#choosing-other-models` (removed in 4.0.0)
 
 ### Fixed
 
@@ -1997,7 +2024,7 @@ Needs you now explains itself, agents stop leaving processes behind, and
   (`bash scripts/install/packs/orchestration.sh`), and `./uninstall.sh` then
   removes just that. It removes the symlinks that earlier
   installer left, and restores the files that installer set aside. See
-  [docs/orchestration.md](docs/orchestration.md).
+  `docs/orchestration.md` (removed in 4.0.0).
 - The policy, agents and skills were re-audited against current Anthropic and
   OpenAI guidance (current models need less direction, and leftover
   scaffolding hurts), which cut them to under half their earlier

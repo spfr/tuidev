@@ -5,18 +5,18 @@ Keys and commands, one line each. Run `tuidev` for the searchable palette and `<
 ## tuidev
 
 ```bash
-tuidev                             # the palette: everything here, searchable (Herdr: prefix+a)
-tuidev bundles                     # list available bundles and mark active ones
+tuidev                             # the palette: everything here, searchable
+tuidev bundles                     # list the 4 bundles and mark active ones
 tuidev add <bundle|pack>...        # add bundles or packs (--dry-run, --yes, --no-check, --without)
 tuidev remove <bundle|pack>...     # remove bundles or packs (--dry-run, --yes, --force)
 tuidev install [--list-bundles | --list-packs | --bundle NAME | --pack NAME | --without NAME]  # menu, catalog, or install (--dry-run previews)
-tuidev update                      # the latest release, its migrations and configs (Herdr: prefix+u asks first)
+tuidev update                      # the latest release, its migrations and configs
 tuidev update --check | --packages | --all | --rollback
 tuidev latest [on|off]             # the latest release known; the daily check on or off
 tuidev whatsnew [FROM]             # this release's changelog, or all since FROM
 tuidev docs [TOPIC]                # list the docs, or read one (profiles, remote, ...)
-tuidev md [FILE]                   # read Markdown in the pager (rendered with glow from --extras)
-tuidev check [--brief]             # health check
+tuidev md [FILE]                   # read Markdown in the pager
+tuidev check [--bundle NAME] [--brief]  # health check against installed bundles/packs
 tuidev perf | mem | disk | tune    # the audits (tune: all three); each: --fix (asks per fix), --fix --yes (SAFE only), --dry-run, --agent
 tuidev spotlight [list|--fix|add|remove|pick]  # macOS: Spotlight status, auto-exclude caches/agents, and picker
 tuidev check --fix [--dry-run]     # repair what runs (jobs, tuidev's files, the manifest), then check again
@@ -30,12 +30,11 @@ tuidev uninstall                   # remove what the manifest records
 ```bash
 agents                             # who needs you: blocked, to review, running; parked and the system on a line each
 agents watch                       # the same, redrawn every 2 s
-agents board                       # every session on every machine; ? lists its keys (Herdr: prefix+space)
 agents ls                          # the full table: PIDs, ports, MCP servers, commands, stale processes, hogs
 agents ps PID                      # everything one session runs
 agents why [PID]                   # every flagged item's verdict, or one item's evidence and verdict
 agents show PID                    # one process in detail; --watch redraws
-agents jump PID                    # go to its Herdr or tmux pane and terminal tab (Rex: its session)
+agents jump PID                    # go to its tmux pane and terminal tab (Rex: its session)
 agents peek PID [LINES]            # the last lines of its pane
 agents pick                        # browse everything in fzf
 agents mcp                         # configured MCP servers and the copies running
@@ -61,65 +60,17 @@ agents config [--edit]             # the settings in effect (~/.config/agents.co
 agents config set KEY VALUE        # change one setting in that file (the menu's Settings does)
 ```
 
-## Other machines (`--pack monitoring` on both)
+## Other machines (`--pack monitoring`)
 
 ```bash
-agents map                         # what runs where on every machine; enter go, ctrl-k stop, ctrl-s sweep (Herdr: prefix+m)
+agents map                         # what runs where on every machine (AGENTS_REMOTE_HOSTS); enter go, ctrl-k stop, ctrl-s sweep
 agents map --rex devbox PID        # a session on a Rex host: its rex_host, rex_session and rex_block, as JSON
-agents ports [--pick]              # what listens where, here and on your machines (Herdr: prefix+shift+o)
+agents ports [--pick]              # what listens where, here and on your machines
 agents forward open workbox 5173   # that port, here, in your browser
 agents forward                     # the forwards; close --all | --dead | PORT
 agents push -m workbox FILE        # into its drop folder; the path is copied
 agents open workbox /PATH/report.html   # fetch one file and open it here
-agents link                        # the watcher behind Ctrl-click on another machine's localhost link
 ```
-
-## Phone: Herdr's app through herdr-core (`--pack herdr-core`)
-
-```bash
-agents hc                          # is herdr-core running, in your desktop login, and a phone connected
-agents hc run claude               # in a Herdr pane: the agent, hosted in herdr-core, listed on the phone
-agents hc attach NAME              # come back to one; ctrl+\ detaches and leaves it running
-agents hc ls                       # what the phone lists from here, and the agent panes it can't reach
-agents hc mirror                   # experimental (AGENTS_HC_MIRROR=1): each agent pane and its mirror
-agents hc mirror fit               # the focused pane takes its size back from the phone
-agents hc mirror off | on          # in a Herdr pane: no mirror for this one, or back
-agents hc mirror end               # end every mirror; the agents stay in their panes
-agents hc up --restart             # at the Mac: replace a core running outside the desktop login (ends its terminals)
-```
-
-With `AGENTS_HC_AUTO=1`, a `claude` typed in a Herdr pane is hosted in herdr-core by itself.
-
-## Herdr (`--pack herdr`)
-
-Prefix `Ctrl+b`: press it, release, then the key. `Ctrl+b Ctrl+b` sends a literal `Ctrl+b` to the program in the pane, which is how Claude Code's `Ctrl+b` (run in the background) is typed inside Herdr.
-
-| Keys | Action |
-|------|--------|
-| `prefix+space` / `prefix+shift+space` | The board as a popup / as a tab |
-| `prefix+a` | The palette (Ghostty with the ui pack's config: `Cmd+P`) |
-| `prefix+u` | Updates |
-| `prefix+m` | The map: what runs where, on every machine |
-| `prefix+shift+o` | Ports |
-| `prefix+q` | Detach (agents keep running) |
-| Ctrl-click | Open a link; on another machine's pane, opens here |
-| Shift-Cmd-click | Let Ghostty open a link or a file path |
-
-```bash
-herdr                                   # attach locally (starts the server)
-herdr machine add workbox               # save an SSH machine; pick its session (once)
-herdr machine status                    # saved machines reachable? (no prompts)
-herdr --machine workbox agent list      # agents on a saved machine: working / blocked / done
-herdr --remote workbox --session NAME   # one-off thin client over SSH
-herdr session list | attach NAME | stop NAME   # sessions on this machine; stop kills its panes
-herdr update --handoff                  # upgrade from outside Herdr; the server keeps its panes
-herdr status                            # versions; server_binary_stale is fine until the next restart
-herdr integration status                # after every upgrade: reinstall anything outdated
-agents herdr                            # tab names and sidebar roll-ups: each tab's label and whose it is
-agents herdr reset [TAB_ID]             # tabs a sync named get their number back, or one tab back to auto-naming
-```
-
-A server a systemd unit runs upgrades with `tuidev update --packages`, never `--handoff` ([agent-workflows.md](agent-workflows.md#herdr-which-agent-needs-you---pack-herdr)).
 
 ## tmux (`--pack tmux`)
 
@@ -159,7 +110,7 @@ tmux turns `.` and `:` in session names into `_`. A window whose agent rings the
 | `Right` (or `End`) | Accept the grey suggestion (zsh-autosuggestions) |
 | `Tab` | Complete; a second `Tab` opens the menu, where `Tab` / `Shift+Tab` (or the arrows) go forward / back |
 | `Up` / `Down` | History entries that start with what you have typed |
-| `Ctrl+r` | atuin history search (zsh's own if atuin is absent) |
+| `Ctrl+r` | fzf history search (or atuin if installed) |
 | `Ctrl+t` / `Alt+c` | fzf: insert a file / cd into a directory |
 | `Ctrl+a`* / `Ctrl+e` | Start / end of line (*press `Ctrl+a` twice inside tmux) |
 | `Ctrl+u` / `Ctrl+k` / `Ctrl+w` | Delete to start / to end / previous word |
@@ -175,13 +126,9 @@ Emacs keymap; put `bindkey -v` in `~/.zshrc.local` for vi mode (and, with `--sug
 | `ll`, `la`, `lt` | `eza` long, all, tree (with git status) |
 | `tree` | `eza --tree` for a bare `tree` at a terminal; with any argument (`tree -L 2`, `-d`, `-I`) or in a pipe, the real `tree` when it is installed (eza only stands in when it is not) |
 | `cd DIR`, `z WORDS`, `zi` | The shell's own `cd`; zoxide's jump; zoxide's pick from a list ([below](#moving-between-directories)) |
-| `v`, `vi`, `vim` | `nvim` (`--pack nvim`) |
 | `gs` `ga` `gc` `gp` `gl` `gd` `gco` `gb` | `git status` / `add` / `commit` / `push` / `pull` / `diff` / `checkout` / `branch` |
-| `lg` | `lazygit` (`--extras`) |
-| `hunk diff`, `hunk show` | Review the working tree or a commit (`--pack hunk`); `--watch` reloads |
 | `fcd`, `fif TEXT`, `fshow` | fzf: cd into a directory / grep files / browse commits |
 | `mkcd DIR` | mkdir and cd |
-| `md`, `mdp FILE`, `help CMD`, `loc`, `bench CMD` | glow, tldr, tokei, hyperfine (`--extras`) |
 | `ts-status`, `ts-ip` | Tailscale status and address |
 | `remote-status` | `tuidev remote-status`: SSH, Tailscale and tmux, without sudo |
 | `tui-update` | `tuidev update` |
@@ -265,7 +212,6 @@ Setup, instruction files and agent teams: [agent-workflows.md](agent-workflows.m
 | `sbx --profile standard -- CMD` | Also TCP 80, 22 and 9418 (package mirrors, git over ssh) |
 | `sbx --profile off -- CMD` | No sandbox |
 | `sbx --project DIR -- CMD` | Writable project directory (default: `$PWD`) |
-| `sbx --allow-herdr -- CMD` | `strict`, plus the Herdr socket |
 | `sbx --dry-run -- CMD` | Print the `sandbox-exec` command without running it |
 | `sbx -- claude --settings '{"sandbox":{"enabled":false}}'` | Claude Code under `sbx` instead of its own sandbox (Seatbelt doesn't nest) |
 | `make sbx-test` (in a clone) | Check that the project is readable and `~/.ssh` is denied |
@@ -286,47 +232,15 @@ Setup, instruction files and agent teams: [agent-workflows.md](agent-workflows.m
 
 Details: [secrets.md](secrets.md).
 
-## macOS hotkeys (desktop profile)
+## macOS hotkeys (`--pack ui`)
 
 | Keys | Action |
 |------|--------|
-| `Ctrl+Alt+←` / `→` / `↑` / `↓` | Snap window to a half (Rectangle) |
-| `Ctrl+Alt+Return` | Maximize (Rectangle) |
-| `Cmd+P` | Ghostty, with `--pack herdr` only: the tuidev palette in Herdr. It types `ctrl+b a`, so outside Herdr the program in front gets a literal `Ctrl+b` (readline: cursor left; Claude Code: run in the background) and an `a` |
 | `Ctrl+Shift+T` / `W` / `D` / `N` / `C` / `V` | Ghostty: new tab / close / split / new window / copy / paste (beside its macOS defaults) |
 
-Two Ghostty keys are yours to decide, in `~/.config/ghostty/config`, outside tuidev's blocks (`Cmd+Shift+,` reloads it):
+One Ghostty key is yours to decide, in `~/.config/ghostty/config`, outside tuidev's block (`Cmd+Shift+,` reloads it):
 
-- `keybind = cmd+p=unbind` turns `Cmd+P` off, if you also run agents in Ghostty outside Herdr; the next update then leaves tuidev's `Cmd+P` block out. Without `--pack herdr`, `keybind = cmd+p=text:\x02a` binds it.
 - `keybind = global:ctrl+grave_accent=toggle_quick_terminal` gives ``Ctrl+` `` Ghostty's quick terminal, a dropdown terminal from any app. tuidev does not bind it: a global key is taken from every other app, and ``Ctrl+` `` is VS Code's toggle-terminal key. Pick another key if you use both.
-
-## Neovim (`--pack nvim`)
-
-| Keys | Action |
-|------|--------|
-| `Space Space` / `Space f f` | Find files |
-| `Space /` | Grep the project |
-| `Space ,` / `Space f r` | Buffers / recent files |
-| `Space e` | File explorer |
-| `Space g g` | lazygit |
-| `g d` / `g r` / `K` | Definition / references / hover |
-| `Space c a` / `Space c r` / `Space c f` | Code action / rename / format |
-| `Ctrl+/` | Floating terminal |
-
-The full guide: [nvim.md](nvim.md).
-
-## Vim (`--pack vim`)
-
-| Keys | Action |
-|------|--------|
-| `Space Space` | Find files (fzf) |
-| `Space /` / `Space *` | Grep the project / the word under the cursor (ripgrep, into quickfix) |
-| `Space b` / `Space r` | Buffers / recent files |
-| `Space e` | netrw file explorer |
-| `gcc` / `gc{motion}` | Toggle comment |
-| `]q` / `[q`, `]b` / `[b` | Next/previous quickfix entry, buffer |
-
-The full guide: [vim.md](vim.md).
 
 ## Theming
 
@@ -337,7 +251,7 @@ tuidev theme show tokyo-night  # palette swatches
 tuidev theme apply tokyo-night --dry-run
 ```
 
-Written to Ghostty, Starship, Herdr (once its config exists) and tmux (with `--pack tmux`). Details: [theming.md](theming.md).
+Written as four snippets: tmux (`~/.config/tmux/theme.conf`), Ghostty (`~/.config/ghostty/config`), Starship (`~/.config/starship.toml`), and fzf + glow (`~/.config/tuidev/shell.d/theme.zsh`). Details: [theming.md](theming.md).
 
 ## Bundles (standalone one-line installs)
 
@@ -345,8 +259,7 @@ Written to Ghostty, Starship, Herdr (once its config exists) and tmux (with `--p
 curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/care.sh | bash    # monitoring + cooling (untouched shell)
 curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/guard.sh | bash   # sandbox + secret + ai-clis + release-age + ci
 curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/server.sh | bash  # remote + sandbox + tmux + monitoring
-curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/shell.sh | bash   # core + ui (modern zsh + Ghostty)
-tuidev add fleet                                                                     # opt-in: monitoring + herdr + herdr-core + orchestration
+curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/shell.sh | bash   # core + ui + fnm
 ```
 
 ## Makefile
@@ -354,9 +267,10 @@ tuidev add fleet                                                                
 In a clone. The first rows have a `tuidev` twin above.
 
 ```bash
-make install-dry PROFILE=desktop   # preview an install
-make check                         # health check for the installed profile
-make test                          # tests for the installed profile (test-core / test-ui / test-all)
+make install-care | install-guard | install-server | install-shell
+make install-dry BUNDLE=care       # preview an install
+make check                         # health check for the installed bundles/packs
+make test                          # tests for the installed packs (test-core / test-ui / test-all)
 make update-check / make update    # preview / apply updates (update-all is non-interactive)
 make update-migrations             # pending one-shot migrations only
 make update-security               # Tailscale, SSH permissions, Seatbelt drift
@@ -364,7 +278,7 @@ make perf | perf-fix               # performance audit; --fix asks per fix: SAFE
 make disk | disk-fix | disk-agent  # what dev tools left on disk; SAFE cache commands, then CONFIRM cleanups (typed yes, one at a time); a prompt for an agent CLI
 make mem | tune                    # the memory guard and leftover processes; all three audits in one run
 make lint                          # shellcheck every shell script
-make validate-configs              # JSON / TOML / Lua / shell syntax
+make validate-configs              # JSON / TOML / shell syntax
 make test-lib                      # unit harnesses
 make check-links                   # relative links in every tracked .md
 make check-paths                   # no hardcoded user paths or personal hosts

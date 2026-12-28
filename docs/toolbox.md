@@ -4,7 +4,7 @@ Every tool tuidev installs, what it is for, why it beats the default, and how an
 
 ## At a glance
 
-What `--profile full` puts on a machine, by what it replaces. The [tables below](#the-tools) have the detail.
+What the four v4 bundles (`care`, `guard`, `server`, `shell`) and optional `sandbox-container` pack put on a machine, by what they replace. The [tables below](#the-tools) have the detail.
 
 **[Search and files](#search-and-files)**
 
@@ -14,37 +14,30 @@ What `--profile full` puts on a machine, by what it replaces. The [tables below]
 - `bat` replaces `cat`: syntax highlighting, line numbers and git change marks.
 - `eza` replaces `ls` and `tree`: a git status column, icons and a tree view (`ll`, `la`, `lt`).
 - `zoxide` replaces long `cd` paths: `z api` jumps to the directory you use most and prints where it went. `cd` itself stays `cd`.
-- `broot` and `dust` replace `tree` and `du` with output you can read.
 
 **[Git and review](#git-and-review)**
 
 - `delta` is git's pager: diffs with syntax highlighting and the changed words marked.
 - `gh` handles PRs, reviews and CI logs from the terminal.
-- `lazygit` (`lg`) stages hunks, rebases and stashes in one screen.
 - Git gets better defaults: histogram diffs, `zdiff3` conflicts, `rerere`, a remote set up on first push, prune on fetch.
 
 **[CI and secrets](#ci-and-secrets)**
 
 - `actionlint` lints GitHub Actions workflows, `zizmor` audits them for security problems, and `betterleaks` scans for committed secrets. Agents run them before a commit.
 
-**[Data, HTTP and quality](#data-http-and-quality)**
+**[Data and quality](#data-and-quality)**
 
 - `jq` and `yq` query JSON and YAML instead of grepping them.
 - `shellcheck` catches shell script bugs before they run.
-- `xh` replaces `curl` for APIs, with formatted JSON.
-- `hyperfine` benchmarks a command properly (`bench CMD`).
-- `procs`, `tokei`, `tealdeer` and `glow` replace `ps`, `cloc`, `man` and a Markdown preview.
 
 **[Languages](#languages)**
 
-- `uv` replaces pyenv, virtualenv, pip and pipx with one binary.
+- `fnm` (`--pack fnm`, included in `shell`) switches Node per `.nvmrc` without nvm's startup cost.
 
 **[Shell, sessions and machines](#shell-sessions-and-machines)**
 
-- Ghostty, zsh with autosuggestions and syntax highlighting, and a Starship prompt.
-- `atuin` gives searchable shell history on Ctrl-R.
-- `tmux` keeps sessions alive: `t NAME` attaches or creates.
-- Herdr shows every agent across machines as working, blocked or done.
+- Ghostty (`--pack ui`), zsh with autosuggestions and syntax highlighting, and a Starship prompt (`--pack core`).
+- `tmux` (`--pack tmux`) keeps sessions alive: `t NAME` attaches or creates.
 
 **[Monitoring and agents](#tuidevs-own-commands)**
 
@@ -52,9 +45,9 @@ What `--profile full` puts on a machine, by what it replaces. The [tables below]
 - `agents` shows who needs you, what sessions left running, and where the CPU, the memory and the tokens went.
 - `sbx -- CMD` runs anything with no access to your credentials.
 - `mcp-lazy` starts an MCP server on its first use, not once per session.
-- Fans that keep an Apple Silicon MacBook cool to the touch, a 3-day minimum age for new package releases, and subagents on the cheapest model that works.
+- Apple Silicon fans (`cooling`), a 3-day minimum age for new package releases (`release-age`), and `secret` in the OS store.
 
-**Also in `full`:** `fnm` (Node versions), `hunk` (a review-first diff viewer), Neovim, Vim, Herdr's phone app (`herdr-core`) and the container sandbox. On a smaller profile each is a `--pack NAME` away. See [profiles.md](profiles.md).
+**Also available:** `--pack sandbox-container` (Tier 2 container sandbox). See [profiles.md](profiles.md).
 
 At your prompt, `cat`, `ls` and `top` run the modern tools. An agent, a pipe or a script gets the real commands, so the flags they already use keep working ([why](#how-agents-know-which-tool-to-use)).
 
@@ -69,9 +62,9 @@ So every tool here is picked for one of three roles, and the setup keeps them ap
 
 | Role | Tools | Rule |
 |------|-------|------|
-| **Both** | `rg`, `fd`, `jq`, `yq`, `git`, `gh`, `shellcheck`, `uv`, `hyperfine`, `actionlint`, `zizmor`, `betterleaks` | Scriptable, stable flags, quiet output. Agents call them by their own names. |
-| **Yours** | `bat`, `eza`, `fzf`, `zoxide`, `delta`, `atuin`, `lazygit`, `btm`, `broot`, `glow`, `tokei`, `xh`, Starship | Interactive or decorative. They never stand between an agent and the command it typed. |
-| **About agents** | `agents`, Herdr, `sbx`, `mcp-lazy`, `notify.sh`, `hunk` | They watch, confine or review what agents do. |
+| **Both** | `rg`, `fd`, `jq`, `yq`, `git`, `gh`, `shellcheck`, `actionlint`, `zizmor`, `betterleaks`, `fnm` | Scriptable, stable flags, quiet output. Agents call them by their own names. |
+| **Yours** | `bat`, `eza`, `fzf`, `zoxide`, `delta`, `btm`, Starship | Interactive or decorative. They never stand between an agent and the command it typed. |
+| **About agents** | `agents`, `sbx`, `secret`, `mcp-lazy`, `notify.sh` | They watch, confine, or supply what agents need. |
 
 ## The tools
 
@@ -85,7 +78,6 @@ So every tool here is picked for one of three roles, and the setup keeps them ap
 | [bat](https://github.com/sharkdp/bat) | `cat`, `less` | Syntax highlighting, line numbers and git change marks. | Yours: `cat FILE` at a terminal runs it. |
 | [eza](https://github.com/eza-community/eza) | `ls`, `tree` | A git status column, icons, and a tree view. | Yours: `ls`, `ll`, `la`, `lt`. |
 | [zoxide](https://github.com/ajeetdsouza/zoxide) | `cd` with long paths | Jumps to the directory you use most that matches a few letters, and prints it. | Yours: `z api`, `zi` to pick. `cd` is never zoxide: it goes where you say or fails. [How they differ](CHEATSHEET.md#moving-between-directories). |
-| [broot](https://github.com/Canop/broot), [dust](https://github.com/bootandy/dust) (extras) | `tree`, `du` | A navigable tree, and disk use you can read at a glance. | Yours. They keep their own names. |
 
 ### Git and review
 
@@ -94,8 +86,6 @@ So every tool here is picked for one of three roles, and the setup keeps them ap
 | git, with [tuidev's defaults](profiles.md#git-defaults) | git's defaults | `histogram` diffs, `zdiff3` conflicts, `rerere`, `autoSquash`, `push.autoSetupRemote`, `fetch.prune`: fewer surprises for you and for an agent that reads a conflict. Only keys you have not set. | Both. Git writes from an agent ask first (`--pack ai-clis`). |
 | [delta](https://github.com/dandavison/delta) | git's pager | Diffs with syntax highlighting and the changed words marked. | Yours. It is a pager, so an agent's `git diff` (not a terminal) still gets a plain patch. |
 | [gh](https://cli.github.com) | the GitHub website | PRs, reviews and CI logs without leaving the terminal. | Both. `gh pr view`, `gh run view` and their `list` forms are allowed for agents; `gh pr create`, `merge`, `release` and `api` ask. |
-| [lazygit](https://github.com/jesseduffield/lazygit) (extras) | `git add -p` by hand | Staging hunks, rebases and stashes in one screen. | Yours: `lg`, or `Ctrl+a g` in tmux. |
-| [hunk](https://hunk.dev) (`--pack hunk`) | scrolling a long `git diff` | A review-first viewer for a change set an agent wrote, with `--watch` while it works. | Yours. |
 
 ### CI and secrets
 
@@ -105,33 +95,27 @@ So every tool here is picked for one of three roles, and the setup keeps them ap
 | [zizmor](https://github.com/zizmorcore/zizmor) (`--pack ci`) | reading a workflow for injection by eye | Audits workflows for script injection, over-broad `permissions` and actions pinned to a tag instead of a commit. | Both: `zizmor .github/workflows`. |
 | [betterleaks](https://github.com/betterleaks/betterleaks) (`--pack ci`) | hoping no key was committed | Scans the working tree and git history for secrets, and reads a repo's `.gitleaks.toml`. Agents commit code, and a pushed key is already leaked. | Both: `betterleaks git` before a push. |
 
-### Data, HTTP and quality
+### Data and quality
 
 | Tool | Instead of | Why it is here | How it is used |
 |------|-----------|----------------|----------------|
 | [jq](https://jqlang.org), [yq](https://github.com/mikefarah/yq) | `grep` and `sed` over JSON and YAML | A query reads the structure, so it does not break when the formatting changes. | Both. `jq` is allowed for agents; `agents json | jq` is how other tools read agent state. |
 | [shellcheck](https://www.shellcheck.net) | finding the bug at run time | Catches unquoted variables, wrong tests and unportable syntax in shell scripts. Agents write a lot of shell. | Both; allowed for agents. |
-| [xh](https://github.com/ducaale/xh) (extras) | `curl` with flags | `xh :3000/health` prints formatted, colored JSON. | Yours. Agents keep to `curl`. |
-| [hyperfine](https://github.com/sharkdp/hyperfine) (extras) | `time`, once | Runs a command many times, with warm-up, and reports the spread. "Is it faster?" gets a number. | Both: `bench CMD`. |
-| [procs](https://github.com/dalance/procs), [tokei](https://github.com/XAMPPRocky/tokei), [tealdeer](https://github.com/tealdeer-rs/tealdeer), [glow](https://github.com/charmbracelet/glow) (extras) | `ps`, `cloc`, `man`, a Markdown preview | Simpler syntax and faster answers. | Yours (`help CMD`, `md FILE`, `loc`). `tokei` is scriptable, but agents keep to `wc`. |
 
 ### Languages
 
 | Tool | Instead of | Why it is here | How it is used |
 |------|-----------|----------------|----------------|
-| [uv](https://docs.astral.sh/uv/) (extras) | pyenv, virtualenv, pip, pipx | One binary for Python versions, venvs, lockfiles and tools. It links packages from one cache instead of copying them into every venv, which is what makes a venv per worktree cheap. | Both: `uv sync`, `uv run`, `uvx TOOL`. `tuidev update --packages` patches uv and the Pythons it manages. |
 | [fnm](https://github.com/Schniz/fnm) (`--pack fnm`) | nvm | Switches Node per `.nvmrc` on `cd`, without nvm's shell start-up cost. | Both. Agents never edit `PATH` for Node. `tuidev update --packages` keeps each installed major on its latest patch. |
 
 ### Shell, sessions and machines
 
 | Tool | Why it is here |
 |------|----------------|
-| [Ghostty](https://ghostty.org) | A fast native terminal with tabs and splits, the one tuidev's features are checked on first. |
-| zsh with autosuggestions, syntax highlighting and completions; [Starship](https://starship.rs) | A shell that shows the branch, the exit status and the command you are about to repeat. One [palette](theming.md) colors Ghostty, tmux and Starship. It also says whether a project pins its runtime version ([below](#version-pins-in-the-prompt)). |
-| [atuin](https://atuin.sh) (extras) | History you can search by directory and exit code. Its database is on the credential deny list, so agents cannot read what you typed. |
+| [Ghostty](https://ghostty.org) | A fast native terminal with tabs and splits, configured by `--pack ui`. |
+| zsh with autosuggestions, syntax highlighting and completions; [Starship](https://starship.rs) | A shell that shows the branch, the exit status and the command you are about to repeat. One [palette](theming.md) colors Ghostty, tmux, Starship, and fzf + glow. It also says whether a project pins its runtime version ([below](#version-pins-in-the-prompt)). |
 | [tmux](https://github.com/tmux/tmux) (`--pack tmux`) | Sessions that outlive a dropped connection: `t NAME` attaches or creates. |
-| [Herdr](https://herdr.dev) (`--pack herdr`) | A runtime that knows which pane is an agent and whether it is working, blocked or done, across machines. |
-| Tailscale, mosh, SSH config (`--remote`) | An always-on box you reach from a laptop or a phone. See [remote.md](remote.md). |
+| Tailscale, mosh, SSH config (`--pack remote`) | An always-on box you reach from a laptop or a phone. See [remote.md](remote.md). |
 
 #### Version pins in the prompt
 
@@ -168,7 +152,7 @@ The marks need Starship 1.14 or later and a [Nerd Font](https://www.nerdfonts.co
 | [`agents why PID`](agent-workflows.md#flagged-is-it-safe-to-stop) | Why is this process flagged, and on what evidence? |
 | [`agents report`](agent-workflows.md#history-and-agents-report) | What should I change? Top insights first, then runs, waste, tokens, waits and denials. |
 | [`agents mem`](agent-workflows.md#memory-guard-agents-mem), [`agents cool`](agent-workflows.md#fans---pack-cooling) | Who holds the memory, and what did the guard stop? How hard do the fans work? |
-| [`agents map`](remote.md#remote-feels-local-ports-links-and-files), [`agents forward`](remote.md#remote-feels-local-ports-links-and-files) | What runs on each of my machines, and how do I stop it? How do I open another machine's dev server here? |
+| [`agents map`](remote.md#remote-hosts-ports-and-forwards), [`agents forward`](remote.md#remote-hosts-ports-and-forwards) | What runs on each of my machines, and how do I stop it? How do I open another machine's dev server here? |
 | [`secret`](secrets.md) | Where do my API tokens live, so a command gets one and every agent I start does not? |
 | [`sbx -- CMD`](sandboxing.md#sbx-the-general-purpose-tool) | Run anything with no access to credentials and no writes outside the project. |
 | [`mcp-lazy`](agent-workflows.md#mcp-servers-by-name) | Start an MCP server on its first tool call instead of once per session. |
@@ -187,7 +171,7 @@ Not by a long list of instructions. Every line in an instruction file is loaded 
 
 3. **The easy path is the good path.** `rg`, `jq`, `shellcheck` and the read-only `gh` commands are on Claude Code's allow list, so they run without a prompt. Git and gh writes ask. Credential paths are denied to the sandbox. An agent that takes the path with no prompts is using the right tools.
 
-4. **A few lines it cannot guess.** The [`AGENTS.md` template](../templates/AGENTS_TEMPLATE.md) has one Environment section for your projects: which tools are scriptable, which are TUIs for the human, where long-running processes go, how Node and worktrees work here. The `orchestration` pack adds six rules, none of them a tool list: leave work uncommitted, don't poll in a sleep loop, stop what you start. Its subagent definitions put search and command runs on the cheapest model and review on a top one ([orchestration.md](orchestration.md)).
+4. **A few lines it cannot guess.** The [`AGENTS.md` template](../templates/AGENTS_TEMPLATE.md) has one Environment section for your projects: which tools are scriptable, which are TUIs for the human, where long-running processes go, and how Node and worktrees work here.
 
 5. **The machine corrects what instructions miss.** Hooks stop the background commands a subagent left running. The memory guard stops a runaway test. And `agents report` reads what your agents did, not what they were told: `--view denials` lists the commands you or auto mode keep refusing, `--view context` the MCP servers and skills every session loads and never uses, `--view waste` the duplicate test runs and stuck loops, each with the one thing to change.
 
@@ -200,12 +184,11 @@ The tools above serve one loop. Each step has a default that works on both syste
 | Step | Practice | With |
 |------|----------|------|
 | **Confine** | Agents run in a sandbox by default: writes to the project only, and no reads of your credentials. | Claude Code's and Codex's own sandboxes (`--pack ai-clis`); `sbx` on macOS; a container for the rest ([sandboxing.md](sandboxing.md)) |
-| **Isolate** | One git worktree per parallel task, never a shared dirty index. | `claude -w NAME`, subagent `isolation: worktree`, the `delegation` skill |
-| **Route** | Search and command runs on the cheapest model, review on a top one. | `--pack orchestration` |
-| **Keep it running** | Work that must outlive the lid runs on a box that stays on. | tmux or Herdr on a `--profile remote` machine |
-| **Watch** | One place says who is blocked, on which machine. | Herdr's sidebar, `agents`, the menu bar, `notify.sh` |
-| **Verify** | Done means the checks ran. | The definition of done in `AGENTS.md`; `hyperfine` when the claim is "faster" |
-| **Review** | A person reads the diff before it is committed. | `hunk`, `delta`, `lazygit`, the git and gh ask rules |
+| **Isolate** | One git worktree per parallel task, never a shared dirty index. | `claude -w NAME`, subagent `isolation: worktree` |
+| **Keep it running** | Work that must outlive the lid runs on a box that stays on. | `tmux` on a `--bundle server` machine |
+| **Watch** | One place says who is blocked, on which machine. | `agents`, the menu bar, `notify.sh` |
+| **Verify** | Done means the checks ran. | The definition of done in `AGENTS.md` |
+| **Review** | A person reads the diff before it is committed. | `delta`, the git and gh ask rules |
 | **Clean up** | What a session started is stopped when it ends, with evidence for the rest. | Cleanup hooks, `agents why`, `agents reap` |
 | **Stay current and safe** | Updates are one command, and a release younger than three days does not install. | `tuidev update`, `--pack release-age` |
 | **Keep the machine fast** | The OS does not index, back up or scan what agents churn. | [performance.md](performance.md) |

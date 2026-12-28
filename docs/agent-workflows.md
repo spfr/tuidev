@@ -1,24 +1,23 @@
 # Agent Workflows
 
-See everything your agents do: which one needs you, what each one runs, what it left behind, what it costs, and whether it is safe to stop. This doc covers running Claude Code and Codex with tuidev, Herdr's sidebar, the `agents` command with its board and menu bar, cleanup, memory, history, hooks and notifications. It all reads files on your machine and sends nothing anywhere. Running agents on other machines and from your phone is the other half: [remote.md](remote.md).
+See everything your agents do: which one needs you, what each one runs, what it left behind, what it costs, and whether it is safe to stop. This doc covers running Claude Code and Codex with tuidev, the `agents` command and its menu bar, cleanup, memory, fans, history, hooks, and notifications. It all reads files on your machine and sends nothing anywhere. Running agents on other machines is the other half: [remote.md](remote.md).
 
-**Your editor is a GUI; the terminal runs agents.** Run `claude` or `codex` in a Herdr pane (the `full` profile, the first choice when you install on a Mac) so one sidebar shows which agent needs you, or in a plain Ghostty tab, and review the diff in VS Code or Cursor. tmux is for a box that stays on.
+**Your editor is a GUI; the terminal or desktop app runs agents.** Run `claude` or `codex` in Claude Desktop, Codex App, Antigravity, Ghostty, or `tmux` (`--bundle server` for headless boxes), and review the diff in VS Code or Cursor.
 
 ## At a glance
 
-<a id="control-plane"></a><a id="remote-control-from-a-phone"></a>A fleet of agents is an attention queue, not a wall of panes. Look at an agent when it needs you.
+<a id="control-plane"></a><a id="remote-control-from-a-phone"></a>Look at an agent when it needs you.
 
 | Need | Tool |
 |------|------|
-| A quick local session | A Ghostty tab: `claude` or `codex` |
-| One durable task over SSH or mosh | tmux (`--pack tmux`): `t [NAME]`, prefix `Ctrl+a` |
+| A quick local session | A Ghostty tab or desktop app: `claude` or `codex` |
+| One durable task over SSH or mosh | `tmux` (`--pack tmux`, in `--bundle server`): `t [NAME]`, prefix `Ctrl+a` |
 | Parallel agents on one repo | [Worktrees](#worktree-per-agent): `claude -w NAME`, or a subagent with `isolation: worktree` |
 | Sessions that run with the terminal closed | [Background sessions](#background-sessions): `claude --bg`, `claude agents` |
-| Many agents: which one is blocked? | [Herdr](#herdr-which-agent-needs-you---pack-herdr) (`--pack herdr`, prefix `Ctrl+b`) |
-| What runs, what leaked, what it costs | [`agents`](#what-runs-agents---pack-monitoring) (`--pack monitoring`), its board and a menu bar on macOS |
-| Steer one agent from your phone | The CLI's own remote control, or Herdr's phone app: [remote.md](remote.md#steer-one-agent-from-your-phone) |
+| What runs, what leaked, what it costs | [`agents`](#what-runs-agents---pack-monitoring) (`--pack monitoring`, in `--bundle care` and `--bundle server`) and the menu bar on macOS |
+| Steer one agent from your phone | The CLI's own remote control: [remote.md](remote.md#steer-one-agent-from-your-phone) |
 
-These tools don't replace each other: tmux doesn't know agent state, and Herdr doesn't replace a Ghostty tab. Work that must outlive a laptop lid belongs on an always-on machine ([remote.md](remote.md)).
+Work that must outlive a laptop lid belongs on an always-on machine ([remote.md](remote.md)).
 
 ## AI CLIs
 
@@ -38,8 +37,6 @@ The pack installs configs, not the CLIs, which update themselves. Both run as pl
 - **Hooks and a status line** for notifications, waits, cleanup and the menu bar: [Claude Code hooks](#claude-code-hooks).
 
 **Shipped Codex policy:** `sandbox_mode = "workspace-write"`, `approval_policy = "on-request"`, network off, `file_opener = "vscode"`, an unpinned model, the same 4 GB Node heap (`shell_environment_policy.set`), the same token names removed from its commands (`shell_environment_policy.filters`), and `~/.codex/rules/tuidev.rules`, which makes the same git and gh writes prompt. Plain Codex can still read credential paths: `workspace-write` limits writes and network, not reads ([sandboxing.md](sandboxing.md)).
-
-Tiered subagents, a delegation skill and one policy for both CLIs are the `orchestration` pack: [orchestration.md](orchestration.md).
 
 **Editors.** Claude Code's `/ide` connects a running session to VS Code or Cursor, so diffs and selections show in the editor. Codex's `file_opener` (shipped as `vscode`; `cursor`, `vscode-insiders`, `windsurf` and `none` are commented in the config) picks the editor its file links open in.
 
@@ -90,141 +87,9 @@ Inside a session, `/bg` moves it to the background and `/fork` copies it into a 
 
 **Codex** starts a local background server for interactive sessions and creates sessions in worktrees by default; `/daemon` updates or restarts the server and `--no-daemon` bypasses it ([the daemon note](sandboxing.md#codex-background-server)).
 
-**Git and the ask rules.** Claude Code tells a background session to commit without asking, push the branch and open a draft PR when the task calls for it, never to push to `main`, force-push or merge, and lets your instructions win: `--pack orchestration`'s rules file says to leave work uncommitted until you ask. The shipped `ask` rules hold in a `claude --bg` session (checked on v2.1.284): it waits under `Needs input` on the `git commit` approval, which you answer from `claude agents` (Space, type, Enter) or after `claude attach ID`. An `allow` rule such as `Bash(git *)` of your own, or auto mode, lets it commit without asking.
+**Git and the ask rules.** Claude Code tells a background session to commit without asking, push the branch and open a draft PR when the task calls for it, never to push to `main`, force-push or merge, and lets your instructions win. The shipped `ask` rules hold in a `claude --bg` session (checked on v2.1.284): it waits under `Needs input` on the `git commit` approval, which you answer from `claude agents` (Space, type, Enter) or after `claude attach ID`. An `allow` rule such as `Bash(git *)` of your own, or auto mode, lets it commit without asking.
 
-`claude agents` is a queue for Claude sessions only. [Herdr](#herdr-which-agent-needs-you---pack-herdr) is the queue across CLIs and panes, and tmux keeps a terminal alive over SSH ([remote.md](remote.md)).
-
-## Herdr: which agent needs you (`--pack herdr`)
-
-<a id="fleet-attention--herdr---pack-herdr"></a>[Herdr](https://herdr.dev/) is an agent runtime: a server owns the terminals, clients attach and detach, and each pane holding an agent is marked `working`, `blocked`, `done` or `idle`. Its sidebar lists every agent on this machine and on the machines you saved, the blocked one first. Its CLI and socket API are the same surface, so agents can split panes, start each other and wait on a blocked peer.
-
-```bash
-tuidev install --pack herdr
-herdr                                 # attach; the first attach starts the server
-herdr machine add workbox             # save an SSH machine (interactive, once)
-herdr --machine workbox agent list    # scriptable, no TUI
-```
-
-<img src="assets/herdr.png" width="800" alt="Herdr with three machines in its sidebar, Local, devbox and workbox, and six agents across them, each marked working, blocked or done. The view shows devbox's api workspace, where an agent asks to allow git push origin fix-404.">
-
-<sub>This Mac and two Linux containers saved as SSH machines, with scripted agent stand-ins that report their state through `herdr pane report-agent`. How it is made: [docs/assets/tapes/README.md](assets/tapes/README.md#the-herdr-fleet).</sub>
-
-Herdr is in the `full` profile and is how you see which agent needs you; tmux (`--pack tmux`, also in `full` and `remote`) is for keeping a terminal alive over SSH on a box that stays on. Herdr's prefix is `Ctrl+b`, so it doesn't clash with tmux's `Ctrl+a`.
-
-**tuidev's keys in Herdr** (the `tuidev.link` plugin; the bindings are a managed block in `~/.config/herdr/config.toml`, and a binding of your own outside it wins):
-
-| Keys | Opens |
-|------|-------|
-| prefix+space | [The board](#the-board-every-session-one-screen) as a popup; prefix+shift+space as a tab |
-| prefix+a | The palette: everything tuidev can do here, searchable (`tuidev palette`) |
-| prefix+u | Updates: the installed release, the latest one, and one question before it updates ([updating.md](updating.md#hearing-about-a-new-release)) |
-| prefix+m | [The map](remote.md#remote-feels-local-ports-links-and-files): what runs where, on every machine |
-| prefix+shift+o | The ports popup (`agents ports --pick`) |
-
-The palette's rows follow what is installed (no `agents` rows without `--pack monitoring`); outside Herdr, `tuidev` alone opens the same list. When a newer release is out, Herdr shows one toast and the palette's first row is the update. In Ghostty, **Cmd+P** opens the palette in one press: the herdr pack adds `keybind = cmd+p=text:\x02a` to the Ghostty config tuidev manages (the ui pack's), in a managed block of its own, `tuidev-ghostty-herdr`. A machine without the herdr pack does not get the key, because it types Herdr's prefix: outside Herdr, `ctrl+b a` goes to whatever is in front (readline moves the cursor left, Claude Code takes `ctrl+b` as "run in the background"). If you also run agents in Ghostty outside Herdr, add `keybind = cmd+p=unbind` anywhere outside tuidev's blocks; the next `tuidev update` then leaves the block out. Inside Herdr, `Ctrl+b Ctrl+b` sends the program in the pane a literal `Ctrl+b`. The same trick binds any Herdr key: `keybind = cmd+shift+o=text:\x02o` runs prefix+o, which opens the pane the last notification came from.
-
-If prefix+a (`ctrl+b a`) or Cmd+P does nothing, run `tuidev check`: its Packs section says which link is missing and prints the `Fix:` for it. Herdr not installed (its download, checksum or platform failed: `tuidev install --pack herdr` tries again, and the install's warning says why), installed in a directory that isn't on your shell's PATH (a new terminal has it when that is `~/.local/bin`, which tuidev's `~/.zshrc` block adds; otherwise the `export PATH=…` line to add), the tuidev.link plugin not linked or disabled, Herdr with no prefix+a palette key in `~/.config/herdr/config.toml`, or a `prefix+a` of your own there (remove it, or point it at `tuidev.link.palette`), and on a Mac no `cmd+p=text:\x02a` in `~/.config/ghostty/config`. Every repair of the plugin or its key is the same command, `tuidev install --pack herdr` (a plugin that is only disabled: `herdr plugin enable tuidev.link`), run from a normal pane, not a tuidev popup (prefix+a, prefix+u): linking the plugin closes its own popups. A link that fails for a real reason keeps herdr's own first line in the install's warning, and fails the same way until that is dealt with (an older herdr may not read the plugin: `herdr --version`). A herdr too old for plugins is updated with `tuidev update --packages` when it is the release binary, replaced by the pack when it is Homebrew's, and updated the way it was installed otherwise. Ghostty reads its config when it starts: after a change, press Cmd+Shift+, in Ghostty. Without the `ui` pack tuidev writes no Ghostty config, so the check only notes where Cmd+P comes from. On Linux there is no Cmd+P; prefix+a is the key.
-
-Practices:
-
-1. **Never nest.** When `HERDR_ENV=1` you are inside a Herdr pane: use `herdr agent list` or the socket API, never the TUI.
-2. **The sidebar is the queue.** Don't tab through panes looking for a prompt. `ui.agent_panel_sort = "priority"` in your `[ui]` table puts the agents that need you first.
-3. **Detach, don't kill.** `Ctrl+b q` leaves agents running; `herdr server stop` ends them. Closing the shell that started the server doesn't stop it, so a script must use `herdr server stop` (or `SIGTERM`). A Mac restart keeps the sessions: Herdr saves before macOS closes apps.
-4. **Sleep-proof work lives on an always-on machine**, saved with `herdr machine add` or reached with `herdr --remote NODE`.
-5. **Upgrade live, with handoff.** The pack installs Herdr's release binary in `~/.local/bin`, which `herdr update` can update (Homebrew's refuses). `herdr update --handoff`, from a plain shell outside Herdr, or `tuidev update --packages`, installs the new binary and hands the running server's panes to a new server: shells and agents keep running. A newer client keeps using a compatible older server (`herdr status` reports `server_binary_stale`), and `tuidev check` warns while one runs; a restart is never required. Keep one `herdr` binary per machine. Herdr never hands over on its own: its version check only shows a notice (`[update] version_check = false` silences it).
-   - **From Homebrew:** `tuidev install --pack herdr` installs the release binary beside it; once no server runs Homebrew's binary, `brew uninstall herdr`.
-   - **Under a LaunchAgent**, a handoff needs `<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>` and `<key>AbandonProcessGroup</key><true/>`, or launchd restarts the old server every 10 seconds. `tuidev update --packages` checks for both and skips the handoff until they are set.
-   - **Under systemd**, hand over through the unit's own reload, never `herdr update --handoff` or `herdr --remote HOST --handoff`: systemd would stop the new server with the old one (the default `KillMode`) or lose track of it (`KillMode=process`). Give the unit an `ExecReload` that runs a wrapper you write, named `herdr-handoff`, which hands the panes over and reports the new server with `systemd-notify MAINPID=<pid>`, plus `NotifyAccess=exec` ([drop-in below](#sessions-and-devices)). `tuidev update --packages` then installs the binary itself (sha256 checked) and runs `systemctl --user reload` for each `herdr.service` and `herdr-session@*.service` on an older binary; a unit without the wrapper is skipped with a hint, and a failed reload names `journalctl --user -u UNIT`.
-6. **Links stay clickable.** Inside Herdr panes, tuidev's `.zshrc` exports `FORCE_HYPERLINK=1` (unless you set it), because Claude Code doesn't treat `TERM_PROGRAM=herdr` as hyperlink-capable; a pane opened before needs `exec zsh`. Herdr opens links on **Ctrl-click** (OSC 8 links and plain URLs; Cmd-click never reaches it). **Shift-Cmd-click** lets Ghostty handle the click, which also opens file paths. In saved-machine panes Herdr doesn't open OSC 8 links yet ([herdr#4447](https://github.com/herdrdev/herdr/issues/4447)); plain URLs work.
-7. **Reinstall integrations after upgrades.** Run `herdr integration install claude` (and `codex`) once; after an upgrade, `tuidev check` names the integrations `herdr integration status` reports `outdated`, with the commands to reinstall them.
-8. **Start the server from a login shell.** Integrations read the server's `PATH`, and a server started by `brew services` or a non-interactive `ssh host herdr server` reports the CLIs as `not found`. On Linux use a systemd user unit with `ExecStart=/bin/bash -lc 'exec "$HOME/.local/bin/herdr" server'`; on a Mac, a LaunchAgent running `/bin/zsh -lc 'exec "$HOME/.local/bin/herdr" server'`.
-9. **Trim the logs when the server is down anyway.** `tuidev check` warns when `~/.config/herdr/herdr-*.log` passes 50 MB (`HERDR_LOG_WARN_MB`). Before the server's next start, run `cd ~/.config/herdr && for f in herdr*.log; do tail -n 2000 "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done`.
-
-### Tabs named after what runs in them
-
-With `--pack monitoring` beside `--pack herdr`, a tab bar of `1 2 3` reads `✳ API docs`, `✳ Fix login redirect`, `❯ myapp`:
-
-- **A tab** is named with its kind's [mark](#marks-by-kind-of-session), then the session's task title (Herdr's `terminal_title`), else the pane's directory, cut at 20 characters. In a tab with several panes an agent wins over shells, and the first agent in pane order names it, with `+N` for the others. A title that is only the CLI's name, a command line or a prompt doesn't count as a task.
-- **The sidebar** gets two rows per workspace and per agent, sized for Herdr's default 26 columns:
-
-  ```
-  × api · 2 blocked                 ✳ Rate-limit the API · 16:32
-    fix-404 · ✳2 ❯1                   blocked · api
-  ```
-
-  A workspace row has its name and, in red, how many of its agents are blocked; below, the branch and a mark and count per kind. An agent row has the tab's name, the machine when it is not `Local`, and when a state that waits on you began; below, the state in words and the workspace. When the tab's name doesn't describe the session, its own task title follows (`release · ✳ Ship the release`).
-
-  | Token | Row | Shows |
-  |---|---|---|
-  | `$tuidev_agents` | workspace | what runs there: `✳2 ❯1` (`claude:2 shell:1` with `AGENTS_GLYPHS=off`) |
-  | `$tuidev_need` | workspace | how many agents are blocked: `blocked`, `2 blocked`; nothing at none |
-  | `$tuidev_since` | agent | when a waiting state (blocked, done, idle) began: `16:32` today, `Mon` this week, `Nov 3` before; none until a sync has seen the state change |
-  | `$tuidev_session` | agent | the session's own task title, only when its tab's name doesn't say it |
-
-- **Your own rows.** The pack adds both layouts as a `tuidev-sidebar` block in `~/.config/herdr/config.toml`, kept current by `tuidev update --configs`. To restyle, copy the block (`configs/herdr/sidebar.toml`) above the markers, delete the block, and edit your copy: drop a token by deleting its entry, or style one with Herdr's inline styles (`{ token = "$tuidev_need", fg = "#f7768e", bold = true }`). If your config already sets `[ui.sidebar.spaces]` or `[ui.sidebar.agents]`, the block is not added, since a second table would stop Herdr reading the file. A token nothing reports disappears, so the rows work without `--pack monitoring` too.
-
-**Your names stay yours.** A sync renames only a tab still showing Herdr's number, or the name a sync gave it. A tab you (or a script, through `tab.rename`) renamed is never touched until `agents herdr reset TAB_ID` hands it back. `~/.config/tuidev/run/herdr-labels.tsv` remembers which tabs a sync named.
-
-**What keeps it current.** The `tuidev.link` plugin's event hooks run `agents herdr sync` when a tab, pane or agent comes, goes or moves, when an agent changes state, when you switch tabs and when the server starts; no daemon of its own. Herdr has no event for a title change alone, so the next event catches it, as does the menu bar's refresh on macOS (at most every 30 seconds). Each machine's server runs its own plugin and names its own tabs.
-
-```bash
-agents herdr              # each tab's label, whose it is, what a sync would make it; each workspace's roll-up
-agents herdr sync -n      # what a sync would change
-agents herdr reset        # every tab a sync named gets its number back; tokens and marks cleared
-agents herdr reset w1:t3  # that tab only, back to auto-naming (one you renamed too)
-```
-
-`AGENTS_HERDR_NAMES=0` in `agents.conf` turns it off (`agents herdr reset` then puts back what it set). `AGENTS_GLYPHS=off` keeps the names without the marks.
-
-### Agent detection overrides
-
-Herdr decides working, blocked or idle from each agent's screen, with rules it fetches per agent (its remote manifests). When those miss a screen an agent draws, the pack adds tuidev's own rules for it, from `configs/herdr/agent-detection/AGENT.rules.toml`. Today that is agy 1.5: its swarm approval banner (`worker needs approval for Bash … ctrl+k approve`, [herdr#5546](https://github.com/herdrdev/herdr/issues/5546)) and its compact permission dialogs (`↑/↓ Navigate` over `esc to cancel`, [herdr#6141](https://github.com/herdrdev/herdr/issues/6141)), which Herdr otherwise reads as idle.
-
-- **A local file replaces the remote manifest whole**, so `~/.config/herdr/agent-detection/agy.toml` is Herdr's cached remote manifest plus tuidev's rules. Both folders follow `XDG_CONFIG_HOME` and `XDG_STATE_HOME`, as Herdr's do, and every session, named ones included, reads the same file. A rule whose id the remote already has is left out.
-- **It follows the remote.** `tuidev install --pack herdr` and `tuidev update --configs` write it again when Herdr's remote version changes, and load it into every running session with `herdr --session NAME server reload-agent-manifests` (no restart). So do `tuidev update --packages` after it puts a new herdr in place, and `tuidev check --fix`. `tuidev check` warns when Herdr has a newer remote than the one it was built from. It also warns when Herdr has fetched a remote but tuidev's rules aren't in yet: a first install runs before that fetch.
-- **It heals on its own.** With the `monitoring` pack, the sampler looks every 5 minutes, reading files only: Herdr's remote manifests, the override's `# tuidev-remote-version:` line, and tuidev's rules. When the override is behind, or missing, it runs the same sync (`scripts/herdr_detection.sh`, from the installed release in `~/.local/share/tuidev/current` when there is one, else from the clone the profile's `repo=` names), with the same checks. It does this once per state, and again a day later if that state remains. While another tuidev install or update holds the lock, the script exits 75 without syncing; that is not counted as an attempt, so the sampler tries again at its next look 5 minutes on, not a day later. It does nothing on a machine without the herdr pack. The lock is held only for the sync itself (every `herdr` call in it is cut off after at most 10 to 30 seconds, with or without `timeout(1)`), after the sampler's file reads found a stale override.
-- **It goes away once Herdr catches up.** Each run first asks Herdr how its remote manifest alone reads the screen captures in `configs/herdr/agent-detection/fixtures/agy/`. When the remote reads every blocked one as blocked, tuidev removes its file. Before writing a new override, tuidev checks how Herdr reads the captures with it. If a `neg_*` capture would read as blocked, the file isn't written; the one already there stays. Both checks use `herdr agent explain --file` against a scratch `XDG_CONFIG_HOME`, which reads the manifests on disk. No running server is needed, and the one that runs is reloaded only after the real file changes.
-- **A file of yours wins.** tuidev only writes or removes a file whose first line is its `# tuidev-managed:` marker. To keep your own edits, delete that line. `tuidev uninstall` removes only marked files.
-
-The captures double as tests: a `neg_*.txt` must not read as blocked, and every other one must. `bash scripts/lib/test_herdr.sh` checks the sync with a stub. Where a real `herdr` and its cached remote agy manifest exist, it also renders the shipped rules on that remote and has Herdr read every capture.
-
-### Sessions and devices
-
-A Herdr **session** is one server with its own workspaces, panes and socket. Plain `herdr` attaches to `default`; `herdr --session NAME` (or `herdr session attach NAME`) starts or attaches a named one.
-
-- **Keep one session per machine** and split projects into workspaces, so every device lands in the same sidebar. Use a second session only for hard isolation.
-- **A saved machine points at one session on that host**, picked during `herdr machine add`. To switch, add it again and `herdr machine remove` the old entry.
-- **Every device reaches the same session**: from a laptop as a saved machine or `herdr --remote workbox --session NAME`; from a phone, over SSH ([remote.md](remote.md#iphone-and-ipad)).
-- **Inside a pane, `HERDR_SOCKET_PATH` wins over `HERDR_SESSION`.** Target another session with `HERDR_SOCKET_PATH=~/.config/herdr/sessions/NAME/herdr.sock herdr status` (`~/.config/herdr/herdr.sock` for `default`).
-- **Manage them** with `herdr session list`, `herdr session stop NAME` (kills its panes) and `herdr session delete NAME`. Agents with native resume (`claude --resume`, `codex resume`) pick up their conversations elsewhere.
-- **Supervise every session on an always-on machine**, or it won't come back after a reboot:
-
-  ```ini
-  # ~/.config/systemd/user/herdr.service
-  [Unit]
-  Description=Herdr agent runtime
-
-  [Service]
-  ExecStart=/bin/bash -lc 'exec "$HOME/.local/bin/herdr" server'
-  Restart=on-failure
-
-  [Install]
-  WantedBy=default.target
-  ```
-
-  For live upgrades, add a drop-in whose reload hands over (practice 5), and keep the default `KillMode`:
-
-  ```ini
-  # ~/.config/systemd/user/herdr.service.d/handoff.conf
-  [Service]
-  # Your herdr-handoff wrapper: hands the panes over, then systemd-notify MAINPID=<new server>.
-  ExecReload=%h/.local/bin/herdr-handoff
-  NotifyAccess=exec
-  ```
-
-  Enable it with `systemctl --user enable --now herdr.service`, and run `sudo loginctl enable-linger $USER` once so user units run without a login. A named session is the template `herdr-session@.service` with `Environment=HERDR_SESSION=%i`, the name `tuidev update --packages` looks for.
-
-`herdr machine add` installs the remote server after asking and never copies your config or secrets. `herdr machine status` checks saved machines without prompting; `herdr machine reconnect` finishes SSH authentication (MFA included); passphrase-protected keys need `ssh-add` first. Under `sbx --profile strict`, an agent reaches the Herdr socket, and Herdr sees the agent, only with `--allow-herdr` ([sandboxing.md](sandboxing.md#profiles)). Herdr's docs: <https://herdr.dev/docs/>.
+`claude agents` is a queue for Claude sessions only, and `tmux` keeps a terminal alive over SSH ([remote.md](remote.md)).
 
 ## What runs: `agents` (`--pack monitoring`)
 
@@ -242,7 +107,7 @@ agents show PID           # one process in detail (jump, peek and pick go with i
 agents reap -n            # what reap would stop: the stale trees whose verdict is "safe to stop"
 ```
 
-The board, the menu bar, `mem`, `report`, `limits`, `doctor` and `json` have sections of their own below. `agents --help` lists every command and option.
+The menu bar, `mem`, `report`, `limits`, `doctor` and `json` have sections of their own below. `agents --help` lists every command and option.
 
 Every command reads its arguments the same way:
 
@@ -271,15 +136,15 @@ cpu 27% · mem 59% free · thermal nominal · awake while agents run
 
 | State | Means | Comes from |
 |-------|-------|------------|
-| `▲` needs you | blocked: waiting for your answer | Herdr says `blocked`; outside Herdr, Claude Code's hooks. A notification names why (`permission`) |
-| `◆` to review | finished, not looked at, for under `AGENTS_PARKED_MIN` minutes (60) | Herdr says `done`; outside Herdr, the idle prompt's hook |
-| `●` running | working | Herdr says `working`; with neither Herdr nor a hook, a session running a command or using 3% of a core |
-| `○` parked | finished longer ago, or looked at and left | `done` past the threshold, or Herdr's `idle` |
-| `?` no signal | nothing says | No Herdr status and no hook, and nothing visible: Codex, `agy` or `grok` outside Herdr, Claude Code with `AGENTS_HISTORY=0` or no sample within the hour, or Herdr not answering. It keeps its own row, and counts as neither parked nor in the menu's title |
+| `▲` needs you | blocked: waiting for your answer | Claude Code's wait hooks, or desktop app status. A notification names why (`permission`) |
+| `◆` to review | finished, not looked at, for under `AGENTS_PARKED_MIN` minutes (60) | the idle prompt's hook, or desktop app status |
+| `●` running | working | running a command or using 3% of a core, or desktop app status |
+| `○` parked | finished longer ago, or looked at and left | `done` past the threshold |
+| `?` no signal | nothing says | No hook and nothing visible: Codex, `agy` or `grok` in a terminal with `AGENTS_HISTORY=0` or no sample within the hour. It keeps its own row, and counts as neither parked nor in the menu's title |
 
 Ages come from the once-a-minute samples (`waits.now` in the data directory), so they are good to about a minute; a session whose age can't be established stays to review rather than skip it on a guess. A flagged command shows under its session. Empty groups disappear. Below 72 columns the view folds to a narrow form without headers or the system line, and it never uses more than 80 columns. Without a UTF-8 locale the shapes are `^`, `*`, `o`, `.` and `?`.
 
-**Agents** are processes named `claude`, `codex`, `agy`, `grok` or `cursor-agent` (`AGENTS_NAMES`): one row per tree, with its project (the directory's name, or `repo/name` for a worktree under `.claude/worktrees/`), CPU, memory, children, cwd, listening ports and, under Herdr, its pane's status and task title. The pane is exact: `agents` reads `HERDR_PANE_ID` from each session's environment, so two sessions in one directory each get their own pane. Herdr's answer is cached for ten seconds in `~/.config/tuidev/run/`. The Codex app-server daemon (`codex app-server … --managed-daemon`) is long-lived by design: it gets a `daemon` row and is never stale.
+**Agents** are processes named `claude`, `codex`, `agy`, `grok` or `cursor-agent` (`AGENTS_NAMES`): one row per tree, with its project (the directory's name, or `repo/name` for a worktree under `.claude/worktrees/`), CPU, memory, children, cwd and listening ports. The Codex app-server daemon (`codex app-server … --managed-daemon`) is long-lived by design: it gets a `daemon` row and is never stale.
 
 **Desktop apps** (`AGENTS_DESKTOP=1`, the default) are monitored while active or recently finished (`To review` for 30 minutes, capped by `AGENTS_PARKED_MIN`) when their local data directories exist, and never fill `Parked` with old chat history:
 - **Codex Desktop:** active or recently finished rollout threads (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` whose `originator` is `Codex Desktop`, using inner turn `started_at`/`completed_at` timestamps and `UserMessage` prompts, excluding internal subagents and threads matching a live `codex` CLI directory) appear as watch-only entries in `agents`, `agents watch`, `agents ls`, `agents json`, and the SwiftBar menu (`working`, `done`, or recent `quiet`/`unknown`; Codex does not log pending approvals locally).
@@ -306,59 +171,11 @@ Each child of a session is one unit with its whole subtree's CPU and memory: an 
 
 For agent authors: Claude Code appends `[exited with code N]` as the last line of a background task's `.output` file, so a loop such as `until tail -1 "$F" | grep -qE '^(ok|FAIL)'` never ends once the task has finished. Match the exit line too (`grep -qE '^(ok|FAIL)|^\[exited with code'`), or cap the tries (`for i in $(seq 120); do …; sleep 5; done`).
 
-**Stale** means reparented to pid 1, yours, and either an agent helper (MCP servers, `npm exec` and npx, `caffeinate`: `AGENTS_ORPHAN_PATTERNS` in `lib/agents/config.sh`) or a dev server: a process that listens on a TCP port itself or through its children, started under `$HOME` (not `~/Library`), `$TMPDIR` or Claude Code's `/private/tmp/claude-UID` scratchpads. Never stale: anything that hosts a session (an agent, an interactive shell, a tmux, screen, zellij, Herdr or pm2 server), launchd jobs and systemd `.service` units, the Codex daemon and `agents`' own keep-awake holder. Stale detection works best on macOS: on Linux, orphans usually reparent to a `systemd --user` subreaper instead of pid 1, so they rarely look stale. `agents stale` lists only these.
+**Stale** means reparented to pid 1, yours, and either an agent helper (MCP servers, `npm exec` and npx, `caffeinate`: `AGENTS_ORPHAN_PATTERNS` in `lib/agents/config.sh`) or a dev server: a process that listens on a TCP port itself or through its children, started under `$HOME` (not `~/Library`), `$TMPDIR` or Claude Code's `/private/tmp/claude-UID` scratchpads. Never stale: anything that hosts a session (an agent, an interactive shell, a tmux, screen, zellij or pm2 server), launchd jobs and systemd `.service` units, the Codex daemon and `agents`' own keep-awake holder. Stale detection works best on macOS: on Linux, orphans usually reparent to a `systemd --user` subreaper instead of pid 1, so they rarely look stale. `agents stale` lists only these.
 
-**Hogs** are processes of any owner that average at least 50% CPU over their lifetime after 30 minutes and are still busy, or that use at least 90% for 3 minutes outside an agent tree (`AGENTS_HOG_PCT`, `AGENTS_HOG_MIN`, `AGENTS_HOG_NOW`, `AGENTS_HOG_SUSTAIN`, `AGENTS_HOG_TOP`). The check uses the CPU time a process really used, across `agents` runs (the menu's refreshes provide them), and a hog clears once it falls below half its threshold. A process in an agent tree past `AGENTS_MEM_WARN` of memory (a runaway test, a build) leads the hogs. One outside every agent tree that only holds that much (an IDE, a browser, Messages, a system service) is listed last and plainly, `Google Chrome (memory, outside agent sessions)`: it is not counted in `agents`' `! 1 hog` (alone it reads `2 holding memory: agents hogs`), turns nothing red, changes no title or icon, raises no warning on the board, keeps no refresh going and never gets a notification. A process out there that also burns CPU is a hog for its CPU. A background system service gets no stop hint: stopping it only restarts it. On Linux, `ps` reports only the lifetime average. `agents hogs` lists only these.
+**Hogs** are processes of any owner that average at least 50% CPU over their lifetime after 30 minutes and are still busy, or that use at least 90% for 3 minutes outside an agent tree (`AGENTS_HOG_PCT`, `AGENTS_HOG_MIN`, `AGENTS_HOG_NOW`, `AGENTS_HOG_SUSTAIN`, `AGENTS_HOG_TOP`). The check uses the CPU time a process really used, across `agents` runs (the menu's refreshes provide them), and a hog clears once it falls below half its threshold. A process in an agent tree past `AGENTS_MEM_WARN` of memory (a runaway test, a build) leads the hogs. One outside every agent tree that only holds that much (an IDE, a browser, Messages, a system service) is listed last and plainly, `Google Chrome (memory, outside agent sessions)`: it is not counted in `agents`' `! 1 hog` (alone it reads `2 holding memory: agents hogs`), turns nothing red, changes no title or icon, raises no warning, keeps no refresh going and never gets a notification. A process out there that also burns CPU is a hog for its CPU. A background system service gets no stop hint: stopping it only restarts it. On Linux, `ps` reports only the lifetime average. `agents hogs` lists only these.
 
 **Safety.** `kill`, `reap` and `term` refuse pid 1, `agents` itself and its parents, other users' processes (they print the `sudo kill` instead), system and session processes (anything under `/System/Library`, `/usr/libexec` or `/usr/sbin`, `loginwindow`, Finder, Dock, WindowServer, your terminal), and any process hosting a shell or an agent below it; apps in `/System/Applications` stay allowed. They refuse to run as root. Before every signal they re-check the process's start time, so a reused pid is never hit, and `PID@START` (from `json` or `tsv`) pins the exact process listed. A tree kill sends SIGTERM, then SIGKILL to what is left after `AGENTS_GRACE` seconds (3). Without a terminal they need `-y`.
-
-### The board: every session, one screen
-
-`agents` answers "who needs me" once. `agents board` is the same answer as a place: one list of every session on this machine and your others, to glance at from the pane you work in or to leave open. In Herdr it is **prefix+space**, a popup: enter goes to a session, esc puts you back. **prefix+shift+space** opens it as a tab, and returns to that tab while it is open.
-
-```bash
-agents board              # every session, by what you would do about it
-agents board workbox      # one machine's
-agents board | cat        # the list as text, without fzf
-```
-
-<img src="assets/board.gif" width="800" alt="agents board in a terminal: on the left the lens tabs, the counts, a warning line and three groups, Needs you, To review and Working, one session each; on the right the selected session's card with the last lines of its pane. The cursor moves through the three sessions, then tab switches the list to the Tree lens, with each session's commands under it.">
-
-The list has one line per session, grouped as **Needs you** (the longest wait first), **To review** and **Working**, with the parked folded into one line (`PARKED 2 · press . to show`). A line is the session's task title (else its project), what it does now, since when, its machine when there is more than one, and what runs under it (`+2 sub, 1 cmd`). With herdr-core installed, a session [Herdr's phone app](remote.md#herdrs-phone-app-agents-hc) reaches has a `☏` before its name (`@` without UTF-8). The header has the lens tabs, the counts, each CLI's fullest [usage limit](#usage-limits-agents-limits), and one line for what is wrong (a process past the memory warning, a hog, something left behind) while something is.
-
-The right-hand side (55% of the window) follows the cursor: why the session waits, its sub-agents and commands, the last lines of its pane (its output, without the agent's input box and status lines), then its branch, model, tokens and cost. `→` turns it to the **Trace**, what a Claude Code session did, newest at the bottom, up to 40 events:
-
-```text
-14:02  you     fix the flaky cache test
-14:04  edit    cache.ts, cache.test.ts
-14:05  run     pnpm test cache --run                  exit 1
-14:06  run     pnpm lint ×2
-14:07  agent   Explore: find the cache tests
-14:08  ask     Which cache?
-14:09  run     rm -rf build                           denied
-```
-
-The trace reads the last 4 MB of the transcript, and every character a terminal could act on is taken out. A Codex session has no trace (Pane shows its screen), and a session on another machine is read there.
-
-| Key | What it does |
-|-----|--------------|
-| `↑` `↓`, `j` `k` | move |
-| `enter`, double click | go to that session's pane (`agents jump`); on another machine, a look at its pane; on a sub-agent or command, its last lines or details |
-| `ctrl-p` | everything you can do: the row's actions first (with phone mirrors on, also its pane's mirror off or on), then the map, ports, memory, limits, runs and reports |
-| `tab`, `shift-tab`, `1` `2` `3` | the lens: Attention, Tree (sub-agents and commands under each session), Machines (a roll-up each) |
-| `←` `→` | the right-hand side: Card, Trace, Pane, Details (`agents show`) |
-| `space` | hide or show the right-hand side |
-| `.` | show the parked sessions |
-| `/` | find by typing; `esc` ends it |
-| `-` | back to the pane the board was opened over |
-| `ctrl-k` | stop the session or command under the cursor (`agents kill`, with its refusals and y/N, on its machine) |
-| `ctrl-r` | reload |
-| `?` | the keys |
-| `q` | leave; `esc` too, in the popup |
-
-A click selects, the wheel scrolls either side, and each word of the footer is a button. A sub-agent stays listed for 30 minutes after its last line and counts as running while its transcript was written in the last 90 seconds. The board reloads when Herdr says something changed: the plugin's hooks run `agents board --poke`, which tells each open board through its own Unix socket (mode 600, never a network port); its timer is a safety net every 15 seconds, or every 5 where fzf can't listen (`AGENTS_BOARD_EVERY` in the environment sets either). Other machines answer `agents board --rows` over ssh and are asked again in the background once their answer is 20 seconds old (`AGENTS_BOARD_REMOTE`). A machine that sends no rows says why on its card in the Machines lens. What a machine sends is text: an id is used only in the shape of one, and no control character reaches your terminal.
-
-The board needs fzf 0.63 or later; with an older one, or none, it prints its list.
 
 ### Menu bar (SwiftBar, macOS)
 
@@ -385,8 +202,6 @@ On macOS the pack installs [SwiftBar](https://swiftbar.app) and its plugin (`age
 - **Machines (2) · 3 dev servers · 1 left behind:** what your other machines run and every dev server, this machine's too, each a click from your browser, and Open the map ([remote.md](remote.md#remote-feels-local-ports-links-and-files)). It appears once the menu has been opened with something to list.
 - **Awake:** the keep-awake state; its submenu has Until turned off, For 1 hour, For 3 hours, While agents run and Off, a Lid closed too… group (1, 3 and 8 hours; `AGENTS_LID=0` hides it), and who holds the Mac awake. When sleep is disabled with nothing to restore it, Restore lid sleep… leads Needs you.
 - **System:** CPU, memory used and thermal pressure, which opens `agents watch`. Its submenu has the load, the busiest processes (`AGENTS_BAR_TOP`), battery and energy mode, the Codex daemon, the memory guard (on with its stop size, not running with Start it, stalled, unknown inside a sandbox, or off) with its last incident (after a size warning, with Mute warnings for the program it named), and, with the [cooling pack](#fans---pack-cooling), the fans with Cool, Balanced, Quiet, Max and Off.
-- With herdr-core installed, one line for [Herdr's phone app](remote.md#herdrs-phone-app-agents-hc): `Phone: herdr-core is up`, `Phone: 5 agents mirrored` with mirrors on, `Phone: herdr-core is not running`, or a warning when the core runs outside your desktop login (it opens `agents hc`; the command that fixes it is shown as text). The menu never starts or restarts a core.
-- A gray **Maintenance** line when Herdr's server is older than its client or an integration is outdated, with what to run in a terminal outside Herdr, as text: nothing in it is a button. It offers a server restart only while no Herdr session is working or waiting for you, and restarts nothing itself.
 - **Health**, one small line: `tuidev 3.34.3 · all good · starts at login`, which opens `tuidev check` in your terminal. When something is not working it names the first problem instead, and a click repairs it: the memory guard not running (`agents mem restart`), no sample in the last 10 minutes (`agents doctor --fix`), Claude Code's hooks not calling `agents`, the menu plugin not being this install's, or nothing starting SwiftBar at login (`tuidev update --configs` for those three, in your terminal). The same probes as [`agents doctor`](#is-it-running-agents-doctor).
 - Open agents watch, with the full table in its submenu.
 - **Settings…** is always there. A click opens `agents.conf` in your text editor; with no file yet, a commented one with every setting at its default is written first. Its submenu has the switches people flip most, each showing what is in effect: the memory guard (Stop runaway processes, Warn only, Off), Watch desktop apps, Clean up leftovers automatically ([auto-reap](#cleaning-up-agents-reap)) and Start at login. A click changes that one line of the file (`agents config set`) and applies it; when it cannot (a read-only file) or it would not apply (the same name set in the environment wins), a notification says so. Under them, while any program's memory warnings are [muted](#muting-a-program-you-know-about), **Muted memory warnings** lists each with the size it stays quiet up to and Unmute (`agents mem unmute`).
@@ -403,11 +218,11 @@ On macOS the pack installs [SwiftBar](https://swiftbar.app) and its plugin (`age
 
 So no click stops something `agents` flags "check first" without that question, and nothing in the menu passes `-y` for it. A menu drawn by an `agents` that sends no verdicts treats everything as unknown: every stop asks in the terminal.
 
-**What a click opens.** No row only redraws the menu. A row that looks clickable does something: a session's goes to it, and a folded row or an item opens its view in your terminal (Running, No signal and Parked `agents watch`; Stale `agents stale`; Hogs `agents hogs`; a stale tree, a hog and a flagged command `agents why`; Machines the map; Forwards open here `agents forward ls`; Awake `agents awake status`; the fans `agents cool status`; an MCP server's total `agents mcp`). Text that is only there to read (a job's total, Maintenance and the commands it names, `agents hc up --restart`) has no click. Refresh is the one row that refreshes and nothing else.
+**What a click opens.** No row only redraws the menu. A row that looks clickable does something: a session's goes to it, and a folded row or an item opens its view in your terminal (Running, No signal and Parked `agents watch`; Stale `agents stale`; Hogs `agents hogs`; a stale tree, a hog and a flagged command `agents why`; Machines the map; Forwards open here `agents forward ls`; Awake `agents awake status`; the fans `agents cool status`; an MCP server's total `agents mcp`). Text that is only there to read (a job's total) has no click. Refresh is the one row that refreshes and nothing else.
 
 Every action runs `agents` with the `PID@START` it listed, so a menu opened before a pid was reused can't stop the wrong process, and menu parameters never carry a path or a name a process controls: SwiftBar makes a shell command line of them. Mute warnings sends the `PID@START` of the hog it is under, and for the guard's last warning the program's name, as itself only when it is plain (letters, digits and `. _ + -`), else as the hex digits of its characters (`agents mem mute --hex`); a name that is not printable ASCII gets no click, and `agents mem mute NAME` in a terminal takes it. Each action reports its result as a notification. Windows open in your terminal (`agents open-term`, `AGENTS_TERMINAL`): with Ghostty 1.3 or later, a new window of the Ghostty you run, through its AppleScript; the first time, macOS asks whether SwiftBar may control Ghostty. Status colors come from [your palette](theming.md#agents-and-its-menu) when it suits the menu's appearance; Option-click the item for SwiftBar's own menu.
 
-**When it refreshes.** At once when something changes (`agents bar poke`): Claude Code's hooks, Herdr's agent events (that is how it hears of Codex, `agy` and Grok sessions in Herdr), Codex's `notify` if you wire it (a commented example is in [config.toml](../configs/codex/config.toml)), and the menu opening. A poke goes out at most once every 2 s, and the last of a burst is never lost. While a command runs, or a session nothing reports on works, it refreshes every 10 s. Otherwise its timer, `AGENTS_BAR_REFRESH` (1m), is a backstop, and when nothing is going on it skips its reading for up to 5 minutes. Opening the menu shows the last output at once and asks your other machines in the background (at most every 20 s). A poke does nothing where SwiftBar doesn't run the plugin (Linux, a box without SwiftBar); `agents bar` says what a poke would do now. One refresh runs `agents tsv` once: one `ps` snapshot, with Herdr and the MCP inventory from their caches.
+**When it refreshes.** At once when something changes (`agents bar poke`): Claude Code's hooks, Codex's `notify` if you wire it (a commented example is in [config.toml](../configs/codex/config.toml)), and the menu opening. A poke goes out at most once every 2 s, and the last of a burst is never lost. While a command runs, or a session nothing reports on works, it refreshes every 10 s. Otherwise its timer, `AGENTS_BAR_REFRESH` (1m), is a backstop, and when nothing is going on it skips its reading for up to 5 minutes. Opening the menu shows the last output at once and asks your other machines in the background (at most every 20 s). A poke does nothing where SwiftBar doesn't run the plugin (Linux, a box without SwiftBar); `agents bar` says what a poke would do now. One refresh runs `agents tsv` once: one `ps` snapshot, with the MCP inventory from its cache.
 
 ### One process in detail: `show`, `jump`, `peek`, `pick`
 
@@ -439,7 +254,7 @@ children (2)
 
 For a process in a Claude Code or Codex session it also shows the session's name and id, model and version, what it is doing (the last tool call), the last line it wrote and, with the token history, its tokens and cost. Those come from `~/.claude/sessions/PID.json` (checked against the process's start) and the last 256 KiB of the transcript, or the rollout file a Codex process keeps open. The verdict is the one `agents why` prints. `--watch` redraws it every 2 s; `--json` gives a versioned object.
 
-`agents jump PID` goes to where a process runs, so you can answer it (a click on a [notification](#notifications) runs it too): its Herdr pane (`herdr agent focus`) or tmux pane, then the terminal tab that shows it. Ghostty 1.3 or later, iTerm2 and Terminal are asked for the tab through AppleScript; any other app is brought forward. A session in a Rex terminal is found by the session and pane Rex names in its environment (`REX_SESSION`, `REX_BLOCK`): `rex focus` selects its tab and pane, and Rex's AppleScript `show` brings Rex forward on that session (the first time, macOS asks whether SwiftBar or terminal-notifier may control Rex; if you say no, turn on Remote Control in Rex's settings and its Go to Session action is used instead). `agents peek PID [LINES]` prints the last lines of its tmux or Herdr pane, and never guesses which pane. A session on another machine that Rex knows as a host is reached from the map or the board: `enter` there shows its pane in Rex on this Mac ([Rex hosts](remote.md#rex-hosts)).
+`agents jump PID` goes to where a process runs, so you can answer it (a click on a [notification](#notifications) runs it too): its tmux pane, then the terminal tab that shows it. Ghostty 1.3 or later, iTerm2 and Terminal are asked for the tab through AppleScript; any other app is brought forward. A session in a Rex terminal is found by the session and pane Rex names in its environment (`REX_SESSION`, `REX_BLOCK`): `rex focus` selects its tab and pane, and Rex's AppleScript `show` brings Rex forward on that session. `agents peek PID [LINES]` prints the last lines of its tmux pane, and never guesses which pane. A session on another machine that Rex knows as a host is reached from `agents map`: `enter` there shows its pane in Rex on this Mac ([Rex hosts](remote.md#rex-hosts)).
 
 `agents pick` lists every session with what it runs, then stale processes and hogs, in [fzf](https://github.com/junegunn/fzf), with `agents show` as the preview: enter jumps, ctrl-p peeks, ctrl-d opens the details live, ctrl-k kills the tree (with `agents kill`'s refusals and question), ctrl-r reloads. With fzf 0.70 or later the list reloads every 2 s.
 
@@ -485,7 +300,7 @@ A flag says why an item is listed, not that it should be killed:
 | `dup` | The same command runs more than once in one directory | Medium | Keep the newest (Stop duplicates) |
 | hog | Busy for a long time, or holding past `AGENTS_MEM_WARN` of memory | Medium; informational for memory held outside every agent tree | Quit it normally if you can |
 
-Every item gets a verdict, made by one function (`agents_assess`) for every surface: `agents why`, `json`, the menu, the board, `agents reap` and auto-reap. Its evidence is the owner (the session's kind, pid, project and Herdr status, or that its session ended), age and CPU, listening ports, directory and, for a polling loop, the file it watches, that file's last line and how long it has been quiet. The last line is read from the last 2 KB of a regular file, never a symlink or a file under the [credential paths](sandboxing.md), with control characters removed. The verdicts:
+Every item gets a verdict, made by one function (`agents_assess`) for every surface: `agents why`, `json`, the menu, `agents reap` and auto-reap. Its evidence is the owner (the session's kind, pid and project, or that its session ended), age and CPU, listening ports, directory and, for a polling loop, the file it watches, that file's last line and how long it has been quiet. The last line is read from the last 2 KB of a regular file, never a symlink or a file under the [credential paths](sandboxing.md), with control characters removed. The verdicts:
 
 - **safe to stop** (high confidence): a helper whose session ended and that a sample saw running under an agent (`safe to stop — its session ended`); medium when no sample saw that (`probably left by an agent session that ended`), since a `nohup npx …` of your own looks the same. A stale server whose program lives in a temp directory (`temp-orphan`: its executable or the script its interpreter runs is under `/tmp`, `/var/folders` or `$TMPDIR`, as a leaked test fixture's is; a temp path in an option such as `--log-file /tmp/app.log` or the directory it was started in doesn't count) is also `safe to stop`, medium when no sample saw it under an agent: `agents reap` stops it and leaves project dev servers alone, and auto-reap never does, because it listens on a port. A stuck loop whose watched file ends in a completion marker (`[exited with code N]`, `ok`, `PASS`, `FAIL`, `--- FAIL`, a pytest or cargo summary, `done`, `error`): `safe to stop — what it waits for already finished ([exited with code 0], 5h0m ago)`. A stuck loop whose file nothing has written to since.
 - **check first** (medium): any other server listening on a port (`check first — dev server on :3000, its session is still active`; `a server on :5173, left behind when its session ended`); a stale tree whose ports couldn't be listed; a stuck loop judged by age alone, whose file is gone, or that only tests whether a file exists; duplicates; hogs (`check first — node holds 9.0G of memory` for a memory hog in an agent tree).
@@ -844,7 +659,7 @@ A command you keep denying is one agents should be allowed to run (an `allow` ru
 
 An agent that asks (a permission prompt, a question) or that has finished costs no CPU, but it costs your time. Two files measure that:
 
-- `waits.tsv` (each sample): one row per session waiting on you, `epoch project agent status session secs`. Herdr's sessions are counted from Herdr's status; Claude Code sessions outside Herdr from their [hooks](#waits-outside-herdr). A stretch of `done` counts as **fresh** for its first `AGENTS_PARKED_MIN` minutes and as **parked** after.
+- `waits.tsv` (each sample): one row per session waiting on you, `epoch project agent status session secs`, recorded from Claude Code's wait [hooks](#waits). A stretch of `done` counts as **fresh** for its first `AGENTS_PARKED_MIN` minutes and as **parked** after.
 - `notify.tsv` (each notification): `epoch session project kind channels banner_skipped`, never the message. `notify.sh` writes it only when the monitoring pack's data directory exists.
 
 **`agents report --view waits`**: blocked, fresh and parked apart, a lane per project with a cell per hour (for windows of 30 hours or less), the longest time blocked, a table by project, and the notifications by kind:
@@ -910,10 +725,9 @@ The shipped `~/.claude/settings.json` (`--pack ai-clis`) runs these. Every `agen
 |-------|------|-----|
 | `Notification` (permission, idle, question), `TeammateIdle` | `notify.sh` | [Notifications](#notifications) |
 | `Stop`, `StopFailure` | `notify.sh --turn-end`, which notes the background commands a turn left running | [no "waiting for your input" while a session waits for its own command](#a-session-that-waits-for-its-own-command) |
-| `Notification`, `PermissionRequest` | `agents hook wait-start` | [Waits outside Herdr](#waits-outside-herdr) |
+| `Notification`, `PermissionRequest` | `agents hook wait-start` | [Waits](#waits) |
 | `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` | `agents hook wait-end`, only while this session has a wait open | the same |
 | `UserPromptSubmit`, `Stop`, `SessionEnd` | `agents bar poke`, only while SwiftBar runs the plugin and no refresh went out in the last 2 s | the [menu bar](#menu-bar-swiftbar-macos) |
-| `UserPromptSubmit` | `agents link drop`, only while a link watcher from another machine is attached | [a file dropped onto a remote session](remote.md#remote-feels-local-ports-links-and-files) |
 | `SubagentStop`; `SessionEnd` on `/clear` and `/resume` | `agents hook subagent-stop`, `agents hook session-end` | [Cleanup hooks](#cleanup-hooks-claude-code) |
 | `statusLine` | `agents statusline` | [usage limits](#usage-limits-agents-limits) |
 
@@ -926,7 +740,7 @@ A subagent often starts a command in the background (a test run, a dev server, a
 - **`SubagentStop`** (`agents hook subagent-stop`): once a subagent has handed back its final report (its last tool call is a `SubagentHandback` that went through), every background command it started that still runs is stopped. A subagent that only ends a turn while its commands run is waiting for them, so the hook leaves them alone. `SubagentHandback` exists only in Claude Code's auto mode, so in other permission modes this hook stops nothing.
 - **`SessionEnd`** on `/clear` and `/resume` (`agents hook session-end`): the session's own polling loops, which only the cleared conversation was waiting for, and whatever its finished subagents left. Its other background commands, such as a dev server, keep running, as Claude Code intends. At exit, Claude Code stops them all itself.
 
-A command is tied to its process only by the file it writes to (the `tasks/<id>.output` file named in the transcript, read with `lsof` on macOS and `/proc` on Linux); when that can't be read, nothing is stopped. Only direct children of the `claude` that ran the hook are candidates. The hooks never touch another subagent's commands, the main conversation's (except its polling loops on `/clear`), commands a fork inherited, anything outside that `claude`'s tree, anything started under tmux, screen or Herdr (start a server there to keep it on purpose), tasks the transcript shows as ended, or processes that host a shell or an agent.
+A command is tied to its process only by the file it writes to (the `tasks/<id>.output` file named in the transcript, read with `lsof` on macOS and `/proc` on Linux); when that can't be read, nothing is stopped. Only direct children of the `claude` that ran the hook are candidates. The hooks never touch another subagent's commands, the main conversation's (except its polling loops on `/clear`), commands a fork inherited, anything outside that `claude`'s tree, anything started under tmux or screen (start a server there to keep it on purpose), tasks the transcript shows as ended, or processes that host a shell or an agent.
 
 Every stop goes through `agents kill`'s engine (start-time pinned, SIGTERM, then SIGKILL after `AGENTS_GRACE`), is logged as a `hook` event, and gets one notification per hook run; the subagent receives Claude Code's usual "background command failed" notice. The hooks always exit 0 and print nothing. Turn them off with `AGENTS_HOOK_REAP=0`. To see what one would stop, run it by hand from inside the session (with Claude Code's `!` prefix) with a hook payload:
 
@@ -948,41 +762,31 @@ cat ~/.local/state/tuidev/agents/hooks.log    # or $AGENTS_DATA_DIR/hooks.log
 
 One tab-separated line per hook run, never a command line: `epoch event agent_id handback tasks matched dry`. `handback` is `yes` when the transcript held a delivered final report, `no` when it didn't, `-` for `session-end`; `tasks` counts the background commands found, `matched` those tied to a running process, and `dry` is `true` for `-n` runs. A subagent that handed back and left a command running should log `yes` with `matched` of 1 or more; a steady `no` means the line isn't written in time, so open an issue. The log is private, pruned with the history, and off by default.
 
-### Waits outside Herdr
+### Waits
 
-Herdr's status says when a session in one of its panes waits on you. For a Claude Code session anywhere else (tmux, a plain tab), the hooks do:
+Claude Code's wait hooks track how long a session waits on you:
 
 - A permission dialog opens a `blocked` wait the moment it shows (`PermissionRequest`, which Claude Code runs only when it is about to ask you). An MCP question or a sandboxed command's network request opens one from the Notification hook instead. The idle prompt opens a `done` wait, unless the session [waits for a background command of its own](#a-session-that-waits-for-its-own-command).
 - The session's next prompt, tool call or turn end closes it, as does `/clear` or `/resume`. No hook fires when you answer a prompt, so the approved tool dates the end: a 10-minute `make test` you approved after 30 s counts 30 s.
 - Each wait is a small file under the history directory, which `agents sample` counts into `waits.tsv` and then removes.
 
-The `PermissionRequest` hook prints nothing and exits 0, so it never answers the dialog. Nothing is recorded inside a Herdr pane (Herdr counts it), without the monitoring pack, with `AGENTS_HISTORY=0`, or when no sample ran within the hour. The count errs low: with several subagents at work, another one's tool call can end a wait early, and after you deny a call the wait runs on until the session's next prompt or turn end.
+The `PermissionRequest` hook prints nothing and exits 0, so it never answers the dialog. Nothing is recorded without the monitoring pack, with `AGENTS_HISTORY=0`, or when no sample ran within the hour.
 
 ## Notifications
 
 Don't watch panes. `~/.local/bin/notify.sh` (from `scripts/notify.sh`) is called by the Claude Code hooks, and optionally by Codex's `notify`. Claude Code notifies when it needs your approval, waits for your input, or a teammate goes idle. A tool call auto mode denies raises nothing: the agent carries on, and `agents report --view denials` lists them. Nor does a session that ended its turn [waiting for a background command of its own](#a-session-that-waits-for-its-own-command). Its channels:
 
-1. A Herdr toast, inside a Herdr pane
-2. The tmux status line, inside tmux
-3. A macOS banner: [terminal-notifier](https://github.com/julienXX/terminal-notifier)'s, which a click takes to the session; `osascript`'s only as a fallback (below)
-4. `notify-send`, on a Linux desktop
-5. An [ntfy](https://ntfy.sh) push, when `NTFY_URL` is set (for example `export NTFY_URL=https://ntfy.sh/your-topic` in `~/.zshrc.local`), and only when none of 1 to 4 showed it
-6. Nothing: it stays silent and always exits 0
+1. The tmux status line, inside tmux
+2. A macOS banner: [terminal-notifier](https://github.com/julienXX/terminal-notifier)'s, which a click takes to the session; `osascript`'s only as a fallback
+3. `notify-send`, on a Linux desktop
+4. An [ntfy](https://ntfy.sh) push, when `NTFY_URL` is set (for example `export NTFY_URL=https://ntfy.sh/your-topic` in `~/.zshrc.local`), and only when none of 1 to 3 showed it
+5. Nothing: it stays silent and always exits 0
 
-The first of 1 and 2 that works shows it in your terminal. On a Mac the banner shows it too, because a toast or a status line can't be seen from another app, with two exceptions:
+**No desktop session, no banner.** An account with no desktop login on a Mac (one you only reach over ssh), and a Linux box with neither `DISPLAY` nor `WAYLAND_DISPLAY` (a server, a Raspberry Pi), have no screen for 2 or 3: both are skipped at once, logged as `nodesktop`, and ntfy is next. `agents`' own banners are skipped there too.
 
-- **You are at the Mac, looking at that Herdr pane**: the screen is unlocked, a key or the mouse moved in the last 2 minutes, the app in front is the one the session's Herdr client runs in, and Herdr's focused pane is the session's own. Then the toast is the one alert. The check is made once, when the hook fires (`ioreg`, `lsappinfo`, then `herdr pane get`, about 10 to 30 ms each, no permission prompt); one that fails counts as away. It knows the app in front, not the window, so if you keep other windows of the same terminal open, set `TUIDEV_NOTIFY_BANNER=always`. `TUIDEV_NOTIFY_PRESENT_IDLE` sets the idle limit in seconds (120).
-- **A session you reach over ssh** (its `SSH_CONNECTION` or `SSH_TTY`, unless `agents` finds it in a terminal app on this Mac), where the Mac's screen isn't yours to look at.
+**Click to jump.** With the monitoring pack on a Mac (it installs terminal-notifier), clicking a banner takes you to the session that asked: its tmux pane, its Ghostty tab or split, or its Rex session, tab and pane, then brings that terminal forward. `notify.sh` asks `agents root-of` which session it runs under, pins it as `PID@START`, and the click runs `agents jump PID@START`.
 
-**No desktop session, no banner.** An account with no desktop login on a Mac (one you only reach over ssh), and a Linux box with neither `DISPLAY` nor `WAYLAND_DISPLAY` (a server, a Raspberry Pi), have no screen for 3 or 4: both are skipped at once, logged as `nodesktop`, and ntfy is next. `agents`' own banners are skipped there too.
-
-Elsewhere, the first of 3 to 5 that works shows it. With `jq`, a Claude Code notification shows its own message ("Claude needs your permission to use Bash") instead of the hook's fixed text. ntfy is an escalation, for when nothing on the machine could show it; if another service already pushes to your phone, leave `NTFY_URL` unset. Each notification is logged for the [waits report](#waits-how-long-agents-wait-on-you), never its message.
-
-**Click to jump.** With the monitoring pack on a Mac (it installs terminal-notifier), clicking a banner takes you to the session that asked: its Herdr pane, its tmux pane, its Ghostty tab or split, or its Rex session, tab and pane, then brings that terminal forward. `notify.sh` asks `agents root-of` which session it runs under, pins it as `PID@START`, and the click runs `agents jump PID@START` ([One process in detail](#one-process-in-detail-show-jump-peek-pick)), which refuses a pid that now names another process. A newer notification from the same session replaces the older one. Ghostty 1.3 or later is the tested path; iTerm2 and Terminal are found the same way, Rex by its own session and pane ids, and any other app is only brought forward.
-
-What a click runs is fixed: `agents` by its absolute path and the checked `PID@START` token, each quoted. A title or message never reaches a shell. `notify.sh` prefers Homebrew's terminal-notifier (`TUIDEV_TERMINAL_NOTIFIER` names another, empty for none). macOS asks once whether terminal-notifier may post notifications, and on the first click whether it may control Ghostty (or iTerm2, or Terminal), to find the tab. Decline the second, and a click still selects the Herdr or tmux pane but only brings the app forward. If banners never appear, `terminal-notifier -diagnose` says why; turn it on in System Settings › Notifications › terminal-notifier, and change the Automation answer in System Settings › Privacy & Security › Automation or with `tccutil reset AppleEvents fr.julienxx.oss.terminal-notifier`.
-
-**When terminal-notifier is missing or fails.** `osascript`'s banner is the fallback, and only when nothing else showed the notification. It belongs to Script Editor: a click opens Script Editor instead of the session, it can't be grouped or replaced, and it piles up in Notification Center. So it never repeats a Herdr toast, which is then the one alert. tmux's status line is silent and brief, so tmux alone still gets it. When the 5 s cut-off ends terminal-notifier, nothing follows: it has most likely posted.
+**When terminal-notifier is missing or fails.** `osascript`'s banner is the fallback, and only when nothing else showed the notification. tmux's status line is silent and brief, so tmux alone still gets it.
 
 A terminal-notifier that is installed and fails (macOS has its notifications turned off: it exits 3 and says so) would otherwise hide behind the fallback, so `notify.sh` records the failure in `~/.config/tuidev/run/notifier.fail`: when, its exit status and the first line it wrote to stderr and to stdout, never the notification's message. The next banner it posts removes the file. [`tuidev check`](updating.md#checking-the-install-tuidev-check) reads it and warns for 7 days, with what terminal-notifier said; it posts no test banner. The fix is System Settings › Notifications › terminal-notifier › Allow notifications; if terminal-notifier is not listed there, `brew reinstall terminal-notifier`, then let one banner fire so macOS asks.
 
@@ -1008,18 +812,17 @@ All of what tuidev can post, and what turns each off. "Kind" is the word [`AGENT
 | "Killed NAME in PROJECT (pid N)", "Sent SIGTERM to …", "Nothing killed", "Nothing to reap" | The menu's kill and reap rows | The answer to your click | Nothing | Nothing: it answers a click |
 | "Awake with the lid closed until 17:30", "Lid sleep restored", "Lid mode failed…", "Fans: asked for quiet…" | The menu's awake and cooling rows | The answer to your click | Nothing | Nothing: it answers a click |
 | "pid N is not running", "could not open Codex" | A click on a banner or a menu row that could not jump | The session is gone, or in no terminal `agents` can find | Nothing | Nothing: it answers a click |
-| "devbox: could not fetch report.pdf", "that file is gone: …" | [`agents link`](remote.md) | A click in a Herdr pane that opened nothing, or a request the watcher refused | Nothing | `AGENTS_LINK=0` turns the watcher off |
 | None: a bell | Ghostty's `notify-on-command-finish = unfocused` (shipped in `~/.config/ghostty/config`, after 10 s) | A command that ran 10 s or more ends in a split you are not looking at | — | `notify-on-command-finish = never` in the Ghostty config |
 
 Ghostty's row is there because it is the one people take for a tuidev banner. With Ghostty's default `notify-on-command-finish-action` (`bell,no-notify`) it rings the bell, which marks the tab and bounces the Dock icon, and posts no banner; it posts one only if you set that action to `notify` yourself.
 
-The hooks' banners are titled after the CLI ("Claude Code", "Codex CLI"), `agents`' own "agents". A Herdr toast or the tmux status line shows the hooks' ones too, under the rules above.
+The hooks' banners are titled after the CLI ("Claude Code", "Codex CLI"), `agents`' own "agents". The tmux status line shows the hooks' ones too, under the rules above.
 
 ### Volume: quiet hours and kinds
 
 Two settings in `~/.config/agents.conf` (`agents config set KEY VALUE` writes them, and the same names in the environment win):
 
-- `AGENTS_NOTIFY_QUIET="22:00-07:00"`: quiet hours. Between the two times (24-hour, past midnight when the second is the earlier one, the end not included) nothing in the table above that has a kind is shown, on any channel: no banner, no Herdr toast, no tmux message, no ntfy push.
+- `AGENTS_NOTIFY_QUIET="22:00-07:00"`: quiet hours. Between the two times (24-hour, past midnight when the second is the earlier one, the end not included) nothing in the table above that has a kind is shown, on any channel: no banner, no tmux message, no ntfy push.
 - `AGENTS_NOTIFY_OFF="idle teammate"`: kinds never shown, at any hour. The kinds are `permission`, `idle`, `teammate`, `done`, `update`, `cleanup` and `memory`.
 
 **Never silenced:** the memory guard stopped a process (or could not), and memory pressure is critical. Those post in quiet hours and with every kind off, and while pressure is critical the guard's size and growth warnings do too. The answer to something you clicked in the menu isn't silenced either: you are there.
@@ -1030,7 +833,7 @@ A silenced notification changes nothing else. The session still waits and the me
 
 Claude Code sends "Claude is waiting for your input" a minute after every turn end. It holds that back itself while a background subagent runs or a `/loop` wake-up is pending, but not while a background command the session started (the Bash tool's `run_in_background`: a build, a test run, an `until …; do sleep 30; done` loop) still runs. That session is waiting for its command, not for you: Claude Code wakes it when the command ends, it takes another turn by itself, and a minute after *that* turn the notification comes again. With several commands or a long orchestration, that is a banner for every step in between.
 
-So the shipped `Stop` hook runs `notify.sh --turn-end`, which reads what Claude Code lists as in flight at the turn end (`background_tasks` in the hook's input, the `shell` ones) and notes it per session in `~/.config/tuidev/run/bgwait/`. The idle notification that follows such a turn end is held: nothing shows, and outside Herdr no `done` wait opens. It needs `jq`.
+So the shipped `Stop` hook runs `notify.sh --turn-end`, which reads what Claude Code lists as in flight at the turn end (`background_tasks` in the hook's input, the `shell` ones) and notes it per session in `~/.config/tuidev/run/bgwait/`. The idle notification that follows such a turn end is held: nothing shows, and no `done` wait opens. It needs `jq`.
 
 Held is not dropped. When the hold runs out (5 minutes after the turn end at most) and nothing happened in between, no command's end woke the session: it started a dev server for you to look at, say, which never ends. The notification then shows and the wait opens, a few minutes late. "Nothing happened" means no later turn end rewrote or removed the note and the session wrote nothing to its transcript.
 
@@ -1055,8 +858,8 @@ Measured on the test Mac over a month of transcripts: 43% of the idle banners (5
   "schema_version": 1,
   "agents": [{
     "pid", "kind" ("claude"|"codex"|…|"daemon"), "age_s", "cpu", "avg_cpu", "rss_kib", "children",
-    "start", "start_epoch", "ports": [n], "user", "herdr" (status or null), "cwd", "project", "command", "job" ("agent"),
-    "herdr_pane" (the Herdr pane id, or null), "session_id" (the CLI's own session id, or null),
+    "start", "start_epoch", "ports": [n], "user", "cwd", "project", "command", "job" ("agent"),
+    "session_id" (the CLI's own session id, or null),
     "rex_session", "rex_block" (Rex's session and block ids for a session in a Rex terminal, or null),
     "triage" (not the daemon): {"state" ("need"|"review"|"run"|"parked"|"unknown"), "age_s" (or null), "label"},
     "activity": {
@@ -1101,7 +904,7 @@ A stale tree, and a command flagged `stuck`, `long` or `dup`, also carry the [ve
              "lines": [the evidence as text], "next": [what to do, as text]}
 ```
 
-`code` is an open set like `flags`. `herdr_pane` and `session_id` join an agent with your own records: `pid` plus `start` names the process, these name its pane and its conversation. `session_id` is, for Claude Code, the id in `~/.claude/sessions/PID.json` (trusted only when its start matches this process), else the session Herdr reports, else a UUID the command line resumes; null when none says. `rex_session` and `rex_block` are the ids Rex gives the terminal a session runs in (`REX_SESSION` and `REX_BLOCK` in its environment, the ones `rex focus -s SESSION BLOCK` takes), null outside Rex. `agents tsv` carries the same as one `ident PID PANE SESSION REXSESSION REXBLOCK` record per agent (`-` for unknown).
+`code` is an open set like `flags`. `session_id` joins an agent with your own records: `pid` plus `start` names the process, `session_id` names its conversation. `session_id` is, for Claude Code, the id in `~/.claude/sessions/PID.json` (trusted only when its start matches this process), else a UUID the command line resumes; null when none says. `rex_session` and `rex_block` are the ids Rex gives the terminal a session runs in (`REX_SESSION` and `REX_BLOCK` in its environment, the ones `rex focus -s SESSION BLOCK` takes), null outside Rex. `agents tsv` carries the same as one `ident PID PANE SESSION REXSESSION REXBLOCK` record per agent (`-` for unknown).
 
 `agents json` lists this machine's sessions, whose Rex server is this machine's own, so it has no host to name. For a session on another machine, the host is the third part of the key, `rex_host`: the label Rex has for that machine, which `rex -S` takes. `agents map --rex MACHINE PID` prints all three for one session there, `{"machine", "rex_host", "rex_session", "rex_block"}` ([Rex hosts](remote.md#rex-hosts)), and the `map mach LABEL SUMMARY REXHOST` rows of `agents tsv` (the machines the menu last loaded) carry each machine's `rex_host`, `-` for a machine that is no host of Rex's.
 
@@ -1154,17 +957,10 @@ The pack places a fully commented [`agents.conf`](../configs/agents/agents.conf)
 | `AGENTS_LID` | `1` | `0` hides Lid closed too… in the menu; `agents awake lid` works either way |
 | `AGENTS_LID_MAX` | `8h` | The longest `agents awake lid` may run |
 | `AGENTS_LID_MIN_BATTERY` | `20` | Battery % (off AC) below which the lid guard turns lid sleep back on |
-| **Herdr, other machines and the phone** | | |
-| `AGENTS_NO_HERDR` | empty | `1` skips the Herdr status lookup and its hourly health check |
-| `AGENTS_HERDR_NAMES` | `1` | Herdr's [tabs and sidebar](#tabs-named-after-what-runs-in-them) say what runs where; `0` leaves Herdr's labels alone (`agents herdr reset` puts back what a sync set) |
+| **Other machines and marks** | | |
 | `AGENTS_GLYPHS` | empty | The [mark](#marks-by-kind-of-session) in front of each kind of session: `KIND=GLYPH` words replace single ones (`AGENTS_GLYPHS="codex=C shell=$"`); `off` shows none |
-| `AGENTS_LINK` | `1` | `0` turns off the link watcher, which opens here what you Ctrl-click in a Herdr pane of another machine; `agents link restart` applies a change ([remote.md](remote.md#remote-feels-local-ports-links-and-files)) |
-| `AGENTS_REMOTE_HOSTS` | empty | ssh hosts that count as your machines besides the ones saved in Herdr and the [hosts Rex knows](remote.md#rex-hosts); space-separated |
+| `AGENTS_REMOTE_HOSTS` | empty | ssh hosts that count as your machines besides the [hosts Rex knows](remote.md#rex-hosts); space-separated |
 | `AGENTS_REX_HOSTS` | `1` | `0`: the [hosts Rex knows](remote.md#rex-hosts) are not machines |
-| `AGENTS_HC_MIRROR` | `0` | Experimental. `1` mirrors every agent pane of this machine's Herdr into herdr-core, so Herdr's phone app lists them ([remote.md](remote.md#herdrs-phone-app-agents-hc)). Off by default: a pane takes the phone's size while the phone shows it. `0` ends the mirrors a sync started |
-| `AGENTS_HC_MIRROR_FIT` | `1` | With mirrors on, focusing a mirrored pane gives it its own size back while the phone still shows it ([remote.md](remote.md#a-phone-sized-pane-at-your-desk)); `0` leaves the size to the phone |
-| `AGENTS_HC_UP` | `1` | The herdr-core pack's job (at login and every 5 minutes) starts herdr-core when it is not running; `0` starts nothing |
-| `AGENTS_HC_AUTO` | `0` | `1` hosts a `claude` or `codex` typed in a Herdr pane in herdr-core, as `agents hc run` would, so the phone lists it; a new shell picks up a change |
 | **Menu bar and terminal** | | |
 | `AGENTS_BAR_TITLE` | `triage awake` | Title tokens, in order: `triage` (the blocked and to-review counts), `count`, `cpu`, `mem`, `load`, `battery`, `thermal` (above nominal only), `temp` (with `--pack cooling`), `awake`, `warn`, `limit`. Empty: the icon alone |
 | `AGENTS_BAR_SECTIONS` | `needs review running parked limits today stale hogs machines awake system` | Menu sections, in order. The older names `agents`, `usage` and `jobs` still work |
@@ -1187,7 +983,7 @@ The stale patterns are not a setting: extend `AGENTS_ORPHAN_PATTERNS` in `lib/ag
 
 ### Marks by kind of session
 
-The one table: Herdr's tabs and sidebar, the board, `agents map` and the menu bar show these marks.
+The one table: `agents map` and the menu bar show these marks.
 
 | Kind | Mark | What it is |
 |------|------|------------|
@@ -1199,4 +995,4 @@ The one table: Herdr's tabs and sidebar, the board, `agents map` and the menu ba
 | `shell` | `❯` | A pane with no agent in it |
 | `agent` | `◆` | Any other agent CLI |
 
-`AGENTS_GLYPHS` replaces single marks or turns them all off. The board's `☏` for a session the phone reaches is not a kind, but `phone=` in `AGENTS_GLYPHS` replaces it too, and `off` leaves it on.
+`AGENTS_GLYPHS` replaces single marks or turns them all off.

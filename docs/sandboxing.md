@@ -65,7 +65,7 @@ Treat that token like a password. Also consider setting `CLAUDE_CODE_SUBPROCESS_
 
 ## `sbx`: the general-purpose tool
 
-`sbx` (from `--sandbox`, part of the `desktop` and `remote` profiles) wraps macOS's built-in `sandbox-exec`. It needs no daemon, VM or container runtime. It is a policy file applied to one process tree — and it isn't AI-CLI-specific: use it to confine any command.
+`sbx` (from `--pack sandbox`, included in `--bundle guard` and `--bundle server`) wraps macOS's built-in `sandbox-exec`. It needs no daemon, VM or container runtime. It is a policy file applied to one process tree — and it isn't AI-CLI-specific: use it to confine any command.
 
 ```bash
 sbx -- ./script.sh                     # any binary, under strict (the default profile)
@@ -91,7 +91,6 @@ Escape hatch, one run at a time: `sbx --profile off -- CMD` runs CMD with no san
 | Reads | `$HOME` except credentials; system, Homebrew, Xcode paths | same | everything |
 | Writes | Project dir, `/tmp`, `/private/var/folders`, the AI CLIs' state dirs | same | everything |
 | Network | Outbound TCP 443, DNS (UDP 53 and the mDNSResponder socket), loopback | adds TCP 80, 22, 9418 | everything |
-| herdr socket | Only with `--allow-herdr` / `SBX_ALLOW_HERDR=1` | Always open | open |
 | Use for | Agent runs: LLM APIs and HTTPS git work | `npm ci`, `pip install`, git over ssh | A trusted tool, or debugging a profile |
 
 **The AI CLIs' state dirs** are writable so the CLIs can save sessions, logs and caches: `~/.claude`, `~/.claude.json*`, `~/.local/share/claude`, `~/.local/state/claude`, `~/.cache/claude` and `~/.codex`.
@@ -114,7 +113,7 @@ the ~/.claude, ~/.codex and ~/.local/share/claude directories themselves (no ren
 
 What each is for:
 
-- **Instructions** a later session reads as yours: `CLAUDE.md` and the files it imports, `~/.claude/rules/` (the orchestration pack installs one), `output-styles/`, `loop.md`, Claude's auto memory (`projects/*/memory/`) and subagent memory (`agent-memory/`); Codex's `AGENTS.md`, `AGENTS.override.md`, `prompts/` and `memories/`.
+- **Instructions** a later session reads as yours: `CLAUDE.md` and the files it imports, `~/.claude/rules/`, `output-styles/`, `loop.md`, Claude's auto memory (`projects/*/memory/`) and subagent memory (`agent-memory/`); Codex's `AGENTS.md`, `AGENTS.override.md`, `prompts/` and `memories/`.
 - **Config:** Claude's settings, keybindings and `launch.json` (commands it starts); Codex's `*.toml` and `.env` (loaded into Codex's environment).
 - **Code a later session runs:** hooks (`hooks/`, `hooks.json` and scripts next to the settings), commands, agents, skills, plugins, `workflows/`, mods (`dev-mods/`), Codex's `agents/` and `rules/`.
 - **Work that runs later on its own:** `scheduled_tasks.json`, `routines/`, Codex's `automations/`.
@@ -127,8 +126,6 @@ So **update and configure the CLIs outside `sbx`**: `claude update`, `/config` c
 **Residual risk: `~/.claude.json` stays writable.** Claude Code rewrites it on every start, so it can't be locked. It also holds user-scope MCP servers, so a sandboxed agent could register a server that runs the next time you start Claude outside `sbx`. Check `claude mcp list` if in doubt. Likewise, a project's folder under `~/.claude/projects/` can't be moved away or made a symlink, but an agent can create the folder of a project Claude hasn't opened yet, so it could move a ready-made `memory/` folder in for it. Check `~/.claude/projects/*/memory/` if in doubt.
 
 **`sbx` refuses a project dir of `$HOME`, above it, or `/`.** The project dir is writable in full, so any of those would make `~/.zshrc`, `~/.local/bin` and `~/Library/LaunchAgents` writable, and the next shell or login would run what the command left there. `sbx` resolves symlinks and `..` first, and applies the same rule to the current directory when you give no `--project`, so `sbx -- CMD` run from `~` fails with exit code 2. `cd` into a project or pass `--project DIR`. If you really mean it, `--allow-home` overrides the check; there is no write sandbox left then. `--profile off` has nothing to guard and doesn't check.
-
-**The herdr socket** is closed under `strict` unless you opt in. Anything that can reach it can drive Herdr, and Herdr spawns panes *outside* the sandbox. Use `sbx --allow-herdr` only for agents you trust to orchestrate other agents. The allow covers `~/.config/herdr/` (the default socket and `sessions/<name>/herdr.sock`). A `HERDR_SOCKET_PATH` outside that directory is denied again.
 
 **The network limit is honest but coarse.** Seatbelt filters by port, not hostname, so "LLM providers only" is not kernel-enforced. If you need per-host egress rules, use Tier 2.
 
@@ -176,10 +173,10 @@ Consequences to plan for:
 `sbx` looks up `<profile>.sb` in this order, and the first match wins:
 
 1. `$TUIDEV_SANDBOX_DIR/<profile>.sb`
-2. `~/.config/tuidev/sandbox/<profile>.sb` (`$XDG_CONFIG_HOME` is honored). This is where `--sandbox` installs the profiles.
+2. `~/.config/tuidev/sandbox/<profile>.sb` (`$XDG_CONFIG_HOME` is honored). This is where `--pack sandbox` installs the profiles.
 3. `<repo>/configs/sandbox/profiles/<profile>.sb`
 
-To change a policy, copy a profile and edit it rather than writing one from scratch. The syntax is TinyScheme (`;` starts a comment). `sbx` passes `PROJECT_DIR`, `HOME_DIR` (both with symlinks resolved, since Seatbelt matches real paths) and, for `--allow-herdr`, `ALLOW_HERDR`.
+To change a policy, copy a profile and edit it rather than writing one from scratch. The syntax is TinyScheme (`;` starts a comment). `sbx` passes `PROJECT_DIR` and `HOME_DIR` (both with symlinks resolved, since Seatbelt matches real paths).
 
 **Upgrades replace a profile only if you haven't edited it.** An installed profile that is byte-identical to any version tuidev shipped (fingerprinted in `configs/sandbox/profiles/shipped.sha256`) is backed up and replaced, so policy fixes reach you. One you edited is kept, and the installer prints the `diff` command to compare it with the shipped version. `tuidev update --security` shows the same diff.
 
@@ -201,7 +198,7 @@ A sandbox limits what a bad package can reach; a minimum release age keeps
 most bad packages off the machine at all. Hijacked releases are usually
 caught and pulled within hours: LiteLLM 1.107.0 (PyPI and Docker, October
 2026) was live for about two, and the npm worm releases rarely last a day.
-`--pack release-age` (part of `--profile full`) makes npm, bun and uv skip
+`--pack release-age` (included in `--bundle guard`) makes npm, bun and uv skip
 any version younger than `TUIDEV_RELEASE_AGE_DAYS` (default 3) and pick the
 newest one that is old enough.
 
