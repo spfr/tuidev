@@ -2,7 +2,7 @@
 # sbx — thin, uniform-UX wrapper around macOS `sandbox-exec`.
 #
 # Usage:
-#   sbx [--profile strict|standard|off] [--project DIR] [--allow-herdr] [--allow-home] [--dry-run] -- cmd [args...]
+#   sbx [--profile strict|standard|off] [--project DIR] [--allow-home] [--dry-run] -- cmd [args...]
 #
 # Profiles ship in the repo at configs/sandbox/profiles/ and install to
 # ${XDG_CONFIG_HOME:-$HOME/.config}/tuidev/sandbox/. Lookup order (first hit wins):
@@ -55,22 +55,17 @@ OPTIONS
                       .. resolved first), and so is running from $HOME with
                       no --project: that would make ~/.zshrc, ~/.local/bin and
                       ~/Library/LaunchAgents writable.
-  --allow-herdr       let the command reach the herdr control socket under
-                      strict (standard always allows it). herdr spawns panes
-                      OUTSIDE the sandbox, so this is an escape hatch: use it
-                      only for agents you trust to drive herdr.
   --allow-home        accept a project dir that is $HOME, above it, or /.
                       Every dotfile becomes writable, so this is no longer a
-                      sandbox for writes: an escape hatch, like --allow-herdr.
+                      sandbox for writes: an escape hatch.
   --dry-run           print the sandbox-exec invocation and exit
   -h, --help          show this help
 
 PROFILES
   strict     broad HOME reads, writes only in project tree + CLI state,
              outbound TCP 443 + DNS + loopback. Credentials locked out.
-             herdr socket closed unless --allow-herdr.
   standard   same filesystem policy as strict; also TCP 80, 22 and 9418
-             (package mirrors, git over ssh/git://). herdr socket open.
+             (package mirrors, git over ssh/git://).
   off        pass-through; runs the command with no sandbox. Escape hatch.
 
 CREDENTIALS (denied read + write in strict and standard)
@@ -113,13 +108,10 @@ EXAMPLES
                                      # goes off; needs CLAUDE_CODE_OAUTH_TOKEN
   sbx --profile standard -- npm ci   # wider network for installs
   sbx --profile off -- some-tool     # no sandbox (escape hatch)
-  sbx --allow-herdr -- ./orchestrate.sh
-                                     # strict, but herdr CLI works (trusted tool)
   sbx --dry-run -- make test         # preview command without running
 
 ENVIRONMENT
   TUIDEV_SANDBOX_DIR   overrides the directory searched for <profile>.sb
-  SBX_ALLOW_HERDR=1    same as --allow-herdr
 
 See docs/sandboxing.md for detail.
 EOF
@@ -136,7 +128,6 @@ profile="strict"
 project="${PWD}"
 project_given=0
 dry_run=0
-allow_herdr="${SBX_ALLOW_HERDR:-0}"
 allow_home=0
 
 while (( $# > 0 )); do
@@ -159,10 +150,6 @@ while (( $# > 0 )); do
     --project=*)
       project="${1#--project=}"
       project_given=1
-      shift
-      ;;
-    --allow-herdr)
-      allow_herdr=1
       shift
       ;;
     --allow-home)
@@ -272,8 +259,6 @@ fi
 
 # --- Build and execute ---
 sb_args=(-f "${profile_path}" -D "PROJECT_DIR=${project}" -D "HOME_DIR=${home_dir}")
-# The profiles test only whether ALLOW_HERDR is defined, so pass it for opt-in only.
-[[ "${allow_herdr}" == 1 ]] && sb_args+=(-D "ALLOW_HERDR=1")
 
 if [[ "${dry_run}" -eq 1 ]]; then
   printf 'sandbox-exec'

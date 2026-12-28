@@ -1,7 +1,7 @@
 #!/bin/bash
-# scripts/install/ui.sh - install pack: macOS UI/desktop niceties.
+# scripts/install/packs/ui.sh - install pack: Ghostty terminal config.
 #
-# Contract (shared by all pack scripts under scripts/install/):
+# Contract (shared by all pack scripts under scripts/install/packs/):
 #   - Source scripts/lib/ui.sh.
 #   - Respect DRY_RUN=true|false from environment.
 #   - Expose a function named after the pack (here: ui_install).
@@ -9,24 +9,21 @@
 #   - When executed directly, call the entrypoint function.
 #
 # Scope of 'ui':
-#   Ghostty config and window/clipboard/menu-bar utilities. macOS only — no-op + print_info elsewhere. Brew install helpers come from
-#   scripts/lib/brew.sh.
+#   Ghostty config (managed block). macOS only — no-op + print_info elsewhere.
 
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/ui.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/ui.sh"
-# shellcheck source=../lib/brew.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/brew.sh"
-# shellcheck source=../lib/config_write.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/config_write.sh"
+# shellcheck source=../../lib/ui.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/ui.sh"
+# shellcheck source=../../lib/config_write.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/config_write.sh"
 
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
-UI_CASKS=(
-    rectangle
-)
+# No casks in v4; Ghostty itself is installed by core, and Rectangle was dropped.
+# shellcheck disable=SC2034  # read by pack_array
+UI_CASKS=()
 
 # _ui_ghostty_block_has FILE REGEX — does tuidev's Ghostty block in FILE, as
 # it stands, have a line matching REGEX?
@@ -39,10 +36,9 @@ _ui_ghostty_block_has() {
     grep -qE "$2" <<< "$block"
 }
 
-# Ghostty config (terminal emulator), a managed block. Two keys left the
-# block: Cmd+P, which the herdr pack now writes, and the global quick-terminal
-# key, which is opt-in. The run that takes one out of a block on disk says so,
-# once, with the line that brings it back.
+# Ghostty config (terminal emulator), a managed block. The global quick-terminal
+# key is opt-in. The run that takes it out of a block on disk says so, once,
+# with the line that brings it back.
 _ui_install_ghostty() {
     local ghostty_src="$REPO_ROOT/configs/ghostty/config"
     if [[ ! -f "$ghostty_src" ]]; then
@@ -57,13 +53,9 @@ _ui_install_ghostty() {
     ! _ui_ghostty_block_has "$ghostty_dest" "$palette_re" || had_palette=true
     ! _ui_ghostty_block_has "$ghostty_dest" "$quick_re" || had_quick=true
     install_config "$ghostty_dest" "$ghostty_src" --managed-block tuidev-ghostty
-    # For the herdr pack, later in this run: tuidev manages this Ghostty
-    # config (in the dry run of a first install the block is not on disk).
-    # shellcheck disable=SC2034  # read by scripts/install/packs/herdr.sh
-    TUIDEV_GHOSTTY_MANAGED=true
     if [[ "$had_palette" == true ]] && ! grep -qE "$palette_re" "$ghostty_src"; then
-        print_info "Ghostty: Cmd+P (the palette in Herdr) left this block: outside Herdr it typed a literal ctrl+b and an \"a\"."
-        print_info "  --pack herdr keeps it, in a block of its own. Without Herdr, to bind it yourself add outside tuidev's blocks:"
+        print_info "Ghostty: Cmd+P left this block: outside a multiplexer it typed a literal ctrl+b and an \"a\"."
+        print_info "  To bind it yourself, add outside tuidev's blocks:"
         # print_info is `echo -e`: four backslashes print one.
         print_info "    keybind = cmd+p=text:\\\\x02a"
     fi
@@ -91,28 +83,13 @@ ui_install() {
 
     _ui_install_ghostty
 
-    # Desktop utility casks. Without Homebrew the configs above are
-    # still written; already-installed apps are recognized cleanly and only
-    # missing apps are warned about.
-    if command_exists brew; then
-        brew_update_once
-        brew_install_casks "${UI_CASKS[@]}"
-    else
-        local c app_path missing_ui=()
-        for c in "${UI_CASKS[@]}"; do
-            if app_path="$(tuidev_cask_find_app "$c")"; then
-                print_success "$c (already installed at $(tuidev_pretty_path "$app_path") — keeping your copy)"
-                tuidev_record_outcome pkg_existing "$c"
-            else
-                missing_ui+=("$c")
-            fi
-        done
-        if [[ ${#missing_ui[@]} -gt 0 ]]; then
-            print_warning "Homebrew not found — skipping apps: ${missing_ui[*]} (install from https://brew.sh)"
-        fi
-    fi
-
     print_success "ui pack complete"
+}
+
+ui_check() {
+    is_macos || return 0
+    local ghostty_dest="$HOME/.config/ghostty/config"
+    [[ -f "$ghostty_dest" ]] && grep -qF 'tuidev managed (tuidev-ghostty)' "$ghostty_dest"
 }
 
 # Run if executed directly.

@@ -1,7 +1,7 @@
 #!/bin/bash
-# scripts/install/remote.sh - install pack: remote-access stack.
+# scripts/install/packs/remote.sh - install pack: remote-access stack.
 #
-# Contract (shared by all pack scripts under scripts/install/):
+# Contract (shared by all pack scripts under scripts/install/packs/):
 #   - Source scripts/lib/ui.sh.
 #   - Respect DRY_RUN=true|false from environment.
 #   - Expose a function named after the pack (here: remote_install).
@@ -18,14 +18,14 @@
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/ui.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/ui.sh"
-# shellcheck source=../lib/pkg.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/pkg.sh"
-# shellcheck source=../lib/config_write.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/config_write.sh"
+# shellcheck source=../../lib/ui.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/ui.sh"
+# shellcheck source=../../lib/pkg.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/pkg.sh"
+# shellcheck source=../../lib/config_write.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/config_write.sh"
 
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
 # Casks (macOS only).
 REMOTE_CASKS=(

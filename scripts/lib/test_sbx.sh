@@ -11,7 +11,7 @@
 # Run: bash scripts/lib/test_sbx.sh  -> exit 0 on pass.
 # shellcheck disable=SC2016  # the sandboxed sh scripts expand their own "$1"
 set -eo pipefail
-unset XDG_CONFIG_HOME TUIDEV_SANDBOX_DIR SBX_ALLOW_HERDR
+unset XDG_CONFIG_HOME TUIDEV_SANDBOX_DIR
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$LIB_DIR/../.." && pwd)"
@@ -129,6 +129,12 @@ write_section() {
     || fail "strict.sb and standard.sb disagree on the AI-CLI write rules"
 pass "strict.sb and standard.sb share one set of AI-CLI write rules"
 
+for sb in strict standard off; do
+    grep -qi 'herdr' "$PROFILES/$sb.sb" && fail "$sb.sb still references herdr"
+done
+grep -qi 'allow-herdr\|ALLOW_HERDR' "$SBX" && fail "bin/sbx still references --allow-herdr / ALLOW_HERDR"
+pass "bin/sbx and Seatbelt profiles contain no herdr / ALLOW_HERDR references"
+
 # rules KIND PROFILE: one "type value" line per filter in the first
 # `(allow file-write*` or `(deny file-write*` block of the write section.
 rules() {
@@ -223,7 +229,8 @@ grep -qF -- "HOME_DIR=$home " "$tmp/out" || fail "sbx should pass the home to th
 SBX_HOME="$tmp/homelink" sbx_rc "$proj" >/dev/null
 grep -qF -- "HOME_DIR=$home " "$tmp/out" || fail "sbx should pass \$HOME with symlinks resolved: $(cat "$tmp/out")"
 [[ "$(sbx_rc "$home" --profile off)" == 0 ]] || fail "--profile off has no write sandbox to guard: $(cat "$tmp/out")"
-pass "sbx runs normally inside a project, and passes the resolved home"
+[[ "$(sbx_rc "$proj" --allow-herdr)" == 2 ]] || fail "--allow-herdr should be rejected as unknown flag"
+pass "sbx runs normally inside a project, rejects --allow-herdr, and passes the resolved home"
 
 # ---------------------------------------------------------------------------
 # Live: the writes under sandbox-exec.

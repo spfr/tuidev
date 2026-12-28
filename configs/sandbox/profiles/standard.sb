@@ -10,11 +10,9 @@
 ;;   PROJECT_DIR — absolute path of the project working tree.
 ;;   HOME_DIR    — absolute path of $HOME (Seatbelt does not auto-populate
 ;;                 env vars, so the wrapper passes this explicitly).
-;;   (ALLOW_HERDR is ignored here: this profile always opens the herdr socket.)
 ;;
 ;; Risk model:
-;;   Broader network reach than strict, and the herdr control socket is
-;;   reachable (see the end of this file). Credentials are still locked out of
+;;   Broader network reach than strict. Credentials are still locked out of
 ;;   both read and write. Use this profile when the agent legitimately needs
 ;;   `npm install`, `pip install`, `cargo fetch`, `git push`, etc.
 ;;
@@ -205,17 +203,8 @@
 ;; Claude Code's cross-session message socket: a session may LISTEN on its own
 ;; /tmp/cc-socks/<pid>.sock so other sessions can reach it. Connecting out to
 ;; other sessions stays denied: a sandboxed agent must not drive an
-;; unsandboxed one (same reasoning as the herdr socket below).
+;; unsandboxed one.
 (allow network-bind network-inbound (subpath "/private/tmp/cc-socks"))
-
-;; herdr control socket (--pack herdr) — ALWAYS open in this profile, stated
-;; explicitly because it matters: an agent that can reach the socket can make
-;; herdr spawn panes OUTSIDE the sandbox. standard is for trusted tooling
-;; sessions; strict keeps the socket closed unless you pass --allow-herdr.
-;;   default session  ~/.config/herdr/herdr.sock
-;;   named sessions   ~/.config/herdr/sessions/<name>/herdr.sock
-(allow network-outbound
-  (subpath (string-append (param "HOME_DIR") "/.config/herdr")))
 
 ;; --- BROWSER PROFILES (configs/sandbox/browser-paths.txt) ---
 (deny file-read* file-write*

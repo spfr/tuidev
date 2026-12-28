@@ -1,7 +1,7 @@
 #!/bin/bash
-# scripts/install/core.sh - install pack: essential CLI tools.
+# scripts/install/packs/core.sh - install pack: essential CLI tools.
 #
-# Contract (shared by all pack scripts under scripts/install/):
+# Contract (shared by all pack scripts under scripts/install/packs/):
 #   - Source scripts/lib/ui.sh.
 #   - Respect DRY_RUN=true|false from environment.
 #   - Expose a function named after the pack (here: core_install).
@@ -10,28 +10,26 @@
 #
 # Scope of 'core':
 #   the shell an agent CLI runs in: search, nav, git UX, shell prompt,
-#   JSON/YAML, shell plugins, shellcheck. No editor and no multiplexer (those
-#   are --pack nvim and --pack tmux), no GUI apps, no remote stack, no sandbox
-#   tooling. Ghostty is added on macOS only. Also `secret` (bin/secret) in
-#   ~/.local/bin: tokens in the OS secret store, not in dotfiles. It lives
-#   here, not in the macOS-only sandbox pack, because every profile and
-#   platform should have it (docs/secrets.md).
+#   JSON/YAML, shell plugins, shellcheck. No multiplexer (that is
+#   --pack tmux), no GUI apps, no remote stack, no sandbox tooling.
+#   Ghostty is added on macOS only. Also `secret` (bin/secret) in
+#   ~/.local/bin: tokens in the OS secret store, not in dotfiles.
 #
 # Package managers: scripts/lib/pkg.sh — Homebrew on macOS (and on Linux when
 #   present), else apt-get / dnf / pacman. Homebrew has no aarch64 Linux build,
-#   so the native fallback is what makes --profile minimal/remote work on a
+#   so the native fallback is what makes server/shell installs work on a
 #   Raspberry Pi. Tools a distribution lacks are skipped with a pointer to
 #   their official install page — we never pipe a remote installer into a shell.
 
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/ui.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/ui.sh"
-# shellcheck source=../lib/pkg.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/pkg.sh"
-# shellcheck source=../lib/config_write.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/config_write.sh"
+# shellcheck source=../../lib/ui.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/ui.sh"
+# shellcheck source=../../lib/pkg.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/pkg.sh"
+# shellcheck source=../../lib/config_write.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/config_write.sh"
 
 # Formula list (Homebrew). Kept alphabetized for drift-diff friendliness.
 CORE_FORMULAE=(
@@ -77,7 +75,7 @@ _core_link_debian_binary() {
 # alone, without the repo or the libs.
 _core_install_secret() {
     local src dest="$HOME/.local/bin/secret"
-    src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/bin/secret"
+    src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/bin/secret"
     [[ -f "$src" ]] || { print_warning "bin/secret is missing from the repo; secret not installed"; return 0; }
     install_config "$dest" "$src" --overwrite
     [[ "${DRY_RUN:-false}" == true ]] || chmod 0755 "$dest"

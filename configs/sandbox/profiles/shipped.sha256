@@ -1,5 +1,5 @@
 # SHA-256 of every Seatbelt profile version tuidev has ever shipped.
-# scripts/install/sandbox.sh replaces an installed profile only when it is an
+# scripts/install/packs/sandbox.sh replaces an installed profile only when it is an
 # unmodified copy of one of these (backup first); a profile you edited in
 # place is left alone. test_contract.sh fails if a current .sb is not listed:
 # after editing a profile, append `<name> $(shasum -a 256 <file> | cut -d' ' -f1)`.
@@ -25,3 +25,5 @@ strict 473e3c099319c28164d201fecf44c2d3859296f1cf2e28908243f1efc03797da
 standard e488b46e8da6fd1fadcbb0f6fdde8897e45bec1a903043e84312a5839c1a0be5
 strict 1d86a3ba9acde8a3897715d3f118b29133e66b5069492286897656620e3960ed
 standard 76c5b233a2e7a643d4cc06af2f395b6b6abf478e3541aedb168f756e2cb47d0d
+strict 3c42e4520eb6325a5bcd742142679c850df55e5f6c44b71f527e398f8fd0e7cd
+standard 841d361d254c0fd51d02a8bbe24b13ee717f0ca945ec6f65f1c1beeaff48b02d

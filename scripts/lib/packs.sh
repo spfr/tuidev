@@ -3,10 +3,9 @@
 # called, what it installs. Shared by install.sh, update.sh, uninstall.sh,
 # health_check.sh and test_suite.sh so none of them re-derives it.
 #
-# Sources ui.sh and profile.sh itself. Idempotent; bash 3.2-clean.
+# Sources ui.sh, profile.sh and brew.sh itself. Idempotent; bash 3.2-clean.
 #
 # Exposes:
-#   TUIDEV_BUILTIN_PACKS        core remote sandbox ui extras (--core, …)
 #   pack_script NAME            path of the pack's script, or return 1
 #   pack_entrypoint NAME        its entrypoint function (sandbox-container
 #                               → sandbox_container_install)
@@ -36,17 +35,9 @@ _TUIDEV_PACKS_LOADED=1
 
 _TUIDEV_INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../install" && pwd)"
 
-# The five packs selected by --core/--remote/--sandbox/--ui/--extras. They live
-# at scripts/install/<name>.sh; the optional ones at scripts/install/packs/.
-# shellcheck disable=SC2034  # public interface, read by consumers
-TUIDEV_BUILTIN_PACKS=(core remote sandbox ui extras)
-
+# All 13 packs live at scripts/install/packs/<name>.sh.
 pack_script() {
-    local name="$1" path
-    case " ${TUIDEV_BUILTIN_PACKS[*]} " in
-        *" $name "*) path="$_TUIDEV_INSTALL_DIR/$name.sh" ;;
-        *)           path="$_TUIDEV_INSTALL_DIR/packs/$name.sh" ;;
-    esac
+    local name="$1" path="$_TUIDEV_INSTALL_DIR/packs/$1.sh"
     [[ -n "$name" && -f "$path" ]] || return 1
     printf '%s\n' "$path"
 }
@@ -73,13 +64,6 @@ pack_run() {
 # Sources the pack in a subshell (it defines functions and arrays only; see
 # the pack contract in docs/engineering.md) and prints the array. Silent when
 # the pack or array is absent — cargo- or script-installed tools have none.
-# A job is "KIND NAME [FN]": what the pack keeps running, which `tuidev check`
-# asks launchd or systemd about. KIND: launchd (a LaunchAgent in
-# ~/Library/LaunchAgents, loaded), launchd-system (a LaunchDaemon, loaded;
-# only where its plist is), systemd (a user unit, enabled and active) or
-# systemd-enabled (enabled; its process may end by choice) or systemd-file (a
-# timer's service: only the file, whose timer is the job). FN: the pack's
-# own function that installs and starts it again (none: a command for you).
 pack_array() {
     local name="$1" kind="$2" script var
     script="$(pack_script "$name")" || return 0

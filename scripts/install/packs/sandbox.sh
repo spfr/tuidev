@@ -1,7 +1,7 @@
 #!/bin/bash
-# scripts/install/sandbox.sh - install pack: Seatbelt sandbox (Tier 1).
+# scripts/install/packs/sandbox.sh - install pack: Seatbelt sandbox (Tier 1).
 #
-# Contract (shared by all pack scripts under scripts/install/):
+# Contract (shared by all pack scripts under scripts/install/packs/):
 #   - Source scripts/lib/ui.sh.
 #   - Respect DRY_RUN=true|false from environment.
 #   - Expose a function named after the pack (here: sandbox_install).
@@ -17,12 +17,12 @@
 set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/ui.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/ui.sh"
-# shellcheck source=../lib/config_write.sh disable=SC1091
-. "$SCRIPT_DIR/../lib/config_write.sh"
+# shellcheck source=../../lib/ui.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/ui.sh"
+# shellcheck source=../../lib/config_write.sh disable=SC1091
+. "$SCRIPT_DIR/../../lib/config_write.sh"
 
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 SANDBOX_DIR="$TUIDEV_STATE_DIR/sandbox"
 SBX_DEST="$HOME/.local/bin/sbx"
 
@@ -89,6 +89,11 @@ sandbox_install() {
     print_info "then try: sbx --help"
 
     print_success "sandbox pack complete"
+}
+
+sandbox_check() {
+    is_macos || return 0
+    [[ -x "$SBX_DEST" && -f "$SANDBOX_DIR/strict.sb" && -f "$SANDBOX_DIR/standard.sb" ]]
 }
 
 # Run if executed directly.

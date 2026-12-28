@@ -10,8 +10,6 @@
 ;;   PROJECT_DIR  — required. Absolute path of the project working tree.
 ;;   HOME_DIR     — required. Absolute path of $HOME. Seatbelt does not
 ;;                  auto-populate environment variables, so sbx passes it in.
-;;   ALLOW_HERDR  — optional. "1" opens the herdr control socket (see the end
-;;                  of this file). sbx sets it for --allow-herdr only.
 ;;
 ;; Risk model:
 ;;   - Agent-level broad READ access to $HOME (so it can read ~/.config,
@@ -224,20 +222,8 @@
 ;; Claude Code's cross-session message socket: a session may LISTEN on its own
 ;; /tmp/cc-socks/<pid>.sock so other sessions can reach it. Connecting out to
 ;; other sessions stays denied: a sandboxed agent must not drive an
-;; unsandboxed one (same reasoning as the herdr socket below).
+;; unsandboxed one.
 (allow network-bind network-inbound (subpath "/private/tmp/cc-socks"))
-
-;; herdr control socket (--pack herdr) — OPT-IN ONLY. Whoever can reach the
-;; socket can drive herdr, and herdr spawns panes OUTSIDE this sandbox, so an
-;; open socket is a sandbox escape. sbx passes ALLOW_HERDR=1 only for
-;; `sbx --allow-herdr` (or SBX_ALLOW_HERDR=1); without it a sandboxed agent
-;; cannot run `herdr agent list` / `herdr pane ...`. Scoped to herdr's dir:
-;;   default session  ~/.config/herdr/herdr.sock
-;;   named sessions   ~/.config/herdr/sessions/<name>/herdr.sock
-;; A HERDR_SOCKET_PATH elsewhere is NOT covered.
-(if (param "ALLOW_HERDR")
-  (allow network-outbound
-    (subpath (string-append (param "HOME_DIR") "/.config/herdr"))))
 
 ;; --- BROWSER PROFILES (configs/sandbox/browser-paths.txt) ---
 (deny file-read* file-write*

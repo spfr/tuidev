@@ -16,13 +16,12 @@
 # tuidev-memguard.service; no systemd, as in a container: a warning and what
 # to run by hand). On macOS it adds SwiftBar and a menu-bar plugin built on
 # `agents`, terminal-notifier, so a click on an agent's notification jumps to
-# its session, a LaunchAgent that runs the link watcher (`agents link
-# watch`), which opens here what you click in a Herdr pane of another machine,
-# and one that starts SwiftBar at login (dev.tuidev.swiftbar: `agents bar
-# start --login`; AGENTS_BAR_LOGIN=0 turns it off).
+# its session, and a LaunchAgent that starts SwiftBar at login
+# (dev.tuidev.swiftbar: `agents bar start --login`; AGENTS_BAR_LOGIN=0 turns it
+# off).
 #
 # Entrypoint: monitoring_install
-# Invoked via: ./install.sh --pack monitoring
+# Invoked via: tuidev install --pack monitoring
 
 set -eo pipefail
 
@@ -48,7 +47,6 @@ MONITORING_CASKS=(swiftbar)   # macOS only; casks are Homebrew-on-macOS
 MONITORING_JOBS=(
     "launchd dev.tuidev.sample _monitoring_sampler"
     "launchd dev.tuidev.memguard _monitoring_memguard"
-    "launchd dev.tuidev.link _monitoring_link"
     "systemd tuidev-sample.timer _monitoring_linux_units"
     "systemd-file tuidev-sample.service _monitoring_linux_units"
     "systemd-enabled tuidev-memguard.service _monitoring_linux_units"
@@ -253,7 +251,7 @@ _monitoring_memguard() {
 
 # The sampler: `agents sample --scheduled` once a minute, so the history,
 # tokens, runs, waits and limits stay current without the menu (and the
-# hooks' waits outside Herdr are recorded). A sample the menu or `agents
+# hooks' waits are recorded). A sample the menu or `agents
 # watch` took within 55 s stands: the run then does nothing.
 MONITORING_SAMPLE_LABEL="dev.tuidev.sample"
 _monitoring_sampler() {
@@ -263,8 +261,7 @@ _monitoring_sampler() {
 }
 
 # --- Linux: systemd user units ------------------------------------------------
-# The sampler's timer and service, and the memory guard's service, beside
-# herdr-core's (scripts/install/packs/herdr-core.sh), all in
+# The sampler's timer and service, and the memory guard's service, in
 # configs/agents/ and written as shipped into ~/.config/systemd/user.
 MONITORING_SAMPLE_UNIT="tuidev-sample"
 MONITORING_MEMGUARD_UNIT="tuidev-memguard"
@@ -332,14 +329,6 @@ _monitoring_linux_units() {
     _monitoring_linger_hint "the sampler and the memory guard"
 }
 
-# The link watcher: one ssh to each of your other machines, so a click in one
-# of their Herdr panes opens here (lib/agents/link.sh).
-MONITORING_LINK_LABEL="dev.tuidev.link"
-_monitoring_link() {
-    _monitoring_launchagent "$MONITORING_LINK_LABEL" tuidev-link "the link watcher" "agents link restart"
-    print_info "link watcher: a Ctrl-click on a localhost link in a Herdr pane of another machine opens here ('agents link' shows it; AGENTS_LINK=0 in $MONITORING_CONF turns it off)."
-}
-
 # SwiftBar at login, and now. SwiftBar's own "Launch at login" switch is a
 # registration with macOS that only the app can make for itself
 # (SMAppService, kept in the background-items database): there is no
@@ -391,12 +380,10 @@ monitoring_install() {
         _monitoring_swiftbar
         _monitoring_sampler
         _monitoring_memguard
-        _monitoring_link
         # Last: the menu's first refresh then finds the sampler and the guard running.
         _monitoring_login
     else
         _monitoring_linux_units
-        print_info "link watcher: on the machine you sit at, run 'agents link watch' in a tmux pane (or a systemd user service)."
     fi
 
     print_info "bottom installs as 'btm' on your PATH."

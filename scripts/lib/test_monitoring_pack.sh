@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tests for the jobs scripts/install/packs/monitoring.sh installs beside
 # agents: the sampler (`agents sample --scheduled` once a minute) and the
-# memory guard, as LaunchAgents on macOS (with the link watcher, and the job
+# memory guard, as LaunchAgents on macOS (and the job
 # that starts SwiftBar at login) and as systemd user units on Linux; `tuidev
 # check`'s probe for them; the menu plugin's record and Welcome mark; and
 # uninstall.sh stopping and removing them. A throwaway HOME; stand-in
@@ -88,7 +88,7 @@ run() {
         "$fn" 2>&1
     )" || fail "$fn exited non-zero: $out"
 }
-mac_jobs() { _monitoring_sampler; _monitoring_memguard; _monitoring_link; }
+mac_jobs() { _monitoring_sampler; _monitoring_memguard; }
 reset() { rm -rf "$HOME/Library" "$HOME/.config/systemd" "$TUIDEV_STATE_DIR"; : > "$LOG"; : > "$SCTL_LOG"; }
 # flat FILE — the plist without whitespace, for matching its keys.
 flat() { tr -d ' \t\n' < "$1"; }
@@ -101,11 +101,11 @@ DRY_RUN=true run true mac_jobs
 grep -q "installing the sampler (LaunchAgent)" <<< "$out" || fail "dry run: no plan for the sampler: $out"
 pass "macOS dry run writes nothing, runs no launchctl, prints the plan"
 
-# 2. macOS: the sampler, the memory guard and the link watcher, each filled
+# 2. macOS: the sampler and the memory guard, each filled
 # in, linted, recorded and bootstrapped.
 reset
 run true mac_jobs
-for label in dev.tuidev.sample dev.tuidev.memguard dev.tuidev.link; do
+for label in dev.tuidev.sample dev.tuidev.memguard; do
     p="$AGENTS_DIR/$label.plist"
     [[ -f "$p" ]] || fail "$label not installed"
     if grep -q '@[A-Z]*@' "$p"; then fail "$label: unfilled placeholder: $(grep '@[A-Z]*@' "$p")"; fi
@@ -121,7 +121,7 @@ case "$f" in *"<key>KeepAlive</key>"*) fail "the sampler is KeepAlive: a one-sho
 case "$f" in *"<key>StandardErrorPath</key><string>$HOME/Library/Logs/tuidev-sample.log</string>"*) ;; *) fail "the sampler's log path: $f" ;; esac
 grep -q "AGENTS_SAMPLER=0" <<< "$out" || fail "no off switch printed: $out"
 [[ ! -e "$HOME/.config/systemd" && ! -s "$SCTL_LOG" ]] || fail "macOS path installed or enabled a systemd unit"
-pass "macOS: the sampler (sample --scheduled every 60 s, not KeepAlive), the guard and the link watcher filled in, linted, recorded, bootstrapped"
+pass "macOS: the sampler (sample --scheduled every 60 s, not KeepAlive) and the guard filled in, linted, recorded, bootstrapped"
 
 # 3. A second run: idempotent; a loaded job is booted out before it is
 # bootstrapped again, so a changed plist and a new agents take over.
@@ -254,7 +254,7 @@ pass "uninstall disables and removes the sampler's and the guard's units, reload
 # launchctl per job.
 reset
 GUI=0 run true mac_jobs
-for label in dev.tuidev.sample dev.tuidev.memguard dev.tuidev.link; do
+for label in dev.tuidev.sample dev.tuidev.memguard; do
     [[ -f "$AGENTS_DIR/$label.plist" ]] || fail "no desktop: $label not placed"
 done
 if grep -q "^bootstrap" "$LOG"; then fail "no desktop: a job was bootstrapped: $(cat "$LOG")"; fi
