@@ -5,6 +5,9 @@ Keep every machine current with one command, check that what is installed actual
 ## The short version
 
 ```bash
+tuidev bundles             # list available bundles and which are active
+tuidev add NAME...         # add a bundle or pack (accepts --dry-run, --yes, --no-check, --without)
+tuidev remove NAME...      # remove a bundle or pack (--dry-run, --yes, --force)
 tuidev update              # tuidev itself: the latest release, its migrations, its configs
 tuidev update --check      # preview: packages, migrations, config drift, the latest release, performance
 tuidev update --ask        # say what is installed and what is out, then ask
@@ -30,7 +33,7 @@ Both run the same `install.sh`. They differ in where tuidev's files live and how
 | Version | A tagged release | Whatever you checked out |
 | Rollback | `tuidev update --rollback` | `git checkout` a tag, then `./install.sh` |
 
-[`get.sh`](../get.sh) is short, standalone and the only code that fetches tuidev. It downloads `tuidev.tar.gz` and `tuidev.tar.gz.sha256` from the release, refuses the archive unless the sha256 matches, every path in it sits under one `tuidev-X.Y.Z/` directory and none is a symlink or a hard link, unpacks it, asks what this machine should get when you named no flags (the installer's own four choices), and asks before it runs `install.sh` (answer `p` for a `--dry-run` first; with no terminal, as in CI or a container build, it installs only with `--yes`). `TUIDEV_VERSION=v3.23.0` picks a release other than the latest, and `bash get.sh --fetch` only downloads. The checksum guards against a truncated or mismatched download; that the files are tuidev's rests on HTTPS to github.com and on who can publish a release. The archive is `git archive` of the tagged commit. Each download is capped at 5 minutes and 64 MB. `current` switches with one rename, so it never points nowhere, and a re-download that is interrupted puts the earlier files back. If the installer stops partway, `get.sh` says the install is not complete and names `tuidev update --rollback` when an earlier release is kept. The release before the current one stays on disk, both for `--rollback` and because an update in progress still reads its files from there. Releases before 3.23.0 have no archive: clone the repo for those.
+[`get.sh`](../get.sh) is short, standalone and the only code that fetches tuidev. Releases publish 7 assets: `tuidev.tar.gz`, `tuidev.tar.gz.sha256`, `get.sh`, and four per-bundle scripts (`care.sh`, `guard.sh`, `server.sh`, `shell.sh`), each identical to `get.sh` except for `TUIDEV_DEFAULT_ARGS` set to `--bundle <name>` (passing explicit CLI flags overrides the default). It downloads `tuidev.tar.gz` and `tuidev.tar.gz.sha256` from the release, refuses the archive unless the sha256 matches, every path in it sits under one `tuidev-X.Y.Z/` directory and none is a symlink or a hard link, unpacks it, asks what this machine should get when you named no flags (the installer's own choices, or straight to the chosen bundle for the per-bundle scripts), and asks before it runs `install.sh` (answer `p` for a `--dry-run` first; with no terminal, as in CI or a container build, it installs only with `--yes`). `TUIDEV_VERSION=v3.23.0` picks a release other than the latest, and `bash get.sh --fetch` only downloads. The checksum guards against a truncated or mismatched download; that the files are tuidev's rests on HTTPS to github.com and on who can publish a release. The archive is `git archive` of the tagged commit. Each download is capped at 5 minutes and 64 MB. `current` switches with one rename, so it never points nowhere, and a re-download that is interrupted puts the earlier files back. If the installer stops partway, `get.sh` says the install is not complete and names `tuidev update --rollback` when an earlier release is kept. The release before the current one stays on disk, both for `--rollback` and because an update in progress still reads its files from there. Releases before 3.23.0 have no archive: clone the repo for those.
 
 An update hands over to the new release's own `update.sh` before it runs migrations or writes configs, so those always come from the version you are moving to.
 
@@ -40,7 +43,7 @@ One update or install runs at a time: started again from the terminal, the menu 
 
 ## Checking the install: `tuidev check`
 
-`tuidev check` runs `scripts/health_check.sh` against the profile in `~/.config/tuidev/profile` (without one: `desktop` on macOS, `minimal` on Linux; a `custom` profile is checked as `minimal`). `tuidev check --profile P` forces one, `tuidev check --brief` shows only warnings, failures and the summary (run automatically at the end of `tuidev install` and `tuidev update`, unless `--no-check` is passed), and `tuidev check --fix` repairs what it safely can (below). It prints a line per probe and ends with a summary. A failed or warned line in the core, remote, sandbox, UI, extras, packs and power sections names its fix on a `Fix:` line under it: one command line that runs as you paste it (`tuidev install --PACK` for the pack that provides the thing, most often), with any explanation or other way on the lines below it. A section prints a given `Fix:` once, under the first failure that needs it, in full and `--brief` output alike; every failure keeps its own line and count. When `tuidev` itself is not on your PATH, the line that makes it runnable comes first (the `export PATH=…` line, or this checkout's `scripts/update.sh --configs` when the command is gone). Where no command of tuidev's can fix it, an info line says what to do instead: Tailscale on Linux and Homebrew itself (their official installers, which tuidev doesn't run for you), a core tool your Linux distribution may not package without Homebrew (its install page), zsh (your package manager), a herdr installed another way or on a platform with no release binary, a `prefix+a` of your own in Herdr's config, completion dirs of another user's or with nothing to change, a read-only Ghostty config, and a `sandbox-exec` that does not run. A few warnings still carry their command inside the line: token-looking exports in startup files (`secret import`, per file), `compinit` run more than once, and herdr's outdated integrations, Homebrew herdr, stale server and large logs. The runtime rows below keep their own `(fix: …)` form.
+`tuidev check` runs `scripts/health_check.sh` against the profile in `~/.config/tuidev/profile` (without one: `desktop` on macOS, `minimal` on Linux; a `custom` install with `core=true` is checked as `minimal`, while a standalone non-`core` bundle install with `core=false` runs only the base runtime check plus its active packs/bundles and marks core/shell/starship/`tuidev-sh`/`compaudit` checks not applicable). `tuidev check --profile P` forces one, `tuidev check --brief` shows only warnings, failures and the summary (run automatically at the end of `tuidev install` and `tuidev update`, unless `--no-check` is passed), and `tuidev check --fix` repairs what it safely can (below). It prints a line per probe and ends with a summary. A failed or warned line in the core, remote, sandbox, UI, extras, packs and power sections names its fix on a `Fix:` line under it: one command line that runs as you paste it (`tuidev install --PACK` for the pack that provides the thing, most often), with any explanation or other way on the lines below it. A section prints a given `Fix:` once, under the first failure that needs it, in full and `--brief` output alike; every failure keeps its own line and count. When `tuidev` itself is not on your PATH, the line that makes it runnable comes first (the `export PATH=…` line, or this checkout's `scripts/update.sh --configs` when the command is gone). Where no command of tuidev's can fix it, an info line says what to do instead: Tailscale on Linux and Homebrew itself (their official installers, which tuidev doesn't run for you), a core tool your Linux distribution may not package without Homebrew (its install page), zsh (your package manager), a herdr installed another way or on a platform with no release binary, a `prefix+a` of your own in Herdr's config, completion dirs of another user's or with nothing to change, a read-only Ghostty config, and a `sandbox-exec` that does not run. A few warnings still carry their command inside the line: token-looking exports in startup files (`secret import`, per file), `compinit` run more than once, and herdr's outdated integrations, Homebrew herdr, stale server and large logs. The runtime rows below keep their own `(fix: …)` form.
 
 When a newer release adds packs to your recorded profile, a `full` profile gets them: `tuidev update` (`--self` or `--all`) says which ones it adds, installs them, and records them in `~/.config/tuidev/profile` (`extra_packs=`). Packs you left out with `--without` stay out. `--check` and `--dry-run` only report them. Any other profile only reports them, with the exact `tuidev install …` command, so a pack you never chose is not installed behind your back.
 
@@ -160,11 +163,11 @@ Writing one? The contract is in
 
 ## The install manifest
 
-`~/.config/tuidev/profile` records *which packs you picked*. Each run merges
-into it: a pack-only run like `tuidev install --pack herdr` adds to
-`extra_packs`, only ever turns the built-in pack flags (core, remote, sandbox,
+`~/.config/tuidev/profile` records *which bundles and packs you picked*. Each run merges
+into it: a bundle or pack-only run like `tuidev add guard` or `tuidev install --pack herdr` adds to
+`bundles=` or `extra_packs=`, only ever turns the built-in pack flags (core, remote, sandbox,
 ui, extras) on, and keeps the recorded profile name unless you pass
-`--profile` again. `excluded_packs=` lists the packs a run left out with
+`--profile` again. When `core=false` (a standalone non-`shell` bundle install), `tuidev update --configs` never applies `tuidev-zshrc`, `tuidev-starship`, git defaults, or `tuidev-sh` unless that managed block is already present in the file. `excluded_packs=` lists the packs a run left out with
 `--without` or by unchecking them in the toggle wizard; it applies to later
 runs of the same profile until `--pack NAME` names a pack again, and `tuidev
 check` and `tuidev update` skip those packs. `suggest_key=` is the key that
@@ -185,6 +188,8 @@ once, when the installer's `chsh` changed it to zsh.
 ```
 # tuidev install manifest — one record per line: <kind> <value>
 profile desktop
+bundle guard
+pack secret
 pack core
 formula ripgrep
 cask ghostty
@@ -204,6 +209,22 @@ thing exists before acting on it.
 **Only what tuidev installed is recorded.** A package that was already present
 when a pack ran is skipped, so `tuidev uninstall` won't remove the `ripgrep` you
 had before you found this repo.
+
+## Removing a bundle or pack: `tuidev remove`
+
+```bash
+tuidev remove care --dry-run   # preview what would be removed and what stays shared
+tuidev remove care             # interactive confirmation
+tuidev remove care --yes       # skip the prompt
+tuidev remove care --force     # also remove packs shared with another active bundle
+```
+
+`tuidev remove` delegates to `scripts/remove.sh`, takes the install lock (`~/.config/tuidev/update.lock`, skipped under `--dry-run`), and removes only what belongs to the target bundles or packs:
+
+- **Shared-pack protection:** if another remaining active bundle in `bundles=` still needs a pack (for example, `monitoring` shared between `care` and `server`), that pack is kept unless `--force` is passed.
+- **Managed blocks:** removes pack-owned blocks (`core`, `ui`, `remote`, `tmux`, `herdr`, `orchestration`, `release-age`), leaving user edits outside the markers untouched.
+- **Jobs, daemons, and helpers:** unloads LaunchAgents / systemd units (`cooling`, `monitoring`, `herdr-core`), removes manifest-recorded helper binaries and lib dirs (`sbx`, `secret` only if `core` is not remaining, `agents`, `mcp-lazy`, `tuidev-sh`), unlinks Herdr's `tuidev.link` plugin, and unsets manifest-recorded `gitconfig` keys still holding tuidev values when removing `core`.
+- **State and packages:** updates `~/.config/tuidev/profile` (`bundles=`, `extra_packs=`, built-in flags) and drops removed records from `~/.config/tuidev/manifest`. Homebrew formulae/casks recorded for those packs are listed with a `brew uninstall ...` hint and never removed silently.
 
 ## Uninstall
 

@@ -1,26 +1,70 @@
 # Profiles and packs
 
-Give each machine what it needs: the whole agent setup on the Mac you sit at, sandboxed agents that keep running on a headless box, or just the shell on a server. A **pack** is one install script; a **profile** is a named set of packs. This page says what each one installs. There are five built-in packs, each selected by its own flag (`--core`, `--remote`, `--sandbox`, `--ui`, `--extras`), and a set of optional packs, each selected with `--pack NAME`. Profiles are shortcuts, not walls: combine a profile with more flags, or skip profiles and compose packs directly.
+Give each machine only what it needs: workstation care on a Mac whose shell you already love, security guardrails for Claude Desktop or Codex App, durable headless ergonomics on a Linux box, or a full terminal stack. A **pack** is one install script; a **bundle** is a standalone, task-focused set of packs; a **profile** is a traditional shell-first preset. All three compose cleanly over the same pack scripts.
 
-The one-line install asks what the machine should get, explains what each preset brings, and lets you inspect details (`?`) or open the toggle wizard (`1+`–`4+` for a preset, or `5` to pick a base and toggle from it). Its confirmation then offers only Yes, `[p]review` (`--dry-run`) or no, and a brief health check runs at the end. A direct `tuidev install` (or `./install.sh`) with no flags asks the same question, and its confirmation also offers `[t]oggle tools`, which reopens the wizard. Each preset is a set of flags:
+## Bundles
 
-| You pick | Flags it runs |
-|----------|---------------|
-| Full agent workstation | `--profile full` |
-| Desktop shell + sandboxed agents | `--profile desktop --pack ai-clis` |
-| Always-on / headless box | `--profile remote --pack ai-clis` |
-| Minimal shell only | `--profile minimal` |
-| Custom | Base profile + the toggle wizard (`--pack` / `--without`) |
+The four primary bundles each have a dedicated one-line `curl` installer (a copy of `get.sh` with `TUIDEV_DEFAULT_ARGS` set to `--bundle NAME`), published and attested alongside `get.sh`. `fleet` is opt-in and uses `get.sh` or `tuidev add`:
 
-To skip the question, put the flags after `bash -s --` on the one-liner, or pass them to `tuidev install` (or `./install.sh` in a clone):
+| Bundle | Packs | Install |
+|--------|-------|---------|
+| `care` | `monitoring cooling` | `curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/care.sh \| bash` |
+| `guard` | `sandbox secret ai-clis release-age ci` | `curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/guard.sh \| bash` |
+| `server` | `remote sandbox tmux monitoring` | `curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/server.sh \| bash` |
+| `shell` | `core ui` | `curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/shell.sh \| bash` |
+| `fleet` (opt-in) | `monitoring herdr herdr-core orchestration` | `curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/get.sh \| bash -s -- --bundle fleet` |
+
+**Standalone non-`core` guarantee.** Non-`shell` bundles (`care`, `guard`, `server`, `fleet`) never touch `~/.zshrc`, `~/.config/starship.toml`, git defaults, `~/.local/bin/tuidev-sh`, `compaudit`, or `chsh`. They still install the invisible base runtime: `~/.local/bin/tuidev`, `~/.local/bin/notify.sh`, and `~/.config/tuidev/{profile,env,manifest,version}`. If `~/.local/bin` is not yet on your `PATH`, the installer prints the one line to add yourself.
 
 ```bash
-tuidev install --list-packs                            # list every profile and pack with descriptions
+tuidev install --list-bundles                          # list bundles, profiles, and packs
+tuidev install --bundle care                           # install Mac / workstation care only
+tuidev install --bundle guard --bundle care            # repeatable: combine multiple bundles
+tuidev install --bundle server --yes                   # non-interactive headless box setup
+```
+
+`--bundle NAME` (or `--bundle=NAME`) is repeatable and rejects unknown names before anything runs. Active bundles are recorded as `bundles=` in `~/.config/tuidev/profile` and `bundle <name>` in `~/.config/tuidev/manifest`.
+
+## Managing bundles and packs
+
+```bash
+tuidev bundles                                         # list available bundles and mark active ones
+tuidev add guard                                       # add a bundle or pack (translates built-in/optional flags)
+tuidev add secret tmux --dry-run                       # preview adding packs
+tuidev remove care --dry-run                           # preview removing a bundle or pack
+tuidev remove care --yes                               # remove without prompting (keeps shared packs)
+tuidev remove care --force                             # remove even packs shared with another active bundle
+```
+
+`tuidev add` translates bundle names to `--bundle NAME`, built-in pack names (`core`, `remote`, `sandbox`, `ui`, `extras`) to `--NAME`, and other names to `--pack NAME`, forwarding `--dry-run`, `--yes`, `-y`, `--no-check`, and `--without`.
+
+`tuidev remove` runs `scripts/remove.sh`: it removes pack-owned managed blocks, unloads pack-owned jobs and daemons, deletes manifest-recorded helpers, updates `~/.config/tuidev/profile` and `manifest`, and lists Homebrew packages belonging to the removed packs for you to remove by hand. Shared packs still required by another active bundle are kept unless `--force` is passed.
+
+## Interactive chooser and flags
+
+The one-line install (`get.sh`) and bare `tuidev install` lead with the clean bundles (`care` is default on macOS, `server` on Linux):
+
+| Choice | Runs |
+|--------|------|
+| 1) Mac / Workstation care | `--bundle care` |
+| 2) Security & sandbox guard | `--bundle guard` |
+| 3) Modern shell + desktop | `--bundle shell` |
+| 4) Always-on / headless server | `--bundle server` |
+| 5) Full workstation | `--profile full` |
+| 6) Custom | Toggle bundles & packs wizard |
+| 7) Add packs or bundles to current install | Shown when already installed |
+
+Append `+` (`1+`–`5+`) to open the toggle wizard pre-seeded from that choice. When the base is a non-`core` bundle, `core` can be toggled off in the wizard.
+
+To skip the question, put flags after `bash -s --` on the one-liner, or pass them to `tuidev install` (or `./install.sh` in a clone):
+
+```bash
+tuidev install --list-packs                            # list bundles, profiles, and packs
 tuidev install --profile full                          # complete setup in one pass
 tuidev install --profile full --without herdr          # complete setup, opting out of Herdr
 tuidev install --profile desktop --pack ai-clis        # a profile plus an optional pack
 tuidev install --core --sandbox --pack herdr           # no profile: built-in packs by flag
-tuidev install --pack nvim                             # add one pack to an existing install
+tuidev install --pack secret                           # install secret without core
 tuidev docs profiles                                   # read this doc from any terminal
 ```
 
@@ -90,6 +134,7 @@ What each tool replaces, and why it was picked, is in [toolbox.md](toolbox.md).
 
 | Pack | Installs |
 |------|----------|
+| `--pack secret` | Standalone `secret` CLI in `~/.local/bin/secret` (OS keychain, libsecret, or `pass`) without requiring `core`. Included in `--bundle guard` and `--profile full`; `core` also installs it idempotently. See [secrets.md](secrets.md). |
 | `--pack ai-clis` | Adopts/upgrades `~/.claude/settings.json` and `~/.codex/config.toml`, which turn on Claude Code's and Codex's native sandboxes. Does not install the CLIs, which update themselves. See [agent-workflows.md](agent-workflows.md) and [sandboxing.md](sandboxing.md). |
 | `--pack orchestration` | The multi-agent policy for Claude Code and Codex: a rule file in `~/.claude/rules/`, a managed block in `~/.codex/AGENTS.md`, tiered subagents, and the `delegation` skill. Pair it with `ai-clis`, which holds the git and gh write gates. Also runs on its own, without the rest of tuidev. See [orchestration.md](orchestration.md). |
 | `--pack nvim` | `neovim` (on Linux, when the package is missing or older than 0.11.2, the upstream release is unpacked into `~/.local/share/tuidev/nvim` and linked as `~/.local/bin/nvim`, sha256 checked; a newer nvim of yours is left alone; `tuidev update` does not move it, and the tree counts as installed whatever comes first on `PATH`), and the LazyVim config in `configs/nvim/`, deployed file by file with `--upgrade-shipped`, only while tuidev owns the tree. See [nvim.md](nvim.md). |
@@ -159,11 +204,14 @@ When `git` is installed, the installer sets these global keys, but only the ones
 
 `rebase.updateRefs` is not set either: with it, every `git rebase` also moves the other branches that point into the rebased range, which standard `rebase` does not do. Earlier installs set it; `tuidev update` unsets it once, on the same terms as `push.followTags` (the manifest shows tuidev set it and it is still `true`; a value you set or changed stays). To have it: `git config --global rebase.updateRefs true`, or `git rebase --update-refs` for one rebase.
 
-## Picking a profile
+## Picking a bundle or profile
 
-- A Mac you run agents on: `full`.
-- A Mac where you want the shell and sandboxed agents, without the rest: `desktop --pack ai-clis`.
-- A machine you only SSH into, where agents keep running: `remote --pack ai-clis`; add `--pack monitoring --pack herdr-core` to pick its agents up from your phone.
-- A constrained server, VM or CI runner: `minimal`.
-- Many agents across machines, or tiered subagents, without `full`: add `--pack herdr` / `--pack orchestration`.
+- Workstation care only (fan control, audits, memory guard, reaper) without touching your shell: `--bundle care` (`care.sh`).
+- Security guardrails only (`sbx`, `secret`, native CLI sandboxes, `release-age`, `ci`) without touching your shell: `--bundle guard` (`guard.sh`).
+- An always-on or headless box you SSH into: `--bundle server` (`server.sh`).
+- Just the modern shell, Starship, Ghostty, and Rectangle: `--bundle shell` (`shell.sh`).
+- Terminal-native Herdr TUI, `herdr-core`, and tiered subagents (opt-in): `--bundle fleet` (`tuidev add fleet`).
+- A Mac you want everything on in one command: `--profile full`.
+- A Mac where you want the shell and sandboxed agents, without the rest: `--profile desktop --pack ai-clis`.
+- A constrained server, VM or CI runner: `--profile minimal`.
 - A terminal editor or a durable local tmux session: add `--pack nvim` / `--pack tmux`.

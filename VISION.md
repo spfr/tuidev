@@ -1,33 +1,40 @@
 # Vision
 
-tuidev is for running coding agents anywhere and seeing everything they do: start them on a laptop, a VM or a box that stays on, pick them up from your phone, and know at any moment which one needs you and what each one runs, costs and leaves behind. It is how one team runs agents every day, shared in the open. What it does today and what comes next are in [docs/roadmap.md](docs/roadmap.md).
+tuidev is the OS, hardware, security, and headless server layer for machines that run coding agents. It keeps workstations cool, clean, and quiet, keeps agents away from your credentials and supply-chain surprises, and keeps always-on Linux boxes reachable over plain SSH — whether you live in Claude Desktop, Codex App, Antigravity, Cursor, or a terminal. It is how one team runs agents every day, shared in the open. What it does today and what comes next are in [docs/roadmap.md](docs/roadmap.md).
 
 ## Why it exists
 
-Agents now run for hours, several at a time, on more than one machine. The tools that run them are good and keep getting better: Claude Code and Codex, Herdr, tmux, Ghostty. Each does its own part well. What none of them is meant to do is the setup around all of them: one view of every session on every machine, an account of what agents leave running and what they cost, one credential policy across both CLIs, and an install you can preview and undo. tuidev is that setup, as shell scripts and configs. It installs those tools and adds to them; it replaces none of them.
+The agent UI layer has moved fast: Claude Desktop, Codex App, Antigravity, and Herdr App/Core now ship rich session inboxes, background runs, and mobile handoff directly. tuidev does not compete with them. What none of those apps owns is the machine underneath:
+
+- Apple Silicon thermal and fan control, Spotlight/disk/performance audits, a runaway-memory guard, orphan and dev-server reaping, and lazy MCP relays;
+- one credential deny-list, native CLI sandbox configs, `sbx`, `secret` in the OS keychain, a 3-day package release age, and CI security checks;
+- reproducible headless server ergonomics over plain SSH, tmux, and Tailscale;
+- an install you can pick piece by piece, preview, verify, and remove cleanly.
 
 Priorities, in order:
 
-1. **Work from anywhere.** Any machine, VM or phone, over plain ssh, with agents that keep running when you leave.
-2. **See everything.** Which agent needs you, what it runs, what it costs, what it left behind.
-3. **Safe by default.** Agents confined and kept away from your keys, without getting in the way of their work.
-4. **Reversible.** Every change previewed, recorded and removable.
+1. **Workstation care.** Keep the laptop cool, fast, and free of runaway or orphaned agent processes.
+2. **Safe by default.** Confine agents and keep them away from your keys, tokens, and fresh supply-chain releases — without touching your shell if you don't ask.
+3. **Headless server ergonomics.** Always-on boxes reachable over plain SSH, durable when your laptop closes.
+4. **Composable and reversible.** Pick a standalone bundle (`care`, `guard`, `server`, `shell`, or opt-in `fleet`), preview every change, record everything, and remove cleanly.
 
 ## Principles
 
-**Built on open tools, replacing none.** Herdr owns the panes and the phone app, tmux keeps sessions alive, Ghostty is the terminal, SwiftBar draws the menu, and the CLIs bring their own sandboxes and background sessions. tuidev configures them and connects them. Host integrations stay thin: `agents` holds the logic, and a host supplies panes and a place to show state, so when a host does something better, tuidev's version can go.
+**Composable bundles over an invisible base.** Every capability ships as a standalone bundle (`care`, `guard`, `server`, `shell`, and opt-in `fleet`) composed from packs. Non-`shell` bundles never touch `~/.zshrc`, Starship, git defaults, or your login shell — they install only the tools you asked for plus `tuidev`, `notify.sh`, and state in `~/.config/tuidev/`.
+
+**Built on open tools, replacing none.** Claude Desktop, Codex App, Antigravity, Cursor, Ghostty, tmux, and Herdr own the UI, panes, and phone inbox. tuidev handles the machine layer underneath and keeps host integrations thin: `agents` holds the process/cost/guard logic, so when a desktop or mobile app handles attention better, tuidev's glue can stay opt-in (`fleet`) or go away.
 
 **Local, and plain ssh.** Everything `agents` shows comes from local files and from your own machines over ssh; tuidev runs no service for anything to connect to, and sends nothing to a server you did not name (an [ntfy](https://ntfy.sh) topic for phone pushes is yours to set). No telemetry, ever: the one request tuidev makes of its own is a daily look at which release is the latest, and `tuidev latest off` stops it.
 
 **Native sandboxes first, `sbx` for everything else.** Claude Code and Codex each ship a sandbox good enough to run unwrapped, so tuidev turns those on (`sandbox.enabled`, `sandbox_mode = "workspace-write"`) instead of routing every run through a wrapper. Where one falls short, tuidev says so: Codex's `workspace-write` does not block reads, so for credential-sensitive work Codex runs under `sbx`, a thin `sandbox-exec` wrapper that also confines any other command. The two never nest.
 
-**Your editor is a GUI; the terminal runs agents.** VS Code and Cursor do review, debugging and navigation better than a terminal editor. The terminal's job is a fast shell and an agent CLI, side by side. Neovim and Vim come with `--profile full` for when a terminal editor is what you want, and `$EDITOR` stays your GUI editor (VS Code or Cursor) at the machine you sit at; over SSH it is Neovim.
+**Your editor and session inbox are yours.** VS Code, Cursor, Claude Desktop, Codex App, and Antigravity already do review, debugging, and session inboxes well. tuidev works underneath them without requiring you to adopt its shell or terminal multiplexer. For terminal-native workflows, `shell`, `fleet`, Neovim, and Vim remain available.
 
-**Durability where it matters.** A laptop session survives a reboot because the CLIs save their own state. Durability earns its keep on a machine that has to outlive your laptop lid, an always-on node you reach over Tailscale or SSH, where tmux, Herdr or herdr-core keep an agent running while you are away; on Linux a systemd user timer keeps herdr-core up, checked on a Raspberry Pi that stays on. So tmux is a pack, included by the `remote` profile, not baked into every install.
+**Durability where it matters.** A laptop session survives a reboot because the CLIs and desktop apps save their own state. Durability earns its keep on a machine that has to outlive your laptop lid — an always-on node you reach over Tailscale or SSH, where `server` bundles `remote`, `sandbox`, `tmux`, and `monitoring`.
 
-**Layered and reversible.** Profiles are shortcuts over packs, and every optional tool is a pack. Config is written as managed blocks or adopted, never clobbered. Every install is recorded, so uninstall removes exactly that, and migrations repair the past once per machine. A first install looks small; depth is there when you look for it.
+**Layered and reversible.** Bundles and profiles are shortcuts over packs, and every optional tool is a pack. Config is written as managed blocks or adopted, never clobbered. Every install is recorded, so `tuidev remove` and `tuidev uninstall` remove only what tuidev installed, and migrations repair the past once per machine.
 
-**CLI-agnostic core.** The terminal layer doesn't depend on any AI CLI. Claude Code and Codex are one opt-in pack, so when a CLI is deprecated or a new one appears, the core doesn't move.
+**CLI-agnostic core.** Neither the workstation care layer nor the shell layer depends on any single AI CLI. Agent configs live in opt-in packs (`ai-clis`, `orchestration`), so when a CLI is deprecated or a new desktop app appears, the rest doesn't move.
 
 **Public means generic.** The repo ships best practices only. Hosts, IPs, usernames and hardware stay in gitignored `*.local` files.
 
@@ -39,13 +46,14 @@ We refuse Omarchy as a product (Hyprland, an Arch desktop and a distro installer
 
 ## What tuidev will not become
 
-- **A terminal, a multiplexer or a phone app.** Ghostty, tmux and Herdr do that.
+- **A session inbox, terminal, multiplexer, or phone app.** Claude Desktop, Codex App, Antigravity, Herdr App/Core, Ghostty, and tmux do that.
 - **An agent, or an installer for one.** Claude Code and Codex update themselves.
 - **A hosted service.** No accounts, no server, no telemetry.
+- **A forced shell overhaul.** Adopting fan control, audits, or sandboxing never requires replacing your `~/.zshrc`, prompt, or git config.
 - **A terminal IDE.** Prebuilt tmux layouts and a heavy Neovim config were once the most expensive thing this repo maintained, and they went unused.
 - **A dotfiles dump, a kitchen-sink installer or a showcase of every modern CLI.** Speed comes from a short core and a runtime that knows agent state, not from another `ls` replacement.
 - **Agents unsandboxed by default.**
 - **In-editor agents (ACP) shipped by default.** You can add them; the repo won't ship them.
 - **A team or deployment secret manager.** `secret` is one person's tokens on one machine ([docs/secrets.md](docs/secrets.md#when-to-use-something-else)).
 - **Non-FOSS defaults.** Docker Desktop and OrbStack are never installed.
-- **Silent third-party install scripts.** Tools outside the package manager print their official install command. On macOS, the installer may offer to bootstrap Homebrew (and Apple's Xcode Command Line Tools) only after showing the exact official command and getting explicit confirmation. tuidev's own `get.sh` is short enough to read first.
+- **Silent third-party install scripts.** Tools outside the package manager print their official install command. On macOS, the installer may offer to bootstrap Homebrew (and Apple's Xcode Command Line Tools) only after showing the exact official command and getting explicit confirmation. tuidev's own `get.sh` and per-bundle scripts (`care.sh`, `guard.sh`, `server.sh`, `shell.sh`) are short enough to read first.

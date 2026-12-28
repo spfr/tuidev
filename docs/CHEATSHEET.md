@@ -6,7 +6,10 @@ Keys and commands, one line each. Run `tuidev` for the searchable palette and `<
 
 ```bash
 tuidev                             # the palette: everything here, searchable (Herdr: prefix+a)
-tuidev install [--list-packs | --pack NAME | --without NAME]  # menu, pack catalog, add a pack, or leave one out (--dry-run previews)
+tuidev bundles                     # list available bundles and mark active ones
+tuidev add <bundle|pack>...        # add bundles or packs (--dry-run, --yes, --no-check, --without)
+tuidev remove <bundle|pack>...     # remove bundles or packs (--dry-run, --yes, --force)
+tuidev install [--list-bundles | --list-packs | --bundle NAME | --pack NAME | --without NAME]  # menu, catalog, or install (--dry-run previews)
 tuidev update                      # the latest release, its migrations and configs (Herdr: prefix+u asks first)
 tuidev update --check | --packages | --all | --rollback
 tuidev latest [on|off]             # the latest release known; the daily check on or off
@@ -269,7 +272,7 @@ Setup, instruction files and agent teams: [agent-workflows.md](agent-workflows.m
 
 `sbx` runs binaries, not shell functions or aliases. Details: [sandboxing.md](sandboxing.md).
 
-## Secrets (`secret`)
+## Secrets (`secret`, `--pack secret` or `core`)
 
 | Command | Effect |
 |---------|--------|
@@ -335,6 +338,16 @@ tuidev theme apply tokyo-night --dry-run
 ```
 
 Written to Ghostty, Starship, Herdr (once its config exists) and tmux (with `--pack tmux`). Details: [theming.md](theming.md).
+
+## Bundles (standalone one-line installs)
+
+```bash
+curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/care.sh | bash    # monitoring + cooling (untouched shell)
+curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/guard.sh | bash   # sandbox + secret + ai-clis + release-age + ci
+curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/server.sh | bash  # remote + sandbox + tmux + monitoring
+curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/shell.sh | bash   # core + ui (modern zsh + Ghostty)
+tuidev add fleet                                                                     # opt-in: monitoring + herdr + herdr-core + orchestration
+```
 
 ## Makefile
 

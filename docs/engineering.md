@@ -5,16 +5,16 @@ Read this before you change tuidev: how the installer, the packs and `agents` fi
 ## Architecture
 
 ```
-install.sh ─┬─ interactive chooser (or CLI flags), validate --pack names, resolve profile
+install.sh ─┬─ interactive chooser (or CLI flags), validate --bundle/--pack names, resolve bundles/profile
             ├─ preflight: activate PATH, check & optionally bootstrap Homebrew / Xcode CLT
             ├─ migrations: baseline on a fresh machine, run pending ones on an upgrade
             ├─ packs: core → remote → sandbox → ui → extras → each --pack   (scripts/lib/packs.sh)
-            ├─ cross-cutting configs: ~/.zshrc, starship.toml (managed blocks)
-            ├─ git defaults, notify.sh, tuidev-sh (the prompt's shell link), tuidev CLI
-            ├─ default theme (fresh install), then the profile and env state files
+            ├─ shell cross-cutting (when core is active): ~/.zshrc, starship.toml, git defaults, tuidev-sh, chsh
+            ├─ base runtime (always): notify.sh, tuidev CLI, profile, env, manifest, version
+            ├─ default theme (when core, ui, tmux, or herdr is active)
             └─ performance brief + post-install verification (health_check.sh --brief)
 
-every mutation → ~/.config/tuidev/manifest   (read by uninstall.sh)
+every mutation → ~/.config/tuidev/manifest   (read by scripts/remove.sh and uninstall.sh)
 ```
 
 | Repo source | Installed to | How |
@@ -24,7 +24,7 @@ every mutation → ~/.config/tuidev/manifest   (read by uninstall.sh)
 | `configs/ghostty/config` | `~/.config/ghostty/config` | managed block `tuidev-ghostty` (ui pack) |
 | `configs/ghostty/herdr-keys` | `~/.config/ghostty/config` | managed block `tuidev-ghostty-herdr`, only beside the ui pack's block and while the file has no Cmd+P line of yours (herdr pack) |
 | `configs/ssh/config`, `configs/ssh/sshd_config.d/` | `~/.ssh/config`, `/etc/ssh/sshd_config.d/` | managed block / copied when writable (remote pack) |
-| `bin/secret` | `~/.local/bin/secret` | overwrite (core pack) |
+| `bin/secret` | `~/.local/bin/secret` | overwrite (`secret` pack and `core` pack, idempotent) |
 | `bin/sbx`, `configs/sandbox/profiles/*.sb` | `~/.local/bin/sbx`, `~/.config/tuidev/sandbox/` | overwrite / upgrade-shipped (sandbox pack) |
 | `configs/{claude,codex}/` | `~/.claude/settings.json` (`settings.linux.json` on Linux), `~/.codex/config.toml` | upgrade-shipped (ai-clis pack) |
 | `configs/codex/rules/tuidev.rules` | `~/.codex/rules/tuidev.rules` | overwrite (ai-clis pack) |
@@ -36,25 +36,25 @@ every mutation → ~/.config/tuidev/manifest   (read by uninstall.sh)
 | `bin/agents`, `bin/mcp-lazy`, `lib/agents/`, `configs/swiftbar/agents.10s.sh` | `~/.local/bin/agents` and `mcp-lazy` beside it, `~/.local/lib/tuidev/agents/` (`TUIDEV_LIB_DIR`), SwiftBar's plugin folder (default `~/.config/swiftbar/plugins/`, named after `AGENTS_BAR_REFRESH`) | overwrite, file by file (`monitoring` pack; the plugin on macOS only) |
 | `configs/agents/agents.conf` | `~/.config/agents.conf` | adopt-existing (`monitoring` pack) |
 | (none: a link) | `~/.local/bin/tuidev-sh` → `/bin/dash` where it runs under that name, else `/bin/sh`, else no link (busybox): the shell of the prompt's pin marks | `ln -sfn` (every install, `update --configs` and `check --fix`: `tuidev_install_prompt_shell`); a file of yours there, or a link to another shell, is left alone, and uninstall removes only tuidev's link |
-| `bin/tuidev` | `~/.local/bin/tuidev`, and the installed version in `~/.config/tuidev/version` | overwrite (every install and `update --configs`: `tuidev_install_cli`) |
+| `bin/tuidev` | `~/.local/bin/tuidev`, and the installed version in `~/.config/tuidev/version` | overwrite (every install and `update --configs`: `tuidev_install_cli`; required by non-`core` bundles too) |
 | a release's `tuidev.tar.gz` | `~/.local/share/tuidev/versions/X.Y.Z`, `current` (a symlink to one) and `previous` (`TUIDEV_HOME`) | unpacked and switched by `get.sh`, which keeps the version before; removed by `uninstall.sh` |
 
 tuidev keeps its own state in `TUIDEV_STATE_DIR`, which defaults to `${XDG_CONFIG_HOME:-$HOME/.config}/tuidev`. It is defined once, in `scripts/lib/ui.sh`, and holds `profile`, `manifest`, `env`, `migrations`, `theme`, `version`, `update.lock`, `disk.log`, `backups/`, `shipped/`, `sandbox/`, `shell.d/` and `run/`. Derive every state path from it.
 
 ```
-get.sh                  the install without git: fetch a release, check its sha256 and layout, unpack, ask, run its install.sh (standalone)
-bin/tuidev              one command for the install: palette, install, update (and the daily update check), whatsnew, rollback (standalone)
+get.sh                  the install without git: fetch a release, check its sha256 and layout, unpack, ask, run its install.sh (standalone; TUIDEV_DEFAULT_ARGS stamps care.sh/guard.sh/server.sh/shell.sh)
+bin/tuidev              one command for the install: palette, bundles, add, remove, install, update (and the daily update check), whatsnew, rollback (standalone)
 bin/sbx                 Seatbelt wrapper
-bin/secret              API tokens in the OS secret store (core pack); plain bash, runs without the repo
+bin/secret              API tokens in the OS secret store (`secret` pack and `core` pack); plain bash, runs without the repo
 bin/agents              agent process monitor (monitoring pack): the entrypoint, sourceable for tests
 bin/mcp-lazy            stands in for a stdio MCP server until its first tool call (Perl, core modules only)
 lib/agents/             its modules and awk programs (map below); installed beside it, so it runs without the repo
 lib/fan/                tuidev-fan.swift: fan control (cooling pack), built at install, run as a root LaunchDaemon
 configs/                everything installed into $HOME (table above)
-scripts/lib/            shared libraries + test_*.sh unit harnesses
-scripts/install/        built-in packs (core remote sandbox ui extras); packs/ = optional packs (includes nvim.sh, tmux.sh)
+scripts/lib/            shared libraries + test_*.sh unit harnesses (includes test_remove.sh, test_secret_pack.sh)
+scripts/install/        built-in packs (core remote sandbox ui extras); packs/ = optional packs (includes secret.sh, nvim.sh, tmux.sh)
 scripts/migrations/     timestamped one-shot fixups
-scripts/*.sh            update, health_check, test_suite, test_lib, theme, validate_configs,
+scripts/*.sh            update, remove, health_check, test_suite, test_lib, theme, validate_configs,
                         check_links, check_paths, container, notify, fix_completions, herdr_detection, screenshots,
                         perf, spotlight, disk, render_menu; dist (a release's assets) and release (release.yml's steps)
 templates/              AGENTS_TEMPLATE.md for downstream projects
@@ -163,7 +163,7 @@ Source these instead of reimplementing them. Each lib is idempotent to source, s
 | `fnm.sh` | The Node versions fnm manages: `fnm_bin` (before it is on `PATH`), `fnm_installed`, `fnm_default`, `fnm_newest FNM MAJOR`, `fnm_stale` (installed majors behind nodejs.org) and `fnm_superseded`; the fnm pack and `update.sh --packages` share them |
 | `uv.sh` | uv and the Pythons it manages: `uv_install_kind` (brew, standalone, other, none), `uv_self_check`, `uv_python_managed`, `uv_python_stale` (installed minors with a newer patch); `update.sh --packages` uses them |
 | `packs.sh` | `pack_script`, `pack_entrypoint`, `pack_run`, `pack_array NAME formulae\|casks\|jobs`, `pack_binaries`, `pack_check` (the health check's probe), `pack_call NAME FN` (one of the pack's functions, in a subshell: `tuidev check --fix`'s repairs), `TUIDEV_BUILTIN_PACKS` |
-| `profile.sh` | `load_tuidev_profile`, `tuidev_profile_write`, `tuidev_profile_add_pack` / `tuidev_profile_remove_pack`, `tuidev_active_packs`, `tuidev_profile_missing_packs`, `tuidev_pack_summary` / `tuidev_profile_summary`, `tuidev_is_valid_pack`, `tuidev_is_excludable_pack` and `tuidev_is_excluded` (`--without NAME`, kept in the profile's `excluded_packs`), `tuidev_pack_tag` and `tuidev_pack_blurb` (the toggle wizard's tag and one-line text), `tuidev_is_valid_suggest_key` (`--suggest-key`: `right` or `tab`, kept in the profile's `suggest_key`), `TUIDEV_VALID_PACKS`, `TUIDEV_FULL_PACKS` |
+| `profile.sh` | `load_tuidev_profile`, `tuidev_profile_write`, `tuidev_profile_add_bundle` / `tuidev_profile_remove_bundle`, `tuidev_profile_add_pack` / `tuidev_profile_remove_pack`, `tuidev_is_valid_bundle`, `tuidev_bundle_summary`, `tuidev_bundle_packs`, `tuidev_bundle_flags`, `tuidev_active_packs`, `tuidev_profile_missing_packs`, `tuidev_pack_summary` / `tuidev_profile_summary`, `tuidev_is_valid_pack`, `tuidev_is_excludable_pack` and `tuidev_is_excluded` (`--without NAME`, kept in the profile's `excluded_packs`), `tuidev_pack_tag` and `tuidev_pack_blurb` (the toggle wizard's tag and one-line text), `tuidev_is_valid_suggest_key` (`--suggest-key`: `right` or `tab`, kept in the profile's `suggest_key`), `TUIDEV_VALID_BUNDLES`, `TUIDEV_PRIMARY_BUNDLES`, `TUIDEV_VALID_PACKS`, `TUIDEV_FULL_PACKS` |
 | `config_write.sh` | `install_config DEST SRC --managed-block ID \| --adopt-existing \| --upgrade-shipped HASHFILE \| --overwrite`, `tuidev_is_shipped`, `write_managed_block`, `read_managed_block`, `remove_managed_block`, `tuidev_outside_copy_lines` / `remove_outside_copy` (a copy of a block's lines outside it, from an install before managed blocks: only that copy goes), `tuidev_file_read_only` (the one read-only test every block writer asks first: not writable, or the owner's write bit off, so it holds for root), `tuidev_backup` |
 | `shell_clash.sh` | What in the user's own zsh startup files clashes with the `tuidev-zshrc` block: `tuidev_shell_probe SOURCE` (findings as tab-separated lines; the files are read with `awk`, never sourced or run, and the names the block defines are read from SOURCE, the shipped `.zshrc`), `tuidev_shell_report install\|check SOURCE` (the list for a person; who wins is `_tuidev_shell_say`), `tuidev_zsh_dir` (`ZDOTDIR`, from the environment unless an editor terminal left a temporary one, else a plain line in `~/.zshenv`), `tuidev_shell_install SOURCE WRITE_MODE` (install.sh's `~/.zshrc` step: the report, then the block, or the line to add where the file must not be written) and `tuidev_shell_agent_merge` (`--agent-merge`: the prompt through `agent_handoff_write` and the commands through `agent_handoff_print`, nothing started). Classes and resolutions: [profiles.md](profiles.md#an-existing-zshrc) |
 | `manifest.sh` | `tuidev_manifest_record KIND VALUE`, `tuidev_manifest_has`, `tuidev_manifest_values`, `tuidev_manifest_drop KIND VALUE` (a record whose file is gone: `tuidev check --fix`), `tuidev_manifest_record_login_shell PREVIOUS NEW` (the `shell` record: the login shell from before install.sh's `chsh`, kept once, for the command uninstall prints) |
@@ -241,23 +241,23 @@ Deleting or renaming something the installer used to place needs a migration. Re
 
 ## Releasing
 
-A release is a tag, its notes and three assets that `get.sh` and `tuidev update` download from `releases/latest/download/`. Pushing the tag makes the rest:
+A release is a tag, its notes, and **7 release assets** that `get.sh`, the per-bundle installers, and `tuidev update` download from `releases/latest/download/`: `tuidev.tar.gz`, `tuidev.tar.gz.sha256`, `get.sh`, `care.sh`, `guard.sh`, `server.sh`, and `shell.sh`. Pushing the tag makes the rest:
 
 ```bash
 # VERSION says X.Y.Z and CHANGELOG.md's newest section is "## [X.Y.Z]", committed on main
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-`.github/workflows/release.yml` first runs all of CI (`ci.yml`) on the tagged commit, and stops if any job fails. Then `scripts/release.sh check` refuses a tag that is not on `main`, a `VERSION` that says another version, and a changelog whose newest section is another version or has no notes. `scripts/dist.sh --release` builds the assets, GitHub artifact attestations sign a build provenance for each of them (Sigstore, keyed to this workflow and commit), and `scripts/release.sh publish` creates the release with that changelog section as its notes. The steps are tested by `test_release.sh`; `test_contract.sh` keeps the asset names the same in the workflow, `release.sh`, `dist.sh` and `get.sh`.
+`.github/workflows/release.yml` first runs all of CI (`ci.yml`) on the tagged commit, and stops if any job fails. Then `scripts/release.sh check` refuses a tag that is not on `main`, a `VERSION` that says another version, and a changelog whose newest section is another version or has no notes. `scripts/dist.sh --release` builds all 7 assets (generating `care.sh`, `guard.sh`, `server.sh`, and `shell.sh` deterministically from `get.sh` by setting `TUIDEV_DEFAULT_ARGS`), GitHub artifact attestations sign a build provenance for each of them (Sigstore, keyed to this workflow and commit), and `scripts/release.sh publish` creates the release with that changelog section as its notes. The steps are tested by `test_release.sh`; `test_contract.sh` keeps all 7 asset names the same in the workflow, `release.sh`, `dist.sh`, and `get.sh`.
 
-A release that exists is never changed. To run it again for a tag, run it from that tag: `gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`. Add `-f attach_missing=true` to upload only the assets a release lacks, once the ones it has match the rebuild byte for byte; a draft left by a run cut short is then published. A run from a branch is refused, so the provenance always names the commit it built. Check a release with `gh attestation verify tuidev.tar.gz --repo spfr/tuidev --signer-workflow spfr/tuidev/.github/workflows/release.yml` (the same for its other two assets).
+A release that exists is never changed. To run it again for a tag, run it from that tag: `gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`. Add `-f attach_missing=true` to upload only the assets a release lacks, once the ones it has match the rebuild byte for byte; a draft left by a run cut short is then published. A run from a branch is refused, so the provenance always names the commit it built. Check a release with `gh attestation verify tuidev.tar.gz --repo spfr/tuidev --signer-workflow spfr/tuidev/.github/workflows/release.yml` (the same for its other release assets).
 
 If the workflow cannot run, the same bytes can be released by hand, without the provenance:
 
 ```bash
-make dist                  # dist/tuidev.tar.gz, dist/tuidev.tar.gz.sha256, dist/get.sh; refused unless the tree is clean
+make dist                  # dist/{tuidev.tar.gz,tuidev.tar.gz.sha256,get.sh,care.sh,guard.sh,server.sh,shell.sh}; refused unless the tree is clean
 scripts/release.sh notes vX.Y.Z > "$TMPDIR/notes.md"
-gh release create vX.Y.Z dist/tuidev.tar.gz dist/tuidev.tar.gz.sha256 dist/get.sh --verify-tag --notes-file "$TMPDIR/notes.md"
+gh release create vX.Y.Z dist/tuidev.tar.gz dist/tuidev.tar.gz.sha256 dist/get.sh dist/care.sh dist/guard.sh dist/server.sh dist/shell.sh --verify-tag --notes-file "$TMPDIR/notes.md"
 ```
 
 The asset names carry no version, so the one-line install never changes. The archive is `git archive` of the last commit under `tuidev-X.Y.Z/`, without `docs/assets` and `.github`: committed files only, with no owner names or extended attributes from the machine that built it, and the same bytes for the same commit. Attach assets once and do not replace them: installs check the download against the sha256 beside it, not against the tag. A release without the assets breaks `tuidev update` for everyone installed through `get.sh` until they are attached, and so does a `VERSION` that was not bumped: `test_contract.sh` keeps `VERSION` at or ahead of the changelog's newest section.

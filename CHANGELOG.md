@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.35.0] - 2026-12-28
+
+### Added
+
+- **Composable standalone bundles (`--bundle care|guard|server|shell|fleet`) over an invisible base runtime**: pick only what a machine needs without buying into the shell stack. Non-`shell` bundles (`care`, `guard`, `server`, `fleet`) never touch `~/.zshrc`, `~/.config/starship.toml`, git defaults, `~/.local/bin/tuidev-sh`, `compaudit`, or `chsh`, while still installing `tuidev`, `notify.sh`, and `~/.config/tuidev/{profile,env,manifest,version}` ([Profiles and packs](docs/profiles.md#bundles)).
+- **Dedicated per-bundle `curl` installers**: `care.sh`, `guard.sh`, `server.sh`, and `shell.sh` are generated from `get.sh`, published, and attested alongside `tuidev.tar.gz`, `tuidev.tar.gz.sha256`, and `get.sh` — 7 release assets in total ([Updating](docs/updating.md#installed-with-getsh-or-from-a-clone)).
+- **`tuidev add`, `tuidev remove`, and `tuidev bundles`** for incremental bundle and pack management, backed by `scripts/remove.sh` with shared-pack protection (`--force` overrides) and `--dry-run` / `--yes` ([Profiles and packs](docs/profiles.md#managing-bundles-and-packs), [Updating](docs/updating.md#removing-a-bundle-or-pack-tuidev-remove)).
+- **Standalone `--pack secret`**: extracted as an optional pack so `--bundle guard` installs `~/.local/bin/secret` without pulling in `core` ([Profiles and packs](docs/profiles.md#optional-packs), [Secrets](docs/secrets.md)).
+- **`--list-bundles` and bundle-first interactive chooser**: `install.sh` and `tuidev install` list bundles before profiles and packs and default to `care` on macOS and `server` on Linux ([Profiles and packs](docs/profiles.md#bundles)).
+
+### Changed
+
+- **Refocused vision and roadmap**: as AI desktop and mobile apps (Claude Desktop, Codex App, Antigravity, Herdr App/Core) take over session inboxes and phone handoff, tuidev doubles down on workstation care, security guardrails, and headless server ergonomics, keeping `fleet` (Herdr TUI, `herdr-core`, orchestration) opt-in ([VISION.md](VISION.md), [Roadmap](docs/roadmap.md)).
+- **Non-`core` health checks and updates**: `tuidev check` and `tuidev update --configs` respect `core=false` installs and never force shell, Starship, git defaults, `tuidev-sh`, or `compaudit` onto standalone bundle machines ([Updating](docs/updating.md#checking-the-install-tuidev-check)).
+
 ## [3.34.9] - 2026-12-21
 
 ### Changed
