@@ -93,8 +93,8 @@ pass "the shell record: opt-in, never in a dry run, only a known other shell, ke
 # 3. install.sh's own chsh step, run as it stands in the file: the record is
 #    written only when chsh succeeded, with the shell from before it.
 step="$tmp/chsh-step.sh"
-awk '/^if \[\[ "\$SHELL" != \*zsh \]\] && command_exists zsh; then$/ { on = 1 }
-     on { print }
+awk '/^    if \[\[ "\$SHELL" != \*zsh \]\] && command_exists zsh; then$/ { on = 1 }
+     on { sub(/^    /, ""); print }
      on && /^fi$/ { exit }' "$REPO_DIR/install.sh" > "$step"
 # shellcheck disable=SC2016  # install.sh's own text
 grep -qF 'chsh -s "$zsh_path"' "$step" || fail "install.sh's chsh step not found (did its first line change?)"

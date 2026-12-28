@@ -154,7 +154,7 @@ extras=true
 extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci
 EOF
 upd_out="$(PATH="$tmp/stubs:/usr/bin:/bin" bash "$REPO_DIR/scripts/update.sh" --check < /dev/null 2>&1)" || true
-[[ "$upd_out" == *"New packs in profile 'full'"* && "$upd_out" == *"Added to 'full' since your install: remote herdr-core nvim vim hunk fnm sandbox-container. tuidev update installs them"* ]] \
+[[ "$upd_out" == *"New packs in profile 'full'"* && "$upd_out" == *"Added to 'full' since your install: remote herdr-core nvim vim hunk fnm sandbox-container secret. tuidev update installs them"* ]] \
     || fail "update.sh --check did not report new full-profile packs: $upd_out"
 pass "update.sh --check surfaces packs newly added to the user's profile"
 
@@ -172,7 +172,7 @@ printf 'sandbox_container_install() { echo "sandbox-container reapply=${TUIDEV_R
 printf 'tmux_install() { echo "tmux reapply=${TUIDEV_REAPPLY:-}" >> "$PACK_LOG"; print_todo "Install the tmux plugins: open tmux and press prefix + I"; }\n' > "$ur/scripts/install/packs/tmux.sh"
 export PACK_LOG="$tmp/packs.log"
 full_profile() {
-    printf 'profile=full\ncore=true\nremote=false\nsandbox=false\nui=false\nextras=true\nextra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm\n%brepo=%s\n' "${1:-}" "$ur" > "$TUIDEV_STATE_DIR/profile"
+    printf 'profile=full\ncore=true\nremote=false\nsandbox=false\nui=false\nextras=true\nextra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm secret\n%brepo=%s\n' "${1:-}" "$ur" > "$TUIDEV_STATE_DIR/profile"
 }
 self() { : > "$PACK_LOG"; env -u TUIDEV_REPO -u TUIDEV_HOME PATH="$tmp/stubs:/usr/bin:/bin" GIT_CONFIG_NOSYSTEM=1 bash "$ur/scripts/update.sh" --self --no-check "$@" < /dev/null 2>&1; }
 ran_new() { grep -v 'reapply=1$' "$PACK_LOG" | tr '\n' '|'; }
@@ -180,12 +180,12 @@ ran_new() { grep -v 'reapply=1$' "$PACK_LOG" | tr '\n' '|'; }
 full_profile 'excluded_packs=nvim\n'
 upd_out="$(self --dry-run)" || fail "update --self --dry-run: $upd_out"
 [[ "$upd_out" == *"Installing them now"* && "$upd_out" == *"[DRY RUN] herdr_core_install (pack=herdr-core)"* && -z "$(ran_new)" ]] || fail "--dry-run ran or did not say: $(ran_new) $upd_out"
-grep -q '^extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm$' "$TUIDEV_STATE_DIR/profile" || fail "--dry-run changed the profile"
+grep -q '^extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm secret$' "$TUIDEV_STATE_DIR/profile" || fail "--dry-run changed the profile"
 upd_out="$(self)" || fail "update --self (full): $(tail -20 <<< "$upd_out")"
 [[ "$upd_out" == *"Added to 'full' since your install: remote herdr-core vim hunk sandbox-container. Installing them now"* ]] || fail "update --self did not say what it adds: $upd_out"
 # They run after the profile'"'"'s own packs, each with TUIDEV_REAPPLY=1 (installed, but no container runtime started).
 [[ "$(tail -n 5 "$PACK_LOG" | tr '\n' '|')" == "remote reapply=1|herdr-core reapply=1|vim reapply=1|hunk reapply=1|sandbox-container reapply=1|" && "$upd_out" == *"installing the new pack: remote"* ]] || fail "the new packs, installed in order with TUIDEV_REAPPLY=1: $(tail -n 5 "$PACK_LOG" | tr '\n' '|')"
-grep -q '^extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm herdr-core vim hunk sandbox-container$' "$TUIDEV_STATE_DIR/profile" \
+grep -q '^extra_packs=ai-clis orchestration monitoring cooling herdr tmux release-age ci fnm secret herdr-core vim hunk sandbox-container$' "$TUIDEV_STATE_DIR/profile" \
     && grep -q '^remote=true$' "$TUIDEV_STATE_DIR/profile" && grep -q '^excluded_packs=nvim$' "$TUIDEV_STATE_DIR/profile" \
     || fail "the profile does not record them (or lost the exclusion): $(cat "$TUIDEV_STATE_DIR/profile")"
 grep -qx 'pack herdr-core' "$TUIDEV_STATE_DIR/manifest" || fail "the manifest does not record the new pack"
