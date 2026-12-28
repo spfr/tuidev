@@ -160,6 +160,69 @@ set +e; tuidev_profile_add_pack x "$tmp/missing"; rc=$?; set -e
 [[ $rc == 2 ]] || fail "missing profile should return 2, got $rc"
 pass "tuidev_profile_add_pack / remove_pack are surgical"
 
+# 12. Bundles: valid lists, map helpers, bundles= round-trip (omitted when empty),
+#     and surgical add/remove.
+[[ "${TUIDEV_VALID_BUNDLES[*]}" == "care guard server shell fleet" ]] \
+    || fail "TUIDEV_VALID_BUNDLES: '${TUIDEV_VALID_BUNDLES[*]}'"
+[[ "${TUIDEV_PRIMARY_BUNDLES[*]}" == "care guard server shell" ]] \
+    || fail "TUIDEV_PRIMARY_BUNDLES: '${TUIDEV_PRIMARY_BUNDLES[*]}'"
+for b in "${TUIDEV_VALID_BUNDLES[@]}"; do
+    tuidev_is_valid_bundle "$b" || fail "$b should be a valid bundle"
+    [[ -n "$(tuidev_bundle_summary "$b")" ]] || fail "missing summary for bundle $b"
+    [[ -n "$(tuidev_bundle_packs "$b")" ]] || fail "missing packs for bundle $b"
+    [[ -n "$(tuidev_bundle_flags "$b")" ]] || fail "missing flags for bundle $b"
+done
+tuidev_is_valid_bundle bogus && fail "bogus should not be a valid bundle"
+[[ "$(tuidev_bundle_packs care | tr '\n' ' ')" == "monitoring cooling " ]] || fail "care packs"
+[[ "$(tuidev_bundle_packs guard | tr '\n' ' ')" == "sandbox secret ai-clis release-age ci " ]] || fail "guard packs"
+[[ "$(tuidev_bundle_packs server | tr '\n' ' ')" == "remote sandbox tmux monitoring " ]] || fail "server packs"
+[[ "$(tuidev_bundle_packs shell | tr '\n' ' ')" == "core ui " ]] || fail "shell packs"
+[[ "$(tuidev_bundle_packs fleet | tr '\n' ' ')" == "monitoring herdr herdr-core orchestration " ]] || fail "fleet packs"
+[[ "$(tuidev_bundle_flags care)" == "--pack monitoring --pack cooling" ]] || fail "care flags"
+[[ "$(tuidev_bundle_flags guard)" == "--sandbox --pack secret --pack ai-clis --pack release-age --pack ci" ]] || fail "guard flags"
+[[ "$(tuidev_bundle_flags server)" == "--remote --sandbox --pack tmux --pack monitoring" ]] || fail "server flags"
+[[ "$(tuidev_bundle_flags shell)" == "--core --ui" ]] || fail "shell flags"
+[[ "$(tuidev_bundle_flags fleet)" == "--pack monitoring --pack herdr --pack herdr-core --pack orchestration" ]] || fail "fleet flags"
+
+# Empty bundles= is omitted on write.
+load_tuidev_profile "$tmp/desktop"
+[[ -z "$TUIDEV_BUNDLES" && ${#TUIDEV_BUNDLES_ARR[@]} -eq 0 ]] || fail "bundles should reset to empty"
+tuidev_profile_write "$tmp/no-bundles" >/dev/null
+! grep -q '^bundles=' "$tmp/no-bundles" || fail "empty bundles= should be omitted"
+
+# Round-trip bundles= (space- and comma-separated).
+printf 'profile=custom\ncore=false\nbundles=care,guard\nextra_packs=monitoring cooling\n' > "$tmp/bundles"
+load_tuidev_profile "$tmp/bundles"
+[[ "$TUIDEV_BUNDLES" == "care guard" && "${#TUIDEV_BUNDLES_ARR[@]}" == 2 ]] || fail "bundles parse: '$TUIDEV_BUNDLES'"
+tuidev_profile_write "$tmp/bundles-written" >/dev/null
+grep -qx 'bundles=care guard' "$tmp/bundles-written" || fail "bundles not written back"
+load_tuidev_profile "$tmp/bundles-written"
+[[ "$TUIDEV_BUNDLES" == "care guard" ]] || fail "bundles round-trip"
+
+# Surgical add/remove (omits bundles= line when the last bundle is removed).
+printf '# keep me\nprofile=custom\ncore=false\nunknown=kept\n' > "$tmp/bedit"
+tuidev_profile_add_bundle care "$tmp/bedit" || fail "add bundle care"
+grep -qx 'bundles=care' "$tmp/bedit" || fail "add bundle care line"
+tuidev_profile_add_bundle care "$tmp/bedit" && fail "duplicate add bundle should return 1"
+tuidev_profile_add_bundle guard "$tmp/bedit" || fail "add bundle guard"
+grep -qx 'bundles=care guard' "$tmp/bedit" || fail "add bundle guard line"
+tuidev_profile_remove_bundle care "$tmp/bedit" || fail "remove bundle care"
+grep -qx 'bundles=guard' "$tmp/bedit" || fail "remove bundle care line"
+tuidev_profile_remove_bundle fleet "$tmp/bedit" && fail "removing absent bundle should return 1"
+tuidev_profile_remove_bundle guard "$tmp/bedit" || fail "remove last bundle guard"
+! grep -q '^bundles=' "$tmp/bedit" || fail "removing last bundle should omit bundles="
+grep -qx '# keep me' "$tmp/bedit" || fail "bundle edit dropped comment"
+grep -qx 'unknown=kept' "$tmp/bedit" || fail "bundle edit dropped unknown key"
+set +e; tuidev_profile_add_bundle care "$tmp/missing"; rc=$?; set -e
+[[ $rc == 2 ]] || fail "missing profile for add_bundle should return 2, got $rc"
+pass "bundles: arrays, helpers, round-trip (omitted when empty), surgical add/remove"
+
+# secret pack registration.
+tuidev_is_valid_pack secret || fail "secret should be a valid pack"
+[[ "$(tuidev_pack_tag secret)" == "security" ]] || fail "secret tag should be security"
+[[ -n "$(tuidev_pack_summary secret)" && -n "$(tuidev_pack_blurb secret)" ]] || fail "secret summary/blurb missing"
+pass "secret pack is registered with security tag, summary, and blurb"
+
 # --profile full names packs that exist, once each, and includes fnm.
 tuidev_is_valid_profile full || fail "full is not a valid profile"
 seen=" "

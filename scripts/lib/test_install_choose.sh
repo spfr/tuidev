@@ -26,7 +26,7 @@ export HOME="$tmp/home"
 mkdir -p "$HOME"
 unset TUIDEV_STATE_DIR TUIDEV_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CONFIG_HOME
 
-if [[ "$(uname)" == Darwin ]]; then DEF="--profile full"; else DEF="--profile remote --pack ai-clis"; fi
+if [[ "$(uname)" == Darwin ]]; then DEF="--bundle care"; else DEF="--bundle server"; fi
 
 # choose INPUT — run `install.sh --choose` with INPUT on stdin (no terminal).
 # OUT is stdout, ERR is stderr, RC the exit status.
@@ -42,17 +42,18 @@ check() {  # check INPUT FLAGS
     [[ "$RC" == 0 ]] || fail "answer '$1': exit $RC"
     [[ "$OUT" == "$2" ]] || fail "answer '$1': stdout is '$OUT', want '$2'"
     [[ "$(wc -l < "$tmp/out" | tr -d ' ')" == 1 ]] || fail "answer '$1': stdout is not one line: $(cat "$tmp/out")"
-    [[ "$ERR" == *"What should this machine get?"* && "$ERR" == *"1)"* && "$ERR" == *"4)"* && "$ERR" == *"Existing apps & configs are detected and kept"* ]] \
+    [[ "$ERR" == *"What should this machine get?"* && "$ERR" == *"1)"* && "$ERR" == *"5)"* && "$ERR" == *"Existing apps & configs are detected and kept"* ]] \
         || fail "answer '$1': no menu or detection note on stderr: $ERR"
     [[ "$OUT" != *"What should"* ]] || fail "the menu leaked to stdout"
 }
-check $'1\n' "--profile full"
-check $'2\n' "--profile desktop --pack ai-clis"
-check $'3\n' "--profile remote --pack ai-clis"
-check $'4\n' "--profile minimal"
+check $'1\n' "--bundle care"
+check $'2\n' "--bundle guard"
+check $'3\n' "--bundle shell"
+check $'4\n' "--bundle server"
+check $'5\n' "--profile full"
 check $'\n'  "$DEF"
-check '2'    "--profile desktop --pack ai-clis"   # an answer with no newline at EOF still counts
-pass "--choose: 1-4 print their flags alone on stdout, the menu is on stderr, Enter takes the OS default ($DEF)"
+check '2'    "--bundle guard"   # an answer with no newline at EOF still counts
+pass "--choose: 1-5 print their flags alone on stdout, the menu is on stderr, Enter takes the OS default ($DEF)"
 
 # --- 2. no answer is a refusal -----------------------------------------------------
 for input in $'q\n' $'Q\n' '' $'9\n' $'0\n' $'full\n' $'--profile full\n' $'$(id)\n' $'1;2\n'; do
@@ -62,28 +63,33 @@ for input in $'q\n' $'Q\n' '' $'9\n' $'0\n' $'full\n' $'--profile full\n' $'$(id
 done
 pass "--choose: q, EOF and invalid answers exit 1 with nothing on stdout"
 
-# --- 2b. details (?), customization (1+, 5), existing install (6), --list-packs ---
-check $'?\n1\n' "--profile full"
-[[ "$ERR" == *"Built-in packs"* && "$ERR" == *"Optional packs"* ]] || fail "? did not show pack catalog: $ERR"
+# --- 2b. details (?), customization (1+..5+, 6), existing install (7), --list-bundles, --list-packs ---
+check $'?\n5\n' "--profile full"
+[[ "$ERR" == *"Bundles"* && "$ERR" == *"Built-in packs"* && "$ERR" == *"Optional packs"* ]] || fail "? did not show full catalog: $ERR"
 
-choose $'1+\nnvim hunk\n'
+choose $'5+\nnvim hunk\n'
 [[ "$RC" == 0 && "$OUT" == "--profile full --without nvim --without hunk" ]] \
-    || fail "1+ with pack names (full has every pack, so they go off): rc=$RC out='$OUT'"
-choose $'2+\nnvim hunk\n'
-[[ "$RC" == 0 && "$OUT" == "--profile desktop --pack ai-clis --pack nvim --pack hunk" ]] \
-    || fail "2+ with pack names: rc=$RC out='$OUT'"
-
-choose $'1+\nherdr\n'
-[[ "$RC" == 0 && "$OUT" == "--profile full --without herdr" ]] \
-    || fail "1+ toggling off herdr: rc=$RC out='$OUT'"
-
-choose $'1+\nremote cooling\n'
-[[ "$RC" == 0 && "$OUT" == "--profile full --without remote --without cooling" ]] \
-    || fail "1+ toggling off remote and cooling: rc=$RC out='$OUT'"
-
-choose $'2+\n+herdr -ai-clis\n'
-[[ "$RC" == 0 && "$OUT" == "--profile desktop --pack herdr" ]] \
+    || fail "5+ with pack names (full has every pack, so they go off): rc=$RC out='$OUT'"
+choose $'1+\ncooling\n'
+[[ "$RC" == 0 && "$OUT" == "--bundle care --without cooling" ]] \
+    || fail "1+ toggling off cooling: rc=$RC out='$OUT'"
+choose $'1+\n+core\n'
+[[ "$RC" == 0 && "$OUT" == "--bundle care --core" ]] \
+    || fail "1+ toggling on core: rc=$RC out='$OUT'"
+choose $'3+\n-core\n'
+[[ "$RC" == 0 && "$OUT" == "--ui" ]] \
+    || fail "3+ (shell) toggling off core should emit --ui without --without core: rc=$RC out='$OUT'"
+choose $'2+\n-secret +tmux\n'
+[[ "$RC" == 0 && "$OUT" == "--bundle guard --without secret --pack tmux" ]] \
     || fail "2+ explicit -/+ operators: rc=$RC out='$OUT'"
+
+choose $'5+\nherdr\n'
+[[ "$RC" == 0 && "$OUT" == "--profile full --without herdr" ]] \
+    || fail "5+ toggling off herdr: rc=$RC out='$OUT'"
+
+choose $'5+\nremote cooling\n'
+[[ "$RC" == 0 && "$OUT" == "--profile full --without remote --without cooling" ]] \
+    || fail "5+ toggling off remote and cooling: rc=$RC out='$OUT'"
 
 out="$("$SH" "$INSTALL" --profile full --without herdr --dry-run < /dev/null 2>&1)" || fail "--without herdr dry-run failed"
 [[ "$out" == *"--without: herdr"* && "$out" == *"Pack: herdr-core"* ]] && ! grep -Eq 'Pack: herdr($|[^-])' <<<"$out" || fail "--without herdr still ran herdr: $out"
@@ -93,49 +99,107 @@ rc=0; out="$("$SH" "$INSTALL" --profile full --without core --dry-run < /dev/nul
 rc=0; out="$("$SH" "$INSTALL" --profile full --without bogus --dry-run < /dev/null 2>&1)" || rc=$?
 [[ "$rc" == 1 && "$out" == *"unknown --without pack: bogus (valid: remote sandbox ui extras ai-clis"* && "$out" != *"Running pack"* ]] \
     || fail "--without bogus: rc=$rc $out"
-pass "--without flag and interactive toggle-off (1+ herdr / remote cooling / 2+ +herdr -ai-clis) work cleanly"
+pass "--without flag and interactive toggle-off (1+/2+/3+/5+ including core off non-core bundle) work cleanly"
 
-choose $'5\n2\n1\n'
-[[ "$RC" == 0 && "$OUT" == "--profile desktop --pack ai-clis --pack "* ]] \
-    || fail "5 (custom) with base 2 and pick 1: rc=$RC out='$OUT'"
+choose $'6\n1\nnvim\n'
+[[ "$RC" == 0 && "$OUT" == "--bundle care --pack nvim" ]] \
+    || fail "6 (custom) with base 1 (care) and pick nvim: rc=$RC out='$OUT'"
 
-# Existing install shows current profile and enables option 6 (add packs only).
+# Existing install shows current profile and enables option 7 (add packs or bundles).
 mkdir -p "$HOME/.config/tuidev"
 printf 'profile=full\ncore=true\nremote=true\nsandbox=true\nui=true\nextras=true\nextra_packs=ai-clis orchestration monitoring cooling herdr tmux fnm release-age ci\n' > "$HOME/.config/tuidev/profile"
-choose $'6\nnvim\n'
-[[ "$RC" == 0 && "$OUT" == "--pack nvim" && "$ERR" == *"Already installed here:"* && "$ERR" == *"6) Add optional packs"* ]] \
-    || fail "option 6 on existing install: rc=$RC out='$OUT' err='$ERR'"
+choose $'7\nnvim\n'
+[[ "$RC" == 0 && "$OUT" == "--pack nvim" && "$ERR" == *"Already installed here:"* && "$ERR" == *"7) Add packs or bundles"* ]] \
+    || fail "option 7 on existing install: rc=$RC out='$OUT' err='$ERR'"
+choose $'7\ncare\n'
+[[ "$RC" == 0 && "$OUT" == "--bundle care" ]] \
+    || fail "option 7 adding bundle care: rc=$RC out='$OUT'"
 # A number too long for $(( )) wraps (2^64+1 is 1): it is an unknown
 # selection, never item 1.
 BIG=18446744073709551617
-choose $'6\n'"$BIG"$'\n'
-[[ "$RC" == 1 && -z "$OUT" && "$ERR" == *"Ignoring unknown selection: $BIG"* ]] || fail "option 6 took $BIG as a number: rc=$RC out='$OUT'"
-choose $'6\n0001\n'
-[[ "$RC" == 1 && "$ERR" == *"Ignoring unknown selection: 0001"* ]] || fail "option 6 took a 4-digit number: rc=$RC out='$OUT'"
+choose $'7\n'"$BIG"$'\n'
+[[ "$RC" == 1 && -z "$OUT" && "$ERR" == *"Ignoring unknown selection: $BIG"* ]] || fail "option 7 took $BIG as a number: rc=$RC out='$OUT'"
+choose $'7\n0001\n'
+[[ "$RC" == 1 && "$ERR" == *"Ignoring unknown selection: 0001"* ]] || fail "option 7 took a 4-digit number: rc=$RC out='$OUT'"
 rm -rf "$HOME/.config/tuidev"
 
+lb_out="$("$SH" "$INSTALL" --list-bundles)" || fail "--list-bundles exited non-zero"
+for b in care guard server shell fleet; do
+    [[ "$lb_out" == *"$b"* ]] || fail "--list-bundles missing bundle '$b': $lb_out"
+done
 list_out="$("$SH" "$INSTALL" --list-packs)" || fail "--list-packs exited non-zero"
-[[ "$list_out" == *"Profiles"* && "$list_out" == *"--core"* && "$list_out" == *"ai-clis"* && "$list_out" == *"herdr-core"* ]] \
+[[ "$list_out" == *"Bundles"* && "$list_out" == *"Profiles"* && "$list_out" == *"--core"* && "$list_out" == *"ai-clis"* && "$list_out" == *"herdr-core"* && "$list_out" == *"secret"* ]] \
     || fail "--list-packs output incomplete: $list_out"
-pass "--choose: ? shows catalog, 1+/5 customize packs, 6 adds to existing install, --list-packs works"
+# Bundles appear before Profiles in --list-packs.
+awk '/^Bundles/ { b=NR } /^Profiles/ { p=NR } END { exit !(b && p && b < p) }' <<<"$list_out" \
+    || fail "--list-packs does not list Bundles before Profiles"
+pass "--choose: ? shows catalog, 1+-5+/6 customize packs, 7 adds packs/bundles, --list-bundles and --list-packs work"
+
+# --- 2b2. --bundle flag, validation, standalone dry-run, and real non-core isolation ---
+rc=0; out="$("$SH" "$INSTALL" --bundle bogus --dry-run < /dev/null 2>&1)" || rc=$?
+[[ "$rc" == 1 && "$out" == *"unknown --bundle: bogus"* ]] || fail "--bundle bogus: rc=$rc $out"
+rc=0; out="$("$SH" "$INSTALL" --bundle --dry-run < /dev/null 2>&1)" || rc=$?
+[[ "$rc" == 1 && "$out" == *"--bundle: missing bundle name"* ]] || fail "--bundle missing value: rc=$rc $out"
+
+care_out="$("$SH" "$INSTALL" --bundle care --dry-run < /dev/null 2>&1)" || fail "--bundle care --dry-run failed: $care_out"
+[[ "$care_out" == *"--bundle: care"* && "$care_out" == *"core=false"* \
+   && "$care_out" == *"Running pack: monitoring"* && "$care_out" == *"Running pack: cooling"* \
+   && "$care_out" != *"Running pack: core"* && "$care_out" != *"Configuring the shell"* \
+   && "$care_out" == *"leaving ~/.zshrc, starship.toml, gitconfig, and login shell untouched"* ]] \
+    || fail "--bundle care --dry-run wrong: $care_out"
+
+# Real temp-HOME run of --pack secret and --bundle guard: ~/.zshrc, starship.toml,
+# .gitconfig, and tuidev-sh must NOT be created/touched, while tuidev, notify.sh,
+# secret, and ~/.config/tuidev/{profile,env,manifest,version} ARE installed.
+iso="$tmp/iso-home"
+stub="$tmp/iso-stub"
+mkdir -p "$iso" "$stub"
+printf '#!/bin/sh\nexit 0\n' > "$stub/brew"
+chmod +x "$stub/brew"
+HOME="$iso" PATH="$stub:/usr/bin:/bin" XDG_CONFIG_HOME="" TUIDEV_STATE_DIR="" \
+    "$SH" "$INSTALL" --pack secret --no-check --yes < /dev/null > "$tmp/sec.out" 2>&1 \
+    || fail "real --pack secret failed: $(cat "$tmp/sec.out")"
+[[ ! -e "$iso/.zshrc" && ! -e "$iso/.config/starship.toml" && ! -e "$iso/.gitconfig" && ! -e "$iso/.local/bin/tuidev-sh" ]] \
+    || fail "--pack secret touched shell/git files: $(find "$iso" -maxdepth 4)"
+for f in "$iso/.local/bin/secret" "$iso/.local/bin/tuidev" "$iso/.local/bin/notify.sh" \
+         "$iso/.config/tuidev/profile" "$iso/.config/tuidev/env" "$iso/.config/tuidev/manifest" "$iso/.config/tuidev/version"; do
+    [[ -f "$f" ]] || fail "--pack secret did not install $f"
+done
+grep -qx 'core=false' "$iso/.config/tuidev/profile" || fail "--pack secret set core=true: $(cat "$iso/.config/tuidev/profile")"
+
+iso2="$tmp/iso-guard"
+mkdir -p "$iso2"
+HOME="$iso2" PATH="$stub:/usr/bin:/bin" XDG_CONFIG_HOME="" TUIDEV_STATE_DIR="" \
+    "$SH" "$INSTALL" --bundle guard --no-check --yes < /dev/null > "$tmp/guard.out" 2>&1 \
+    || fail "real --bundle guard failed: $(cat "$tmp/guard.out")"
+[[ ! -e "$iso2/.zshrc" && ! -e "$iso2/.config/starship.toml" && ! -e "$iso2/.gitconfig" && ! -e "$iso2/.local/bin/tuidev-sh" ]] \
+    || fail "--bundle guard touched shell/git files: $(find "$iso2" -maxdepth 4)"
+for f in "$iso2/.local/bin/secret" "$iso2/.local/bin/tuidev" "$iso2/.local/bin/notify.sh" \
+         "$iso2/.config/tuidev/profile" "$iso2/.config/tuidev/env" "$iso2/.config/tuidev/manifest" "$iso2/.config/tuidev/version"; do
+    [[ -f "$f" ]] || fail "--bundle guard did not install $f"
+done
+grep -qx 'core=false' "$iso2/.config/tuidev/profile" || fail "--bundle guard set core=true"
+grep -qx 'bundles=guard' "$iso2/.config/tuidev/profile" || fail "--bundle guard did not record bundles=guard"
+grep -qx 'bundle guard' "$iso2/.config/tuidev/manifest" || fail "--bundle guard did not record bundle guard in manifest"
+pass "--bundle care --dry-run and real temp-HOME --pack secret / --bundle guard honor the non-core invariant"
 
 # --- 2c. wizard input: unknown names, globs, the command line's --without --------------
-choose $'1+\nbogus\n'
+choose $'5+\nbogus\n'
 [[ "$RC" == 1 && -z "$OUT" && "$ERR" == *"Unknown selection: bogus (nothing toggled"* ]] \
     || fail "an answer of unknown names only, with no terminal, must refuse: rc=$RC out='$OUT' err='$(tail -2 <<<"$ERR")'"
-choose $'1+\nnvim bogus\n'
+choose $'5+\nnvim bogus\n'
 [[ "$RC" == 0 && "$OUT" == "--profile full --without nvim" && "$ERR" == *"Ignoring unknown selection: bogus"* ]] \
     || fail "a known and an unknown name: rc=$RC out='$OUT'"
-choose $'1+\n18446744073709551617\n'
+choose $'5+\n18446744073709551617\n'
 [[ "$RC" == 1 && -z "$OUT" && "$ERR" == *"Unknown selection: 18446744073709551617 (nothing toggled"* ]] \
     || fail "the wizard took a 20-digit number as item 1: rc=$RC out='$OUT'"
-choose $'1+\n? 18446744073709551617\n'
+choose $'5+\n? 18446744073709551617\n'
 [[ "$ERR" == *"Unknown pack: 18446744073709551617"* ]] || fail "'? NUMBER' took a 20-digit number as item 1: $(tail -3 <<<"$ERR")"
-choose $'1+\n3\n'
+choose $'5+\n3\n'
 [[ "$RC" == 0 && "$OUT" == "--profile full --without herdr" ]] || fail "a short number no longer toggles: rc=$RC out='$OUT'"
 mkdir -p "$tmp/globdir"; : > "$tmp/globdir/herdr"
 for g in '*' '?erdr'; do
-    rc=0; out="$(cd "$tmp/globdir" && printf '1+\n%s\n' "$g" | "$SH" "$INSTALL" --choose 2>&1 >/dev/null)" || rc=$?
+    rc=0; out="$(cd "$tmp/globdir" && printf '5+\n%s\n' "$g" | "$SH" "$INSTALL" --choose 2>&1 >/dev/null)" || rc=$?
     [[ "$rc" == 1 && "$out" == *"Unknown selection: $g "* ]] || fail "'$g' was globbed against the current directory: rc=$rc $(tail -2 <<<"$out")"
 done
 [[ "$ERR" == *"does not uninstall"* && "$ERR" == *"-NAME off, +NAME on"* ]] || fail "the wizard does not explain unchecking or -/+NAME"
@@ -146,11 +210,11 @@ wo_choose() {  # wo_choose INPUT FLAGS... — --choose with extra command-line f
     printf '%s' "$input" | "$SH" "$INSTALL" --choose "$@" > "$tmp/out" 2> "$tmp/err" || rc=$?
     OUT="$(cat "$tmp/out")"; ERR="$(cat "$tmp/err")"; RC=$rc
 }
-wo_choose $'1\n' --without herdr
+wo_choose $'5\n' --without herdr
 [[ "$RC" == 0 && "$OUT" == "--profile full --without herdr" ]] || fail "a preset loses the command line's --without: '$OUT'"
-wo_choose $'1+\n\n' --without herdr --without nvim
+wo_choose $'5+\n\n' --without herdr --without nvim
 [[ "$RC" == 0 && "$OUT" == "--profile full --without herdr --without nvim" ]] || fail "the wizard does not start without them: '$OUT'"
-wo_choose $'1+\nherdr\n' --without herdr
+wo_choose $'5+\nherdr\n' --without herdr
 [[ "$RC" == 0 && "$OUT" == "--profile full" ]] || fail "re-checking a --without pack in the wizard: '$OUT'"
 pass "--without on the command line: carried into a preset's flags and the wizard's starting set; checking it again drops it"
 
@@ -215,9 +279,9 @@ out="$(dry --profile full --without fnm)"
 [[ "$out" == *"--without: fnm herdr cooling"* && "$out" != *"Running pack: fnm"* ]] || fail "a new --without beside the recorded ones: $(grep -- '--without' <<<"$out")"
 out="$(dry --profile desktop)"
 [[ "$out" != *"still left out"* ]] || fail "another profile kept the recorded exclusions: $out"
-choose $'1+\n\n'
+choose $'5+\n\n'
 [[ "$RC" == 0 && "$OUT" == "--profile full --without cooling --without herdr" ]] || fail "the wizard does not start with recorded exclusions unchecked: '$OUT'"
-choose $'1+\nherdr\n'
+choose $'5+\nherdr\n'
 [[ "$RC" == 0 && "$OUT" == "--profile full --without cooling --pack herdr" ]] || fail "re-checking a recorded exclusion must name it: '$OUT'"
 [[ "$ERR" == *"left out: herdr cooling"* ]] || fail "the menu does not say what this machine left out: $ERR"
 pass "recorded exclusions: kept on a re-run of that profile (one line says so), ended by --pack NAME or a check in the wizard, joined by a new --without"
@@ -279,9 +343,9 @@ out="$(dry --pack nvim --without tmux)"
    && "$out" == *"packs it would record as left out (excluded_packs): none"* ]] || fail "dry run of --pack nvim --without tmux: $(grep -E 'without|excluded' <<<"$out")"
 out="$(dry --profile full --without tmux)"
 [[ "$out" == *"(excluded_packs): tmux"* ]] || fail "dry run of --profile full --without tmux: $(grep -E 'excluded' <<<"$out")"
-wo_choose $'6\nnvim\n' --without tmux
-[[ "$RC" == 0 && "$OUT" == "--pack nvim --without tmux" ]] || fail "option 6 with --without tmux: rc=$RC out='$OUT'"
-pass "a --without outside the run's selection is not recorded (flags, option 6, the write itself); one inside it is"
+wo_choose $'7\nnvim\n' --without tmux
+[[ "$RC" == 0 && "$OUT" == "--pack nvim --without tmux" ]] || fail "option 7 with --without tmux: rc=$RC out='$OUT'"
+pass "a --without outside the run's selection is not recorded (flags, option 7, the write itself); one inside it is"
 
 # A profile switch keeps only the exclusions the new selection has (or that
 # keep a pack the record lists out of check and update); "still left out" is
@@ -467,7 +531,7 @@ else
 fi
 
 # --- 3. --choose installs nothing ---------------------------------------------------
-choose $'1\n'
+choose $'5\n'
 [[ -z "$(find "$HOME" -type f 2>/dev/null | head -1)" ]] || fail "--choose wrote into HOME: $(find "$HOME" -type f | head -3)"
 pass "--choose writes nothing under HOME"
 
@@ -524,10 +588,11 @@ $(plan "$tmp/tty.out")
 but '$*' plans:
 $(plan "$tmp/flag.out")"
     }
-    pair $'1\n' --profile full
-    pair $'2\n' --profile desktop --pack ai-clis
-    pair $'3\n' --profile remote --pack ai-clis
-    pair $'4\n' --profile minimal
+    pair $'1\n' --bundle care
+    pair $'2\n' --bundle guard
+    pair $'3\n' --bundle shell
+    pair $'4\n' --bundle server
+    pair $'5\n' --profile full
     # shellcheck disable=SC2086  # DEF is a flag list on purpose
     pair $'\n' $DEF
     pass "on a terminal the answer plans exactly what the same flags plan (profile, packs, --pack lines)"
@@ -543,16 +608,16 @@ $(plan "$tmp/flag.out")"
     pass "on a terminal, invalid input re-prompts and q installs nothing"
 
     # Flags that name what to install are never second-guessed, terminal or not.
-    for flags in "--core" "--profile minimal" "--pack tmux" "--extras"; do
+    for flags in "--core" "--profile minimal" "--pack tmux" "--extras" "--bundle care"; do
         # shellcheck disable=SC2086
         TTY_INPUT='' with_tty "$SH" "$INSTALL" $flags --dry-run > "$tmp/tty.out" 2>&1 || fail "flags '$flags' on a terminal: $(tail -3 "$tmp/tty.out")"
         grep -q "What should this machine get" "$tmp/tty.out" && fail "'$flags' was asked the question"
     done
-    pass "any profile or pack flag skips the question, even on a terminal"
+    pass "any bundle, profile or pack flag skips the question, even on a terminal"
 
     # --without typed with no pack flag: the menu is asked, and the answer
     # keeps it in the line it shows, the preview and after [t]oggle.
-    rc=0; TTY_INPUT=$'1\np\nt\n\nn\n' with_tty "$SH" "$INSTALL" --without herdr > "$tmp/tty.out" 2>&1 || rc=$?
+    rc=0; TTY_INPUT=$'5\np\nt\n\nn\n' with_tty "$SH" "$INSTALL" --without herdr > "$tmp/tty.out" 2>&1 || rc=$?
     clean="$(tr -d '\r' < "$tmp/tty.out" | sed $'s/\033\\[[0-9;]*m//g')"
     [[ "$rc" == 0 && "$(grep -c 'Ready to run: tuidev install --profile full --without herdr$' <<<"$clean")" -ge 3 ]] \
         || fail "the command line's --without is lost on the menu path: rc=$rc $(grep 'Ready to run' <<<"$clean")"
@@ -560,7 +625,7 @@ $(plan "$tmp/flag.out")"
         || fail "[p]review ran without the --without: $(grep -E 'without|Running pack: herdr' <<<"$clean")"
     grep -q "nothing installed" <<<"$clean" || fail "n after the preview went on"
     # Answers to '? NAME' and unknown names come after the list they answer.
-    rc=0; TTY_INPUT=$'1+\n? herdr\nbogus\nq\n' with_tty "$SH" "$INSTALL" --dry-run > "$tmp/tty.out" 2>&1 || rc=$?
+    rc=0; TTY_INPUT=$'5+\n? herdr\nbogus\nq\n' with_tty "$SH" "$INSTALL" --dry-run > "$tmp/tty.out" 2>&1 || rc=$?
     clean="$(tr -d '\r' < "$tmp/tty.out" | sed $'s/\033\\[[0-9;]*m//g')"
     awk '/Selected: core/ { n++ } /herdr: Herdr agent-aware/ { if (n == 2) a = 1 } /Ignoring unknown selection: bogus/ { if (n == 3) b = 1 } END { exit !(a && b) }' <<<"$clean" \
         || fail "'? NAME' and unknown names are not shown below the redrawn list: $clean"
@@ -601,13 +666,13 @@ fi
 help_ok() { ! grep -qE '^#|====' <<<"$1" && [[ "$1" == *"--pack NAME"* && "$1" == *"preview the changes"* ]]; }
 rel="$tmp/rel"; mkdir -p "$rel"; cp -R "$REPO_DIR/scripts" "$REPO_DIR/install.sh" "$rel/"
 out="$("$SH" "$rel/install.sh" --help)" || fail "--help in a release"
-help_ok "$out" && [[ "$out" == *"tuidev install [--profile"* && "$out" != *"./install.sh"* ]] || fail "--help in a release: $out"
+help_ok "$out" && [[ "$out" == *"tuidev install [--bundle"* && "$out" != *"./install.sh"* ]] || fail "--help in a release: $out"
 if [[ -e "$REPO_DIR/.git" ]]; then
     out="$("$SH" "$INSTALL" --help)" || fail "--help in a clone"
-    help_ok "$out" && [[ "$out" == *"./install.sh [--profile"* ]] || fail "--help run directly in a clone: $out"
+    help_ok "$out" && [[ "$out" == *"./install.sh [--bundle"* ]] || fail "--help run directly in a clone: $out"
 fi
 out="$(TUIDEV_VIA_CLI=1 "$SH" "$INSTALL" --help)" || fail "--help through tuidev"
-help_ok "$out" && [[ "$out" == *"tuidev install [--profile"* && "$out" != *"./install.sh"* ]] || fail "--help through tuidev install: $out"
+help_ok "$out" && [[ "$out" == *"tuidev install [--bundle"* && "$out" != *"./install.sh"* ]] || fail "--help through tuidev install: $out"
 pass "--help: the header without comment markers; tuidev install through the CLI or a release, ./install.sh in a clone"
 
 echo ""

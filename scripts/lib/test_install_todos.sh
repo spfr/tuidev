@@ -79,6 +79,18 @@ with="$(tail_of --profile minimal --pack ai-clis)"
 grep -q 'tuidev install --pack ai-clis' <<<"$with" && fail "ai-clis installed, but still asked for: $with"
 pass "a run that installs ai-clis does not ask for it"
 
+# Non-core bundle dry run: leaves shell untouched, omits zsh/suggest-key quick-start,
+# and emits a PATH todo when ~/.local/bin is absent from PATH (and omits it when present).
+care_no_path="$(PATH="/usr/bin:/bin" tail_of --bundle care)"
+[[ "$care_no_path" == *"left untouched"* && "$care_no_path" != *"Grey suggestion:"* && "$care_no_path" != *"exec zsh -l"* ]] \
+    || fail "non-core bundle summary should omit zsh/suggest-key lines: $care_no_path"
+[[ "$care_no_path" == *"Add ~/.local/bin to your shell PATH"* ]] \
+    || fail "non-core bundle without ~/.local/bin on PATH should emit PATH todo: $care_no_path"
+care_with_path="$(PATH="$HOME/.local/bin:/usr/bin:/bin" tail_of --bundle care)"
+[[ "$care_with_path" != *"Add ~/.local/bin to your shell PATH"* ]] \
+    || fail "non-core bundle with ~/.local/bin on PATH should not emit PATH todo: $care_with_path"
+pass "non-core bundle omits shell/suggest-key lines and gates PATH todo on caller PATH"
+
 if [[ "$(uname)" == Darwin ]]; then
     full="$(tail_of --profile full)"
     grep -q 'Click the terminal icon in the menu bar' <<<"$full" || fail "full: the menu bar step is missing: $full"

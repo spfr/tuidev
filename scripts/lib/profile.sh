@@ -13,16 +13,20 @@
 #   tuidev_profile_write [PATH]       write those globals back (atomic)
 #   tuidev_profile_add_pack PACK [PATH]     edit extra_packs in place
 #   tuidev_profile_remove_pack PACK [PATH]  (other lines untouched)
+#   tuidev_profile_add_bundle BUNDLE [PATH]    edit bundles in place
+#   tuidev_profile_remove_bundle BUNDLE [PATH] (other lines untouched)
 #   tuidev_extra_packs [PROFILE]      optional packs (remote implies tmux),
 #                                     minus excluded_packs
 #   tuidev_active_packs               built-in + optional packs, one per line,
 #                                     minus excluded_packs
 #   tuidev_is_excluded NAME           NAME is in excluded_packs (--without)
 #   tuidev_is_valid_profile NAME / tuidev_is_valid_pack NAME
+#   tuidev_is_valid_bundle NAME / tuidev_bundle_summary NAME
+#   tuidev_bundle_packs NAME / tuidev_bundle_flags NAME
 #   tuidev_is_valid_suggest_key VALUE right or tab (--suggest-key)
 #
 # Globals populated (always reset, even on missing manifest):
-#   TUIDEV_PROFILE_NAME      "minimal" | "desktop" | "remote" | ""
+#   TUIDEV_PROFILE_NAME      "minimal" | "desktop" | "remote" | "full" | "custom" | ""
 #   TUIDEV_PACK_CORE         true|false   — core pack enabled
 #   TUIDEV_PACK_REMOTE       true|false   — remote pack enabled
 #   TUIDEV_PACK_SANDBOX      true|false   — sandbox pack enabled
@@ -32,6 +36,8 @@
 #   TUIDEV_EXTRA_PACKS_ARR   array form of the above
 #   TUIDEV_EXCLUDED_PACKS    space-separated string of packs opted out (--without)
 #   TUIDEV_EXCLUDED_PACKS_ARR array form of the above
+#   TUIDEV_BUNDLES           space-separated string of bundle names
+#   TUIDEV_BUNDLES_ARR       array form of the above
 #   TUIDEV_PROFILE_SUGGEST_KEY   "right" | "tab" | "" — the key that accepts
 #                            zsh's grey suggestion; "" (no line, or a value
 #                            that is neither) means right, and never asked
@@ -53,6 +59,7 @@
 #   excluded_packs=cooling       (only when a run used --without)
 #   suggest_key=tab              (only once chosen: --suggest-key, or the
 #                                installer's question at a terminal)
+#   bundles=care guard           (only when a run used --bundle)
 #   installed_at=2026-04-14T18:51:20Z
 #   repo=/path/to/mactui_setup
 
@@ -67,14 +74,64 @@ _TUIDEV_PROFILE_LIB_LOADED=1
 TUIDEV_PROFILE_FILE_DEFAULT="$TUIDEV_STATE_DIR/profile"
 TUIDEV_ENV_FILE_DEFAULT="$TUIDEV_STATE_DIR/env"
 
+# Valid bundle names — job-based groups selectable via --bundle NAME.
+TUIDEV_VALID_BUNDLES=(care guard server shell fleet)
+# Primary bundles highlighted first in the interactive chooser.
+TUIDEV_PRIMARY_BUNDLES=(care guard server shell)
+
 # Valid profile names — shared across install/update/health/test. One place.
 TUIDEV_VALID_PROFILES=(minimal desktop remote full)
 # The optional packs --profile full adds to desktop + remote + extras: all of
 # them, so full is everything tuidev ships.
-TUIDEV_FULL_PACKS="ai-clis orchestration monitoring cooling herdr herdr-core tmux nvim vim hunk fnm release-age ci sandbox-container"
+TUIDEV_FULL_PACKS="ai-clis orchestration monitoring cooling herdr herdr-core tmux nvim vim hunk fnm release-age ci sandbox-container secret"
 
 # Valid pack names (non-profile packs exposed via --pack NAME).
-TUIDEV_VALID_PACKS=(ai-clis orchestration nvim vim tmux herdr herdr-core sandbox-container fnm hunk monitoring cooling release-age ci)
+TUIDEV_VALID_PACKS=(ai-clis orchestration nvim vim tmux herdr herdr-core sandbox-container fnm hunk monitoring cooling release-age ci secret)
+
+# Plain-English one-line description for every bundle.
+tuidev_bundle_summary() {
+    case "$1" in
+        care)   echo "Mac / workstation care: agent monitor & memory guard, Apple Silicon fan control (no shell changes)" ;;
+        guard)  echo "Security & sandbox guard: Seatbelt sbx (macOS), secret, Claude Code & Codex sandboxes, 3-day release-age, CI checks (no shell changes)" ;;
+        server) echo "Always-on / headless server: Tailscale, mosh, SSH, Seatbelt (macOS), tmux durable sessions, agent monitor (no shell changes)" ;;
+        shell)  echo "Modern shell + desktop: zsh, Starship, modern CLI tools, Ghostty & Rectangle (macOS), secret" ;;
+        fleet)  echo "Multi-agent fleet: agent monitor, Herdr multiplexer, phone app (herdr-core), orchestration (no shell changes)" ;;
+        *)      echo "" ;;
+    esac
+}
+
+# Print the pack names belonging to bundle NAME, one per line.
+tuidev_bundle_packs() {
+    case "$1" in
+        care)   printf '%s\n' monitoring cooling ;;
+        guard)  printf '%s\n' sandbox secret ai-clis release-age ci ;;
+        server) printf '%s\n' remote sandbox tmux monitoring ;;
+        shell)  printf '%s\n' core ui ;;
+        fleet)  printf '%s\n' monitoring herdr herdr-core orchestration ;;
+        *)      return 1 ;;
+    esac
+}
+
+# Print the canonical install.sh flags for bundle NAME on one line.
+tuidev_bundle_flags() {
+    case "$1" in
+        care)   echo "--pack monitoring --pack cooling" ;;
+        guard)  echo "--sandbox --pack secret --pack ai-clis --pack release-age --pack ci" ;;
+        server) echo "--remote --sandbox --pack tmux --pack monitoring" ;;
+        shell)  echo "--core --ui" ;;
+        fleet)  echo "--pack monitoring --pack herdr --pack herdr-core --pack orchestration" ;;
+        *)      return 1 ;;
+    esac
+}
+
+# True when NAME is one of the valid bundles.
+tuidev_is_valid_bundle() {
+    local b
+    for b in "${TUIDEV_VALID_BUNDLES[@]}"; do
+        [[ "$1" == "$b" ]] && return 0
+    done
+    return 1
+}
 
 # Plain-English one-line description for every built-in and optional pack.
 # Shared by install.sh's chooser, --list-packs, and docs/tests.
@@ -98,6 +155,7 @@ tuidev_pack_summary() {
         hunk)              echo "Review-first terminal diff viewer for agent-written changesets (Homebrew)" ;;
         ci)                echo "Pre-commit workflow & secret scanners: actionlint, zizmor, betterleaks" ;;
         release-age)       echo "3-day minimum release age for npm, bun and uv to block freshly hijacked packages" ;;
+        secret)            echo "OS secret-store CLI (bin/secret -> ~/.local/bin/secret) for API tokens instead of dotfiles" ;;
         sandbox-container) echo "Tier 2 container sandbox (uses Apple container, Podman, or Docker)" ;;
         *)                 echo "" ;;
     esac
@@ -131,6 +189,7 @@ tuidev_pack_tag() {
         tmux)              echo "mux" ;;
         fnm)               echo "Node" ;;
         release-age)       echo "security" ;;
+        secret)            echo "security" ;;
         ci)                echo "git checks" ;;
         nvim)              echo "editor" ;;
         vim)               echo "editor" ;;
@@ -157,6 +216,7 @@ tuidev_pack_blurb() {
         tmux)              echo "Durable terminal sessions + TPM (skip if you only use Herdr/Ghostty)" ;;
         fnm)               echo "Fast Node Manager + latest LTS Node, auto-switching on cd" ;;
         release-age)       echo "3-day minimum release age for npm, bun & uv against hijacked packages" ;;
+        secret)            echo "Store API tokens in the OS keychain/keyring instead of plaintext dotfiles" ;;
         ci)                echo "Pre-commit workflow & secret scanners: actionlint, zizmor, betterleaks" ;;
         nvim)              echo "Neovim + LazyVim terminal editor config" ;;
         vim)               echo "Plain Vim with zero-plugin vimrc (lightweight server alternative)" ;;
@@ -220,6 +280,8 @@ load_tuidev_profile() {
     TUIDEV_EXTRA_PACKS_ARR=()
     TUIDEV_EXCLUDED_PACKS=""
     TUIDEV_EXCLUDED_PACKS_ARR=()
+    TUIDEV_BUNDLES=""
+    TUIDEV_BUNDLES_ARR=()
     TUIDEV_PROFILE_SUGGEST_KEY=""
     TUIDEV_PROFILE_INSTALLED_AT=""
     TUIDEV_PROFILE_REPO=""
@@ -278,6 +340,12 @@ load_tuidev_profile() {
                 TUIDEV_EXCLUDED_PACKS="${value//,/ }"
                 # shellcheck disable=SC2206
                 TUIDEV_EXCLUDED_PACKS_ARR=($TUIDEV_EXCLUDED_PACKS)
+                ;;
+            bundles)
+                # Accept either comma- or space-separated lists.
+                TUIDEV_BUNDLES="${value//,/ }"
+                # shellcheck disable=SC2206
+                TUIDEV_BUNDLES_ARR=($TUIDEV_BUNDLES)
                 ;;
             suggest_key)
                 # An unknown value reads as none recorded (right, the default).
@@ -386,6 +454,7 @@ tuidev_profile_write() {
         echo "extra_packs=$TUIDEV_EXTRA_PACKS"
         [[ -z "$TUIDEV_EXCLUDED_PACKS" ]] || echo "excluded_packs=$TUIDEV_EXCLUDED_PACKS"
         [[ -z "${TUIDEV_PROFILE_SUGGEST_KEY:-}" ]] || echo "suggest_key=$TUIDEV_PROFILE_SUGGEST_KEY"
+        [[ -z "$TUIDEV_BUNDLES" ]] || echo "bundles=$TUIDEV_BUNDLES"
         echo "installed_at=$TUIDEV_PROFILE_INSTALLED_AT"
         echo "repo=$TUIDEV_PROFILE_REPO"
     } > "$tmp" && mv "$tmp" "$file"
@@ -433,4 +502,52 @@ tuidev_profile_remove_pack() {
     done
     $found || return 1
     _tuidev_profile_set_packs "$file" "$kept" || return 2
+}
+
+# _tuidev_profile_set_bundles FILE LIST — rewrite only the first bundles=
+# line (appending one if absent when LIST is non-empty, or omitting it when
+# LIST is empty); every other line is kept byte-for-byte.
+_tuidev_profile_set_bundles() {
+    local file="$1" list="$2" tmp
+    tmp="$(mktemp "${TMPDIR:-/tmp}/tuidev-profile.XXXXXX")" || return 2
+    awk -v v="$list" '
+        /^bundles=/ {
+            if (!done && v != "") { print "bundles=" v; done=1 }
+            next
+        }
+        { print }
+        END { if (!done && v != "") print "bundles=" v }
+    ' "$file" > "$tmp" && cat "$tmp" > "$file"
+    local rc=$?
+    rm -f "$tmp"
+    return $rc
+}
+
+# tuidev_profile_add_bundle BUNDLE [PATH]
+# Appends BUNDLE to bundles. Exit 0 = added, 1 = already recorded,
+# 2 = no profile file (or a write error).
+tuidev_profile_add_bundle() {
+    local bundle="$1" file="${2:-$TUIDEV_PROFILE_FILE_DEFAULT}"
+    [[ -f "$file" ]] || return 2
+    load_tuidev_profile "$file" || return 2
+    local b
+    for b in ${TUIDEV_BUNDLES_ARR[@]+"${TUIDEV_BUNDLES_ARR[@]}"}; do
+        [[ "$b" == "$bundle" ]] && return 1
+    done
+    _tuidev_profile_set_bundles "$file" "${TUIDEV_BUNDLES:+$TUIDEV_BUNDLES }$bundle" || return 2
+}
+
+# tuidev_profile_remove_bundle BUNDLE [PATH]
+# Drops BUNDLE from bundles (omits bundles= line when empty). Exit 0 = removed,
+# 1 = was not recorded, 2 = no profile file (or a write error).
+tuidev_profile_remove_bundle() {
+    local bundle="$1" file="${2:-$TUIDEV_PROFILE_FILE_DEFAULT}"
+    [[ -f "$file" ]] || return 2
+    load_tuidev_profile "$file" || return 2
+    local b kept="" found=false
+    for b in ${TUIDEV_BUNDLES_ARR[@]+"${TUIDEV_BUNDLES_ARR[@]}"}; do
+        if [[ "$b" == "$bundle" ]]; then found=true; else kept="${kept:+$kept }$b"; fi
+    done
+    $found || return 1
+    _tuidev_profile_set_bundles "$file" "$kept" || return 2
 }

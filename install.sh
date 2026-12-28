@@ -4,18 +4,26 @@
 # ============================================================================
 #
 # Usage:
-#   ./install.sh [--profile minimal|desktop|remote|full]
+#   ./install.sh [--bundle NAME ...] [--profile minimal|desktop|remote|full]
 #       [--core] [--remote] [--sandbox] [--ui] [--extras]
 #       [--pack NAME ...] [--without NAME ...] [--suggest-key right|tab]
 #       [--no-overwrite] [--adopt-existing] [--agent-merge] [--dry-run] [--yes]
-#       [--no-check] [--list-packs]
+#       [--no-check] [--list-bundles] [--list-packs]
 #
 # With no flags on a terminal it shows an interactive menu explaining what
-# each profile and optional pack installs, lets you toggle any tool on or off
-# with short explanations, and offers a dry-run preview before changing anything.
-# With no flags and no terminal it re-runs the profile this machine recorded
-# (and its exclusions); on a new machine it installs the default: desktop on
-# macOS, minimal on Linux.
+# each bundle, profile, and optional pack installs, lets you toggle any tool
+# on or off with short explanations, and offers a dry-run preview before
+# changing anything.
+# With no flags and no terminal it re-runs the profile or packs this machine
+# recorded (and its exclusions); on a new machine it installs the default:
+# desktop on macOS, minimal on Linux.
+#
+# Bundles (job-based sets; care, guard, server and fleet leave your shell alone):
+#   care      → monitoring + cooling
+#   guard     → sandbox + secret + ai-clis + release-age + ci
+#   server    → remote + sandbox + tmux + monitoring
+#   shell     → core + ui
+#   fleet     → monitoring + herdr + herdr-core + orchestration
 #
 # Profiles (select a pack set):
 #   minimal   → core
@@ -23,7 +31,7 @@
 #   remote    → core + remote + sandbox + --pack tmux   (headless/Tailscale node)
 #   full      → desktop + remote + extras + every optional pack:
 #               ai-clis orchestration monitoring cooling herdr herdr-core
-#               tmux nvim vim hunk fnm release-age ci sandbox-container
+#               tmux nvim vim hunk fnm release-age ci sandbox-container secret
 #               (the complete setup on a Mac)
 #
 # Packs (compose your own):
@@ -40,7 +48,8 @@
 #                Herdr's phone app), sandbox-container, fnm (Node), hunk,
 #                ci (actionlint, zizmor, betterleaks), monitoring, cooling
 #                (Apple Silicon fan control), release-age (npm, bun and uv
-#                wait 3 days before installing a new version)
+#                wait 3 days before installing a new version), secret
+#                (OS secret-store CLI in ~/.local/bin/secret)
 #
 # Options:
 #   --without NAME         exclude a pack from a profile (repeatable, e.g.
@@ -52,7 +61,8 @@
 #                          right (default; Tab completes) or tab (Tab accepts
 #                          a suggestion, and completes when none shows). Asked
 #                          once at a terminal, recorded, kept on later runs
-#   --list-packs           list every profile and pack with descriptions
+#   --list-bundles         list every bundle with descriptions and flags
+#   --list-packs           list every bundle, profile and pack with descriptions
 #   --yes, -y              skip interactive confirmation and bootstrap prompts
 #   --no-check             skip the automatic `tuidev check` at the end
 #   --no-overwrite,
@@ -109,6 +119,11 @@ TUIDEV_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/completions.sh disable=SC1091
 . "$TUIDEV_REPO/scripts/lib/completions.sh"
 
+# Record whether the caller's own PATH already contains ~/.local/bin before
+# tuidev_ensure_path adds it for this process (used by non-core installs).
+_LOCAL_BIN_IN_PATH=false
+case ":$PATH:" in *":$HOME/.local/bin:"*) _LOCAL_BIN_IN_PATH=true ;; esac
+
 # Ensure ~/.local/bin and any on-disk Homebrew prefix are on PATH right away.
 tuidev_ensure_path --with-brew
 
@@ -131,6 +146,7 @@ tuidev_manifest_enable
 # ----------------------------------------------------------------------------
 
 PROFILE=""
+BUNDLES_SELECTED=()
 PACKS_CORE=false
 PACKS_REMOTE=false
 PACKS_SANDBOX=false
@@ -143,7 +159,8 @@ SUGGEST_KEY=""               # --suggest-key right|tab; empty: the recorded valu
 WRITE_MODE="managed-block"   # or "adopt-existing"
 AGENT_MERGE=false            # --agent-merge: a prompt for an agent CLI about the zshrc clashes
 CHOOSE_ONLY=false            # --choose: ask, print the flags, install nothing
-LIST_PACKS=false             # --list-packs: print profiles + packs, exit 0
+LIST_BUNDLES=false           # --list-bundles: print bundles, exit 0
+LIST_PACKS=false             # --list-packs: print bundles + profiles + packs, exit 0
 YES=false                    # --yes / -y: skip interactive confirmations
 NO_CHECK=false               # --no-check: skip post-install health check
 
@@ -157,6 +174,7 @@ _set_flag() {
     local flag="$1" val="$2"
     if [[ -z "$val" || "$val" == -* ]]; then
         case "$flag" in
+            --bundle)  die "--bundle: missing bundle name (run --list-bundles to see valid bundles)" ;;
             --profile) die "--profile: missing value (minimal|desktop|remote|full)" ;;
             --pack)    die "--pack: missing pack name (run --list-packs to see valid packs)" ;;
             --suggest-key) die "--suggest-key: missing value (right|tab)" ;;
@@ -164,6 +182,10 @@ _set_flag() {
         esac
     fi
     case "$flag" in
+        --bundle)
+            tuidev_is_valid_bundle "$val" \
+                || die "unknown --bundle: $val  (valid: ${TUIDEV_VALID_BUNDLES[*]})"
+            case " ${BUNDLES_SELECTED[*]-} " in *" $val "*) ;; *) BUNDLES_SELECTED+=("$val") ;; esac ;;
         --profile) PROFILE="$val" ;;
         --pack)
             case " ${EXTRA_PACKS[*]-} " in *" $val "*) ;; *) EXTRA_PACKS+=("$val") ;; esac
@@ -184,9 +206,9 @@ _set_flag() {
 _parse_flags() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --profile|--pack|--without|--suggest-key)
+            --bundle|--profile|--pack|--without|--suggest-key)
                                _set_flag "$1" "${2-}"; shift 2 ;;
-            --profile=*|--pack=*|--without=*|--suggest-key=*)
+            --bundle=*|--profile=*|--pack=*|--without=*|--suggest-key=*)
                                _set_flag "${1%%=*}" "${1#*=}"; shift ;;
             --core)            PACKS_CORE=true; shift ;;
             --remote|--sandbox|--ui|--extras)
@@ -204,6 +226,7 @@ _parse_flags() {
             --dry-run|-d)      DRY_RUN=true; shift ;;
             --yes|-y)          YES=true; shift ;;
             --no-check)        NO_CHECK=true; shift ;;
+            --list-bundles)    LIST_BUNDLES=true; shift ;;
             --list-packs)      LIST_PACKS=true; shift ;;
             --choose)          CHOOSE_ONLY=true; shift ;;
             -h|--help)         usage; exit 0 ;;
@@ -217,20 +240,22 @@ _parse_flags() {
 # of the old ones.
 _reset_selection() {
     PROFILE=""
+    BUNDLES_SELECTED=()
     PACKS_CORE=false PACKS_REMOTE=false PACKS_SANDBOX=false PACKS_UI=false PACKS_EXTRAS=false
     EXTRA_PACKS=() WITHOUT_PACKS=() EXPLICIT_PACKS=" "
 }
 
-# --help and --list-packs answer whatever else is on the line, in any order:
-# `--list-packs --without bogus` lists, as `--help --without bogus` helps.
+# --help, --list-bundles and --list-packs answer whatever else is on the line,
+# in any order: `--list-packs --without bogus` lists, as `--help` helps.
 for _arg in "$@"; do
     case "$_arg" in
-        -h|--help)    usage; exit 0 ;;
-        --list-packs) LIST_PACKS=true ;;
+        -h|--help)      usage; exit 0 ;;
+        --list-bundles) LIST_BUNDLES=true ;;
+        --list-packs)   LIST_PACKS=true ;;
     esac
 done
 unset _arg
-$LIST_PACKS || _parse_flags "$@"
+$LIST_PACKS || $LIST_BUNDLES || _parse_flags "$@"
 # The --without names typed on the command line: carried into a menu answer.
 CLI_WITHOUT=(${WITHOUT_PACKS[@]+"${WITHOUT_PACKS[@]}"})
 
@@ -238,8 +263,28 @@ CLI_WITHOUT=(${WITHOUT_PACKS[@]+"${WITHOUT_PACKS[@]}"})
 # Pack catalog and interactive chooser
 # ----------------------------------------------------------------------------
 
+_print_bundle_catalog() {
+    local b
+    echo ""
+    echo "Bundles (selectable via --bundle NAME, repeatable):"
+    for b in "${TUIDEV_VALID_BUNDLES[@]}"; do
+        printf '  %-10s  %s\n' "$b" "$(tuidev_bundle_summary "$b")"
+        printf '              flags: %s\n' "$(tuidev_bundle_flags "$b")"
+    done
+    echo ""
+    echo "Only --bundle shell (and profiles) include core and edit ~/.zshrc,"
+    echo "starship.toml, git defaults, and your login shell. The other bundles"
+    echo "install only their tools plus ~/.local/bin/tuidev and ~/.local/bin/notify.sh."
+    echo ""
+}
+
 _print_pack_catalog() {
-    local p
+    local b p
+    echo ""
+    echo "Bundles (job-based sets via --bundle NAME; non-shell bundles leave ~/.zshrc alone):"
+    for b in "${TUIDEV_VALID_BUNDLES[@]}"; do
+        printf '  %-10s  %s\n' "$b" "$(tuidev_bundle_summary "$b")"
+    done
     echo ""
     echo "Profiles (shortcuts over packs):"
     for p in full desktop remote minimal; do
@@ -260,7 +305,7 @@ _print_pack_catalog() {
     echo "  built-in:  core, ui (macOS), sandbox (macOS), remote, extras"
     echo "  optional:  $TUIDEV_FULL_PACKS"
     echo ""
-    echo "Leave any pack but core out of a profile with --without NAME (repeatable),"
+    echo "Leave any pack but core out of a profile or bundle with --without NAME (repeatable),"
     echo "  e.g. --profile full --without herdr --without cooling. Later runs of the"
     echo "  same profile keep it out until --pack NAME (or --ui, --remote, ...) names it."
     echo ""
@@ -273,6 +318,10 @@ _print_pack_catalog() {
     echo ""
 }
 
+if $LIST_BUNDLES; then
+    _print_bundle_catalog
+    exit 0
+fi
 if $LIST_PACKS; then
     _print_pack_catalog
     exit 0
@@ -283,11 +332,13 @@ fi
 # the suggestion key it chose (empty: never chosen).
 REC_FOUND=false
 REC_PROFILE=""
+REC_BUNDLES=""
 REC_EXCLUDED=""
 REC_SUGGEST_KEY=""
 if load_tuidev_profile 2>/dev/null; then
     REC_FOUND=true
     REC_PROFILE="$TUIDEV_PROFILE_NAME"
+    REC_BUNDLES="$TUIDEV_BUNDLES"
     REC_EXCLUDED="$TUIDEV_EXCLUDED_PACKS"
     REC_SUGGEST_KEY="$TUIDEV_PROFILE_SUGGEST_KEY"
 fi
@@ -311,9 +362,9 @@ _base_profile() {
     done
 }
 
-# _base_named BASE_FLAGS explicit|without — " NAME ... ": the packs BASE_FLAGS
-# names with --pack NAME or --remote/--sandbox/--ui/--extras (explicit), or
-# with --without NAME (without).
+# _base_named BASE_FLAGS explicit|without|bundle — " NAME ... ": the packs
+# BASE_FLAGS names with --pack NAME or --remote/--sandbox/--ui/--extras
+# (explicit), with --without NAME (without), or with --bundle NAME (bundle).
 _base_named() {
     local tok prev="" out=" "
     for tok in $1; do
@@ -322,6 +373,7 @@ _base_named() {
             explicit:*:--remote|explicit:*:--sandbox|explicit:*:--ui|explicit:*:--extras)
                                  out+="${tok#--} " ;;
             without:--without:*) out+="$tok " ;;
+            bundle:--bundle:*)   out+="$tok " ;;
         esac
         prev="$tok"
     done
@@ -336,9 +388,11 @@ _cli_without_flags() {
     printf '%s' "$out"
 }
 
-# _base_included_packs BASE_FLAGS — prints the pack names (built-in except
-# core + optional) already covered by BASE_FLAGS (or by the existing profile
-# when BASE_FLAGS is empty).
+# _base_included_packs BASE_FLAGS — prints the pack names already covered by
+# BASE_FLAGS (or by the existing profile when BASE_FLAGS is empty). For
+# --profile bases, core is implied (not emitted here) so wizard toggles never
+# emit --without core; --bundle shell and explicit --core do emit core so
+# non-profile bundles can toggle core on/off.
 _base_included_packs() {
     local base="$1" p prev=""
     case "$base" in
@@ -353,11 +407,12 @@ _base_included_packs() {
     esac
     for p in $base; do
         case "$prev:$p" in
+            --bundle:*)  tuidev_bundle_packs "$p" ;;
             --pack:*)    printf '%s\n' "$p" ;;
             --without:*) ;;
             *)
                 case "$p" in
-                    --remote|--sandbox|--ui|--extras) printf '%s\n' "${p#--}" ;;
+                    --core|--remote|--sandbox|--ui|--extras) printf '%s\n' "${p#--}" ;;
                 esac ;;
         esac
         prev="$p"
@@ -420,6 +475,7 @@ _wizard_pack_present() {
         orchestration) [[ -f "$HOME/.claude/rules/tuidev-orchestration.md" ]] ;;
         cooling)       _fan_daemon_installed ;;
         ci)            command_exists actionlint && command_exists zizmor && command_exists betterleaks ;;
+        secret)        command_exists secret ;;
         *)             return 1 ;;
     esac
 }
@@ -464,42 +520,57 @@ _detect_machine_env() {
     echo "  Existing apps & configs are detected and kept — nothing of yours is overwritten."
 }
 
-# _render_toggle_wizard SET_STR — renders the grouped checklist on stderr.
+# Canonical pack order shared by _render_toggle_wizard and _pick_optional_packs.
+_WIZARD_PACKS=(
+    orchestration monitoring herdr tmux cooling ai-clis
+    sandbox secret fnm release-age ci
+    core ui remote extras
+    nvim vim herdr-core hunk sandbox-container
+)
+
+# _render_toggle_wizard SET_STR [BASE_FLAGS] — renders the grouped checklist on stderr.
 _render_toggle_wizard() {
-    local set_str="$1" c_ok="" c_off="" c_dim="" c_hdr="" c_nc="" active_set=""
+    local set_str="$1" base="${2:-}" c_ok="" c_off="" c_dim="" c_hdr="" c_nc="" active_set=""
+    local core_locked=false
+    [[ -z "$(_base_profile "$base")" ]] || core_locked=true
     if [[ -t 2 && -z "${TUIDEV_NO_COLOR:-}${NO_COLOR:-}" ]]; then
         c_ok='\033[0;32m' c_off='\033[2m' c_dim='\033[0;36m' c_hdr='\033[1m' c_nc='\033[0m'
     fi
     if load_tuidev_profile 2>/dev/null; then
         active_set=" $(tuidev_active_packs | tr '\n' ' ') "
     fi
-    local packs=(
-        orchestration monitoring herdr tmux cooling ai-clis
-        fnm release-age ci
-        ui sandbox remote extras
-        nvim vim herdr-core hunk sandbox-container
-    )
-    local i p mark tag blurb badge="" count=0 has_cooling=false
-    for p in "${packs[@]}"; do
-        case "$set_str" in *" $p "*) count=$((count + 1)); [[ "$p" != cooling ]] || has_cooling=true ;; esac
+    local i p mark tag blurb badge="" count=0 has_cooling=false has_core=false
+    for p in "${_WIZARD_PACKS[@]}"; do
+        case "$set_str" in *" $p "*)
+            count=$((count + 1))
+            [[ "$p" != cooling ]] || has_cooling=true
+            [[ "$p" != core ]] || has_core=true ;;
+        esac
     done
     {
         echo ""
-        for i in "${!packs[@]}"; do
-            p="${packs[$i]}"
+        for i in "${!_WIZARD_PACKS[@]}"; do
+            p="${_WIZARD_PACKS[$i]}"
             case "$i" in
                 0)  printf '%b\n' "${c_hdr}  Agents & Workflow${c_nc}" ;;
-                6)  printf '\n%b\n' "${c_hdr}  Dev & Supply-Chain${c_nc}" ;;
-                9)  printf '\n%b\n' "${c_hdr}  Desktop & Shell Packs${c_nc}"
-                    printf '   -  %b[✓]%b %-18s %b%-20s%b %s\n' "$c_ok" "$c_nc" "core" "$c_dim" "(always on)" "$c_nc" "$(tuidev_pack_blurb core)" ;;
-                13) printf '\n%b\n' "${c_hdr}  Editors & Add-ons${c_nc}" ;;
+                6)  printf '\n%b\n' "${c_hdr}  Security, Dev & Supply-Chain${c_nc}" ;;
+                11) printf '\n%b\n' "${c_hdr}  Shell & Desktop Packs${c_nc}" ;;
+                15) printf '\n%b\n' "${c_hdr}  Editors & Add-ons${c_nc}" ;;
             esac
+            if [[ "$p" == core ]] && $core_locked; then
+                printf '   -  %b[✓]%b %-18s %b%-20s%b %s\n' "$c_ok" "$c_nc" "core" "$c_dim" "(always on)" "$c_nc" "$(tuidev_pack_blurb core)"
+                continue
+            fi
             if [[ "$set_str" == *" $p "* ]]; then
                 mark="${c_ok}[✓]${c_nc}"
             else
                 mark="${c_off}[ ]${c_nc}"
             fi
-            tag="($(tuidev_pack_tag "$p"))"
+            if [[ "$p" == core ]]; then
+                tag="(optional shell)"
+            else
+                tag="($(tuidev_pack_tag "$p"))"
+            fi
             blurb="$(tuidev_pack_blurb "$p")"
             badge=""
             if _wizard_pack_present "$p" "$active_set"; then
@@ -508,10 +579,18 @@ _render_toggle_wizard() {
             printf '  %2d) %b %-18s %b%-20s%b %s%b\n' "$((i + 1))" "$mark" "$p" "$c_dim" "$tag" "$c_nc" "$blurb" "$badge"
         done
         echo ""
-        if $has_cooling && is_macos; then
-            printf '  Selected: core + %d pack(s) (includes sudo once for cooling).\n' "$count"
+        if $core_locked; then
+            if $has_cooling && is_macos; then
+                printf '  Selected: core + %d pack(s) (includes sudo once for cooling).\n' "$count"
+            else
+                printf '  Selected: core + %d pack(s).\n' "$count"
+            fi
+        elif $has_cooling && is_macos; then
+            printf '  Selected: %d pack(s) (includes sudo once for cooling%s).\n' "$count" "$( $has_core && echo "" || echo "; shell untouched" )"
+        elif $has_core; then
+            printf '  Selected: %d pack(s) (includes shell config).\n' "$count"
         else
-            printf '  Selected: core + %d pack(s).\n' "$count"
+            printf '  Selected: %d pack(s) (shell untouched).\n' "$count"
         fi
         echo "  Toggle # or name (e.g. '3 5' or 'herdr'), -NAME off, +NAME on, 'a' all, 'r' reset,"
         echo "  '? NAME' info, Enter confirm, 'q' cancel."
@@ -522,15 +601,20 @@ _render_toggle_wizard() {
 # A pack this machine excluded before (same profile) that SET_STR checks is
 # named again (--pack NAME / --ui ...), which ends that exclusion; a --without
 # the base carried for a pack outside the profile is kept unless checked.
+# When the base is a non-core bundle (no --profile), core may be toggled off
+# cleanly; dropping core from a bundle that includes it (e.g. shell) emits
+# explicit pack flags so --without core is never produced.
 _emit_flags_from_set() {
-    local base="$1" set_str="$2" base_prof out="" base_set=" " p rec base_wo
+    local base="$1" set_str="$2" base_prof base_bundles out="" base_set=" " p b rec base_wo use_bundles=false
     base_prof="$(_base_profile "$base")"
+    base_bundles="$(_base_named "$base" bundle)"
     base_wo="$(_base_named "$base" without)"
     if [[ -n "$base_prof" ]]; then
         base_set="$(_flags_to_pack_set "--profile $base_prof")"
         rec="$(_rec_excluded_for "$base_prof")"
         out="--profile $base_prof"
         for p in $base_set; do
+            [[ "$p" != core ]] || continue
             case "$set_str" in *" $p "*) ;; *) out="$out --without $p" ;; esac
         done
         for p in ui sandbox remote extras; do
@@ -544,56 +628,113 @@ _emit_flags_from_set() {
             esac
         done
     else
-        case " $base " in *" --core "*) out="--core" ;; esac
-        for p in ui sandbox remote extras; do
-            case "$set_str" in *" $p "*) out="${out:+$out }--$p" ;; esac
-        done
-        for p in "${TUIDEV_VALID_PACKS[@]}"; do
-            case "$set_str" in *" $p "*) out="${out:+$out }--pack $p" ;; esac
-        done
-        [[ -n "$out" ]] || out="--core"
+        # Keep --bundle NAME when we didn't drop core from a bundle that has it
+        # and at least one pack remains selected.
+        if [[ -n "${base_bundles// /}" && -n "${set_str// /}" ]]; then
+            local b_flags="" b_set=""
+            for b in $base_bundles; do b_flags="${b_flags:+$b_flags }--bundle $b"; done
+            b_set="$(_flags_to_pack_set "$b_flags")"
+            if [[ "$b_set" != *" core "* || "$set_str" == *" core "* ]]; then
+                use_bundles=true
+                out="$b_flags"
+                base_set="$b_set"
+            fi
+        fi
+        if $use_bundles; then
+            for p in $base_set; do
+                [[ "$p" != core ]] || continue
+                case "$set_str" in *" $p "*) ;; *) out="$out --without $p" ;; esac
+            done
+            for p in core ui sandbox remote extras; do
+                case "$set_str" in *" $p "*)
+                    if [[ "$base_set" != *" $p "* ]]; then out="$out --$p"; fi ;;
+                esac
+            done
+            for p in "${TUIDEV_VALID_PACKS[@]}"; do
+                case "$set_str" in *" $p "*)
+                    if [[ "$base_set" != *" $p "* ]]; then out="$out --pack $p"; fi ;;
+                esac
+            done
+        else
+            for p in core ui sandbox remote extras; do
+                case "$set_str" in *" $p "*) out="${out:+$out }--$p" ;; esac
+            done
+            for p in "${TUIDEV_VALID_PACKS[@]}"; do
+                case "$set_str" in *" $p "*) out="${out:+$out }--pack $p" ;; esac
+            done
+        fi
     fi
-    for p in $base_wo; do
-        case "$set_str" in *" $p "*) continue ;; esac
-        case " $out " in *" --without $p "*) ;; *) out="$out --without $p" ;; esac
-    done
+    if [[ -n "$out" ]]; then
+        for p in $base_wo; do
+            case "$set_str" in *" $p "*) continue ;; esac
+            case " $out " in *" --without $p "*) ;; *) out="$out --without $p" ;; esac
+        done
+    fi
     printf '%s\n' "$out"
 }
 
-# _pick_add_packs — add-only picker for existing installs (option 6).
+# _pick_add_packs — add-only picker for existing installs (option 7).
 _pick_add_packs() {
-    local included avail=() p idx=0 choice tok picked="" toks=()
+    local included avail_packs=() avail_bundles=() recorded_bundles="" p b idx=0 choice tok picked="" toks=()
+    local items=() kinds=()
     included=" $(_base_included_packs "" | tr '\n' ' ') "
+    if load_tuidev_profile 2>/dev/null; then
+        recorded_bundles=" $TUIDEV_BUNDLES "
+    fi
     for p in "${TUIDEV_VALID_PACKS[@]}"; do
         case "$included" in *" $p "*) continue ;; esac
-        avail+=("$p")
+        avail_packs+=("$p")
+    done
+    for b in "${TUIDEV_VALID_BUNDLES[@]}"; do
+        local missing=false bp
+        case "$recorded_bundles" in *" $b "*) continue ;; esac
+        while IFS= read -r bp; do
+            [[ -n "$bp" ]] || continue
+            case "$included" in *" $bp "*) ;; *) missing=true; break ;; esac
+        done < <(tuidev_bundle_packs "$b")
+        $missing && avail_bundles+=("$b")
     done
 
-    if [[ ${#avail[@]} -eq 0 ]]; then
-        echo "  All optional packs are already installed." >&2
+    if [[ ${#avail_packs[@]} -eq 0 && ${#avail_bundles[@]} -eq 0 ]]; then
+        echo "  All bundles and optional packs are already installed." >&2
         return 1
     fi
 
     {
         echo ""
-        echo "Optional packs not yet installed on this machine:"
+        if [[ ${#avail_packs[@]} -gt 0 ]]; then
+            echo "Optional packs not yet installed on this machine:"
+            echo ""
+            for p in "${avail_packs[@]}"; do
+                idx=$((idx + 1))
+                items+=("$p")
+                kinds+=(pack)
+                printf '  %2d) %-18s %-20s %s\n' "$idx" "$p" "($(tuidev_pack_tag "$p"))" "$(tuidev_pack_blurb "$p")"
+            done
+        fi
+        if [[ ${#avail_bundles[@]} -gt 0 ]]; then
+            echo ""
+            echo "Bundles with packs not yet installed:"
+            echo ""
+            for b in "${avail_bundles[@]}"; do
+                idx=$((idx + 1))
+                items+=("$b")
+                kinds+=(bundle)
+                printf '  %2d) %-18s %-20s %s\n' "$idx" "$b" "(bundle)" "$(tuidev_bundle_summary "$b")"
+            done
+        fi
         echo ""
-        for p in "${avail[@]}"; do
-            idx=$((idx + 1))
-            printf '  %2d) %-18s %-20s %s\n' "$idx" "$p" "($(tuidev_pack_tag "$p"))" "$(tuidev_pack_blurb "$p")"
-        done
-        echo ""
-        echo "  Enter numbers or pack names separated by spaces (e.g. 1 3 or nvim hunk),"
-        echo "  'a' for all (uses nvim over vim), or q to cancel."
-        printf '  Add packs: '
+        echo "  Enter numbers or pack/bundle names separated by spaces (e.g. 1 3 or nvim care),"
+        echo "  'a' for all optional packs (uses nvim over vim), or q to cancel."
+        printf '  Add packs/bundles: '
     } >&2
 
     read -r choice || [[ -n "$choice" ]] || return 1
     case "$choice" in
         q|Q|"") return 1 ;;
         a|A|all|ALL)
-            for p in "${avail[@]}"; do
-                if [[ "$p" == vim ]] && [[ " ${avail[*]} " == *" nvim "* ]]; then continue; fi
+            for p in "${avail_packs[@]}"; do
+                if [[ "$p" == vim ]] && [[ " ${avail_packs[*]} " == *" nvim "* ]]; then continue; fi
                 picked="${picked:+$picked }--pack $p"
             done ;;
         *)
@@ -601,19 +742,24 @@ _pick_add_packs() {
             # Split into an array, never globbed: '*' or '?x' stay words.
             read -r -a toks <<< "$choice"
             for tok in ${toks[@]+"${toks[@]}"}; do
-                local chosen=""
+                local chosen="" kind=""
                 # At most 3 digits: a longer number wraps in $(( )) and could
                 # land on item 1; it is an unknown selection instead.
-                if [[ "$tok" =~ ^[0-9]{1,3}$ ]] && (( 10#$tok >= 1 && 10#$tok <= ${#avail[@]} )); then
-                    chosen="${avail[10#$tok - 1]}"
+                if [[ "$tok" =~ ^[0-9]{1,3}$ ]] && (( 10#$tok >= 1 && 10#$tok <= ${#items[@]} )); then
+                    chosen="${items[10#$tok - 1]}"
+                    kind="${kinds[10#$tok - 1]}"
                 elif tuidev_is_valid_pack "$tok"; then
                     chosen="$tok"
+                    kind=pack
+                elif tuidev_is_valid_bundle "$tok"; then
+                    chosen="$tok"
+                    kind=bundle
                 else
                     echo "  Ignoring unknown selection: $tok" >&2
                     continue
                 fi
-                case " $picked " in *"--pack $chosen "*) continue ;; esac
-                picked="${picked:+$picked }--pack $chosen"
+                case " $picked " in *"--$kind $chosen "*) continue ;; esac
+                picked="${picked:+$picked }--$kind $chosen"
             done ;;
     esac
     [[ -n "$picked" ]] || return 1
@@ -631,12 +777,8 @@ _pick_optional_packs() {
         return $?
     fi
     _WIZARD_RAN=true
-    local packs=(
-        orchestration monitoring herdr tmux cooling ai-clis
-        fnm release-age ci
-        ui sandbox remote extras
-        nvim vim herdr-core hunk sandbox-container
-    )
+    local core_locked=false
+    [[ -z "$(_base_profile "$base")" ]] || core_locked=true
     local init_set set_str choice tok raw op target sum notes rec named p known unknown toks=()
     init_set="$(_flags_to_pack_set "$base")"
     # Re-running the recorded profile: what this machine left out starts
@@ -653,7 +795,7 @@ _pick_optional_packs() {
     notes="  Unchecking a pack leaves it out of this run; it does not uninstall one already installed (tuidev uninstall does)."
 
     while :; do
-        _render_toggle_wizard "$set_str"
+        _render_toggle_wizard "$set_str" "$base"
         [[ -z "$notes" ]] || printf '%s\n' "$notes" >&2
         notes=""
         printf '  Toggle / Enter to confirm: ' >&2
@@ -666,6 +808,11 @@ _pick_optional_packs() {
             q|Q) return 1 ;;
             "")
                 REPLY="$(_emit_flags_from_set "$base" "$set_str")"
+                if [[ -z "$REPLY" ]]; then
+                    echo "  No packs selected — nothing to install." >&2
+                    [[ -t 0 ]] && continue
+                    return 1
+                fi
                 return 0 ;;
             r|R|reset|RESET)
                 set_str="$init_set"
@@ -674,10 +821,11 @@ _pick_optional_packs() {
                 return 0 ;;
             a|A|all|ALL)
                 set_str=" "
-                for tok in "${packs[@]}"; do
+                for tok in "${_WIZARD_PACKS[@]}"; do
                     if ! is_macos; then
                         case "$tok" in ui|sandbox|cooling) continue ;; esac
                     fi
+                    [[ "$tok" != core ]] || ! $core_locked || continue
                     set_str+="$tok "
                 done
                 [[ -t 0 ]] && continue
@@ -689,8 +837,8 @@ _pick_optional_packs() {
                 if [[ -z "$target" ]]; then
                     _print_pack_catalog >&2
                 else
-                    if [[ "$target" =~ ^[0-9]{1,3}$ ]] && (( 10#$target >= 1 && 10#$target <= ${#packs[@]} )); then
-                        target="${packs[10#$target - 1]}"
+                    if [[ "$target" =~ ^[0-9]{1,3}$ ]] && (( 10#$target >= 1 && 10#$target <= ${#_WIZARD_PACKS[@]} )); then
+                        target="${_WIZARD_PACKS[10#$target - 1]}"
                     fi
                     sum="$(tuidev_pack_summary "$target")"
                     if [[ -n "$sum" ]]; then
@@ -715,8 +863,14 @@ _pick_optional_packs() {
                         -*) op=off; tok="${tok#-}" ;;
                     esac
                     target=""
-                    if [[ "$tok" =~ ^[0-9]{1,3}$ ]] && (( 10#$tok >= 1 && 10#$tok <= ${#packs[@]} )); then
-                        target="${packs[10#$tok - 1]}"
+                    if [[ "$tok" =~ ^[0-9]{1,3}$ ]] && (( 10#$tok >= 1 && 10#$tok <= ${#_WIZARD_PACKS[@]} )); then
+                        target="${_WIZARD_PACKS[10#$tok - 1]}"
+                        if [[ "$target" == core ]] && $core_locked; then
+                            unknown="${unknown:+$unknown }$raw"
+                            continue
+                        fi
+                    elif [[ "$tok" == core ]] && ! $core_locked; then
+                        target=core
                     elif tuidev_is_excludable_pack "$tok"; then
                         target="$tok"
                     else
@@ -743,6 +897,10 @@ _pick_optional_packs() {
                     fi
                     [[ -z "$unknown" ]] || echo "  Ignoring unknown selection: $unknown" >&2
                     REPLY="$(_emit_flags_from_set "$base" "$set_str")"
+                    if [[ -z "$REPLY" ]]; then
+                        echo "  No packs selected — nothing to install." >&2
+                        return 1
+                    fi
                     return 0
                 fi
                 [[ -z "$unknown" ]] || notes="  Ignoring unknown selection: $unknown" ;;
@@ -768,40 +926,41 @@ _print_choose_menu() {
         _detect_machine_env
         echo ""
         if is_macos; then
-            echo "  1) Full agent workstation (recommended)         [--profile full]"
+            echo "  1) Mac / Workstation care (recommended)         [--bundle care]"
         else
-            echo "  1) Full agent workstation                       [--profile full]"
+            echo "  1) Mac / Workstation care                       [--bundle care]"
         fi
-        echo "     Every pack in one pass: zsh, Starship, Ghostty, modern CLIs + extras,"
-        echo "     Tailscale + mosh + SSH, tmux, fnm (Node), Claude Code & Codex sandboxes,"
-        echo "     tiered subagents, agents monitor & menu bar, Herdr + its phone app,"
-        echo "     Neovim, Vim, hunk, a container runtime, CI checks, 3-day release-age,"
-        echo "     and Apple Silicon fan control (asks for sudo once)."
+        echo "     Agent monitor & memory guard, plus Apple Silicon fan control (sudo once)."
+        echo "     Leaves ~/.zshrc, starship.toml, gitconfig, and your login shell alone."
         echo ""
-        echo "  2) Desktop shell + sandboxed agents             [--profile desktop --pack ai-clis]"
-        echo "     Ghostty, Rectangle, zsh + core CLI tools, Seatbelt (sbx), and Claude Code"
-        echo "     & Codex sandbox configs. Lighter setup — no Herdr, menu bar, or extras."
+        echo "  2) Security & sandbox guard                     [--bundle guard]"
+        echo "     Seatbelt sbx (macOS), secret, Claude Code & Codex sandboxes, 3-day"
+        echo "     release-age, and CI scanners. Leaves your shell config alone."
+        echo ""
+        echo "  3) Modern shell + desktop                       [--bundle shell]"
+        echo "     zsh, Starship prompt, modern CLI tools, Ghostty & Rectangle (macOS), secret."
         echo ""
         if is_macos; then
-            echo "  3) Always-on / headless box                     [--profile remote --pack ai-clis]"
+            echo "  4) Always-on / headless server                  [--bundle server]"
         else
-            echo "  3) Always-on / headless box (recommended)       [--profile remote --pack ai-clis]"
+            echo "  4) Always-on / headless server (recommended)    [--bundle server]"
         fi
-        echo "     Shell + core CLI tools, tmux (durable sessions), Tailscale, mosh,"
-        echo "     SSH config, Seatbelt (macOS), and sandboxed Claude Code & Codex configs."
+        echo "     Tailscale, mosh, SSH, Seatbelt (macOS), tmux durable sessions, and agent"
+        echo "     monitor. Leaves your shell config alone."
         echo ""
-        echo "  4) Minimal shell only                           [--profile minimal]"
-        echo "     Just zsh, Starship prompt, core CLI tools, and secret. No GUI or agents."
+        echo "  5) Full workstation                             [--profile full]"
+        echo "     Every pack in one pass: shell + desktop, remote, extras, agents, Herdr,"
+        echo "     editors, CI checks, 3-day release-age, and Apple Silicon fan control."
         echo ""
-        echo "  5) Custom                                       [toggle tools with explanations]"
-        echo "     Pick a base preset, then check/uncheck any tool (Herdr, cooling, nvim, hunk...)."
+        echo "  6) Custom                                       [toggle bundles & packs]"
+        echo "     Pick a base preset, then check/uncheck any pack (including core)."
         if [[ -n "$existing" ]]; then
             echo ""
-            echo "  6) Add optional packs to current install        [--pack ...]"
-            echo "     Pick from optional packs not yet installed on this machine."
+            echo "  7) Add packs or bundles to current install      [--pack ... / --bundle ...]"
+            echo "     Pick from bundles and optional packs not yet installed on this machine."
         fi
         echo ""
-        echo "  Tips: add + to toggle tools in a preset (e.g. 1+), type ? for full pack details."
+        echo "  Tips: add + to toggle tools in a preset (e.g. 1+), type ? for full catalog."
         echo "  Every choice can be previewed (--dry-run) and undone (tuidev uninstall)."
         echo ""
     } >&2
@@ -811,16 +970,18 @@ _print_choose_menu() {
 # answer from stdin, the flags it stands for in REPLY. False for "q" or no
 # answer. Enter takes the first choice that fits the OS.
 _choose_install() {
-    local def=1 answer="" existing="" max_choice=5 attempts=0 base_pick=""
-    is_macos || def=3
+    local def=1 answer="" existing="" max_choice=6 attempts=0 base_pick=""
+    is_macos || def=4
 
     if ! $TUIDEV_FRESH_INSTALL && load_tuidev_profile 2>/dev/null; then
         local active_str
         active_str="$(tuidev_active_packs | tr '\n' ' ')"
         active_str="${active_str% }"
-        existing="profile=${TUIDEV_PROFILE_NAME:-custom} (${active_str// /, })"
+        existing="profile=${TUIDEV_PROFILE_NAME:-custom}"
+        [[ -z "${TUIDEV_BUNDLES// /}" ]] || existing="$existing, bundles=${TUIDEV_BUNDLES// /, }"
+        [[ -z "$active_str" ]] || existing="$existing (${active_str// /, })"
         [[ -z "${TUIDEV_EXCLUDED_PACKS// /}" ]] || existing="$existing, left out: ${TUIDEV_EXCLUDED_PACKS}"
-        max_choice=6
+        max_choice=7
     fi
 
     _print_choose_menu "$def" "$existing"
@@ -834,26 +995,29 @@ _choose_install() {
         answer="${answer#"${answer%%[![:space:]]*}"}"
         answer="${answer%"${answer##*[![:space:]]}"}"
         case "${answer:-$def}" in
-            1)  REPLY="--profile full"; return 0 ;;
-            2)  REPLY="--profile desktop --pack ai-clis"; return 0 ;;
-            3)  REPLY="--profile remote --pack ai-clis"; return 0 ;;
-            4)  REPLY="--profile minimal"; return 0 ;;
-            1+) _pick_optional_packs "--profile full$(_cli_without_flags)"; return $? ;;
-            2+) _pick_optional_packs "--profile desktop --pack ai-clis$(_cli_without_flags)"; return $? ;;
-            3+) _pick_optional_packs "--profile remote --pack ai-clis$(_cli_without_flags)"; return $? ;;
-            4+) _pick_optional_packs "--profile minimal$(_cli_without_flags)"; return $? ;;
-            5|c|C)
-                printf '  Base profile: 1) full  2) desktop+agents  3) remote+agents  4) minimal [%s]: ' "$def" >&2
+            1)  REPLY="--bundle care"; return 0 ;;
+            2)  REPLY="--bundle guard"; return 0 ;;
+            3)  REPLY="--bundle shell"; return 0 ;;
+            4)  REPLY="--bundle server"; return 0 ;;
+            5)  REPLY="--profile full"; return 0 ;;
+            1+) _pick_optional_packs "--bundle care$(_cli_without_flags)"; return $? ;;
+            2+) _pick_optional_packs "--bundle guard$(_cli_without_flags)"; return $? ;;
+            3+) _pick_optional_packs "--bundle shell$(_cli_without_flags)"; return $? ;;
+            4+) _pick_optional_packs "--bundle server$(_cli_without_flags)"; return $? ;;
+            5+) _pick_optional_packs "--profile full$(_cli_without_flags)"; return $? ;;
+            6|c|C)
+                printf '  Base: 1) care  2) guard  3) shell  4) server  5) full [%s]: ' "$def" >&2
                 if ! read -r base_pick && [[ -z "$base_pick" ]]; then return 1; fi
                 case "${base_pick:-$def}" in
-                    1) _pick_optional_packs "--profile full$(_cli_without_flags)"; return $? ;;
-                    2) _pick_optional_packs "--profile desktop --pack ai-clis$(_cli_without_flags)"; return $? ;;
-                    3) _pick_optional_packs "--profile remote --pack ai-clis$(_cli_without_flags)"; return $? ;;
-                    4) _pick_optional_packs "--profile minimal$(_cli_without_flags)"; return $? ;;
+                    1) _pick_optional_packs "--bundle care$(_cli_without_flags)"; return $? ;;
+                    2) _pick_optional_packs "--bundle guard$(_cli_without_flags)"; return $? ;;
+                    3) _pick_optional_packs "--bundle shell$(_cli_without_flags)"; return $? ;;
+                    4) _pick_optional_packs "--bundle server$(_cli_without_flags)"; return $? ;;
+                    5) _pick_optional_packs "--profile full$(_cli_without_flags)"; return $? ;;
                     *) return 1 ;;
                 esac
                 ;;
-            6|a|A)
+            7|a|A)
                 if [[ -n "$existing" ]]; then
                     _pick_optional_packs ""; return $?
                 fi
@@ -871,7 +1035,7 @@ _choose_install() {
         if [[ ! -t 0 ]] || (( attempts >= 3 )); then
             return 1
         fi
-        printf '  Invalid choice "%s" — enter 1-%s, 1+-4+, ? for details, or q to quit.\n' "$answer" "$max_choice" >&2
+        printf '  Invalid choice "%s" — enter 1-%s, 1+-5+, ? for details, or q to quit.\n' "$answer" "$max_choice" >&2
     done
 }
 
@@ -879,7 +1043,8 @@ _choose_install() {
 # asked when no flag says what to install and someone is there to answer.
 _no_packs_named() {
     [[ -z "$PROFILE" ]] && ! $PACKS_CORE && ! $PACKS_REMOTE && ! $PACKS_SANDBOX \
-        && ! $PACKS_UI && ! $PACKS_EXTRAS && [[ ${#EXTRA_PACKS[@]} -eq 0 ]]
+        && ! $PACKS_UI && ! $PACKS_EXTRAS && [[ ${#EXTRA_PACKS[@]} -eq 0 ]] \
+        && [[ ${#BUNDLES_SELECTED[@]} -eq 0 ]]
 }
 
 # _selection_set — " NAME ... ": the groups (core aside) and packs the flags
@@ -1000,6 +1165,25 @@ if _no_packs_named && $REC_FOUND; then
     fi
 fi
 
+# Bundle → pack-flag resolution. Bundles expand to built-in and optional
+# packs without implying core (only --bundle shell includes core).
+for _b in ${BUNDLES_SELECTED[@]+"${BUNDLES_SELECTED[@]}"}; do
+    tuidev_is_valid_bundle "$_b" \
+        || die "unknown --bundle: $_b  (valid: ${TUIDEV_VALID_BUNDLES[*]})"
+    while IFS= read -r _p; do
+        case "$_p" in
+            core)    PACKS_CORE=true ;;
+            remote)  PACKS_REMOTE=true ;;
+            sandbox) PACKS_SANDBOX=true ;;
+            ui)      PACKS_UI=true ;;
+            extras)  PACKS_EXTRAS=true ;;
+            "")      ;;
+            *)       case " ${EXTRA_PACKS[*]-} " in *" $_p "*) ;; *) EXTRA_PACKS+=("$_p") ;; esac ;;
+        esac
+    done < <(tuidev_bundle_packs "$_b")
+done
+unset _b _p
+
 # Profile → pack-flag resolution. Profile is a convenience, not a wall.
 case "$PROFILE" in
     minimal) PACKS_CORE=true ;;
@@ -1017,9 +1201,10 @@ case "$PROFILE" in
              done
              unset _p
              ;;
-    "")      # no profile — require at least one explicit pack flag
+    "")      # no profile — require at least one explicit pack or bundle flag
              if ! $PACKS_CORE && ! $PACKS_REMOTE && ! $PACKS_SANDBOX \
-                && ! $PACKS_UI && ! $PACKS_EXTRAS && [[ ${#EXTRA_PACKS[@]} -eq 0 ]]; then
+                && ! $PACKS_UI && ! $PACKS_EXTRAS && [[ ${#EXTRA_PACKS[@]} -eq 0 ]] \
+                && [[ ${#BUNDLES_SELECTED[@]} -eq 0 ]]; then
                  if is_macos; then
                      print_info "$_NO_FLAGS — defaulting to --profile desktop"
                      PROFILE="desktop"
@@ -1037,12 +1222,19 @@ esac
 # What this run selects before any --without (_selection_set).
 _SELECTED="$(_selection_set)"
 
-# Re-running the recorded profile keeps out what it left out, unless this
-# run's flags name that pack again (--pack NAME, --ui, ..., or checked in the
-# menu): then it is installed and no longer recorded as excluded. A recorded
+# Re-running the recorded profile or bundle keeps out what it left out, unless
+# this run's flags name that pack again (--pack NAME, --ui, ..., or checked in
+# the menu): then it is installed and no longer recorded as excluded. A recorded
 # exclusion of a pack this selection does not have is not this run's to keep.
 _KEPT_EXCL=""
-if $_REUSED_RECORD || { [[ -n "$PROFILE" ]] && [[ "$PROFILE" == "$REC_PROFILE" ]]; }; then
+_BUNDLE_RERUN=false
+if [[ -z "$PROFILE" && ${#BUNDLES_SELECTED[@]} -gt 0 && -n "$REC_BUNDLES" ]]; then
+    for _b in "${BUNDLES_SELECTED[@]}"; do
+        case " $REC_BUNDLES " in *" $_b "*) _BUNDLE_RERUN=true; break ;; esac
+    done
+    unset _b
+fi
+if $_REUSED_RECORD || $_BUNDLE_RERUN || { [[ -n "$PROFILE" ]] && [[ "$PROFILE" == "$REC_PROFILE" ]]; }; then
     _hint=""
     for _x in $REC_EXCLUDED; do
         tuidev_is_excludable_pack "$_x" || continue
@@ -1171,7 +1363,13 @@ if [[ "$DRY_RUN" != true ]]; then
 fi
 
 # Asked here: what to install is settled and valid, and no other install runs.
-_resolve_suggest_key
+# Non-core installs never prompt for --suggest-key (only when passed explicitly).
+if [[ "$PACKS_CORE" == true || -n "$SUGGEST_KEY" ]]; then
+    _resolve_suggest_key
+else
+    SUGGEST_KEY_RECORD="$REC_SUGGEST_KEY"
+    SUGGEST_KEY_ACTIVE="${SUGGEST_KEY_RECORD:-right}"
+fi
 
 # ----------------------------------------------------------------------------
 # Pre-flight & prerequisites
@@ -1179,7 +1377,7 @@ _resolve_suggest_key
 
 print_header "tuidev installer"
 
-# A profile's ui off macOS is an expected skip; a --ui typed here is a warning.
+# A profile's or bundle's ui off macOS is an expected skip; a --ui typed here is a warning.
 if $PACKS_UI && ! is_macos; then
     case "$EXPLICIT_PACKS" in
         *" ui "*) print_warning "--ui is macOS-only; skipping on $(uname)" ;;
@@ -1189,6 +1387,7 @@ if $PACKS_UI && ! is_macos; then
 fi
 
 print_info "profile:  ${PROFILE:-custom}"
+[[ ${#BUNDLES_SELECTED[@]} -gt 0 ]] && print_info "--bundle: ${BUNDLES_SELECTED[*]}"
 print_info "packs:    core=$PACKS_CORE remote=$PACKS_REMOTE sandbox=$PACKS_SANDBOX ui=$PACKS_UI extras=$PACKS_EXTRAS"
 [[ ${#EXTRA_PACKS[@]} -gt 0 ]] && print_info "--pack:   ${EXTRA_PACKS[*]}"
 [[ ${#WITHOUT_PACKS[@]} -gt 0 ]] && print_info "--without: ${WITHOUT_PACKS[*]}"
@@ -1197,9 +1396,20 @@ print_info "dry-run:  $DRY_RUN"
 
 # Build a clean re-run hint for any skipped prerequisites.
 _RERUN_HINT="tuidev install"
-if [[ -n "$PROFILE" ]]; then
-    _RERUN_HINT="$_RERUN_HINT --profile $PROFILE"
-    _base_set="$(_flags_to_pack_set "--profile $PROFILE")"
+if [[ -n "$PROFILE" || ${#BUNDLES_SELECTED[@]} -gt 0 ]]; then
+    _hint_base=""
+    if [[ -n "$PROFILE" ]]; then
+        _RERUN_HINT="$_RERUN_HINT --profile $PROFILE"
+        _hint_base="--profile $PROFILE"
+    fi
+    for _b in ${BUNDLES_SELECTED[@]+"${BUNDLES_SELECTED[@]}"}; do
+        _RERUN_HINT="$_RERUN_HINT --bundle $_b"
+        _hint_base="${_hint_base:+$_hint_base }--bundle $_b"
+    done
+    _base_set="$(_flags_to_pack_set "$_hint_base")"
+    if [[ -z "$PROFILE" ]] && $PACKS_CORE && [[ "$_base_set" != *" core "* ]]; then
+        _RERUN_HINT="$_RERUN_HINT --core"
+    fi
     for _p in ui sandbox remote extras; do
         _on=false
         case "$_p" in
@@ -1218,7 +1428,7 @@ if [[ -n "$PROFILE" ]]; then
     for _p in ${WITHOUT_PACKS[@]+"${WITHOUT_PACKS[@]}"}; do
         _RERUN_HINT="$_RERUN_HINT --without $_p"
     done
-    unset _p _on _base_set
+    unset _p _b _on _base_set _hint_base
 else
     $PACKS_CORE    && _RERUN_HINT="$_RERUN_HINT --core"
     $PACKS_REMOTE  && _RERUN_HINT="$_RERUN_HINT --remote"
@@ -1354,8 +1564,6 @@ _dispatch_packs
 # or are fundamental to the shell experience. Packs install *tools*; this
 # section writes *settings*.
 
-print_header "Configuring the shell"
-
 # Helper: write a cross-cutting config according to WRITE_MODE.
 #   managed-block  (default) wrap repo content in tuidev managed markers.
 #   adopt-existing  leave user file untouched if it exists; drop in the
@@ -1373,81 +1581,93 @@ _install_cross_cutting() {
     esac
 }
 
-# ~/.zshrc is the one file here that people have already filled: what in their
-# own startup files clashes with the block is said first (read, never run),
-# then the block is written as ever (scripts/lib/shell_clash.sh). No question
-# is asked, so a run without a terminal does the same. --agent-merge comes
-# after the write: tuidev's own install is in place whatever an agent does.
-tuidev_shell_install "$TUIDEV_REPO/configs/zsh/.zshrc" "$WRITE_MODE"
-if $AGENT_MERGE; then
-    if [[ "$WRITE_MODE" == adopt-existing ]]; then
-        print_info "--agent-merge: nothing to merge under --adopt-existing (tuidev's block is not written into an existing ~/.zshrc)"
-    else
-        tuidev_shell_agent_merge "$TUIDEV_REPO/configs/zsh/.zshrc"
+if [[ "$PACKS_CORE" == true ]]; then
+    print_header "Configuring the shell"
+
+    # ~/.zshrc is the one file here that people have already filled: what in their
+    # own startup files clashes with the block is said first (read, never run),
+    # then the block is written as ever (scripts/lib/shell_clash.sh). No question
+    # is asked, so a run without a terminal does the same. --agent-merge comes
+    # after the write: tuidev's own install is in place whatever an agent does.
+    tuidev_shell_install "$TUIDEV_REPO/configs/zsh/.zshrc" "$WRITE_MODE"
+    if $AGENT_MERGE; then
+        if [[ "$WRITE_MODE" == adopt-existing ]]; then
+            print_info "--agent-merge: nothing to merge under --adopt-existing (tuidev's block is not written into an existing ~/.zshrc)"
+        else
+            tuidev_shell_agent_merge "$TUIDEV_REPO/configs/zsh/.zshrc"
+        fi
     fi
-fi
-_install_cross_cutting "$HOME/.config/starship.toml"   "$TUIDEV_REPO/configs/starship/starship.toml"       tuidev-starship
+    _install_cross_cutting "$HOME/.config/starship.toml"   "$TUIDEV_REPO/configs/starship/starship.toml"       tuidev-starship
 
-# tmux.conf (and TPM) belong to `--pack tmux`, Neovim's config to `--pack nvim`,
-# and the Claude Code / Codex configs to `--pack ai-clis`; none is written here.
+    # tmux.conf (and TPM) belong to `--pack tmux`, Neovim's config to `--pack nvim`,
+    # and the Claude Code / Codex configs to `--pack ai-clis`; none is written here.
 
-# --- zsh completion dirs ---
-# compinit leaves out each dir zsh's compaudit calls insecure (and tuidev
-# check fails on it). After the packs, so the Homebrew completion dirs exist:
-# group and other write off yours, off root's through sudo only where it
-# can't hang, a to-do naming the command for whatever is left, and a note
-# for another user's, which are never changed (lib/completions.sh).
-completions_install_step || true
+    # --- zsh completion dirs ---
+    # compinit leaves out each dir zsh's compaudit calls insecure (and tuidev
+    # check fails on it). After the packs, so the Homebrew completion dirs exist:
+    # group and other write off yours, off root's through sudo only where it
+    # can't hang, a to-do naming the command for whatever is left, and a note
+    # for another user's, which are never changed (lib/completions.sh).
+    completions_install_step || true
 
-# --- Git defaults ---
+    # --- Git defaults ---
 
-tuidev_git_defaults
+    tuidev_git_defaults
 
-# --- Local bin helpers ---
-tuidev_install_notify "$TUIDEV_REPO"
-tuidev_install_prompt_shell || print_warning "$HOME/.local/bin/tuidev-sh not linked (the prompt's pin marks run in sh)"
-tuidev_install_cli "$TUIDEV_REPO"
+    # --- Local bin helpers ---
+    tuidev_install_notify "$TUIDEV_REPO"
+    tuidev_install_prompt_shell || print_warning "$HOME/.local/bin/tuidev-sh not linked (the prompt's pin marks run in sh)"
+    tuidev_install_cli "$TUIDEV_REPO"
 
-# --- Default shell ---
-# chsh authenticates through PAM. Run where it cannot succeed — no TTY, or a
-# PAM stack that won't authenticate the user — it emits a bare "Password:"
-# prompt and fails, and the login shell silently stays bash (so none of the
-# zshrc functions load on login). Attempt it only when it has a chance, and
-# otherwise hand the user the exact command.
-if [[ "$SHELL" != *zsh ]] && command_exists zsh; then
-    zsh_path="$(command -v zsh)"
-    if [[ "$DRY_RUN" == true ]]; then
-        print_info "[DRY RUN] would set default shell to zsh"
-    elif ! command_exists chsh; then
-        print_warning "chsh is not installed; set your login shell manually:"
-        print_info "    chsh -s $zsh_path"
-        print_todo "Make zsh your login shell: chsh -s $zsh_path"
-    elif [[ -f /etc/shells ]] && ! grep -qxF "$zsh_path" /etc/shells; then
-        # chsh refuses any shell missing from /etc/shells (common for a
-        # brew-installed zsh on Linux).
-        print_warning "$zsh_path is not listed in /etc/shells; leaving your login shell alone."
-        print_info "To switch manually:"
-        print_info "    echo '$zsh_path' | sudo tee -a /etc/shells"
-        print_info "    chsh -s $zsh_path"
-        print_todo "Make zsh your login shell: echo '$zsh_path' | sudo tee -a /etc/shells, then chsh -s $zsh_path"
-    elif [[ "$(id -u)" -eq 0 ]] || [[ -t 0 ]]; then
-        # root is never prompted; anyone else needs a terminal to answer PAM.
-        print_step "setting default shell to zsh"
-        login_shell_was="$(tuidev_login_shell)"
-        if ! chsh -s "$zsh_path"; then
-            print_warning "could not change default shell (chsh failed)."
-            print_info "Run this yourself when convenient:"
+    # --- Default shell ---
+    # chsh authenticates through PAM. Run where it cannot succeed — no TTY, or a
+    # PAM stack that won't authenticate the user — it emits a bare "Password:"
+    # prompt and fails, and the login shell silently stays bash (so none of the
+    # zshrc functions load on login). Attempt it only when it has a chance, and
+    # otherwise hand the user the exact command.
+    if [[ "$SHELL" != *zsh ]] && command_exists zsh; then
+        zsh_path="$(command -v zsh)"
+        if [[ "$DRY_RUN" == true ]]; then
+            print_info "[DRY RUN] would set default shell to zsh"
+        elif ! command_exists chsh; then
+            print_warning "chsh is not installed; set your login shell manually:"
             print_info "    chsh -s $zsh_path"
             print_todo "Make zsh your login shell: chsh -s $zsh_path"
+        elif [[ -f /etc/shells ]] && ! grep -qxF "$zsh_path" /etc/shells; then
+            # chsh refuses any shell missing from /etc/shells (common for a
+            # brew-installed zsh on Linux).
+            print_warning "$zsh_path is not listed in /etc/shells; leaving your login shell alone."
+            print_info "To switch manually:"
+            print_info "    echo '$zsh_path' | sudo tee -a /etc/shells"
+            print_info "    chsh -s $zsh_path"
+            print_todo "Make zsh your login shell: echo '$zsh_path' | sudo tee -a /etc/shells, then chsh -s $zsh_path"
+        elif [[ "$(id -u)" -eq 0 ]] || [[ -t 0 ]]; then
+            # root is never prompted; anyone else needs a terminal to answer PAM.
+            print_step "setting default shell to zsh"
+            login_shell_was="$(tuidev_login_shell)"
+            if ! chsh -s "$zsh_path"; then
+                print_warning "could not change default shell (chsh failed)."
+                print_info "Run this yourself when convenient:"
+                print_info "    chsh -s $zsh_path"
+                print_todo "Make zsh your login shell: chsh -s $zsh_path"
+            else
+                # Recorded once, so uninstall.sh can print the command that puts it back.
+                tuidev_manifest_record_login_shell "$login_shell_was" "$zsh_path"
+            fi
         else
-            # Recorded once, so uninstall.sh can print the command that puts it back.
-            tuidev_manifest_record_login_shell "$login_shell_was" "$zsh_path"
+            print_info "not changing your login shell: chsh needs a terminal for its password prompt."
+            print_info "Run this yourself:"
+            print_info "    chsh -s $zsh_path"
+            print_todo "Make zsh your login shell: chsh -s $zsh_path"
         fi
-    else
-        print_info "not changing your login shell: chsh needs a terminal for its password prompt."
-        print_info "Run this yourself:"
-        print_info "    chsh -s $zsh_path"
-        print_todo "Make zsh your login shell: chsh -s $zsh_path"
+    fi
+else
+    print_header "Installing tuidev CLI helpers"
+    print_info "core not selected — leaving ~/.zshrc, starship.toml, gitconfig, and login shell untouched"
+    tuidev_install_notify "$TUIDEV_REPO"
+    tuidev_install_cli "$TUIDEV_REPO"
+    if ! $_LOCAL_BIN_IN_PATH; then
+        print_todo "Add ~/.local/bin to your shell PATH (e.g. export PATH=\"\$HOME/.local/bin:\$PATH\")"
     fi
 fi
 
@@ -1458,11 +1678,21 @@ fi
 # itself is written by scripts/theme.sh. Without this step every prompt warns
 # "Could not find color palette: tuidev" until a theme is applied. Respect an
 # already-chosen theme; only seed the default on machines with no theme state.
-if [[ "$DRY_RUN" != true && ! -f "$TUIDEV_STATE_DIR/theme" ]]; then
+# Skip seeding when no themed layer (core, ui, tmux, herdr) is selected.
+_NEED_THEME=false
+if $PACKS_CORE || $PACKS_UI; then
+    _NEED_THEME=true
+else
+    case " ${EXTRA_PACKS[*]-} " in
+        *" tmux "*|*" herdr "*) _NEED_THEME=true ;;
+    esac
+fi
+if $_NEED_THEME && [[ "$DRY_RUN" != true && ! -f "$TUIDEV_STATE_DIR/theme" ]]; then
     if ! "$TUIDEV_REPO/scripts/theme.sh" apply tokyo-night; then
         print_warning "could not apply the default theme; run: tuidev theme tokyo-night"
     fi
 fi
+unset _NEED_THEME
 
 # ----------------------------------------------------------------------------
 # Profile manifest
@@ -1498,6 +1728,12 @@ _write_profile() {
         case " $TUIDEV_EXTRA_PACKS " in
             *" $p "*) ;;
             *) TUIDEV_EXTRA_PACKS="${TUIDEV_EXTRA_PACKS:+$TUIDEV_EXTRA_PACKS }$p" ;;
+        esac
+    done
+    for p in ${BUNDLES_SELECTED[@]+"${BUNDLES_SELECTED[@]}"}; do
+        case " $TUIDEV_BUNDLES " in
+            *" $p "*) ;;
+            *) TUIDEV_BUNDLES="${TUIDEV_BUNDLES:+$TUIDEV_BUNDLES }$p" ;;
         esac
     done
     # Remove any pack installed this run from excluded_packs, and add any new --without.
@@ -1560,6 +1796,10 @@ if [[ "$DRY_RUN" != true ]]; then
     _write_profile
     _write_env
     tuidev_manifest_record profile "$TUIDEV_PROFILE_NAME"
+    for _b in ${BUNDLES_SELECTED[@]+"${BUNDLES_SELECTED[@]}"}; do
+        tuidev_manifest_record bundle "$_b"
+    done
+    unset _b
 else
     _write_profile   # what it would record; writes nothing
 fi
@@ -1710,8 +1950,13 @@ _print_install_summary() {
         echo ""
     fi
 
-    printf '%b\n' "${CYAN}${expect_hdr}${NC}
-  - New zsh sessions load tuidev's managed block (~/.zshrc: Starship, aliases, ~/.local/bin on PATH); your own lines outside markers are untouched."
+    printf '%b\n' "${CYAN}${expect_hdr}${NC}"
+    case "${_PLANNED_PACKS:-}" in
+        *" core "*)
+            echo "  - New zsh sessions load tuidev's managed block (~/.zshrc: Starship, aliases, ~/.local/bin on PATH); your own lines outside markers are untouched." ;;
+        *)
+            echo "  - Your shell config (~/.zshrc, starship.toml, gitconfig, login shell) was left untouched." ;;
+    esac
     if _landed ai-clis; then
         echo "  - claude and codex run under their native sandboxes automatically (git push / gh writes prompt before running)."
     fi
@@ -1742,16 +1987,22 @@ _print_install_summary
 _print_next_steps() {
     local next_hdr="Next (Quick-Start Guide):"
     [[ "$DRY_RUN" != true ]] || next_hdr="Next, after a real run (Quick-Start Guide):"
-    printf '%b\n' "${GREEN}${next_hdr}${NC}
-  - Restart your shell:  ${YELLOW}exec zsh -l${NC}
-  - Command palette:     ${YELLOW}tuidev${NC}  (everything tuidev can do; ${YELLOW}tuidev update${NC} for new releases)
+    printf '%b\n' "${GREEN}${next_hdr}${NC}"
+    case "${_PLANNED_PACKS:-}" in
+        *" core "*)
+            printf '%b\n' "  - Restart your shell:  ${YELLOW}exec zsh -l${NC}" ;;
+    esac
+    printf '%b\n' "  - Command palette:     ${YELLOW}tuidev${NC}  (everything tuidev can do; ${YELLOW}tuidev update${NC} for new releases)
   - Verify & optimize:   ${YELLOW}tuidev check${NC}   |   ${YELLOW}tuidev perf --fix${NC}   |   ${YELLOW}tuidev disk --fix --pick${NC}"
-    # One line, always: which key takes zsh's grey suggestion, and the other one.
-    if [[ "${SUGGEST_KEY_ACTIVE:-right}" == tab ]]; then
-        printf '%b\n' "  - Grey suggestion:     ${YELLOW}Tab${NC} accepts it (and completes when none shows); Right arrow too   |   ${YELLOW}tuidev install --suggest-key right${NC}  gives Tab back to completion"
-    else
-        printf '%b\n' "  - Grey suggestion:     ${YELLOW}Right arrow${NC} accepts it, Tab completes   |   ${YELLOW}tuidev install --suggest-key tab${NC}  makes Tab accept it"
-    fi
+    # One line, always when core is included: which key takes zsh's grey suggestion.
+    case "${_PLANNED_PACKS:-}" in
+        *" core "*)
+            if [[ "${SUGGEST_KEY_ACTIVE:-right}" == tab ]]; then
+                printf '%b\n' "  - Grey suggestion:     ${YELLOW}Tab${NC} accepts it (and completes when none shows); Right arrow too   |   ${YELLOW}tuidev install --suggest-key right${NC}  gives Tab back to completion"
+            else
+                printf '%b\n' "  - Grey suggestion:     ${YELLOW}Right arrow${NC} accepts it, Tab completes   |   ${YELLOW}tuidev install --suggest-key tab${NC}  makes Tab accept it"
+            fi ;;
+    esac
     # Lines of the user's own that clash with the block (listed under
     # "Configuring the shell"): the command --agent-merge wrote a prompt for
     # (or, with no agent CLI on PATH, the prompt file), else the offer of it.
