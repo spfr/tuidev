@@ -20,13 +20,9 @@ export TUIDEV_REPO="$tmp/repo"
 git init -q "$TUIDEV_REPO"
 mkdir -p "$HOME" "$TUIDEV_STATE_DIR" "$tmp/bin"
 cat > "$TUIDEV_STATE_DIR/profile" <<'EOF'
-profile=test
-core=true
-remote=false
-sandbox=false
-ui=false
-extras=false
-extra_packs=tmux vim
+version=4
+bundles=
+packs=core tmux
 EOF
 
 log="$tmp/calls.log"
@@ -34,18 +30,18 @@ stub() {  # stub NAME BODY — records "name args", then runs BODY
     printf '#!/bin/bash\necho "%s $*" >> "%s"\n%s\n' "$1" "$log" "$2" > "$tmp/bin/$1"
     chmod +x "$tmp/bin/$1"
 }
-# Installed: jq (core, current), tmux (outdated), vim (outdated).
+# Installed: jq (core, current), tmux (outdated), mosh (not in profile).
 # shellcheck disable=SC2016  # stub bodies expand in the stub, not here
 stub dpkg 'case "$1" in
     --compare-versions) [[ "$2" < "$4" ]] ;;
-    -s) case "$2" in jq|tmux|vim) echo "Status: install ok installed" ;; *) exit 1 ;; esac ;;
+    -s) case "$2" in jq|tmux|mosh) echo "Status: install ok installed" ;; *) exit 1 ;; esac ;;
 esac'
 # shellcheck disable=SC2016
 stub apt-cache '[[ -n "${APT_FAIL:-}" ]] && exit 1
 case "$2" in
-    jq)       printf "  Installed: 1.7\n  Candidate: 1.7\n" ;;
-    tmux|vim) printf "  Installed: 1.0\n  Candidate: 2.0\n" ;;
-    *)        printf "  Installed: (none)\n  Candidate: (none)\n" ;;
+    jq)   printf "  Installed: 1.7\n  Candidate: 1.7\n" ;;
+    tmux) printf "  Installed: 1.0\n  Candidate: 2.0\n" ;;
+    *)    printf "  Installed: (none)\n  Candidate: (none)\n" ;;
 esac'
 stub apt-get 'exit 0'
 stub apt-mark 'exit 0'
@@ -58,13 +54,13 @@ run_update() { PATH="$tmp/bin:/usr/bin:/bin" bash "$UPDATE" "$@" < /dev/null 2>&
 out="$(run_update --check)" || fail "--check exited non-zero: $out"
 [[ "$out" == *"core updates (1 tracked via apt, 0 outdated)"* ]] || fail "core group: $out"
 [[ "$out" == *"tmux updates (1 tracked via apt, 1 outdated)"* ]] || fail "tmux group: $out"
-[[ "$out" == *"2 package(s) have updates available"* ]] || fail "check summary: $out"
+[[ "$out" == *"1 package(s) have updates available"* ]] || fail "check summary: $out"
 grep -q '^apt-get' "$log" && fail "--check ran apt-get"
 pass "--check: per-pack apt groups, counts and summary, no changes"
 
 : > "$log"
 out="$(run_update --packages --yes)" || fail "--packages exited non-zero: $out"
-[[ "$out" == *"sudo apt-get install --only-upgrade -y tmux vim"* ]] || fail "one batched hint: $out"
+[[ "$out" == *"sudo apt-get install --only-upgrade -y tmux"* ]] || fail "one batched hint: $out"
 [[ "$(grep -c 'sudo apt-get update' <<<"$out")" == 1 ]] || fail "apt-get update hint should appear once: $out"
 grep -q '^apt-get' "$log" && fail "upgraded without root"
 pass "--packages without sudo: one batched command across packs, printed once"
@@ -86,7 +82,7 @@ fi
 
 # Node through fnm: installed v24.16.0 (behind), v24.22.1 and v26.8.2 (behind),
 # default v26.8.2. The stub keeps its state in files, like fnm's own dir.
-sed -i.bak 's/^extra_packs=.*/extra_packs=tmux vim fnm/' "$TUIDEV_STATE_DIR/profile"
+sed -i.bak 's/^packs=.*/packs=core tmux fnm/' "$TUIDEV_STATE_DIR/profile"
 fnm_dir="$tmp/fnm"; mkdir -p "$fnm_dir"
 printf 'v24.16.0\nv24.22.1\nv26.8.2\n' > "$fnm_dir/installed"
 echo v26.8.2 > "$fnm_dir/default"
@@ -127,43 +123,5 @@ pass "an unreachable nodejs.org is status unknown"
 out="$(run_update --packages --yes)" || fail "--packages with fnm managing no Node exited non-zero: $out"
 [[ "$out" == *"Node via fnm (0 major(s) behind)"* ]] || fail "empty fnm: $out"
 pass "fnm with no Node installed and no default is not an error"
-
-# uv from the standalone installer (its receipt), 0.12.5 behind 0.13.5, and a
-# managed CPython 3.14.7 whose minor has 3.14.8. The 3.15 release candidate is
-# a minor that isn't installed, so it is no update.
-mkdir -p "$HOME/.config/uv"; echo '{}' > "$HOME/.config/uv/uv-receipt.json"
-# shellcheck disable=SC2016
-stub uv 'case "$1 $2" in
-    "self update") [[ -n "${UV_SELF_FAIL:-}" ]] && exit 2
-        [[ "$3" == --dry-run ]] && echo "Would update uv from v0.12.5 to v0.13.5" ;;
-    "python list") cat <<EOF
-cpython-3.15.0rc1-macos-aarch64-none   <download available>
-cpython-3.14.8-macos-aarch64-none      <download available>
-cpython-3.14.7-macos-aarch64-none      /h/.local/bin/python3 -> /h/py/bin/python3.14
-cpython-3.14.7-macos-aarch64-none      /h/py/bin/python3.14
-cpython-3.13.15-macos-aarch64-none     /h/py313/bin/python3.13
-EOF
-;;
-esac'
-
-: > "$log"
-out="$(run_update --check)" || fail "--check with uv exited non-zero: $out"
-[[ "$out" == *"uv v0.12.5 → v0.13.5"* ]] || fail "uv self check: $out"
-[[ "$out" == *"uv-managed Python (1 behind"* ]] || fail "python group: $out"
-[[ "$out" == *"cpython-3.14.7-macos-aarch64-none → cpython-3.14.8-macos-aarch64-none"* ]] || fail "stale python: $out"
-[[ "$out" != *"3.15.0rc1"* && "$out" != *"3.13.15 →"* ]] || fail "only installed minors that are behind: $out"
-grep -qE '^uv (self update$|python upgrade)' "$log" && fail "--check updated uv"
-pass "--check: standalone uv and its managed Pythons behind, no changes"
-
-: > "$log"
-out="$(run_update --packages --yes)" || fail "--packages with uv exited non-zero: $out"
-grep -q '^uv self update$' "$log" || fail "uv not updated: $(cat "$log")"
-[[ "$(grep -E '^uv (self update|python upgrade)$' "$log" | tr '\n' ,)" == "uv self update,uv python upgrade," ]] \
-    || fail "uv must update before its Pythons: $(cat "$log")"
-pass "--packages: uv self update, then uv python upgrade"
-
-out="$(UV_SELF_FAIL=1 run_update --check)" || fail "--check with a failing uv self check exited non-zero"
-[[ "$out" == *"uv"*"status unknown"* ]] || fail "failed self check: $out"
-pass "a failed uv self check is status unknown"
 
 echo "All update --packages tests passed."

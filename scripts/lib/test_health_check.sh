@@ -124,7 +124,7 @@ out="$(smoke ok)"
 [[ "$out" != *"skipped"* && "$out" == *"fail=2 pass=1" ]] || fail "a working sandbox-exec passes: $out"
 pass "sandbox-exec refused for nesting is a skip; any other failure is still a required failure"
 
-# --- GUI apps: Rectangle is optional; no desktop login makes a missing app n/a ----------
+# --- GUI apps: Ghostty only (no Rectangle); no desktop login makes a missing app n/a ----------
 # shellcheck source=packs.sh disable=SC1091
 . "$LIB_DIR/packs.sh"
 # shellcheck source=brew.sh disable=SC1091
@@ -147,26 +147,26 @@ mkdir -p "$HOME/.config/ghostty"; : > "$HOME/.config/ghostty/config"
 gui() { ( PATH="$STUBS:/usr/bin:/bin" TUIDEV_OS=Darwin BRIEF=false REQ_PASS=0 REQ_FAIL=0 OPT_WARN=0 NA_COUNT=0 HC_NOGUI=""
           APPS="$1" check_ui required 2>&1; echo "fail=$REQ_FAIL warn=$OPT_WARN na=$NA_COUNT" ); }
 out="$(gui Ghostty)"
-[[ "$out" == *"⚠ Rectangle.app (optional)"* && "$out" == *"fail=0 warn=1 na=0" ]] || fail "a missing Rectangle must be an optional warning: $out"
+[[ "$out" != *"Rectangle"* && "$out" == *"fail=0 warn=0 na=0" ]] || fail "Ghostty alone should pass with no Rectangle check: $out"
 out="$(gui "")"
-[[ "$out" == *"✗ Ghostty installed (required)"* && "$out" == *"fail=1 warn=1 na=0" ]] || fail "a missing Ghostty stays required: $out"
+[[ "$out" == *"✗ Ghostty installed (required)"* && "$out" == *"fail=1 warn=0 na=0" ]] || fail "a missing Ghostty stays required: $out"
 out="$(NOGUI=1 gui "")"
 [[ "$out" == *"ℹ Ghostty installed: not applicable here (no desktop login for this account (SSH?))"* \
-    && "$out" == *"ℹ Rectangle.app: not applicable here"* && "$out" == *"fail=0 warn=0 na=2" ]] || fail "no desktop login: missing apps are n/a: $out"
+    && "$out" == *"fail=0 warn=0 na=1" ]] || fail "no desktop login: missing apps are n/a: $out"
 out="$(NOGUI=125 gui "")"
-[[ "$out" == *"ℹ Ghostty installed: not applicable here"* && "$out" == *"fail=0 warn=0 na=2" ]] || fail "no desktop login (launchd's error 125): missing apps are n/a: $out"
+[[ "$out" == *"ℹ Ghostty installed: not applicable here"* && "$out" == *"fail=0 warn=0 na=1" ]] || fail "no desktop login (launchd's error 125): missing apps are n/a: $out"
 # A theme line of yours beside tuidev's block: a note, never counted; not for tuidev's own lines, nor in a config tuidev does not manage.
 printf 'theme = dracula\n# >>> tuidev managed (tuidev-ghostty) >>>\nbackground = 1a1b26\nwindow-theme = dark\n# <<< tuidev managed (tuidev-ghostty) <<<\n' > "$HOME/.config/ghostty/config"
-out="$(gui "Ghostty Rectangle")"
+out="$(gui Ghostty)"
 [[ "$out" == *"ℹ Ghostty: your theme = dracula in ~/.config/ghostty/config is not what you see"* && "$out" == *"fail=0 warn=0 na=0" ]] || fail "a theme of yours beside tuidev's block is noted, not counted: $out"
 printf '# >>> tuidev managed (tuidev-ghostty) >>>\ntheme = inside\n# <<< tuidev managed (tuidev-ghostty) <<<\n' > "$HOME/.config/ghostty/config"
-out="$(gui "Ghostty Rectangle")"; [[ "$out" != *"your theme ="* ]] || fail "a theme line inside tuidev's block is not yours: $out"
+out="$(gui Ghostty)"; [[ "$out" != *"your theme ="* ]] || fail "a theme line inside tuidev's block is not yours: $out"
 printf 'theme = dracula\n' > "$HOME/.config/ghostty/config"
-out="$(gui "Ghostty Rectangle")"; [[ "$out" != *"your theme ="* ]] || fail "a config tuidev does not manage: no note: $out"
-out="$(NOGUI=1 gui "Ghostty Rectangle")"
-[[ "$out" == *"✓ Rectangle.app"* && "$out" == *"fail=0 warn=0 na=0" ]] || fail "no desktop login, apps there: they pass: $out"
+out="$(gui Ghostty)"; [[ "$out" != *"your theme ="* ]] || fail "a config tuidev does not manage: no note: $out"
+out="$(NOGUI=1 gui Ghostty)"
+[[ "$out" == *"✓ Ghostty installed"* && "$out" == *"fail=0 warn=0 na=0" ]] || fail "no desktop login, app there: it passes: $out"
 rm -rf "$HOME/.config/ghostty"
-pass "GUI apps: Ghostty required, Rectangle optional; with no desktop login a missing app is not applicable"
+pass "GUI apps: Ghostty required (no Rectangle); with no desktop login a missing app is not applicable"
 
 # --- Pack probes (scripts/lib/packs.sh pack_check, each pack's <pack>_check) ----------
 # shellcheck source=packs.sh disable=SC1091
@@ -306,23 +306,11 @@ out="$(FIX_SEEN=$'\n'; pack_call() { return 1; }; check_cooling_daemon 2>&1)"
 [[ "$out" == "ℹ Fix: tuidev install --pack cooling" ]] || fail "no daemon at all: the Fix alone: $out"
 pass "cooling: a daemon built from another source (or with no stamp) fails the probe, and tuidev check says how to rebuild it"
 
-# herdr-core: the binary and the job that keeps it up.
-! probe herdr-core || fail "herdr-core without herdr-core passed"
-stub herdr-core; ! probe herdr-core || fail "herdr-core without its systemd timer passed"
-mkdir -p "$HOME/.config/systemd/user"; : > "$HOME/.config/systemd/user/tuidev-hc.timer"
-probe herdr-core || fail "herdr-core with its binary and timer"
-pass "herdr-core: its binary and the job that keeps it up"
-
 # The fallback, for packs with no probe of their own: what they declare.
-! probe hunk || fail "hunk without hunk passed"
-stub hunk; probe hunk || fail "hunk with hunk"
-printf '#!/bin/bash\necho "NVIM v0.12.0"\n' > "$PB/nvim"; chmod +x "$PB/nvim"
-probe nvim || fail "nvim: the neovim formula's command is nvim"
-printf '#!/bin/bash\necho "NVIM v0.9.5"\n' > "$PB/nvim"
-! probe nvim || fail "nvim: an nvim older than the config needs passed on Linux"
 stub actionlint zizmor; ! probe ci || fail "ci with two of its three tools passed"
 stub betterleaks; probe ci || fail "ci with all three"
 stub agents btm; ! probe monitoring || fail "monitoring without its sampler's systemd timer passed"
+mkdir -p "$HOME/.config/systemd/user"
 : > "$HOME/.config/systemd/user/tuidev-sample.timer"
 probe monitoring || fail "monitoring on Linux needs no terminal-notifier"
 os Darwin; ! probe monitoring || fail "monitoring on macOS without the sampler's LaunchAgent passed"
@@ -407,19 +395,22 @@ exit 0
 EOF
 chmod +x "$RS"/* "$RL/launchctl" "$RD/systemctl"
 
-# rt_fixture PACKS — a fresh home: the profile, this release applied, and the
+# rt_fixture PACKS — a fresh home: the v4 profile, this release applied, and the
 # commands every install puts in ~/.local/bin, as these files have them.
-# RT_UI=true: the ui pack is in the profile.
 # With monitoring, agents and its modules too.
 H="$RT/home"; HS="$H/.config/tuidev"
 rt_fixture() {
+    local packs=""
+    [[ "${RT_CORE:-true}" == true ]] && packs="${packs:+$packs }core"
+    [[ "${RT_SANDBOX:-false}" == true ]] && packs="${packs:+$packs }sandbox"
+    [[ "${RT_UI:-false}" == true ]] && packs="${packs:+$packs }ui"
+    [[ -n "${1:-}" ]] && packs="${packs:+$packs }$1"
     rm -rf "$RT" "$RT".*; mkdir -p "$HS" "$H/.local/bin" "$H/Library/LaunchAgents" "$H/.config/systemd/user" "$H/.claude"
-    printf 'profile=minimal\ncore=%s\nremote=false\nsandbox=%s\nui=%s\nextras=false\nextra_packs=%s\nrepo=%s\n' \
-        "${RT_CORE:-true}" "${RT_SANDBOX:-false}" "${RT_UI:-false}" "$1" "$REPO" > "$HS/profile"
+    printf 'version=4\nbundles=\npacks=%s\nrepo=%s\n' "$packs" "$REPO" > "$HS/profile"
     cp "$REPO/VERSION" "$HS/version"
     cp "$REPO/bin/tuidev" "$REPO/bin/secret" "$REPO/bin/mcp-lazy" "$H/.local/bin/"
     cp "$REPO/scripts/notify.sh" "$H/.local/bin/notify.sh"
-    if [[ " $1 " == *" monitoring "* ]]; then
+    if [[ " $packs " == *" monitoring "* ]]; then
         mkdir -p "$H/.local/lib/tuidev/agents"
         cp -R "$REPO/lib/agents/." "$H/.local/lib/tuidev/agents/"
         cp "$REPO/bin/agents" "$H/.local/bin/agents"
@@ -429,19 +420,20 @@ rt_fixture() {
 }
 # hc ARGS... — the whole check as tuidev check runs it; output, then "rc=N".
 # PRE: a dir first on PATH; NOLB=1: no ~/.local/bin on it; NOLC=1, NOSD=1, NOJQ=1: no launchctl, systemctl,
-# jq; PROFILE: the --profile to force (minimal).
+# jq; BUNDLE: optional --bundle to force.
 hc() {
-    local rc=0 p="${PRE:+$PRE:}$RS"
+    local rc=0 p="${PRE:+$PRE:}$RS" bargs=()
+    [[ -z "${BUNDLE:-}" ]] || bargs=(--bundle "$BUNDLE")
     [[ -n "${NOLC:-}" ]] || p+=":$RL"
     [[ -n "${NOSD:-}" ]] || p+=":$RD"
     [[ -n "${NOLB:-}" ]] || p+=":$H/.local/bin"
     p+=":$SYS"
     [[ -n "${NOJQ:-}" || -z "$JQ" ]] || p+=":$JQ"
     env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR -u CODEX_SANDBOX \
-        -u HOMEBREW_PREFIX -u HERDR_CONFIG_DIR -u HERDR_ENV \
-        HOME="$H" TUIDEV_STATE_DIR="$HS" TUIDEV_NO_COLOR=1 RTM="$RT" FAKE_OS="${FAKE_OS:-Darwin}" HERDR_INSTALL_DIR="${HID:-$H/.local/bin}" \
-        AGENTS_HISTORY=0 AGENTS_MEM_GUARD=off AGENTS_NO_HERDR=1 AGENTS_CONF="$tmp/none.conf" PATH="$p" \
-        "$BASH" "$HC" --profile "${PROFILE:-minimal}" "$@" > "$tmp/hc.last" 2>&1 || rc=$?
+        -u HOMEBREW_PREFIX \
+        HOME="$H" TUIDEV_STATE_DIR="$HS" TUIDEV_NO_COLOR=1 RTM="$RT" FAKE_OS="${FAKE_OS:-Darwin}" \
+        AGENTS_HISTORY=0 AGENTS_MEM_GUARD=off AGENTS_CONF="$tmp/none.conf" PATH="$p" \
+        "$BASH" "$HC" ${bargs[@]+"${bargs[@]}"} "$@" > "$tmp/hc.last" 2>&1 || rc=$?
     cat "$tmp/hc.last" >> "$FIXES"; cat "$tmp/hc.last"
     echo "rc=$rc"
 }
@@ -459,28 +451,26 @@ has "✗ zsh completion directories fail compaudit, so your shell skips them and
 rm "$HS/profile"; out="$(hc)"; has "runtime: skipped: no install is recorded here"; hasnt "is not installed (fix"
 pass "exit 0 when nothing fails, 2 for a bad argument, 1 when compaudit lists a dir; with no install recorded the runtime probes are skipped"
 
-# Packs the install left out (--without, excluded_packs): never required. A
-# full install without ui, sandbox and remote names each once and fails none
-# of their probes; a pack in extra_packs that is also excluded is not checked.
+# Excluded packs (--without, excluded_packs): never checked or failed.
 rt_fixture "tmux"
-printf 'profile=full\ncore=true\nremote=true\nsandbox=true\nui=true\nextras=false\nextra_packs=tmux\nexcluded_packs=ui sandbox remote extras tmux\nrepo=%s\n' "$REPO" > "$HS/profile"
-out="$(PROFILE=full hc)"
-for g in ui sandbox remote extras; do has "ℹ $g: excluded on this machine (--without $g); not checked"; done
-hasnt "Ghostty config"; hasnt "Rectangle.app"; hasnt "sandbox profile present"; hasnt "tmux"
-has "Required failed:   0"; has "rc=0" "excluded groups are not required failures"
-printf 'profile=remote\ncore=true\nremote=true\nsandbox=false\nui=false\nextras=false\nextra_packs=\nexcluded_packs=tmux\nrepo=%s\n' "$REPO" > "$HS/profile"
-out="$(PROFILE=remote hc)"; hasnt "tmux" "remote's derived tmux was checked though excluded"
-pass "excluded built-in groups are one info line each, never a required failure; an excluded tmux is not derived or checked"
+printf 'version=4\nbundles=server\npacks=remote sandbox tmux monitoring\nexcluded_packs=remote sandbox tmux monitoring\nrepo=%s\n' "$REPO" > "$HS/profile"
+out="$(hc)"
+hasnt "mosh on PATH"; hasnt "sandbox profile present"; hasnt "tmux"
+has "Required failed:   0"; has "rc=0" "excluded packs are not required failures"
+pass "excluded packs are skipped and never cause required failures"
 
 # 1. macOS: each LaunchAgent the active packs declare is loaded, not only on disk.
 rt_fixture monitoring
-for l in sample memguard; do printf '<plist/>\n' > "$H/Library/LaunchAgents/dev.tuidev.$l.plist"; done
+printf '<plist/>\n' > "$H/Library/LaunchAgents/dev.tuidev.memguard.plist"
 : > "$RT.loaded.dev.tuidev.memguard"
 out="$(hc)"
-has "⚠ dev.tuidev.sample is installed but not loaded (turned off?) (fix: launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.tuidev.sample.plist; tuidev check --fix does it)"
+has "✗ dev.tuidev.sample: no LaunchAgent at ~/Library/LaunchAgents/dev.tuidev.sample.plist"
 has "✓ dev.tuidev.memguard loaded (launchd)"
-has "✗ dev.tuidev.link: no LaunchAgent at ~/Library/LaunchAgents/dev.tuidev.link.plist"
 has "Runtime failed:    1"; has "rc=1" "a missing LaunchAgent is a failure"
+printf '<plist/>\n' > "$H/Library/LaunchAgents/dev.tuidev.sample.plist"
+out="$(hc)"
+has "⚠ dev.tuidev.sample is installed but not loaded (turned off?) (fix: launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.tuidev.sample.plist; tuidev check --fix does it)"
+has "Runtime failed:    0"; has "rc=0" "a job turned off (bootout) is a warning, not a failure"
 grep -q "launchctl print gui/$UID/dev.tuidev.sample" "$RT.calls" || fail "launchctl print was not asked"
 ! grep -qE 'launchctl (bootstrap|bootout|kickstart)' "$RT.calls" || fail "the check changed launchd: $(cat "$RT.calls")"
 out="$(LCTL=sandbox hc)"
@@ -488,15 +478,12 @@ has "dev.tuidev.sample loaded: skipped: launchd can't be asked from inside a san
 hasnt "✗ dev.tuidev.sample" "inside a sandbox a job must be skipped, not failed"
 out="$(NOLC=1 hc)"
 has "dev.tuidev.memguard loaded: skipped: launchctl is not here"
-printf '<plist/>\n' > "$H/Library/LaunchAgents/dev.tuidev.link.plist"
-out="$(hc)"; has "⚠ dev.tuidev.link is installed but not loaded (turned off?)"; has "Runtime failed:    0"
-has "rc=0" "a job turned off (bootout) is a warning, not a failure"
 printf '%s\n' '<plist><dict><key>ProgramArguments</key><array>' '<string>/bin/bash</string>' "<string>$H/.local/bin/agents</string>" \
     '<string>mem</string>' '</array></dict></plist>' > "$H/Library/LaunchAgents/dev.tuidev.memguard.plist"
 out="$(hc)"; has "✓ dev.tuidev.memguard loaded (launchd)"
 mv "$H/.local/bin/agents" "$tmp/agents.away"
 out="$(hc)"; has "✗ dev.tuidev.memguard starts ~/.local/bin/agents, which is not there"; has "rc=1" "a loaded job whose program is gone"
-mv "$tmp/agents.away" "$H/.local/bin/agents"; printf '<plist/>\n' > "$H/Library/LaunchAgents/dev.tuidev.link.plist"; rm -f "$H/Library/LaunchAgents/dev.tuidev.link.plist"
+mv "$tmp/agents.away" "$H/.local/bin/agents"; rm -f "$H/Library/LaunchAgents/dev.tuidev.sample.plist"
 pass "LaunchAgents: loaded passes; unloaded warns (turned off) with the command; a missing plist or program fails; a sandbox or no launchctl is a skip"
 
 # --fix --dry-run changes nothing and says what it would do; --fix loads them
@@ -504,17 +491,16 @@ pass "LaunchAgents: loaded passes; unloaded warns (turned off) with the command;
 before="$(snap)"; rm -f "$RT.calls"
 out="$(hc --fix --dry-run)"
 has "[DRY RUN] the monitoring pack's step for its sampler (_monitoring_sampler)"
-has "[DRY RUN] the monitoring pack's step for its link watcher (_monitoring_link)"
-has "That was a dry run"; has "rc=1" "a dry run leaves the failures (the link plist)"
+has "That was a dry run"; has "rc=1" "a dry run leaves the failures (the sample plist)"
 [[ "$(snap)" == "$before" ]] || fail "--fix --dry-run changed the home: $(diff <(echo "$before") <(snap) | head -5)"
 ! grep -qE 'launchctl (bootstrap|bootout|kickstart)' "$RT.calls" || fail "--fix --dry-run ran launchctl: $(cat "$RT.calls")"
 out="$(hc --fix)"
 has "--fix: the monitoring pack's step for its sampler (_monitoring_sampler)"
-has "✓ dev.tuidev.sample loaded (launchd)"; has "✓ dev.tuidev.link loaded (launchd)"
+has "✓ dev.tuidev.sample loaded (launchd)"; has "✓ dev.tuidev.memguard loaded (launchd)"
 has "Runtime failed:    0"; has "rc=0" "--fix repaired every failure"
-grep -q "launchctl bootstrap gui/$UID $H/Library/LaunchAgents/dev.tuidev.link.plist" "$RT.calls" || fail "no bootstrap: $(cat "$RT.calls")"
-grep -q "<string>$H/.local/bin/agents</string>" "$H/Library/LaunchAgents/dev.tuidev.link.plist" || fail "the link plist was not written from the template"
-grep -qxF "file $H/Library/LaunchAgents/dev.tuidev.link.plist" "$HS/manifest" || fail "--fix did not record what it wrote"
+grep -q "launchctl bootstrap gui/$UID $H/Library/LaunchAgents/dev.tuidev.sample.plist" "$RT.calls" || fail "no bootstrap: $(cat "$RT.calls")"
+grep -q "<string>$H/.local/bin/agents</string>" "$H/Library/LaunchAgents/dev.tuidev.sample.plist" || fail "the sample plist was not written from the template"
+grep -qxF "file $H/Library/LaunchAgents/dev.tuidev.sample.plist" "$HS/manifest" || fail "--fix did not record what it wrote"
 [[ ! -e "$HS/update.lock" ]] || fail "--fix left its lock"
 pass "--fix --dry-run changes nothing; --fix loads each LaunchAgent with the pack's step, records it, probes again: exit 0"
 
@@ -595,6 +581,7 @@ UPD
 chmod +x "$CU/scripts/update.sh"
 rt_fixture ""; echo 3.0.0 > "$HS/version"; echo "# edited" >> "$H/.local/bin/tuidev"
 # A migration still to run: --fix leaves it, and the configs, to tuidev update.
+printf '#!/bin/bash\nexit 0\n' > "$CU/scripts/migrations/209912312359_test_pending.sh"
 out="$(HC="$CU/scripts/health_check.sh" hc --fix)"
 has "--fix: $(find "$CU/scripts/migrations" -maxdepth 1 -name '[0-9]*_*.sh' | grep -c .) migration(s) to run first; run: tuidev update --configs"
 [[ ! -e "$RT.update" && "$(cat "$HS/version")" == 3.0.0 ]] || fail "--fix ran update.sh with migrations pending: $(cat "$RT.update" 2>&1)"
@@ -693,33 +680,31 @@ cmp -s "$H/.local/lib/tuidev/agents/cli.sh" "$REPO/lib/agents/cli.sh" || fail "-
 hasnt "gone, though tuidev installed them" "after --fix"
 pass "manifest: gone records warn and --fix drops them; tuidev's own files come back; unrecorded jobs tuidev ships get recorded, a file of yours is never named"
 
-# --fix repairs only what the install recorded, never a forced --profile.
+# --fix repairs only what the install recorded, never a forced --bundle.
 RT_CORE=false rt_fixture ""; rm "$H/.local/bin/secret"
-out="$(hc --fix)"; [[ ! -e "$H/.local/bin/secret" ]] || fail "--fix installed secret on an install without the core pack"
+out="$(hc --fix)"; [[ ! -e "$H/.local/bin/secret" ]] || fail "--fix installed secret on an install without core or secret"
 hasnt "secret: ~/.local/bin/secret is not installed" "secret is not this install's"
 rt_fixture ""
-out="$(PROFILE=desktop hc --fix)"; [[ ! -e "$H/.local/bin/sbx" ]] || fail "--profile desktop --fix installed sbx on a minimal install"
+out="$(BUNDLE=guard hc --fix)"; [[ ! -e "$H/.local/bin/sbx" ]] || fail "--bundle guard --fix installed sbx on a core-only install"
 hasnt "sbx: ~/.local/bin/sbx is not installed" "sbx is not this install's"
 RT_SANDBOX=true rt_fixture ""
 out="$(hc)"; has "✗ sbx: ~/.local/bin/sbx is not installed" "an install that recorded the sandbox pack"
-pass "--fix repairs only the packs the install recorded: no secret without core, no sbx for a forced --profile desktop"
+pass "--fix repairs only the packs the install recorded: no secret without core/secret, no sbx for a forced --bundle guard"
 
 # A command this install puts in ~/.local/bin and that is gone is one failure, in Runtime: its group's
 # "on PATH" row is a note. One that is not this install's keeps its group's row.
 RT_SANDBOX=true rt_fixture ""; rm "$H/.local/bin/secret"
-out="$(PROFILE=desktop hc)"
+out="$(BUNDLE=shell hc)"
 has "✗ secret: ~/.local/bin/secret is not installed" "the missing secret is Runtime's failure"
 has "ℹ secret on PATH: ~/.local/bin/secret is gone; Runtime below reports it, with the fix"
 hasnt "⚠ secret on PATH"; hasnt "✗ secret on PATH"
 has "✗ sbx: ~/.local/bin/sbx is not installed"; has "ℹ sbx wrapper on PATH: ~/.local/bin/sbx is gone; Runtime below reports it, with the fix"
 hasnt "✗ sbx wrapper on PATH" "the missing sbx failed twice"
-rm "$H/.local/bin/tuidev"; out="$(PROFILE=desktop hc)"
+rm "$H/.local/bin/tuidev"; out="$(BUNDLE=shell hc)"
 has "✗ tuidev: ~/.local/bin/tuidev is not installed"; hasnt "⚠ tuidev on PATH" "the missing tuidev was reported twice"
 has "it puts the tuidev command back in ~/.local/bin" "the way back to a tuidev command is still shown"
-rt_fixture ""; out="$(PROFILE=desktop hc)"
+rt_fixture ""; out="$(BUNDLE=guard hc)"
 has "✗ sbx wrapper on PATH (required)" "sbx is not this install's: its group still says it is missing"
-RT_CORE=false rt_fixture ""; rm "$H/.local/bin/secret"; out="$(hc)"
-has "⚠ secret on PATH (optional)" "secret is not this install's: its group still says it is missing"
 pass "a missing command this install owns is reported once, in Runtime; one it does not own keeps its group's row"
 
 # 6. agents doctor's rows are counted here: one implementation.
@@ -772,7 +757,7 @@ pass "a doctor row whose repair is tuidev update --configs: --fix runs it once, 
 # 6b. An account with no desktop login (SSH only, macOS): the LaunchAgents
 # wait for the next login, and so do the sampler and the guard doctor finds
 # not running: skipped with the reason, never a failure.
-for l in sample memguard link; do printf '<plist/>\n' > "$H/Library/LaunchAgents/dev.tuidev.$l.plist"; done
+for l in sample memguard; do printf '<plist/>\n' > "$H/Library/LaunchAgents/dev.tuidev.$l.plist"; done
 out="$(NOGUI=1 PRE="$tmp/dr" hc)"
 has "ℹ dev.tuidev.sample loaded: skipped: no desktop login for this account (SSH?): launchd loads it at your next login"
 has "ℹ memory guard: skipped: no desktop login for this account (SSH?): launchd starts it at your next login"
@@ -783,20 +768,19 @@ hasnt "✗ memory guard"; hasnt "launchctl print said"; has "Runtime failed:    
 out="$(PRE="$tmp/dr" hc)"; has "✗ memory guard: installed, but no guard runs" "with a desktop login the guard's failure stays"
 pass "no desktop login: LaunchAgents and the doctor's sampler and guard are skipped with the reason, never failed"
 
-# 6c. Built-in groups the profile does not require and the install never
-# chose: one not-applicable line each (out of --brief), never a warning per
-# tool; a group the install chose is checked as optional.
+# 6c. Packs not part of this install: one not-applicable line each (out of
+# --brief), never a warning per tool; an active pack is checked as required.
 rt_fixture ""
 out="$(hc)"
-for g in remote sandbox ui extras; do has "ℹ $g: not applicable here (not part of this install: tuidev install --$g adds it)"; done
-hasnt "mosh on PATH"; hasnt "sbx wrapper on PATH"; hasnt "Rectangle.app"; hasnt "Extras (optional"
-has "Not applicable:    4 (not counted)"; has "rc=0"
+for g in remote sandbox ui; do has "ℹ $g: not applicable here (not part of this install: tuidev install --pack $g adds it)"; done
+hasnt "mosh on PATH"; hasnt "sbx wrapper on PATH"
+has "Not applicable:    3 (not counted)"; has "rc=0"
 out="$(hc --brief)"; hasnt "not applicable here" "--brief lists only what needs you"
-printf 'profile=minimal\ncore=true\nremote=true\nsandbox=false\nui=false\nextras=false\nextra_packs=\nrepo=%s\n' "$REPO" > "$HS/profile"
-out="$(hc)"; has "mosh on PATH" "a group the install chose is checked"; hasnt "ℹ remote: not applicable"
-out="$(FAKE_OS=Linux hc)"; has "ℹ ui: not applicable here (macOS only)"; has "ℹ sandbox: not applicable here (macOS only)"; hasnt "tuidev install --ui"
-rm "$HS/profile"; out="$(hc)"; has "mosh on PATH" "with no install recorded every group is checked"; hasnt "not applicable here"
-pass "groups outside the install are one not-applicable line each, counted apart; chosen ones are checked"
+printf 'version=4\nbundles=\npacks=core remote\nrepo=%s\n' "$REPO" > "$HS/profile"
+out="$(hc)"; has "mosh on PATH" "a pack the install chose is checked"; hasnt "ℹ remote: not applicable"
+out="$(FAKE_OS=Linux hc)"; has "ℹ ui: not applicable here (macOS only)"; has "ℹ sandbox: not applicable here (macOS only)"; hasnt "tuidev install --pack ui"
+rm "$HS/profile"; out="$(hc)"; has "Base"; hasnt "mosh on PATH"
+pass "packs outside the install are one not-applicable line each, counted apart; active ones are checked; absent profile runs Base"
 
 # 7. A terminal-notifier that is installed and fails, as notify.sh recorded
 # it ($TUIDEV_STATE_DIR/run/notifier.fail): a warning with what it said and
@@ -889,27 +873,26 @@ rem() { ( PATH="$STUBS:/usr/bin:/bin" TUIDEV_OS="$1" BRIEF=false REQ_PASS=0 REQ_
 out="$(rem Linux)"
 [[ "$out" == *"tailscale on PATH (optional)"$'\n'"ℹ Tailscale on Linux: install it with its official installer, https://tailscale.com/download/linux"* ]] || fail "Linux Tailscale: $out"
 [[ "$(grep -c 'Fix:' <<< "$out")" == 1 ]] || fail "Linux Tailscale is a pointer, not a Fix line: $out"
-grep -q 'https://tailscale.com/download/linux' "$LIB_DIR/../install/remote.sh" || fail "remote.sh no longer prints the Linux Tailscale link the check names"
-[[ "$out" == *"mosh on PATH (optional)"*"Fix: tuidev install --remote"* ]] || fail "mosh fix: $out"
+remote_sh="$LIB_DIR/../install/packs/remote.sh"
+[[ -f "$remote_sh" ]] || remote_sh="$LIB_DIR/../install/remote.sh"
+grep -q 'https://tailscale.com/download/linux' "$remote_sh" || fail "remote.sh no longer prints the Linux Tailscale link the check names"
+[[ "$out" == *"mosh on PATH (optional)"*"Fix: tuidev install --pack remote"* ]] || fail "mosh fix: $out"
 out="$(rem Darwin)"
-[[ "$out" == *"Tailscale installed (optional)"*"Fix: tuidev install --remote"* && "$out" != *"tailscale.com"* ]] || fail "macOS Tailscale fix: $out"
+[[ "$out" == *"Tailscale installed (optional)"*"Fix: tuidev install --pack remote"* && "$out" != *"tailscale.com"* ]] || fail "macOS Tailscale fix: $out"
 pass "remote: Linux names the official Tailscale page, macOS and mosh re-run the remote pack"
 
-# The packs loop: a generic fix, except cooling (prints its own) and herdr (its own section).
+# The packs loop: a generic fix, except cooling (prints its own).
 body="$(sed -n '/^check_packs() {/,/^}/p' "$LIB_DIR/../health_check.sh")"; eval "$body"
 body="$(sed -n '/^check_cooling_daemon() {/,/^}/p' "$LIB_DIR/../health_check.sh")"; eval "$body"
-# shellcheck disable=SC2329  # called by check_packs
-tuidev_extra_packs() { printf '%s\n' tmux cooling herdr; }
 # shellcheck disable=SC2329
 pack_check() { return 1; }
 # shellcheck disable=SC2329
 pack_call() { return 1; }
 # shellcheck disable=SC2034  # read by check_packs
-packs() { ( PATH="$STUBS:/usr/bin:/bin" TUIDEV_OS=Linux BRIEF=false PROFILE=full REQ_PASS=0 REQ_FAIL=0 OPT_WARN=0; check_packs 2>&1 || true ) | tee -a "$FIXES"; }
+packs() { ( PATH="$STUBS:/usr/bin:/bin" TUIDEV_OS=Linux BRIEF=false ACTIVE_PACKS=(tmux cooling) REQ_PASS=0 REQ_FAIL=0 OPT_WARN=0; check_packs 2>&1 || true ) | tee -a "$FIXES"; }
 out="$(packs)"
 [[ "$out" == *"pack: tmux (optional)"*"Fix: tuidev install --pack tmux"* ]] || fail "a failed pack names its fix: $out"
 [[ "$out" == *"pack: cooling (optional)"*"Fix: tuidev install --pack cooling"* && "$out" != *"older than this tuidev"* ]] || fail "cooling without its daemon: its Fix: $out"
-[[ "$out" == *"pack: herdr (optional)"* && "$out" != *"--pack herdr"* ]] || fail "herdr gets no generic Fix: $out"
 pack_call() { return 0; }   # the daemon is outdated: cooling's own line
 out="$(packs)"
 [[ "$(printf '%s\n' "$out" | grep -c 'Fix: tuidev install --pack cooling')" -eq 1 && "$out" == *"ℹ      the fan daemon is older than this tuidev"* ]] || fail "cooling prints exactly one Fix line, and why: $out"
@@ -917,172 +900,7 @@ out="$(packs)"
 pack_check() { [[ "$1" != cooling ]] && return 1; return 0; }
 out="$(packs)"; [[ "$out" != *"--pack cooling"* ]] || fail "a cooling pack that passes prints a Fix: $out"
 pack_check() { return 1; }
-pass "packs: a generic fix per pack; cooling its own, with why when outdated; herdr none"
-
-# 8. The herdr pack: why herdr is not usable, and the palette key. A stand-in
-# herdr answers `plugin list` as FAKE_PLUGIN says (linked, disabled, none,
-# denied: an agent's sandbox, old: no plugin command); Ghostty's config is
-# always written on macOS, so no answer depends on the apps installed here.
-packs_part() { printf '%s\n' "$out" | sed -n '/Packs/,/Runtime/p'; }
-hp() { [[ "$out" == *"$1"* ]] || fail "${2:-expected}: no '$1' in: $(packs_part)"; }
-hpnt() { [[ "$(packs_part)" != *"$1"* ]] || fail "${2:-unexpected}: '$1' in: $(packs_part)"; }
-fake_herdr() {  # fake_herdr DIR
-    mkdir -p "$1"
-    cat > "$1/herdr" <<'EOF'
-#!/bin/bash
-case "$1 $2" in
-    "plugin list")
-        case "${FAKE_PLUGIN:-linked}" in
-            linked)   echo "1 plugin installed:"; echo "- tuidev.link (tuidev link) enabled [local:/x/tuidev-link]" ;;
-            disabled) echo "1 plugin installed:"; echo "- tuidev.link (tuidev link) disabled [local:/x/tuidev-link]" ;;
-            none)     echo "0 plugins installed" ;;
-            denied)   echo 'Error: Os { code: 1, kind: PermissionDenied, message: "Operation not permitted" }' >&2; exit 1 ;;
-            old)      echo "error: unrecognized subcommand 'plugin'" >&2; exit 2 ;;
-        esac ;;
-    "--version "*) echo "herdr 0.1.0" ;;
-esac
-exit 0
-EOF
-    chmod +x "$1/herdr"
-}
-herdr_keys() {  # the tuidev-keys block, as the pack writes it
-    mkdir -p "$H/.config/herdr"
-    { printf '[ui]\nstatus_indicators = "symbols"\n\n'; tuidev_block_begin tuidev-keys; echo
-      cat "$REPO/configs/herdr/keys.toml"; tuidev_block_end tuidev-keys; echo; } > "$H/.config/herdr/config.toml"
-}
-ghostty_conf() {  # ghostty_conf LINE... — ~/.config/ghostty/config
-    mkdir -p "$H/.config/ghostty"; printf '%s\n' "$@" > "$H/.config/ghostty/config"
-}
-BIND='keybind = cmd+p=text:\x02a'
-MG='# >>> tuidev managed (tuidev-ghostty) >>>'  # the ui pack's block: tuidev manages this config
-
-# Not installed: the pack's line, then why and what to run.
-rt_fixture herdr; ghostty_conf "$BIND"
-out="$(hc)"
-hp "⚠ pack: herdr (optional)"
-hp "herdr is not installed (none on PATH, none at ~/.local/bin/herdr)"
-hp "Fix: tuidev install --pack herdr"$'\n'"ℹ      it downloads Herdr's release binary"
-hpnt "Herdr palette" "no herdr: nothing to ask about the palette"; has "rc=0"
-
-# Installed where PATH doesn't look (HERDR_INSTALL_DIR elsewhere): said so,
-# with the PATH line, and the palette is still checked through that binary.
-fake_herdr "$H/opt/herdr-bin"; herdr_keys
-out="$(HID="$H/opt/herdr-bin" hc)"
-hp "⚠ pack: herdr (optional)"
-hp "herdr is installed at ~/opt/herdr-bin/herdr, but ~/opt/herdr-bin is not on this shell's PATH"
-hp 'Fix: export PATH="$HOME/opt/herdr-bin:$PATH"'
-hp "ℹ      add that line to your shell's startup file to keep it"
-hpnt "a new terminal finds it" "a HERDR_INSTALL_DIR of your own is not what tuidev's .zshrc adds"
-hpnt "herdr is not installed" "installed off PATH is not 'not installed'"
-hp "✓ Herdr palette: prefix+a (tuidev.link linked, its keys in ~/.config/herdr/config.toml)"
-rm -rf "${H:?}/opt"
-# The release binary in ~/.local/bin, which tuidev's ~/.zshrc block puts on
-# PATH: a new terminal finds it, and there is no Fix line to paste.
-fake_herdr "$H/.local/bin"; herdr_keys
-{ tuidev_block_begin tuidev-zshrc; echo; grep -v '^#' "$REPO/configs/zsh/.zshrc"; tuidev_block_end tuidev-zshrc; echo; } > "$H/.zshrc"
-out="$(NOLB=1 hc)"
-hp "herdr is installed at ~/.local/bin/herdr, but ~/.local/bin is not on this shell's PATH"
-hp "a new terminal finds it: tuidev's ~/.zshrc block puts ~/.local/bin on PATH"
-hpnt 'Fix: export PATH="$HOME/.local/bin' "a new terminal is the fix"
-rm -f "$H/.zshrc" "$H/.local/bin/herdr"
-pass "herdr: not installed and installed off PATH are told apart, each with its Fix"
-
-# Healthy: linked, keys block, Ghostty's bind; no warning, no Fix.
-fake_herdr "$H/.local/bin"
-out="$(hc)"
-hp "✓ pack: herdr"; hp "✓ Herdr palette: prefix+a"; hp "✓ Ghostty: Cmd+P sends prefix+a (the palette, in Herdr)"
-hpnt "⚠ Herdr palette" "a healthy palette warns"; hpnt "Fix: tuidev install --pack herdr"; hpnt "⚠ Ghostty"
-[[ "$(packs_part | grep -c '⚠')" == 0 ]] || fail "a healthy herdr pack warns: $(packs_part)"; has "rc=0"
-owarn() { sed -n 's/.*Optional warnings: *\([0-9]*\).*/\1/p' <<< "$out"; }
-base="$(owarn)"
-out="$(hc --brief)"; hpnt "✓ Herdr palette" "--brief hides passing lines"; hpnt "Ghostty: Cmd+P"
-
-# The plugin not linked, disabled, or herdr too old: each warns with its Fix.
-out="$(FAKE_PLUGIN=none hc)"
-hp "⚠ Herdr palette: the tuidev.link plugin is not linked, so prefix+a (ctrl+b a) does nothing"
-hp "Fix: tuidev install --pack herdr"$'\n'"ℹ      from a normal pane, not a tuidev popup (prefix+a, prefix+u): it links tuidev.link, then binds its key"
-[[ "$(owarn)" == $((base + 1)) ]] || fail "an unlinked plugin should be one optional warning: $(owarn) vs $base"; has "rc=0" "the palette is an optional warning"
-out="$(FAKE_PLUGIN=disabled hc)"
-hp "⚠ Herdr palette: the tuidev.link plugin is disabled"; hp "Fix: herdr plugin enable tuidev.link"
-out="$(FAKE_PLUGIN=old hc)"
-hp "⚠ Herdr palette: this herdr (herdr 0.1.0) has no plugin command"; hp "Fix: tuidev update --packages && tuidev install --pack herdr"
-# One installed another way: updated that way; tuidev update does nothing for it.
-mv "$H/.local/bin/herdr" "$tmp/otherherdr"; mkdir -p "$tmp/other"; mv "$tmp/otherherdr" "$tmp/other/herdr"
-out="$(FAKE_PLUGIN=old PRE="$tmp/other" hc)"
-hp "this herdr ($tmp/other/herdr) was installed another way: update it the way it was installed, then run: tuidev install --pack herdr"
-hpnt "tuidev update --packages" "an update that does nothing for a herdr installed another way"
-mv "$tmp/other/herdr" "$H/.local/bin/herdr"
-# An agent's sandbox: herdr can't be asked, so the plugin is skipped, not warned.
-out="$(FAKE_PLUGIN=denied hc)"
-hp "Herdr palette: tuidev.link plugin: skipped: herdr plugin list failed: Error: Os { code: 1, kind: PermissionDenied"
-hpnt "⚠ Herdr palette" "a sandbox's refusal is not a missing plugin"
-hp "✓ Herdr palette: prefix+a (its keys in ~/.config/herdr/config.toml)" "a skipped plugin is not claimed linked"
-pass "herdr palette: plugin not linked, disabled or unsupported warns with its Fix; a refusal (sandbox) is a skip"
-
-# The keys block missing (one Fix, not two, beside an unlinked plugin), or
-# your own prefix+a outside it.
-rm "$H/.config/herdr/config.toml"
-out="$(hc)"
-hp "⚠ Herdr palette: Herdr has no prefix+a (ctrl+b a) palette key in ~/.config/herdr/config.toml"
-hp "Fix: tuidev install --pack herdr"
-out="$(FAKE_PLUGIN=none hc)"
-[[ "$(grep -c 'Fix: tuidev install --pack herdr' <<< "$out")" == 1 ]] || fail "the same Fix twice: $(packs_part)"
-hp "⚠ Herdr palette: Herdr has no prefix+a palette key" "ctrl+b a is spelled out once"
-hpnt "(in Herdr, prefix+a still opens it)" "prefix+a does nothing here"
-herdr_keys; printf '\n[[keys.command]]\nkey = "prefix+a"\ntype = "plugin_action"\ncommand = "mine.thing"\n' >> "$H/.config/herdr/config.toml"
-out="$(hc)"
-hp "⚠ Herdr palette: ~/.config/herdr/config.toml binds prefix+a (ctrl+b a) to something of yours, outside tuidev's keys, and yours wins"
-hp "ℹ Remove your prefix+a binding from ~/.config/herdr/config.toml (or point it at tuidev.link.palette), then run: herdr server reload-config"
-hpnt "Fix: remove" "an instruction is not a Fix line"
-herdr_keys; printf '\n[[keys.command]]\nkey = "prefix+b"  # mine\ncommand = "mine.thing"\n' >> "$H/.config/herdr/config.toml"
-out="$(hc)"; hpnt "⚠ Herdr palette" "another key of yours is not prefix+a"
-herdr_keys
-pass "herdr palette: a missing keys block, or your own prefix+a outside it, warns with its Fix"
-
-# Ghostty (macOS): no Cmd+P bind warns; a bind of your own after tuidev's is
-# a note; a later `keybind = clear` drops it. Linux: no Ghostty line at all.
-ghostty_conf 'font-size = 14'
-# A Ghostty config tuidev does not manage (no tuidev-ghostty block): the
-# herdr pack writes no key there, so a note.
-out="$(hc)"
-hp "ℹ Ghostty: Cmd+P is not the palette here; the herdr pack binds it only in a Ghostty config tuidev manages, which the ui pack writes (tuidev install --ui)"
-hpnt "⚠ Ghostty" "not tuidev's Ghostty config: nothing the pack would fix"
-ghostty_conf "$MG" 'font-size = 14'
-out="$(hc)"
-hp "⚠ Ghostty: no Cmd+P for the palette in ~/.config/ghostty/config (in Herdr, prefix+a still opens it)"
-hp "Fix: tuidev install --pack herdr"$'\n'"ℹ      then reload Ghostty's config: Cmd+Shift+, in Ghostty"
-out="$(FAKE_PLUGIN=none hc)"
-hp "⚠ Ghostty: no Cmd+P for the palette in ~/.config/ghostty/config"; hpnt "prefix+a still opens it" "after prefix+a does nothing"
-ghostty_conf "$BIND" 'keybind = cmd+p=unbind'
-out="$(hc)"; hp "ℹ Ghostty: your config binds Cmd+P itself (cmd+p=unbind)"; hpnt "⚠ Ghostty"
-ghostty_conf 'keybind = super+p=new_tab' "$BIND"
-out="$(hc)"; hp "✓ Ghostty: Cmd+P sends prefix+a" "tuidev's bind after one of yours wins"
-ghostty_conf "$MG" "$BIND" 'keybind = clear'
-out="$(hc)"; hp "⚠ Ghostty: no Cmd+P for the palette" "keybind = clear drops the bind"
-# With the pack's block in place, the pack has nothing more to write: a note.
-ghostty_conf "$MG" '# >>> tuidev managed (tuidev-ghostty-herdr) >>>' "$BIND" 'keybind = clear'
-out="$(hc)"; hp "ℹ Ghostty: a keybind = clear of yours after tuidev's block drops Cmd+P"; hpnt "⚠ Ghostty"
-# What the pack takes as a Cmd+P of yours (and so leaves its block out) is a note here too.
-ghostty_conf "$MG" 'keybind = cmd+key_p=unbind'
-out="$(hc)"; hp "ℹ Ghostty: your config binds Cmd+P itself"; hpnt "⚠ Ghostty" "cmd+key_p is Cmd+P"
-ghostty_conf "$MG" 'keybind = cmd+p>x=new_tab'
-out="$(hc)"; hp "ℹ Ghostty: your config binds Cmd+P itself"; hpnt "⚠ Ghostty" "a sequence from Cmd+P is yours"
-# A read-only config: the pack would leave it, so no Fix that changes nothing.
-ghostty_conf "$MG" 'font-size = 14'; chmod a-w "$H/.config/ghostty/config"
-out="$(hc)"; hp "is read-only, so tuidev leaves it as it is: make it writable, then run tuidev install --pack herdr"; hpnt "Fix: tuidev install --pack herdr"$'\n'"ℹ      then reload"
-chmod u+w "$H/.config/ghostty/config"
-out="$(FAKE_OS=Linux hc)"; hpnt "Ghostty" "Linux has no Cmd key"; hp "✓ Herdr palette: prefix+a"
-ghostty_conf "$BIND"
-pass "Ghostty's Cmd+P: present passes, missing warns with its Fix, yours is a note; nothing on Linux"
-
-# Another herdr first on PATH: warned, with the PATH line.
-fake_herdr "$tmp/brewish"
-out="$(PRE="$tmp/brewish" hc)"
-hp "⚠ herdr: PATH finds $tmp/brewish/herdr before tuidev's ~/.local/bin/herdr"
-hp 'Fix: export PATH="$HOME/.local/bin:$PATH"'
-out="$(hc)"; hpnt "PATH finds" "the release binary first on PATH"
-rm -rf "$tmp/brewish"
-pass "herdr: another herdr first on PATH warns with the PATH line"
+pass "packs: a generic fix per pack; cooling its own, with why when outdated"
 
 # tuidev off PATH: the Fix that makes it runnable comes first, before any Fix
 # that starts with tuidev; it names this checkout when tuidev is gone.
@@ -1107,18 +925,17 @@ for b in bash sh cat sed awk grep find env mkdir rm cp chmod ls uname id dirname
     p="$(PATH="$SYS" command -v "$b" 2>/dev/null)" && ln -sf "$p" "$bare/$b"
 done
 ln -sf "$RS/zsh" "$bare/zsh"; ln -sf "$RS/uname" "$bare/uname"
-out="$(env -i HOME="$H" TUIDEV_STATE_DIR="$HS" TUIDEV_NO_COLOR=1 PATH="$bare:$H/.local/bin" FAKE_OS=Darwin "$BASH" "$HC" --profile minimal --brief 2>&1; echo "rc=$?")"
+out="$(env -i HOME="$H" TUIDEV_STATE_DIR="$HS" TUIDEV_NO_COLOR=1 PATH="$bare:$H/.local/bin" FAKE_OS=Darwin "$BASH" "$HC" --brief 2>&1; echo "rc=$?")"
 cat <<< "$out" >> "$FIXES"
 n_core="$(grep -c 'on PATH (required)' <<< "$out")"
-[[ "$n_core" -ge 10 && "$(grep -c 'Fix: tuidev install --core' <<< "$out")" == 1 ]] || fail "--brief on a bare machine repeats the core Fix ($n_core failures): $out"
-[[ "$(grep -c 'Fix: tuidev install --extras' <<< "$out")" -le 1 ]] || fail "--brief repeats the extras Fix: $out"
+[[ "$n_core" -ge 10 && "$(grep -c 'Fix: tuidev install --pack core' <<< "$out")" == 1 ]] || fail "--brief on a bare machine repeats the core Fix ($n_core failures): $out"
 has "Required failed:   $n_core"; has "rc=1"
 # Linux without Homebrew: a core tool the distribution may not package is
-# optional, and tuidev install --core can't install it: its install page.
-out="$(env -i HOME="$H" TUIDEV_STATE_DIR="$HS" TUIDEV_NO_COLOR=1 PATH="$bare:$H/.local/bin" FAKE_OS=Linux "$BASH" "$HC" --profile minimal --brief 2>&1; echo "rc=$?")"
+# optional, and tuidev install --pack core can't install it: its install page.
+out="$(env -i HOME="$H" TUIDEV_STATE_DIR="$HS" TUIDEV_NO_COLOR=1 PATH="$bare:$H/.local/bin" FAKE_OS=Linux "$BASH" "$HC" --brief 2>&1; echo "rc=$?")"
 cat <<< "$out" >> "$FIXES"
 has "⚠ eza on PATH (optional)"$'\n'"ℹ eza: your distribution may not package it; its own install page: https://"
-has "✗ bat on PATH (required)"$'\n'"ℹ Fix: tuidev install --core"
+has "✗ bat on PATH (required)"$'\n'"ℹ Fix: tuidev install --pack core"
 pass "--brief on a bare machine: each Fix once a section, every failure line and count kept; Linux points at the pages of what the distro may lack"
 
 # Lid sleep left disabled (macOS): the pmset command, and the other way on a
@@ -1141,16 +958,12 @@ done < <(sed -n 's/^ℹ Fix: //p' "$FIXES" | LC_ALL=C sort -u)
 [[ $n -ge 10 ]] || fail "too few Fix lines judged ($n): the collection broke"
 pass "every Fix line ($n kinds) is one command line that runs as printed"
 
-# Non-core custom install (core=false): no required core/shell/compaudit/prompt checks.
+# Non-core install (no core pack): no required core/shell/compaudit/prompt checks.
 rt_fixture ""
 cat > "$HS/profile" <<EOF
-profile=custom
-core=false
-remote=false
-sandbox=false
-ui=false
-extras=false
-extra_packs=
+version=4
+bundles=care
+packs=monitoring cooling
 installed_at=2026-01-01T00:00:00Z
 repo=$REPO
 EOF
@@ -1160,14 +973,14 @@ for b in bash sh cat sed awk grep find env mkdir rm cp chmod ls uname id dirname
 done
 ln -sf "$RS/uname" "$bare_nc/uname"
 out="$(env -i HOME="$H" TUIDEV_STATE_DIR="$HS" TUIDEV_NO_COLOR=1 PATH="$bare_nc:$H/.local/bin" FAKE_OS=Darwin "$BASH" "$HC" 2>&1; echo "rc=$?")"
-has "Base (non-core install)"
+has "Base"
 has "core shell/CLI probes: not applicable here"
 has "shell startup clash/compinit probes: not applicable here"
 has "prompt/starship/tuidev-sh probes: not applicable here"
 has "Required failed:   0"
 [[ "$out" != *"compaudit"* && "$out" != *"zsh on PATH (required)"* ]] || fail "non-core install ran core/shell checks: $out"
 rm -rf "$bare_nc"
-pass "non-core custom install (core=false) skips core/shell/compaudit/prompt probes"
+pass "non-core install (no core pack) skips core/shell/compaudit/prompt probes"
 
 echo
 echo "All health check tests passed."

@@ -6,39 +6,32 @@
 # Called from Claude Code hooks (configs/claude/settings.json) and, opt-in,
 # Codex's `notify` (configs/codex/config.toml). The channels:
 #
-#   1. herdr toast          inside a herdr pane (HERDR_ENV=1)
-#   2. tmux status line     inside tmux ($TMUX)
-#   3. macOS banner         terminal-notifier (clickable); osascript as a fallback
-#   4. Linux desktop        notify-send, when installed
-#   5. ntfy push            only when NTFY_URL is set (e.g. https://ntfy.sh/topic)
-#   6. nothing              silent no-op
+#   1. tmux status line     inside tmux ($TMUX)
+#   2. macOS banner         terminal-notifier (clickable); osascript as a fallback
+#   3. Linux desktop        notify-send, when installed
+#   4. ntfy push            only when NTFY_URL is set (e.g. https://ntfy.sh/topic)
+#   5. nothing              silent no-op
 #
-# 3 and 4 need a desktop session: without one (an SSH-only account on a
+# 2 and 3 need a desktop session: without one (an SSH-only account on a
 # Mac, a headless Linux box) they are skipped at once (no_desktop).
 #
-# The first of 1 and 2 that works shows it in the terminal. On a Mac the
-# banner (3) shows it too, because a toast or a status line can't be seen
-# from another app, unless the session is one you reach over ssh
-# (is_remote) or, inside Herdr, you are at the Mac looking at the session's
-# own pane (at_terminal: its terminal app in front, its pane Herdr's focused
-# one): then the toast, with Herdr's own sound, is the one alert. tmux's
-# status line is silent and brief, so tmux keeps the banner. Otherwise the
-# first of 3 to 5 that works does. Pushing to a phone when nobody reacts is
-# left to whatever escalates for you; ntfy (5) is for setups without one.
+# On a Mac the banner (2) shows it too, because a tmux status line is silent
+# and brief and can't be seen from another app, unless the session is one you
+# reach over ssh (is_remote). Otherwise the first of 2 to 4 that works does.
+# Pushing to a phone when nobody reacts is left to whatever escalates for you;
+# ntfy (4) is for setups without one.
 #
 # The banner is terminal-notifier's. osascript's is the fallback, for when
-# terminal-notifier is missing or failed and nothing else showed the
-# notification: it belongs to Script Editor (a click opens that, not the
-# session), can't be grouped or replaced, and piles up in Notification
-# Center, so it never repeats a Herdr toast. tmux's status line is silent
-# and brief, so tmux alone still gets it.
+# terminal-notifier is missing or failed: it belongs to Script Editor (a click
+# opens that, not the session), can't be grouped or replaced, and piles up in
+# Notification Center.
 #
 # Clicking the banner takes you to the session that asked. When this runs
 # under a claude or codex process and the `agents` command is installed
 # (the monitoring pack), `agents root-of` names that session as PID@START
 # now (the hook is long gone by the click) and hands over the command a
 # click runs, `agents jump PID@START`, built and quoted by agents itself:
-# its Herdr pane, tmux pane, or Ghostty, iTerm, Terminal or Rex tab, refused if
+# its tmux pane, or Ghostty, iTerm, Terminal or Rex tab, refused if
 # the pid has since been reused. The banner also brings that terminal app
 # forward, and a newer notification from the same session replaces the
 # older one. Without terminal-notifier the banner (when there is one) is
@@ -64,10 +57,9 @@
 # session: the agent session's PID@START, "-" when agents knows none;
 # project: the session's directory as agents names it (CLAUDE_PROJECT_DIR,
 # else the working directory); kind: the subtitle (Permission, Idle…) or
-# "-"; channels: those that showed it (herdr, tmux, banner, osascript,
-# notify-send, ntfy) or none; banner_skipped: present (you were at the Mac,
-# in front of the session), remote (a session reached over ssh) or nodesktop
-# (this account has no desktop session), else "-".
+# "-"; channels: those that showed it (tmux, banner, osascript, notify-send,
+# ntfy) or none; banner_skipped: remote (a session reached over ssh) or
+# nodesktop (this account has no desktop session), else "-".
 # Never the message. AGENTS_HISTORY=0, in the environment or agents.conf,
 # logs nothing; `agents sample` drops lines older than AGENTS_HISTORY_DAYS.
 #
@@ -124,10 +116,7 @@
 #
 # Environment: TUIDEV_TERMINAL_NOTIFIER names the terminal-notifier to use
 # (empty: none); it is otherwise Homebrew's, then the one on PATH.
-# TUIDEV_NOTIFY_PRESENT_IDLE (seconds, default 120) is how long since the
-# last key or mouse move you still count as at the Mac; 0 or
-# TUIDEV_NOTIFY_BANNER=always shows the banner inside Herdr whether you are
-# there or not. TUIDEV_NOTIFY_BG_WAIT (seconds, default 600) is how long
+# TUIDEV_NOTIFY_BG_WAIT (seconds, default 600) is how long
 # after a background command was first seen running the idle notification
 # is held back for it; 0 never holds one back.
 #
@@ -282,11 +271,6 @@ turn_end() {
     fi
 }
 
-notify_herdr() {
-    [[ "${HERDR_ENV:-}" == 1 ]] && have herdr || return 1
-    with_timeout 3 herdr notification show "$TITLE" --body "$BODY"
-}
-
 notify_tmux() {
     [[ -n "${TMUX:-}" ]] && have tmux || return 1
     local text="[$TITLE] $BODY"
@@ -296,45 +280,6 @@ notify_tmux() {
 }
 
 is_macos() { [[ "$(uname -s 2>/dev/null)" == Darwin ]]; }
-
-# in_focused_pane — true when Herdr says the pane this session runs in
-# (HERDR_PANE_ID, which Herdr sets in each pane and the hook inherits) is
-# the focused one: `herdr pane get`, over its socket, bounded to a second
-# (it takes 10-30 ms). Its "focused" is Herdr's own focus, one pane across
-# every workspace and tab. False when the pane is unknown, Herdr can't
-# answer or names another pane: the banner shows.
-in_focused_pane() {
-    local pane="${HERDR_PANE_ID:-}" out
-    [[ "$pane" =~ ^[A-Za-z0-9:_-]+$ ]] || return 1
-    out="$(with_timeout 1 herdr pane get "$pane" 2>/dev/null)" || return 1
-    # JSON escapes every quote inside a string, so these match keys only.
-    [[ "$out" =~ \"pane_id\"[[:space:]]*:[[:space:]]*\"$pane\" && "$out" =~ \"focused\"[[:space:]]*:[[:space:]]*true ]]
-}
-
-# at_terminal — true when you are at this Mac looking at the session's
-# pane: the screen is unlocked, a key or the mouse moved within
-# TUIDEV_NOTIFY_PRESENT_IDLE seconds, the app in front is the one that
-# shows the session, as agents names it (a Herdr session no client shows,
-# or one whose clients run in different apps, has none), and Herdr's
-# focused pane is the session's (in_focused_pane): another pane or tab of
-# the same Herdr is somewhere else. Asked once, at notify time, each probe
-# bounded (they take about 10-30 ms): ioreg and lsappinfo need no
-# permission prompt. A probe that fails or can't tell says no, so the
-# banner shows as it always did.
-at_terminal() {
-    local idle="${TUIDEV_NOTIFY_PRESENT_IDLE:-120}" v front
-    [[ "${TUIDEV_NOTIFY_BANNER:-}" != always && "$idle" =~ ^[0-9]+$ && $idle -gt 0 ]] || return 1
-    have ioreg && have lsappinfo && session && [[ -n "$BUNDLE" && "$BUNDLE" != - ]] || return 1
-    v="$(with_timeout 2 ioreg -n Root -d1 -k IOConsoleLocked | awk -F' = ' '/"IOConsoleLocked" = / { print $2; exit }')"
-    [[ "$v" == No ]] || return 1
-    v="$(with_timeout 2 ioreg -c IOHIDSystem -r -k HIDIdleTime | awk '/"HIDIdleTime" = / { print $NF; exit }')"
-    [[ "$v" =~ ^[0-9]+$ ]] && (( v / 1000000000 < idle )) || return 1
-    v="$(with_timeout 2 lsappinfo front)"
-    [[ "$v" == ASN:* ]] || return 1
-    front="$(with_timeout 2 lsappinfo info -only bundleid "$v" | sed -n 's/.*[bB]undle[iI][dD][a-zA-Z]*"*="\([^"]*\)".*/\1/p' | head -1)"
-    [[ -n "$front" && "$front" == "$BUNDLE" ]] || return 1
-    in_focused_pane
-}
 
 # terminal-notifier's path: Homebrew's before PATH's (an older Ruby gem of
 # the same name can come first on PATH).
@@ -382,8 +327,8 @@ session() {
 # isn't the user's to look at. The environment says so first, but it can be
 # stale: a tmux server started over ssh keeps SSH_CONNECTION in every pane
 # after you attach to it at the Mac. So when agents finds the session in a
-# terminal app here (itself, or its tmux or Herdr clients'), that live
-# answer wins and the session is local.
+# terminal app here (itself, or its tmux clients'), that live answer wins
+# and the session is local.
 is_remote() {
     [[ -n "${SSH_CONNECTION:-}${SSH_TTY:-}" ]] || return 1
     ! { session && [[ -n "$APP" && "$APP" != - ]]; }
@@ -477,14 +422,11 @@ notify_osascript() {
 # terminal-notifier's banner, else osascript's: only when terminal-notifier
 # is missing or failed. Not when the timeout cut it off (124): it has most
 # likely posted, or sat on macOS's first "allow notifications?" prompt, and
-# osascript would show the same banner a second time. And not when a Herdr
-# toast already showed it: osascript's banner is Script Editor's (see the
-# top), no use as a second alert.
+# osascript would show the same banner a second time.
 notify_macos() {
     local rc=0
     notify_terminal_notifier || rc=$?
     if [[ $rc -eq 0 || $rc -eq 124 ]]; then used banner; return 0; fi
-    [[ ",$CHANNELS," != *,herdr,* ]] || return 1
     notify_osascript && used osascript
 }
 
@@ -526,7 +468,7 @@ notify_ntfy() {
 }
 
 # What main did, for the log: the channels that showed it (comma list) and
-# why the banner was skipped (present, remote, nodesktop, or -). HELD: an idle
+# why the banner was skipped (remote, nodesktop, or -). HELD: an idle
 # notification held back for a session that waits for its own command;
 # nothing is shown or logged now (held_later). LATE: this is that
 # notification, shown after all.
@@ -536,19 +478,17 @@ CHANNELS="" SKIPPED="-" HELD="" LATE="" MUTED=""
 used() { CHANNELS="${CHANNELS:+$CHANNELS,}$1"; }
 
 main() {
-    local in_term=false in_herdr=false
+    local in_term=false
     if [[ -z "$LATE" && "$HOOK_TYPE" == idle_prompt ]] && bg_waiting "$HOOK_SID"; then HELD=1; return 0; fi
     if muted; then MUTED=1; return 0; fi
     [[ -z "$HOOK_MESSAGE" ]] || MESSAGE="$HOOK_MESSAGE"
     name_project
     BODY="$MESSAGE"
     [[ -z "$SHOWN" ]] || BODY="$SHOWN: $MESSAGE"
-    if notify_herdr; then in_term=true in_herdr=true; used herdr
-    elif notify_tmux; then in_term=true; used tmux; fi
+    if notify_tmux; then in_term=true; used tmux; fi
     if is_macos; then
         # Shown in the terminal: the banner is for when you can't see it.
         if [[ "$in_term" == true ]] && is_remote; then SKIPPED=remote; return 0; fi
-        if [[ "$in_herdr" == true ]] && at_terminal; then SKIPPED=present; return 0; fi
         # No desktop session: no banner (and no wait for one); ntfy is next.
         if no_desktop; then SKIPPED=nodesktop
         else notify_macos && return 0; fi

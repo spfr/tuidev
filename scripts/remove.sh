@@ -23,10 +23,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/packs.sh"
 # shellcheck source=lib/lock.sh disable=SC1091
 . "$SCRIPT_DIR/lib/lock.sh"
-# shellcheck source=lib/herdr.sh disable=SC1091
-. "$SCRIPT_DIR/lib/herdr.sh"
-# shellcheck source=lib/herdr_core.sh disable=SC1091
-. "$SCRIPT_DIR/lib/herdr_core.sh"
 
 ASSUME_YES=false
 FORCE=false
@@ -75,17 +71,12 @@ if [[ ${#TARGETS[@]} -eq 0 ]]; then
 fi
 
 if ! declare -F tuidev_is_valid_bundle >/dev/null 2>&1 \
+   || ! declare -F tuidev_is_valid_pack >/dev/null 2>&1 \
    || ! declare -F tuidev_bundle_packs >/dev/null 2>&1 \
-   || ! declare -F tuidev_profile_remove_bundle >/dev/null 2>&1; then
-    die "scripts/lib/profile.sh is missing bundle helpers (tuidev_is_valid_bundle, tuidev_bundle_packs, tuidev_profile_remove_bundle)"
+   || ! declare -F tuidev_profile_remove_bundle >/dev/null 2>&1 \
+   || ! declare -F tuidev_profile_remove_pack >/dev/null 2>&1; then
+    die "scripts/lib/profile.sh is missing v4 bundle/pack helpers"
 fi
-
-_is_builtin_pack() {
-    case "$1" in
-        core|remote|sandbox|ui|extras) return 0 ;;
-        *) return 1 ;;
-    esac
-}
 
 _list_has() {
     local needle="$1"
@@ -207,7 +198,7 @@ for target in "${TARGETS[@]}"; do
                 CANDIDATE_PACKS+=("$p")
             fi
         done < <(tuidev_bundle_packs "$target")
-    elif _is_builtin_pack "$target" || tuidev_is_valid_pack "$target"; then
+    elif tuidev_is_valid_pack "$target"; then
         if [[ ${#CANDIDATE_PACKS[@]} -eq 0 ]] || ! _list_has "$target" "${CANDIDATE_PACKS[@]}"; then
             CANDIDATE_PACKS+=("$target")
         fi
@@ -326,16 +317,6 @@ if _will_remove_pack tmux; then
     _remove_block_and_record "$HOME/.config/tmux/tmux.conf" tuidev-tmux
 fi
 
-if _will_remove_pack herdr; then
-    _remove_block_and_record "$HOME/.config/ghostty/config" tuidev-ghostty-herdr
-    _remove_block_and_record "$HOME/.config/herdr/config.toml" tuidev-keys
-    _remove_block_and_record "$HOME/.config/herdr/config.toml" tuidev-sidebar
-fi
-
-if _will_remove_pack orchestration; then
-    _remove_block_and_record "$HOME/.codex/AGENTS.md" tuidev-orchestration
-fi
-
 if _will_remove_pack release-age; then
     while IFS= read -r rec; do
         [[ -n "$rec" ]] || continue
@@ -366,27 +347,18 @@ fi
 if _will_remove_pack monitoring; then
     if [[ -x "$HOME/.local/bin/agents" ]]; then
         run_cmd "$HOME/.local/bin/agents" awake off || true
-        if [[ -f "$HOME/Library/LaunchAgents/dev.tuidev.link.plist" ]]; then
-            run_cmd launchctl bootout "gui/$(id -u)/dev.tuidev.link" 2>/dev/null || true
-        fi
         run_cmd "$HOME/.local/bin/agents" forward close --all || true
         if [[ -x "$HOME/.local/bin/mcp-lazy" ]]; then
             run_cmd "$HOME/.local/bin/agents" mcp eager --all \
                 || print_warning "some MCP servers still name $HOME/.local/bin/mcp-lazy: agents mcp eager NAME"
         fi
     fi
-    for agent_label in dev.tuidev.sample dev.tuidev.memguard dev.tuidev.link dev.tuidev.swiftbar; do
+    for agent_label in dev.tuidev.sample dev.tuidev.memguard dev.tuidev.swiftbar; do
         _remove_launchagent "$agent_label"
     done
     for unit in tuidev-sample.timer tuidev-memguard.service; do
         _remove_systemd_unit "$unit"
     done
-fi
-
-if _will_remove_pack herdr-core; then
-    _remove_launchagent dev.tuidev.hc
-    _remove_systemd_unit tuidev-hc.timer
-    _remove_file_if_present "$TUIDEV_STATE_DIR/shell.d/hc-auto.zsh"
 fi
 
 # ---------------------------------------------------------------------------
@@ -456,33 +428,6 @@ if _will_remove_pack cooling; then
     fi
 fi
 
-if _will_remove_pack herdr; then
-    herdr_bin="$(herdr_direct_path)"; [[ -x "$herdr_bin" ]] || herdr_bin="herdr"
-    if [[ -d "$TUIDEV_LIB_DIR/herdr-plugins/tuidev-link" ]] && command_exists "$herdr_bin"; then
-        if [[ "$DRY_RUN" == true ]]; then
-            run_cmd "$herdr_bin" plugin unlink tuidev.link
-        elif ! hp_out="$("$herdr_bin" plugin unlink tuidev.link 2>&1 < /dev/null)"; then
-            case "$hp_out" in
-                *server_not_running*) print_info "no Herdr server is running to unlink tuidev.link; if a server you start still lists it: herdr plugin unlink tuidev.link" ;;
-                *not_found*|*"not linked"*|*"no plugin"*) ;;
-                *) print_warning "herdr plugin unlink tuidev.link failed: $(printf '%s' "$hp_out" | head -n 1)" ;;
-            esac
-        fi
-    fi
-    herdr_detection_remove_all "$herdr_bin"
-    while IFS= read -r f; do
-        [[ -n "$f" ]] || continue
-        case "$f" in
-            "$TUIDEV_LIB_DIR/herdr-plugins/"*) _remove_file_if_present "$f" ;;
-        esac
-    done <<< "$M_FILES"
-    if [[ "$DRY_RUN" != true ]]; then
-        for d in "$TUIDEV_LIB_DIR/herdr-plugins/tuidev-link" "$TUIDEV_LIB_DIR/herdr-plugins"; do
-            [[ -d "$d" ]] && rmdir "$d" 2>/dev/null || true
-        done
-    fi
-fi
-
 if _will_remove_pack core; then
     if [[ -e "$HOME/.local/bin/tuidev-sh" || -L "$HOME/.local/bin/tuidev-sh" ]]; then
         case "$(readlink "$HOME/.local/bin/tuidev-sh" 2>/dev/null || true)" in
@@ -517,24 +462,8 @@ fi
 # ---------------------------------------------------------------------------
 
 if [[ "$TUIDEV_PROFILE_FOUND" == true ]]; then
-    need_profile_write=false
     for p in ${REMOVE_PACKS[@]+"${REMOVE_PACKS[@]}"}; do
-        # shellcheck disable=SC2034  # profile.sh globals read by tuidev_profile_write
-        case "$p" in
-            core)    TUIDEV_PACK_CORE=false; need_profile_write=true ;;
-            remote)  TUIDEV_PACK_REMOTE=false; need_profile_write=true ;;
-            sandbox) TUIDEV_PACK_SANDBOX=false; need_profile_write=true ;;
-            ui)      TUIDEV_PACK_UI=false; need_profile_write=true ;;
-            extras)  TUIDEV_PACK_EXTRAS=false; need_profile_write=true ;;
-        esac
-    done
-    if [[ "$need_profile_write" == true ]]; then
-        tuidev_profile_write "$TUIDEV_PROFILE_FILE_DEFAULT"
-    fi
-    for p in ${REMOVE_PACKS[@]+"${REMOVE_PACKS[@]}"}; do
-        if ! _is_builtin_pack "$p"; then
-            run_cmd tuidev_profile_remove_pack "$p" "$TUIDEV_PROFILE_FILE_DEFAULT" || true
-        fi
+        run_cmd tuidev_profile_remove_pack "$p" "$TUIDEV_PROFILE_FILE_DEFAULT" || true
     done
     for b in ${REMOVE_BUNDLES[@]+"${REMOVE_BUNDLES[@]}"}; do
         run_cmd tuidev_profile_remove_bundle "$b" "$TUIDEV_PROFILE_FILE_DEFAULT" || true

@@ -15,13 +15,13 @@
 #
 # Format — one record per line, `<kind> <rest-of-line>`, greppable by design:
 #
-#   profile desktop
-#   pack core
+#   bundle care
+#   pack monitoring
 #   formula ripgrep
 #   cask ghostty
 #   block tuidev-zshrc /Users/NAME/.zshrc
 #   file /Users/NAME/.local/bin/notify.sh
-#   dir /Users/NAME/.config/nvim
+#   dir /Users/NAME/.config/ghostty
 #
 # `block` puts the (space-free) block id first so the remaining field can be a
 # path containing spaces. Comment lines start with `#`.
@@ -49,21 +49,16 @@ _TUIDEV_MANIFEST_LOADED=1
 
 # Record kinds this lib knows about. Documented here so consumers (uninstall)
 # and producers (install packs) share one vocabulary.
-#   profile  the profile name the install resolved to
-#   pack     a pack that ran (core, ui, herdr, …)
+#   bundle   a bundle that ran (care, guard, server, shell)
+#   pack     a pack that ran (core, ui, monitoring, …)
 #   formula  a Homebrew formula we installed (not one already present)
 #   cask     a Homebrew cask we installed
 #   apt|dnf|pacman  a system package we installed (pkg.sh); uninstall only
 #            prints the removal command — it never runs sudo on its own
 #   block    a managed block we wrote: `block <id> <path>`
 #   file     a whole file we placed (helper scripts, adopted configs)
-#   tool     a third-party binary we downloaded (Herdr's release binary;
-#            herdr-core, its `hc` link and its macOS bundle dir; the release
-#            trees reltree.sh unpacks, ~/.local/share/tuidev/{nvim,hunk},
-#            and their links ~/.local/bin/{nvim,hunk}); uninstall
-#            removes it only in its own optional step, and never while a
-#            server or core runs from it
-#   dir      a directory tree we placed (nvim config, …)
+#   tool     reserved for third-party binaries downloaded outside a package manager
+#   dir      a directory tree we placed
 #   gitconfig  a global git key we set: `gitconfig <key> <value>`; uninstall
 #            unsets it only while it still holds that value
 #   shell    the login shell this user had before install.sh's chsh to zsh:
@@ -101,7 +96,7 @@ tuidev_manifest_record() {
         {
             echo "# tuidev install manifest — one record per line: <kind> <value>"
             echo "# Written by install.sh; read by uninstall.sh. Append-only."
-            echo "# Kinds: profile pack formula cask apt dnf pacman block file tool dir gitconfig shell"
+            echo "# Kinds: bundle pack formula cask apt dnf pacman block file tool dir gitconfig shell"
         } > "$TUIDEV_MANIFEST_FILE"
     fi
 

@@ -2,7 +2,7 @@
 # Unit tests for scripts/remove.sh: selective bundle/pack removal, shared-pack
 # protection, --force, --dry-run, non-interactive confirmation guard, managed
 # block removal, gitconfig unset, LaunchAgent/systemd cleanup, secret/tuidev-sh
-# guards, profile/manifest updates, and Homebrew uninstall hints.
+# guards, v4 profile/manifest updates, and Homebrew uninstall hints.
 # Run: bash scripts/lib/test_remove.sh  -> exit 0 on pass (also under /bin/bash).
 # shellcheck disable=SC2015,SC2016
 set -eo pipefail
@@ -18,28 +18,49 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "PASS: $*"; }
 
-# Use the real scripts/remove.sh directly when profile.sh has bundle helpers.
-# Before bundle-core merges, run scripts/remove.sh against a temp copy of
-# scripts/ whose lib/profile.sh includes the exact shared-contract helpers so
-# remove.sh itself carries zero duplicated bundle maps.
+# Use the real scripts/remove.sh directly when profile.sh is v4.
+# Before v4-packs-installer merges, stage scripts/ with a v4 profile.sh shim
+# matching the exact shared v4.0 API contract.
 REMOVE="$REPO_DIR/scripts/remove.sh"
-if ! grep -q '^tuidev_is_valid_bundle()' "$REPO_DIR/scripts/lib/profile.sh"; then
+if ! grep -q 'TUIDEV_PROFILE_VERSION' "$REPO_DIR/scripts/lib/profile.sh"; then
     stage="$tmp/repo"
-    mkdir -p "$stage/scripts"
+    mkdir -p "$stage/scripts/install/packs"
     cp "$REPO_DIR/scripts/remove.sh" "$stage/scripts/remove.sh"
     chmod +x "$stage/scripts/remove.sh"
     cp -R "$REPO_DIR/scripts/lib" "$stage/scripts/lib"
-    cp -R "$REPO_DIR/scripts/install" "$stage/scripts/install"
-    cat >> "$stage/scripts/lib/profile.sh" <<'EOF'
-# Temporary pre-merge test shim matching bundle-core shared API contract.
-TUIDEV_VALID_PACKS+=(secret)
-TUIDEV_VALID_BUNDLES=(care guard server shell fleet)
+    for p in "$REPO_DIR"/scripts/install/*.sh "$REPO_DIR"/scripts/install/packs/*.sh; do
+        [[ -f "$p" ]] || continue
+        cp "$p" "$stage/scripts/install/packs/$(basename "$p")"
+    done
+    cat > "$stage/scripts/lib/profile.sh" <<'EOF'
+# Temporary pre-merge v4.0 profile.sh shim matching shared API contract.
+if [[ -n "${_TUIDEV_PROFILE_LOADED:-}" ]]; then return 0; fi
+_TUIDEV_PROFILE_LOADED=1
+. "$(dirname "${BASH_SOURCE[0]}")/ui.sh"
+: "${TUIDEV_PROFILE_FILE_DEFAULT:=$TUIDEV_STATE_DIR/profile}"
+TUIDEV_VALID_PACKS=(monitoring cooling sandbox secret ai-clis release-age ci sandbox-container remote tmux core ui fnm)
+TUIDEV_VALID_BUNDLES=(care guard server shell)
 TUIDEV_PRIMARY_BUNDLES=(care guard server shell)
+TUIDEV_PROFILE_VERSION=""
 TUIDEV_BUNDLES=""
 TUIDEV_BUNDLES_ARR=()
+TUIDEV_PACKS=""
+TUIDEV_PACKS_ARR=()
+TUIDEV_EXCLUDED_PACKS=""
+TUIDEV_EXCLUDED_PACKS_ARR=()
+TUIDEV_PROFILE_SUGGEST_KEY=""
+TUIDEV_PROFILE_INSTALLED_AT=""
+TUIDEV_PROFILE_REPO=""
+TUIDEV_PROFILE_FOUND=false
+
 tuidev_is_valid_bundle() {
     local b
     for b in "${TUIDEV_VALID_BUNDLES[@]}"; do [[ "$1" == "$b" ]] && return 0; done
+    return 1
+}
+tuidev_is_valid_pack() {
+    local p
+    for p in "${TUIDEV_VALID_PACKS[@]}"; do [[ "$1" == "$p" ]] && return 0; done
     return 1
 }
 tuidev_bundle_packs() {
@@ -47,39 +68,66 @@ tuidev_bundle_packs() {
         care)   printf '%s\n' monitoring cooling ;;
         guard)  printf '%s\n' sandbox secret ai-clis release-age ci ;;
         server) printf '%s\n' remote sandbox tmux monitoring ;;
-        shell)  printf '%s\n' core ui ;;
-        fleet)  printf '%s\n' monitoring herdr herdr-core orchestration ;;
+        shell)  printf '%s\n' core ui fnm ;;
         *) return 1 ;;
     esac
 }
-_tuidev_load_bundles_shim() {
-    local file="${1:-$TUIDEV_PROFILE_FILE_DEFAULT}" line val
-    TUIDEV_BUNDLES=""
-    TUIDEV_BUNDLES_ARR=()
+load_tuidev_profile() {
+    local file="${1:-$TUIDEV_PROFILE_FILE_DEFAULT}" line k v
+    TUIDEV_PROFILE_VERSION="" TUIDEV_BUNDLES="" TUIDEV_PACKS="" TUIDEV_EXCLUDED_PACKS=""
+    TUIDEV_BUNDLES_ARR=() TUIDEV_PACKS_ARR=() TUIDEV_EXCLUDED_PACKS_ARR=()
+    TUIDEV_PROFILE_SUGGEST_KEY="" TUIDEV_PROFILE_INSTALLED_AT="" TUIDEV_PROFILE_REPO=""
+    TUIDEV_PROFILE_FOUND=false
     [[ -f "$file" ]] || return 1
+    TUIDEV_PROFILE_FOUND=true
     while IFS= read -r line || [[ -n "$line" ]]; do
-        case "$line" in
-            bundles=*)
-                val="${line#bundles=}"
-                TUIDEV_BUNDLES="${val//,/ }"
-                # shellcheck disable=SC2206
-                TUIDEV_BUNDLES_ARR=($TUIDEV_BUNDLES)
-                ;;
+        line="${line%%#*}"
+        [[ "$line" == *=* ]] || continue
+        k="${line%%=*}"; v="${line#*=}"
+        case "$k" in
+            version)        TUIDEV_PROFILE_VERSION="$v" ;;
+            bundles)        TUIDEV_BUNDLES="${v//,/ }"; read -r -a TUIDEV_BUNDLES_ARR <<< "$TUIDEV_BUNDLES" || true ;;
+            packs)          TUIDEV_PACKS="${v//,/ }"; read -r -a TUIDEV_PACKS_ARR <<< "$TUIDEV_PACKS" || true ;;
+            excluded_packs) TUIDEV_EXCLUDED_PACKS="${v//,/ }"; read -r -a TUIDEV_EXCLUDED_PACKS_ARR <<< "$TUIDEV_EXCLUDED_PACKS" || true ;;
+            suggest_key)    TUIDEV_PROFILE_SUGGEST_KEY="$v" ;;
+            installed_at)   TUIDEV_PROFILE_INSTALLED_AT="$v" ;;
+            repo)           TUIDEV_PROFILE_REPO="$v" ;;
         esac
     done < "$file"
 }
-_orig_load_tuidev_profile="$(declare -f load_tuidev_profile)"
-eval "${_orig_load_tuidev_profile/load_tuidev_profile/load_tuidev_profile_base}"
-load_tuidev_profile() {
-    local rc=0
-    load_tuidev_profile_base "$@" || rc=$?
-    _tuidev_load_bundles_shim "${1:-$TUIDEV_PROFILE_FILE_DEFAULT}" || true
-    return "$rc"
+tuidev_active_packs() {
+    local p ex
+    for p in ${TUIDEV_PACKS_ARR[@]+"${TUIDEV_PACKS_ARR[@]}"}; do
+        ex=false
+        for e in ${TUIDEV_EXCLUDED_PACKS_ARR[@]+"${TUIDEV_EXCLUDED_PACKS_ARR[@]}"}; do
+            [[ "$e" == "$p" ]] && ex=true
+        done
+        $ex || printf '%s\n' "$p"
+    done
+}
+tuidev_has_pack() {
+    local p
+    while IFS= read -r p; do [[ "$p" == "$1" ]] && return 0; done < <(tuidev_active_packs)
+    return 1
+}
+tuidev_profile_remove_pack() {
+    local p="$1" file="${2:-$TUIDEV_PROFILE_FILE_DEFAULT}" item kept="" found=false tmpf
+    [[ -f "$file" ]] || return 2
+    load_tuidev_profile "$file" || return 2
+    for item in ${TUIDEV_PACKS_ARR[@]+"${TUIDEV_PACKS_ARR[@]}"}; do
+        if [[ "$item" == "$p" ]]; then found=true; else kept="${kept:+$kept }$item"; fi
+    done
+    $found || return 1
+    tmpf="$(mktemp "${TMPDIR:-/tmp}/tuidev-prof.XXXXXX")" || return 2
+    awk -v v="$kept" '
+        /^packs=/ && !done { print "packs=" v; done=1; next }
+        { print }
+    ' "$file" > "$tmpf" && mv "$tmpf" "$file"
 }
 tuidev_profile_remove_bundle() {
     local b="$1" file="${2:-$TUIDEV_PROFILE_FILE_DEFAULT}" item kept="" found=false tmpf
     [[ -f "$file" ]] || return 2
-    _tuidev_load_bundles_shim "$file" || return 2
+    load_tuidev_profile "$file" || return 2
     for item in ${TUIDEV_BUNDLES_ARR[@]+"${TUIDEV_BUNDLES_ARR[@]}"}; do
         if [[ "$item" == "$b" ]]; then found=true; else kept="${kept:+$kept }$item"; fi
     done
@@ -89,6 +137,20 @@ tuidev_profile_remove_bundle() {
         /^bundles=/ && !done { if (v != "") print "bundles=" v; done=1; next }
         { print }
     ' "$file" > "$tmpf" && mv "$tmpf" "$file"
+}
+EOF
+    cat > "$stage/scripts/lib/packs.sh" <<'EOF'
+# Temporary pre-merge v4.0 packs.sh shim.
+if [[ -n "${_TUIDEV_PACKS_LOADED:-}" ]]; then return 0; fi
+_TUIDEV_PACKS_LOADED=1
+. "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
+_TUIDEV_INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../install" && pwd)"
+pack_script() { local f="$_TUIDEV_INSTALL_DIR/packs/$1.sh"; [[ -f "$f" ]] && printf '%s\n' "$f"; }
+pack_array() {
+    local p="$1" kind="$2" var f
+    f="$(pack_script "$p")" || return 0
+    var="$(printf '%s_%s' "$p" "$kind" | tr 'a-z-' 'A-Z_')"
+    ( . "$f" >/dev/null 2>&1; eval "for _x in \"\${${var}[@]+\"\${${var}[@]}\"}\"; do printf '%s\n' \"\$_x\"; done" )
 }
 EOF
     REMOVE="$stage/scripts/remove.sh"
@@ -112,12 +174,7 @@ cat > "$STUBS/brew" <<'EOF'
 echo "brew $*" >> "$CALLS"
 exit 0
 EOF
-cat > "$STUBS/herdr" <<'EOF'
-#!/bin/bash
-echo "herdr $*" >> "$CALLS"
-exit 0
-EOF
-chmod +x "$STUBS/launchctl" "$STUBS/systemctl" "$STUBS/brew" "$STUBS/herdr"
+chmod +x "$STUBS/launchctl" "$STUBS/systemctl" "$STUBS/brew"
 
 fresh() {
     rm -rf "${tmp:?}/home"
@@ -152,14 +209,9 @@ pass "help and argument validation"
 # 2. Non-interactive without --yes fails safely; --dry-run changes nothing
 fresh
 cat > "$TUIDEV_STATE_DIR/profile" <<'EOF'
-profile=custom
-core=false
-remote=false
-sandbox=true
-ui=false
-extras=false
-extra_packs=
+version=4
 bundles=guard
+packs=sandbox secret ai-clis release-age ci
 installed_at=2026-01-01T00:00:00Z
 repo=/tmp/tuidev
 EOF
@@ -183,17 +235,12 @@ out="$(run_rm sandbox --dry-run --force)"
 grep -qx 'pack sandbox' "$TUIDEV_MANIFEST_FILE" || fail "dry-run mutated manifest"
 pass "non-interactive guard and --dry-run"
 
-# 3. Shared-pack protection between care and fleet; --force overrides
+# 3. Shared-pack protection between care and server; --force overrides
 fresh
 cat > "$TUIDEV_STATE_DIR/profile" <<'EOF'
-profile=custom
-core=false
-remote=false
-sandbox=false
-ui=false
-extras=false
-extra_packs=monitoring cooling herdr herdr-core orchestration
-bundles=care fleet
+version=4
+bundles=care server
+packs=monitoring cooling remote sandbox tmux
 installed_at=2026-01-01T00:00:00Z
 repo=/tmp/tuidev
 EOF
@@ -204,7 +251,7 @@ mkdir -p "$TUIDEV_LIB_DIR/agents/awk" "$TUIDEV_LIB_DIR/fan" "$HOME/Library/Launc
 printf 'agents\n' > "$HOME/Library/LaunchAgents/dev.tuidev.sample.plist"
 cat > "$TUIDEV_MANIFEST_FILE" <<EOF
 bundle care
-bundle fleet
+bundle server
 pack monitoring
 pack cooling
 formula bottom
@@ -218,17 +265,17 @@ file $HOME/Library/LaunchAgents/dev.tuidev.sample.plist
 EOF
 
 out="$(run_rm care --yes)"
-[[ "$out" == *"Keeping shared pack: monitoring"* && "$out" == *"fleet"* ]] || fail "shared pack not kept: $out"
+[[ "$out" == *"Keeping shared pack: monitoring"* && "$out" == *"server"* ]] || fail "shared pack not kept: $out"
 [[ -f "$HOME/.local/bin/agents" ]] || fail "shared monitoring binary was removed"
 [[ ! -e "$TUIDEV_LIB_DIR/fan/tuidev-fan" ]] || fail "cooling file not removed"
 ! grep -qx 'bundle care' "$TUIDEV_MANIFEST_FILE" || fail "bundle care still in manifest"
-grep -qx 'bundle fleet' "$TUIDEV_MANIFEST_FILE" || fail "bundle fleet dropped"
+grep -qx 'bundle server' "$TUIDEV_MANIFEST_FILE" || fail "bundle server dropped"
 grep -qx 'pack monitoring' "$TUIDEV_MANIFEST_FILE" || fail "shared pack monitoring dropped"
 ! grep -qx 'pack cooling' "$TUIDEV_MANIFEST_FILE" || fail "pack cooling still in manifest"
-grep -qx 'bundles=fleet' "$TUIDEV_STATE_DIR/profile" || fail "profile bundles= wrong: $(cat "$TUIDEV_STATE_DIR/profile")"
-grep -qx 'extra_packs=monitoring herdr herdr-core orchestration' "$TUIDEV_STATE_DIR/profile" || fail "profile extra_packs wrong: $(cat "$TUIDEV_STATE_DIR/profile")"
+grep -qx 'bundles=server' "$TUIDEV_STATE_DIR/profile" || fail "profile bundles= wrong: $(cat "$TUIDEV_STATE_DIR/profile")"
+grep -qx 'packs=monitoring remote sandbox tmux' "$TUIDEV_STATE_DIR/profile" || fail "profile packs= wrong: $(cat "$TUIDEV_STATE_DIR/profile")"
 
-# Now remove monitoring directly with --force (still referenced by fleet)
+# Now remove monitoring directly with --force (still referenced by server)
 out="$(run_rm monitoring --yes --force)"
 [[ ! -e "$HOME/.local/bin/agents" && ! -e "$TUIDEV_LIB_DIR/agents" ]] || fail "force did not remove monitoring files"
 [[ ! -e "$HOME/Library/LaunchAgents/dev.tuidev.sample.plist" ]] || fail "LaunchAgent not removed"
@@ -241,13 +288,9 @@ pass "shared-pack protection, --force, LaunchAgent cleanup, and brew hints"
 # 4. secret protection when core is active vs removed
 fresh
 cat > "$TUIDEV_STATE_DIR/profile" <<'EOF'
-profile=custom
-core=true
-remote=false
-sandbox=false
-ui=false
-extras=false
-extra_packs=secret
+version=4
+bundles=
+packs=core secret
 installed_at=2026-01-01T00:00:00Z
 repo=/tmp/tuidev
 EOF
@@ -255,22 +298,16 @@ EOF
 printf 'pack core\npack secret\nfile %s\n' "$HOME/.local/bin/secret" > "$TUIDEV_MANIFEST_FILE"
 out="$(run_rm secret --yes)"
 [[ -f "$HOME/.local/bin/secret" && "$out" == *"core is still active"* ]] || fail "secret removed while core active: $out"
-# Remove secret pack back to test removing core while secret is gone
 run_rm core --yes >/dev/null
 [[ ! -e "$HOME/.local/bin/secret" ]] || fail "secret not removed once core is also removed"
-grep -qx 'core=false' "$TUIDEV_STATE_DIR/profile" || fail "core=false not set in profile"
+grep -qx 'packs=' "$TUIDEV_STATE_DIR/profile" || fail "packs= not updated in profile: $(cat "$TUIDEV_STATE_DIR/profile")"
 pass "secret binary kept while core remains, removed when neither remains"
 
 # 5. core removal: managed blocks, tuidev-sh link guard, gitconfig guard
 fresh
 cat > "$TUIDEV_STATE_DIR/profile" <<'EOF'
-profile=custom
-core=true
-remote=false
-sandbox=false
-ui=false
-extras=false
-extra_packs=
+version=4
+packs=core
 installed_at=2026-01-01T00:00:00Z
 repo=/tmp/tuidev
 EOF
@@ -306,59 +343,43 @@ grep -q 'user line before' "$HOME/.zshrc" && grep -q 'user line after' "$HOME/.z
 [[ "$(git config --file "$HOME/.gitconfig" --get push.autoSetupRemote)" == "false" ]] || fail "user-modified git key was unset"
 pass "core removal preserves user lines, removes tuidev-sh link, unsets only unchanged git keys"
 
-# 6. Pack-owned managed blocks (ui, remote, tmux, herdr, orchestration, release-age) + systemd units
+# 6. Pack-owned managed blocks (ui, remote, tmux, release-age) + monitoring systemd units
 fresh
 cat > "$TUIDEV_STATE_DIR/profile" <<'EOF'
-profile=custom
-core=false
-remote=true
-sandbox=false
-ui=true
-extras=false
-extra_packs=tmux herdr herdr-core orchestration release-age
+version=4
+packs=ui remote tmux release-age monitoring
 installed_at=2026-01-01T00:00:00Z
 repo=/tmp/tuidev
 EOF
-mkdir -p "$HOME/.config/ghostty" "$HOME/.ssh" "$HOME/.config/tmux" "$HOME/.config/herdr" "$HOME/.codex" \
-         "$HOME/.config/systemd/user" "$TUIDEV_STATE_DIR/shell.d" "$TUIDEV_LIB_DIR/herdr-plugins/tuidev-link"
-printf 'keep\n# >>> tuidev managed (tuidev-ghostty) >>>\na=1\n# <<< tuidev managed (tuidev-ghostty) <<<\n# >>> tuidev managed (tuidev-ghostty-herdr) >>>\nb=2\n# <<< tuidev managed (tuidev-ghostty-herdr) <<<\n' > "$HOME/.config/ghostty/config"
+mkdir -p "$HOME/.config/ghostty" "$HOME/.ssh" "$HOME/.config/tmux" \
+         "$HOME/.config/systemd/user" "$TUIDEV_STATE_DIR/shell.d"
+printf 'keep\n# >>> tuidev managed (tuidev-ghostty) >>>\na=1\n# <<< tuidev managed (tuidev-ghostty) <<<\n' > "$HOME/.config/ghostty/config"
 printf 'Host keep\n# >>> tuidev managed (tuidev-remote) >>>\nHost x\n# <<< tuidev managed (tuidev-remote) <<<\n' > "$HOME/.ssh/config"
 printf 'set -g base-index 1\n# >>> tuidev managed (tuidev-tmux) >>>\nset -g mouse on\n# <<< tuidev managed (tuidev-tmux) <<<\n' > "$HOME/.config/tmux/tmux.conf"
-printf 'keep=true\n# >>> tuidev managed (tuidev-keys) >>>\nk=1\n# <<< tuidev managed (tuidev-keys) <<<\n# >>> tuidev managed (tuidev-sidebar) >>>\ns=1\n# <<< tuidev managed (tuidev-sidebar) <<<\n' > "$HOME/.config/herdr/config.toml"
-printf 'my notes\n<!-- >>> tuidev managed (tuidev-orchestration) >>> -->\npolicy\n<!-- <<< tuidev managed (tuidev-orchestration) <<< -->\n' > "$HOME/.codex/AGENTS.md"
 printf 'registry=https://example.invalid\n# >>> tuidev managed (tuidev-release-age) >>>\nmin-release-age=3\n# <<< tuidev managed (tuidev-release-age) <<<\n' > "$HOME/.npmrc"
-printf 'tuidev\n' > "$HOME/.config/systemd/user/tuidev-hc.timer"
-printf 'tuidev\n' > "$HOME/.config/systemd/user/tuidev-hc.service"
-: > "$TUIDEV_STATE_DIR/shell.d/hc-auto.zsh"
+printf 'tuidev\n' > "$HOME/.config/systemd/user/tuidev-sample.timer"
+printf 'tuidev\n' > "$HOME/.config/systemd/user/tuidev-sample.service"
 : > "$TUIDEV_STATE_DIR/shell.d/release-age.zsh"
-: > "$TUIDEV_LIB_DIR/herdr-plugins/tuidev-link/plugin.toml"
 cat > "$TUIDEV_MANIFEST_FILE" <<EOF
 pack ui
 pack remote
 pack tmux
-pack herdr
-pack herdr-core
-pack orchestration
 pack release-age
+pack monitoring
 block tuidev-release-age $HOME/.npmrc
-file $HOME/.config/systemd/user/tuidev-hc.timer
-file $TUIDEV_STATE_DIR/shell.d/hc-auto.zsh
+file $HOME/.config/systemd/user/tuidev-sample.timer
 file $TUIDEV_STATE_DIR/shell.d/release-age.zsh
-file $TUIDEV_LIB_DIR/herdr-plugins/tuidev-link/plugin.toml
 EOF
 
-run_rm ui remote tmux herdr herdr-core orchestration release-age --yes >/dev/null
-! grep -q 'tuidev managed' "$HOME/.config/ghostty/config" && grep -qx 'keep' "$HOME/.config/ghostty/config" || fail "ghostty blocks"
+run_rm ui remote tmux release-age monitoring --yes >/dev/null
+! grep -q 'tuidev managed' "$HOME/.config/ghostty/config" && grep -qx 'keep' "$HOME/.config/ghostty/config" || fail "ghostty block"
 ! grep -q 'tuidev managed' "$HOME/.ssh/config" && grep -qx 'Host keep' "$HOME/.ssh/config" || fail "remote block"
 ! grep -q 'tuidev managed' "$HOME/.config/tmux/tmux.conf" && grep -qx 'set -g base-index 1' "$HOME/.config/tmux/tmux.conf" || fail "tmux block"
-! grep -q 'tuidev managed' "$HOME/.config/herdr/config.toml" && grep -qx 'keep=true' "$HOME/.config/herdr/config.toml" || fail "herdr blocks"
-! grep -q 'tuidev managed' "$HOME/.codex/AGENTS.md" && grep -qx 'my notes' "$HOME/.codex/AGENTS.md" || fail "orchestration block"
 ! grep -q 'tuidev managed' "$HOME/.npmrc" && grep -qx 'registry=https://example.invalid' "$HOME/.npmrc" || fail "release-age block"
-[[ ! -e "$HOME/.config/systemd/user/tuidev-hc.timer" && ! -e "$HOME/.config/systemd/user/tuidev-hc.service" ]] || fail "herdr-core systemd units"
-[[ ! -e "$TUIDEV_STATE_DIR/shell.d/hc-auto.zsh" && ! -e "$TUIDEV_STATE_DIR/shell.d/release-age.zsh" ]] || fail "shell.d fragments"
-[[ ! -e "$TUIDEV_LIB_DIR/herdr-plugins/tuidev-link" ]] || fail "herdr plugin dir"
-[[ "$(cat "$CALLS")" == *"herdr plugin unlink tuidev.link"* && "$(cat "$CALLS")" == *"systemctl --user disable --now tuidev-hc.timer"* ]] || fail "expected plugin/systemctl calls: $(cat "$CALLS")"
-pass "pack-owned managed blocks, herdr plugin unlink, systemd unit removal, and shell.d cleanup"
+[[ ! -e "$HOME/.config/systemd/user/tuidev-sample.timer" && ! -e "$HOME/.config/systemd/user/tuidev-sample.service" ]] || fail "monitoring systemd units"
+[[ ! -e "$TUIDEV_STATE_DIR/shell.d/release-age.zsh" ]] || fail "release-age shell.d fragment"
+[[ "$(cat "$CALLS")" == *"systemctl --user disable --now tuidev-sample.timer"* ]] || fail "expected systemctl call: $(cat "$CALLS")"
+pass "pack-owned managed blocks, systemd unit removal, and shell.d cleanup"
 
 echo ""
 echo "All remove tests passed."

@@ -42,7 +42,7 @@ printf '%s' "${CURL_OUT:-}"
 EOF
 chmod +x "$BIN/curl"
 export CALLS
-# Only the stubs and the system basics: no real agents, herdr, secret or fzf.
+# Only the stubs and the system basics: no real agents, secret or fzf.
 export PATH="$BIN:/usr/bin:/bin"
 tuidev() { "$SH" "$TUIDEV" "$@"; }
 
@@ -72,7 +72,7 @@ fixture "$tmp/clone" 3.0.0; fixture "$tmp/profrepo" 3.1.0; fixture "$tmp/rel/ver
 mkdir -p "$TUIDEV_HOME"; ln -s "$tmp/rel/versions/3.2.0" "$TUIDEV_HOME/current"
 
 out="$(tuidev home 2>&1)" && [[ "$out" == "$tmp/rel/versions/3.2.0" || "$out" == "$TUIDEV_HOME/current" ]] || fail "current: $out"
-printf 'profile=x\nrepo=%s\n' "$tmp/profrepo" > "$TUIDEV_STATE_DIR/profile"
+printf 'version=4\nrepo=%s\n' "$tmp/profrepo" > "$TUIDEV_STATE_DIR/profile"
 [[ "$(tuidev home)" == "$tmp/profrepo" ]] || fail "repo= in the profile: $(tuidev home)"
 [[ "$(TUIDEV_REPO="$tmp/clone" tuidev home)" == "$tmp/clone" ]] || fail "TUIDEV_REPO beats the profile"
 # A recorded path that is not (any more) a tuidev tree falls to the unpacked release.
@@ -361,21 +361,8 @@ bad="$(printf '%s\n' "$rows" | awk -F'\t' 'NF != 4 { print }')"; [[ -z "$bad" ]]
 printf '#!/bin/bash\n' > "$BIN/agents"; chmod +x "$BIN/agents"
 rows="$(tuidev palette --list)"; bad="$(printf '%s\n' "$rows" | awk -F'\t' 'NF != 4 { print }')"
 [[ -z "$bad" && "$rows" == *"Who needs me"* ]] || fail "rows with agents: $bad"
+[[ "$rows" != *"Board:"* && "$rows" != *"Phone:"* && "$rows" != *"Herdr"* ]] || fail "dropped rows present in palette: $rows"
 rm "$BIN/agents"
-# The phone rows: only with herdr-core installed and an agents that knows `hc`,
-# and listing them never runs herdr-core (a client command starts a core).
-printf '#!/bin/bash\n# _AGENTS_MODULES="config hc hcmirror"\n' > "$BIN/agents"; chmod +x "$BIN/agents"
-rows="$(tuidev palette --list)"; [[ "$rows" != *"Phone:"* ]] || fail "phone rows without herdr-core"
-printf '#!/bin/bash\necho ran >> "%s/core.ran"\n' "$tmp" > "$BIN/herdr-core"; chmod +x "$BIN/herdr-core"
-rows="$(tuidev palette --list)"
-bad="$(printf '%s\n' "$rows" | awk -F'\t' 'NF != 4 { print }')"
-[[ -z "$bad" && "$(printf '%s\n' "$rows" | grep -c '^Phone: ')" == 3 ]] || fail "phone rows: $(printf '%s\n' "$rows" | grep '^Phone:')"
-[[ "$rows" == *"Phone: status"$'\t'*$'\t'1$'\t'"agents hc; agents hc ls"$'\n'* && "$rows" == *"Phone: mirrors"$'\t'*$'\t'1$'\t'"agents hc mirror"$'\n'* \
-   && "$rows" == *"Phone: start an agent here"$'\t'*$'\t'0$'\t'"agents hc run claude"$'\n'* ]] || fail "phone row commands: $(printf '%s\n' "$rows" | grep '^Phone:')"
-[[ ! -e "$tmp/core.ran" ]] || fail "listing the palette ran herdr-core"
-printf '#!/bin/bash\n' > "$BIN/agents"
-rows="$(tuidev palette --list)"; [[ "$rows" != *"Phone:"* ]] || fail "phone rows with an agents that has no hc"
-rm -f "$BIN/agents" "$BIN/herdr-core" "$tmp/core.ran"
 # Theme rows only for names like a theme's: a stray directory adds none.
 for odd in "Bad Name" "-x" ".hidden" 'a;b' 'Caps' "it's"; do mkdir -p "$tmp/clone/configs/themes/$odd"; done
 mkdir -p "$tmp/clone/configs/themes/dark-2_x"
@@ -451,11 +438,11 @@ pass "docs: list, a topic, readme, unknown and ../ exit 2, --help, the palette r
 # one, its sub-command to a branch of that command's function (an option to a mention in lib/agents),
 # a `secret` word to a branch of bin/secret.
 reset; fixture "$tmp/clone" 3.9.0; export TUIDEV_REPO="$tmp/clone"; setcache "3.10.0 99999999 1"
-printf '#!/bin/bash\n# _AGENTS_MODULES="config hc hcmirror"\n' > "$BIN/agents"
-printf '#!/bin/bash\n' > "$BIN/herdr-core"; printf '#!/bin/bash\n' > "$BIN/herdr"; printf '#!/bin/bash\n' > "$BIN/secret"
-chmod +x "$BIN/agents" "$BIN/herdr-core" "$BIN/herdr" "$BIN/secret"
+printf '#!/bin/bash\n' > "$BIN/agents"
+printf '#!/bin/bash\n' > "$BIN/secret"
+chmod +x "$BIN/agents" "$BIN/secret"
 rows="$(tuidev palette --list)"
-rm -f "$BIN/agents" "$BIN/herdr-core" "$BIN/herdr" "$BIN/secret"
+rm -f "$BIN/agents" "$BIN/secret"
 tuidev_words="$(awk '/^main\(\) \{/,/^}/' "$TUIDEV" | sed -n 's/^        \([-a-zA-Z_|]*\)) .*/\1/p' | tr '|' '\n')"
 agents_words="$(sed -n '/^        triage)/,/^    esac/p' "$REPO_DIR/lib/agents/cli.sh" | sed -n 's/^        \([-a-zA-Z_|]*\)) .*/\1/p' | tr '|' '\n')"
 # fn_has_branch FN WORD — does FN's body (in lib/agents) have a case branch WORD, alone or in an alternation?
@@ -483,7 +470,6 @@ row_ok() {
                     fn_has_branch "$fnname" "$w3" || { echo "agents $w2 $w3: no branch in $fnname"; bad=1; }
                 fi ;;
             secret) grep -Eq "^ +(.*\\|)?$w2(\\|.*)?\\)" "$REPO_DIR/bin/secret" || { echo "secret $w2: no branch in bin/secret"; bad=1; } ;;
-            herdr|herdr-core) ;;
             *) echo "unknown program '$w1'"; bad=1 ;;
         esac
     done < <(printf '%s\n' "$1" | tr '|;' '\n')
@@ -579,7 +565,7 @@ tuidev update; [[ "$(calls)" == "update.sh --self" ]] || fail "update: $(calls)"
 # --yes and --dry-run alone still mean tuidev itself, never update.sh's menu.
 : > "$CALLS"; tuidev update --yes; [[ "$(calls)" == "update.sh --self --yes" ]] || fail "update --yes: $(calls)"
 : > "$CALLS"; tuidev update --dry-run -y; [[ "$(calls)" == "update.sh --self --dry-run -y" ]] || fail "update --dry-run -y: $(calls)"
-: > "$CALLS"; tuidev install --profile minimal --dry-run; [[ "$(calls)" == "install.sh --profile minimal --dry-run" ]] || fail "install: $(calls)"
+: > "$CALLS"; tuidev install --bundle care --dry-run; [[ "$(calls)" == "install.sh --bundle care --dry-run" ]] || fail "install: $(calls)"
 
 # --ask
 : > "$CALLS"; setcache "3.9.0 99999999 1"
@@ -689,11 +675,12 @@ printf '#!/bin/bash\necho "remove.sh $*" >> "$CALLS"\n' > "$tmp/clone/scripts/re
 chmod +x "$tmp/clone/scripts/remove.sh"
 
 out="$(tuidev bundles)"
-[[ "$out" == *"care"* && "$out" == *"guard"* && "$out" == *"server"* && "$out" == *"shell"* && "$out" == *"fleet"* ]] || fail "bundles list: $out"
+[[ "$out" == *"care"* && "$out" == *"guard"* && "$out" == *"server"* && "$out" == *"shell"* ]] || fail "bundles list: $out"
+[[ "$out" != *"fleet"* ]] || fail "dropped fleet bundle still listed: $out"
 [[ "$out" != *"[active]"* ]] || fail "bundles marked active without profile: $out"
-printf 'profile=custom\nbundles=care fleet\n' > "$TUIDEV_STATE_DIR/profile"
+printf 'version=4\nbundles=care server\n' > "$TUIDEV_STATE_DIR/profile"
 out="$(tuidev bundles)"
-[[ "$out" == *"care"*"[active]"* && "$out" == *"fleet"*"[active]"* ]] || fail "active bundles not marked: $out"
+[[ "$out" == *"care"*"[active]"* && "$out" == *"server"*"[active]"* ]] || fail "active bundles not marked: $out"
 [[ "$(printf '%s\n' "$out" | grep -c '\[active\]')" == 2 ]] || fail "wrong active bundle count: $out"
 rc=0; out="$(tuidev bundles --help 2>&1)" || rc=$?
 [[ "$rc" == 0 && "$out" == *"usage: tuidev bundles"* ]] || fail "bundles --help: rc=$rc $out"
@@ -708,7 +695,7 @@ rc=0; out="$(tuidev add --help 2>&1)" || rc=$?
 : > "$CALLS"; tuidev add care --dry-run
 [[ "$(calls)" == "install.sh --bundle care --dry-run" ]] || fail "add care: $(calls)"
 : > "$CALLS"; tuidev add core ui --yes
-[[ "$(calls)" == "install.sh --core --ui --yes" ]] || fail "add core ui: $(calls)"
+[[ "$(calls)" == "install.sh --pack core --pack ui --yes" ]] || fail "add core ui: $(calls)"
 : > "$CALLS"; tuidev add tmux --without cooling -y
 [[ "$(calls)" == "install.sh --pack tmux --without cooling -y" ]] || fail "add tmux --without: $(calls)"
 : > "$CALLS"; tuidev add guard monitoring --no-check

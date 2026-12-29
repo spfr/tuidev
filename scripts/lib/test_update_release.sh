@@ -84,7 +84,7 @@ setup() {
     rm -rf "$TUIDEV_HOME" "$HOME" "$CALLS" "$REL"; mkdir -p "$TUIDEV_HOME/versions" "$TUIDEV_STATE_DIR"
     cp -R "$OLD" "$TUIDEV_HOME/versions/1.0.0"
     ln -s versions/1.0.0 "$TUIDEV_HOME/current"
-    printf 'profile=test\ncore=false\nremote=false\nsandbox=false\nui=false\nextras=false\nrepo=%s\n' "$TUIDEV_HOME/current" > "$TUIDEV_STATE_DIR/profile"
+    printf 'version=4\npacks=\nrepo=%s\n' "$TUIDEV_HOME/current" > "$TUIDEV_STATE_DIR/profile"
     : > "$CALLS"; : > "$DLOG"
     unset TUIDEV_UPDATE_REEXEC
 }
@@ -282,7 +282,7 @@ git -C "$tmp/clone" add -A 2>/dev/null
 git -C "$tmp/clone" -c user.name=t -c user.email=t@example.invalid commit -q -m init 2>/dev/null
 git -C "$tmp/clone" push -q origin HEAD 2>/dev/null
 git -C "$tmp/clone" branch -q --set-upstream-to "origin/$(git -C "$tmp/clone" rev-parse --abbrev-ref HEAD 2>/dev/null)" 2>/dev/null
-printf 'profile=test\ncore=false\nremote=false\nsandbox=false\nui=false\nextras=false\nrepo=%s\n' "$tmp/clone" > "$TUIDEV_STATE_DIR/profile"
+printf 'version=4\npacks=\nrepo=%s\n' "$tmp/clone" > "$TUIDEV_STATE_DIR/profile"
 rm -rf "$tmp/upstream.git"; rc=0
 out="$("$SH" "$tmp/clone/scripts/update.sh" --self < /dev/null 2>&1)" || rc=$?
 [[ "$rc" == 1 && "$out" == *"not updated: could not reach or fast-forward the upstream of $tmp/clone (still on 1.0.0 at "* \

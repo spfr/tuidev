@@ -3,19 +3,17 @@
 # ============================================================================
 # Test Suite for macOS TUI Development Environment
 # ============================================================================
-# Tag-based test runner for the layered installer (profiles + packs).
+# Tag-based test runner for the v4 bundle/pack installer.
 #
 # Tags:
 #   core    - core pack tools and own library scripts (always runs by default)
 #   remote  - tailscale / mosh / SSH config sanity
 #   sandbox - Seatbelt profiles, bin/sbx, sandbox-exec -n probe
-#   ui      - GUI apps (Rectangle, Ghostty).
-#             Never affects exit code.
-#   extras  - atuin, dust, broot, uv, xh, etc.
-#   packs   - extra packs listed in the tuidev profile
+#   ui      - GUI apps (Ghostty). Never affects exit code.
+#   packs   - additional packs active in the tuidev profile
 #
 # Usage:
-#   ./scripts/test_suite.sh                  # core + profile-enabled tags
+#   ./scripts/test_suite.sh                  # core + active pack tags
 #   ./scripts/test_suite.sh --tag core
 #   ./scripts/test_suite.sh --tag core --tag remote
 #   ./scripts/test_suite.sh --all            # every tag, incl. ui
@@ -150,18 +148,21 @@ sub_fail() {
 # Profile loading (scripts/lib/profile.sh). Missing file is fine — we just
 # run core.
 # ---------------------------------------------------------------------------
-PROFILE_NAME=""
+BUNDLES_NAME=""
 PROFILE_PACKS=()
 
 load_profile() {
     load_tuidev_profile "$PROFILE_FILE" || true
-    PROFILE_NAME="$TUIDEV_PROFILE_NAME"
-    # extra_packs, plus tmux for the remote profile (tuidev_extra_packs).
+    BUNDLES_NAME="${TUIDEV_BUNDLES:-}"
     PROFILE_PACKS=()
     local p
     while IFS= read -r p; do
-        PROFILE_PACKS+=("$p")
-    done < <(tuidev_extra_packs)
+        [[ -n "$p" ]] || continue
+        case "$p" in
+            core|remote|sandbox|ui) ;;
+            *) PROFILE_PACKS+=("$p") ;;
+        esac
+    done < <(tuidev_active_packs)
 }
 
 # ---------------------------------------------------------------------------
@@ -176,14 +177,13 @@ usage() {
 Usage: test_suite.sh [--tag TAG]... [--all] [--no-ui] [-h|--help]
 
   --tag TAG   Run only tests with this tag. Repeatable.
-              Valid tags: core, remote, sandbox, ui, extras, packs
+              Valid tags: core, remote, sandbox, ui, packs
   --all       Run every tag (including ui).
   --no-ui     Run everything except the ui tag.
   -h, --help  Show this help.
 
-With no flags, runs `core` plus a tag for each built-in pack the recorded
-profile enables (remote, sandbox, ui, extras), and `packs` when it lists
-extra packs.
+With no flags, runs `core` plus a tag for each active pack (remote, sandbox,
+ui) and `packs` when other packs are active in the profile.
 EOF
 }
 
@@ -225,16 +225,15 @@ ACTIVE_TAGS=()
 
 compute_active_tags() {
     if [[ $ALL_MODE -eq 1 ]]; then
-        ACTIVE_TAGS=(core remote sandbox ui extras packs)
+        ACTIVE_TAGS=(core remote sandbox ui packs)
     elif [[ ${#SELECTED_TAGS[@]} -gt 0 ]]; then
         ACTIVE_TAGS=("${SELECTED_TAGS[@]}")
     else
-        # Default: core + a tag per built-in pack the profile records.
+        # Default: core + a tag per active pack in the profile.
         ACTIVE_TAGS=(core)
-        $TUIDEV_PACK_REMOTE  && ACTIVE_TAGS+=(remote)
-        $TUIDEV_PACK_SANDBOX && ACTIVE_TAGS+=(sandbox)
-        $TUIDEV_PACK_UI      && ACTIVE_TAGS+=(ui)
-        $TUIDEV_PACK_EXTRAS  && ACTIVE_TAGS+=(extras)
+        tuidev_has_pack remote  && ACTIVE_TAGS+=(remote)
+        tuidev_has_pack sandbox && ACTIVE_TAGS+=(sandbox)
+        tuidev_has_pack ui      && ACTIVE_TAGS+=(ui)
         if [[ ${#PROFILE_PACKS[@]} -gt 0 ]]; then
             ACTIVE_TAGS+=(packs)
         fi
@@ -580,24 +579,7 @@ run_ui() {
 }
 
 # ---------------------------------------------------------------------------
-# Tag: extras
-# ---------------------------------------------------------------------------
-run_extras() {
-    print_header "Extras Tests"
-
-    local tool
-    while IFS= read -r tool; do
-        start_test "extras: $tool" extras
-        if command -v "$tool" >/dev/null 2>&1; then
-            pass_test "$tool installed"
-        else
-            skip_test "$tool not installed (optional)"
-        fi
-    done < <(pack_binaries extras)
-}
-
-# ---------------------------------------------------------------------------
-# Tag: packs  — iterate extra_packs from the profile.
+# Tag: packs  — iterate additional packs from the profile.
 # ---------------------------------------------------------------------------
 _packs_contains() {
     local needle="$1" p
@@ -611,12 +593,12 @@ run_packs() {
     print_header "Packs Tests"
 
     if [[ ${#PROFILE_PACKS[@]} -eq 0 ]]; then
-        log "${DIM}  (no extra_packs declared in $PROFILE_FILE)${NC}"
+        log "${DIM}  (no additional packs declared in $PROFILE_FILE)${NC}"
         return 0
     fi
 
-    # Built-in pack probes. Each one checks the pack's shipped artifacts
-    # only when that pack is listed in the active profile's extra_packs.
+    # Pack probes. Each one checks the pack's shipped artifacts
+    # only when that pack is active in the profile.
     if _packs_contains tmux; then
         start_test "tmux configuration" packs
         if [[ -f "$HOME/.config/tmux/tmux.conf" ]] || [[ -f "$HOME/.tmux.conf" ]]; then
@@ -626,40 +608,12 @@ run_packs() {
         fi
     fi
 
-    if _packs_contains nvim; then
-        start_test "Neovim configuration" packs
-        if [[ -f "$HOME/.config/nvim/init.lua" ]]; then
-            if command -v luac >/dev/null 2>&1; then
-                if luac -p "$HOME/.config/nvim/init.lua" >/dev/null 2>&1; then
-                    pass_test "init.lua parses"
-                else
-                    fail_test "init.lua failed to parse"
-                fi
-            else
-                pass_test "init.lua present (luac unavailable to parse-check)"
-            fi
+    if _packs_contains secret; then
+        start_test "secret: binary on PATH" packs
+        if command -v secret >/dev/null 2>&1; then
+            pass_test "secret available"
         else
-            fail_test "nvim init.lua missing"
-        fi
-    fi
-
-    if _packs_contains vim; then
-        start_test "Vim configuration" packs
-        if [[ -f "$HOME/.vimrc" ]]; then
-            pass_test "your own .vimrc is in use"
-        elif [[ -f "$HOME/.vim/vimrc" ]]; then
-            pass_test ".vim/vimrc present"
-        else
-            fail_test ".vim/vimrc missing"
-        fi
-    fi
-
-    if _packs_contains mosh; then
-        start_test "mosh: binary on PATH" packs
-        if command -v mosh >/dev/null 2>&1; then
-            pass_test "mosh available"
-        else
-            fail_test "mosh not found on PATH"
+            fail_test "secret not found on PATH"
         fi
     fi
 
@@ -681,11 +635,11 @@ load_profile
 compute_active_tags
 
 print_header "macOS TUI Setup — Test Suite"
-log "${CYAN}Profile:${NC}        ${PROFILE_NAME:-<none>}"
+log "${CYAN}Bundles:${NC}        ${BUNDLES_NAME:-<none>}"
 if [[ ${#PROFILE_PACKS[@]} -gt 0 ]]; then
-    log "${CYAN}Extra packs:${NC}    ${PROFILE_PACKS[*]}"
+    log "${CYAN}Packs:${NC}          ${PROFILE_PACKS[*]}"
 else
-    log "${CYAN}Extra packs:${NC}    <none>"
+    log "${CYAN}Packs:${NC}          <none>"
 fi
 log "${CYAN}Active tags:${NC}    ${ACTIVE_TAGS[*]:-<none>}"
 log "${CYAN}Log file:${NC}       $LOG_FILE"
@@ -693,7 +647,6 @@ log "${CYAN}Log file:${NC}       $LOG_FILE"
 if tag_active core;    then run_core;    fi
 if tag_active remote;  then run_remote;  fi
 if tag_active sandbox; then run_sandbox; fi
-if tag_active extras;  then run_extras;  fi
 if tag_active packs;   then run_packs;   fi
 if tag_active ui;      then run_ui;      fi
 

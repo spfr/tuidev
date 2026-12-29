@@ -79,17 +79,13 @@ cmp -s "$DEST" "$tmp/orig" && [[ "$(file_mode "$DEST")" == 444 ]] || fail "a rea
 [[ "$out" == *"is read-only, so it was left as it is"* ]] || fail "a read-only file: nothing said: $out"
 pass "a read-only file is left byte for byte, with a warning"
 
-# Non-core profile (core=false): must NOT create ~/.zshrc, starship.toml,
+# Non-core profile (no core pack): must NOT create ~/.zshrc, starship.toml,
 # git defaults, or ~/.local/bin/tuidev-sh; still installs tuidev & notify.sh.
 fresh
 cat > "$TUIDEV_STATE_DIR/profile" <<EOF
-profile=custom
-core=false
-remote=false
-sandbox=false
-ui=false
-extras=false
-extra_packs=
+version=4
+bundles=care
+packs=monitoring cooling
 installed_at=2026-01-01T00:00:00Z
 repo=$REPO_DIR
 EOF
@@ -99,18 +95,14 @@ out="$(run)" || fail "update --configs (non-core) failed: $(tail -5 <<< "$out")"
 [[ ! -e "$HOME/.gitconfig" ]] || fail "non-core update wrote ~/.gitconfig"
 [[ ! -e "$HOME/.local/bin/tuidev-sh" && ! -L "$HOME/.local/bin/tuidev-sh" ]] || fail "non-core update created tuidev-sh"
 [[ -x "$HOME/.local/bin/tuidev" && -x "$HOME/.local/bin/notify.sh" ]] || fail "non-core update did not install tuidev/notify.sh"
-pass "non-core profile (core=false) leaves zshrc, starship, gitconfig, and tuidev-sh untouched"
+pass "non-core profile (no core pack) leaves zshrc, starship, gitconfig, and tuidev-sh untouched"
 
 # Non-core profile with an existing tuidev-zshrc managed block still refreshes it.
 fresh
 cat > "$TUIDEV_STATE_DIR/profile" <<EOF
-profile=custom
-core=false
-remote=false
-sandbox=false
-ui=false
-extras=false
-extra_packs=
+version=4
+bundles=care
+packs=monitoring cooling
 installed_at=2026-01-01T00:00:00Z
 repo=$REPO_DIR
 EOF

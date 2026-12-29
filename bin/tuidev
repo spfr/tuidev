@@ -2,7 +2,7 @@
 # tuidev: one command for the install on this machine.
 #
 #   tuidev [palette]           the palette: everything you can do, searchable
-#   tuidev install [FLAGS]     interactive menu, --list-packs, or add a profile/packs (--dry-run previews)
+#   tuidev install [FLAGS]     interactive menu, --list-packs, or add a bundle/pack (--dry-run previews)
 #   tuidev bundles             list available bundles and mark active ones
 #   tuidev add <NAME>...       install a bundle or pack (--dry-run, --yes)
 #   tuidev remove <NAME>...    remove a bundle or pack (--dry-run, --yes, --force)
@@ -16,7 +16,7 @@
 #                              the newest release this machine has heard of (--refresh
 #                              asks now); the daily check on or off
 #   tuidev whatsnew [FROM]     the changelog of this release (or of all since FROM)
-#   tuidev docs [TOPIC]        read docs (profiles, sandboxing, remote, performance, ...)
+#   tuidev docs [TOPIC]        read docs (bundles, sandboxing, remote, performance, ...)
 #   tuidev md [FILE]           read Markdown in the pager, rendered where glow is installed
 #   tuidev check | theme [NAME] | uninstall
 #                              health check, themes, removal
@@ -36,7 +36,7 @@
 # The update check: once a day at most, `tuidev latest --refresh` asks
 # github.com which release is the latest (one request for a redirect, no API,
 # nothing sent but the request itself) and keeps the answer in
-# ~/.cache/tuidev/latest. The menu bar, `agents` and Herdr read that file.
+# ~/.cache/tuidev/latest. The menu bar and `agents` read that file.
 # `tuidev latest off` (or TUIDEV_UPDATE_CHECK=0) turns it off. Nothing is
 # ever updated without you asking. See docs/updating.md.
 #
@@ -311,7 +311,7 @@ _tuidev_update_available() {
     [[ -n "$INSTALLED" && "$LATEST" != "-" ]] && _tuidev_newer "$LATEST" "$INSTALLED"
 }
 
-# One notification per release: a Herdr toast, a tmux message or a banner,
+# One notification per release: a tmux message or a banner,
 # whichever notify.sh finds, and the menu bar hears of it. The record is a
 # file, notified.X.Y.Z, and making it is the whole decision (_tuidev_excl):
 # one process only can, so checks that finish together notify once, and where
@@ -353,7 +353,7 @@ cmd_latest() {
             *) _tuidev_die "usage: tuidev latest [--refresh | --if-due] [--notify | --newer] [on|off]" 2 ;;
         esac
     done
-    # --if-due is what the menu, `agents` and Herdr start: it says nothing.
+    # --if-due is what the menu and `agents` start: it says nothing.
     if [[ -n "$refresh" ]]; then
         _tuidev_refresh "$refresh" || [[ "$refresh" == due ]] || _tuidev_err "could not reach $_TUIDEV_RELEASES/latest"
     fi
@@ -387,7 +387,7 @@ cmd_version() {
 
 _tuidev_is_bundle() {
     case "$1" in
-        care|guard|server|shell|fleet) return 0 ;;
+        care|guard|server|shell) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -430,13 +430,12 @@ cmd_bundles() {
     _tuidev_active_bundles
     active=" $REPLY "
     echo "Available bundles (add: tuidev add NAME, remove: tuidev remove NAME):"
-    for b in care guard server shell fleet; do
+    for b in care guard server shell; do
         case "$b" in
             care)   desc="Mac / workstation care: monitoring, cooling" ;;
             guard)  desc="Security & sandbox guard: sandbox, secret, ai-clis, release-age, ci" ;;
             server) desc="Always-on / headless server: remote, sandbox, tmux, monitoring" ;;
-            shell)  desc="Modern shell + desktop: core, ui" ;;
-            fleet)  desc="Multi-agent fleet: monitoring, herdr, herdr-core, orchestration" ;;
+            shell)  desc="Modern shell + desktop: core, ui, fnm" ;;
         esac
         mark=""
         case "$active" in *" $b "*) mark="[active]" ;; esac
@@ -470,10 +469,7 @@ cmd_add() {
                     if _tuidev_is_bundle "$a"; then
                         args+=("--bundle" "$a")
                     else
-                        case "$a" in
-                            core|remote|sandbox|ui|extras) args+=("--$a") ;;
-                            *) args+=("--pack" "$a") ;;
-                        esac
+                        args+=("--pack" "$a")
                     fi
                     targets=$((targets + 1))
                 done ;;
@@ -483,10 +479,7 @@ cmd_add() {
                 if _tuidev_is_bundle "$a"; then
                     args+=("--bundle" "$a")
                 else
-                    case "$a" in
-                        core|remote|sandbox|ui|extras) args+=("--$a") ;;
-                        *) args+=("--pack" "$a") ;;
-                    esac
+                    args+=("--pack" "$a")
                 fi
                 targets=$((targets + 1)) ;;
         esac
@@ -588,7 +581,7 @@ cmd_update() {
 _tuidev_has() { command -v "$1" >/dev/null 2>&1; }
 
 # cmd_md [FILE] — Markdown to read, in the pager: rendered by glow where it is
-# installed (--extras) and the output is a terminal, as written otherwise.
+# installed and the output is a terminal, as written otherwise.
 # No FILE (or -) reads stdin. $PAGER may carry options.
 cmd_md() {
     local file="${1:--}" cols pager="${PAGER:-less}"
@@ -616,7 +609,7 @@ cmd_docs() {
     local repo topic="${1:-}" f name low_t low_n w=6
     case "$topic" in
         -h|--help)
-            echo "usage: tuidev docs [TOPIC]   list the docs, or read one (readme, profiles, remote, ...)"
+            echo "usage: tuidev docs [TOPIC]   list the docs, or read one (readme, bundles, remote, ...)"
             return 0 ;;
     esac
     _tuidev_repo || return 1; repo="$REPLY"
@@ -727,17 +720,6 @@ cmd_remote_status() {
 
 _tuidev_row() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
 
-# Is herdr-core here, and does this `agents` know `hc`? File tests only: the
-# palette never asks a core anything (a herdr-core client command starts one).
-# The name `herdr-core`, as agents looks for it: PATH, then ~/.local/bin.
-_tuidev_phone() {
-    local a core="${AGENTS_HC_BIN:-}"
-    [[ -n "$core" ]] || core="$(command -v herdr-core 2>/dev/null)" || core="$HOME/.local/bin/herdr-core"
-    [[ -x "$core" ]] || return 1
-    a="$(command -v agents 2>/dev/null)" || return 1
-    grep -q '[ "]hc[ "]' "$a" 2>/dev/null
-}
-
 # Every row this machine can run, in the order shown.
 _tuidev_palette_rows() {
     local repo="" name cmd
@@ -750,12 +732,10 @@ _tuidev_palette_rows() {
         _tuidev_row "Check for a new release" "asks now; offers the update when one is out" 1 "tuidev update --ask"
     fi
     if _tuidev_has agents; then
-        _tuidev_row "Board: every session" "by who needs you, on every machine; enter goes there" 0 "agents board"
         _tuidev_row "Who needs me" "blocked sessions, ones to review, what runs" 1 "agents"
         _tuidev_row "Watch agents" "the same, live; q quits" 0 "agents watch"
         _tuidev_row "Map: what runs where" "every machine; enter opens, ctrl-k stops" 0 "agents map"
         _tuidev_row "Ports: what listens where" "here and on your machines" 0 "agents ports --pick"
-        _tuidev_row "Browse processes" "fzf over sessions and what they run; enter jumps" 0 "agents pick"
         _tuidev_row "Stop stuck loops" "polling loops whose wait already ended; asks first" 1 "agents reap --stuck"
         _tuidev_row "Report: where the day went" "CPU by job, project and session; insights" 1 "agents report"
         _tuidev_row "Report: tokens" "by model, CLI, subagent and project; cache hits" 1 "agents report --view tokens"
@@ -774,20 +754,12 @@ _tuidev_palette_rows() {
             _tuidev_row "Fans: quiet" "from 70 °C" 1 "agents cool quiet"
         fi
     fi
-    if _tuidev_has herdr && [[ -z "${HERDR_ENV:-}" ]]; then
-        _tuidev_row "Herdr" "every agent on this machine and saved ones" 0 "herdr"
-    fi
-    if _tuidev_phone; then
-        _tuidev_row "Phone: status" "is herdr-core running, and what the phone can reach here" 1 "agents hc; agents hc ls"
-        _tuidev_row "Phone: mirrors" "experimental (AGENTS_HC_MIRROR=1): each agent pane and its mirror" 1 "agents hc mirror"
-        _tuidev_row "Phone: start an agent here" "hosted in herdr-core, listed in Herdr's phone app" 0 "agents hc run claude"
-    fi
     if _tuidev_has secret; then
         _tuidev_row "Secrets: scan startup files" "tokens exported in dotfiles, by name and line" 1 "secret scan"
         _tuidev_row "Secrets: list" "names in the OS store, never values" 1 "secret ls"
     fi
     [[ -n "$repo" ]] || return 0
-    _tuidev_row "Health check" "is everything the profile installed still working" 1 "tuidev check"
+    _tuidev_row "Health check" "is everything installed still working" 1 "tuidev check"
     _tuidev_row "Health check: repair" "repair jobs, units and tuidev files safely" 1 "tuidev check --fix"
     _tuidev_row "Performance audit" "what the OS does behind your agents; changes nothing" 1 "tuidev perf"
     _tuidev_row "Performance: apply fixes" "one question each: SAFE fixes, then the ones that need your yes" 1 "tuidev perf --fix"
@@ -809,12 +781,11 @@ _tuidev_palette_rows() {
     _tuidev_row "Remote status" "SSH server, Tailscale and tmux sessions; needs no sudo" 1 "tuidev remote-status"
     _tuidev_row "Preview an update" "packages, migrations, config drift; changes nothing" 1 "tuidev update --check"
     _tuidev_row "What's new" "this release's changelog" 1 "tuidev whatsnew | tuidev md"
-    _tuidev_row "Docs" "read profiles, sandboxing, remote and the other docs" 1 "tuidev docs"
+    _tuidev_row "Docs" "read bundles, sandboxing, remote and the other docs" 1 "tuidev docs"
     _tuidev_row "Bundles: list installed and available" "what each bundle installs and which are active" 1 "tuidev bundles"
     _tuidev_row "Add a bundle or pack" "interactive bundle & pack installer" 0 "tuidev install"
     _tuidev_row "Remove a bundle or pack" "remove a bundle or pack and its configs" 1 "tuidev remove --help"
-    _tuidev_row "Add or manage packs" "interactive profile & optional pack installer" 0 "tuidev install"
-    _tuidev_row "List profiles and packs" "what every profile and optional pack installs" 1 "tuidev install --list-packs"
+    _tuidev_row "List bundles and packs" "what every bundle and pack installs" 1 "tuidev install --list-packs"
     printf -v cmd 'tuidev md %q' "$repo/docs/CHEATSHEET.md"
     _tuidev_row "Cheatsheet" "every key and command" 0 "$cmd"
 }
@@ -900,7 +871,7 @@ cmd_palette() {
     if _tuidev_path_is_minimal "$p"; then
         _tuidev_ensure_minimal_path
     else
-        # A Herdr server started by launchd or systemd may not have ~/.local/bin
+        # A background process started by launchd or systemd may not have ~/.local/bin
         # on PATH; keep custom/test PATHs isolated otherwise.
         _tuidev_path_insert p "$HOME/.local/bin" local
         export PATH="$p"

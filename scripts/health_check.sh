@@ -2,49 +2,47 @@
 # ============================================================================
 # tuidev health check (`tuidev check`)
 # ============================================================================
-# Profile-aware health check. Probes are split into required vs. optional:
+# Bundle/pack-aware health check. Probes are split into required vs. optional:
 #
 #   required  → failure is counted toward the pass/fail summary and the
 #               script exits non-zero if any required probe fails.
 #   optional  → failure prints a warning only; never affects the exit code.
-#   n/a       → does not apply on this machine: a group the profile does not
-#               require and the install never chose, a GUI app on an account
-#               with no desktop login (SSH only). One info line, counted
-#               apart, never a warning or a failure.
+#   n/a       → does not apply on this machine: a pack not active in the
+#               install, a GUI app on an account with no desktop login (SSH
+#               only). One info line, counted apart, never a warning or failure.
 #
-# Categories (which categories are required depends on the active profile):
+# Categories (checked only when the owning pack is active):
 #
-#   core     — shell/CLI staples (required in every profile; on Linux
-#              without Homebrew, tools the distro may not package are optional)
-#   remote   — tailscale, mosh (required only in the `remote` profile)
-#   sandbox  — Seatbelt (macOS only; required in desktop, full & remote)
-#   ui       — Ghostty + macOS GUI apps (Ghostty required in `desktop` and
-#              `full`, macOS; Rectangle optional)
-#   extras   — optional quality-of-life tools (never required)
-#   packs    — optional packs listed in the profile manifest (never required)
-#   runtime  — what runs, not only what is installed: each pack's jobs loaded
-#              in launchd or systemd, the installed commands against these
-#              files and PATH, hooks that start a program that is gone, a
-#              terminal-notifier that fails when notify.sh calls it (macOS,
-#              a warning), the manifest against the disk, and `agents
-#              doctor` (the sampler, the memory guard). A failure here
-#              counts like a required one;
-#              where a probe can't tell (an agent's sandbox, a tool that is
-#              missing) it says "skipped" and counts as neither.
+#   base     — tuidev on PATH (checked when core is not active)
+#   core     — shell/CLI staples (on Linux without Homebrew, tools the distro
+#              may not package are optional)
+#   remote   — tailscale, mosh
+#   sandbox  — Seatbelt (macOS only)
+#   ui       — Ghostty (macOS only)
+#   packs    — all other active packs (monitoring, cooling, secret, ai-clis,
+#              release-age, ci, sandbox-container, tmux, fnm)
+#   runtime  — what runs, not only what is installed: each active pack's jobs
+#              loaded in launchd or systemd, the installed commands against
+#              these files and PATH, hooks that start a program that is gone,
+#              a terminal-notifier that fails when notify.sh calls it (macOS,
+#              a warning), the manifest against the disk, and `agents doctor`
+#              (the sampler, the memory guard). A failure here counts like a
+#              required one; where a probe can't tell (an agent's sandbox, a
+#              tool that is missing) it says "skipped" and counts as neither.
 #
 # Usage:
-#   scripts/health_check.sh                      # auto-detect profile
-#   scripts/health_check.sh --profile minimal    # force a profile
-#   scripts/health_check.sh --profile desktop
-#   scripts/health_check.sh --profile remote
+#   scripts/health_check.sh                      # auto-detect from profile
+#   scripts/health_check.sh --bundle care        # check a specific bundle
+#   scripts/health_check.sh --bundle guard
+#   scripts/health_check.sh --bundle server
+#   scripts/health_check.sh --bundle shell
 #   scripts/health_check.sh --fix [--dry-run]    # repair what is safe to, then probe again
 #
 # Exit: 0 nothing failed (warnings or not), 1 a required or runtime probe
 # failed (with --fix: still fails after the repairs), 2 a bad argument.
 #
-# Profile auto-detection reads ~/.config/tuidev/profile (the manifest written
-# by the installer). When absent, falls back to the platform default:
-#   macOS -> desktop, Linux -> minimal.
+# Auto-detection reads ~/.config/tuidev/profile (version=4, bundles=, packs=).
+# When absent, runs the base runtime check (tuidev on PATH).
 # ============================================================================
 
 set -uo pipefail
@@ -57,8 +55,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/packs.sh"
 # shellcheck source=lib/pkg.sh disable=SC1091
 . "$SCRIPT_DIR/lib/pkg.sh"
-# shellcheck source=lib/herdr.sh disable=SC1091
-. "$SCRIPT_DIR/lib/herdr.sh"
 # shellcheck source=lib/config_write.sh disable=SC1091
 . "$SCRIPT_DIR/lib/config_write.sh"
 # shellcheck source=lib/manifest.sh disable=SC1091
@@ -89,29 +85,27 @@ NA_COUNT=0
 # Argument parsing
 # ---------------------------------------------------------------------------
 
-PROFILE="auto"
+BUNDLE="auto"
+LABEL="auto"
+ACTIVE_PACKS=()
 FIX=false
 BRIEF=false
 
 usage() {
     cat <<EOF
-Usage: tuidev check [--profile minimal|desktop|remote|full|auto] [--brief] [--fix [--dry-run]]
+Usage: tuidev check [--bundle care|guard|server|shell|auto] [--brief] [--fix [--dry-run]]
 
-  --profile P   Force a specific profile.
-                Default: 'auto' (reads the tuidev profile, else
-                macOS->desktop, Linux->minimal).
+  --bundle B    Check a specific bundle (care, guard, server, shell, or auto).
+                Default: 'auto' (reads bundles/packs from the tuidev profile;
+                when absent, checks only the base runtime).
   --brief, -b   Only show failures, warnings, and the summary (hide passing lines).
   --fix         Repair each runtime failure that has a safe repair (load a
                 job, start a unit, install a tuidev file again, apply these
                 files' configs when the ones applied are another release's
                 (tuidev update --configs, configs only: no package step,
-                no release download), rebuild Herdr detection overrides
-                Herdr's newer manifests left behind, hand a Herdr server on
-                an old binary over (herdr update --handoff: outside Herdr,
-                never a stop; it may install the latest herdr release,
-                which is then checked as an update's is), drop manifest
-                records of files that are gone, take group and other write
-                off zsh completion dirs you own), then probe again.
+                no release download), drop manifest records of files that are
+                gone, take group and other write off zsh completion dirs you
+                own), then probe again.
                 Never sudo, never edits a file of yours (it only takes
                 group and other write off completion dirs you own), never
                 a hook that is not tuidev's; the rest is a command for you.
@@ -137,13 +131,13 @@ while [[ $# -gt 0 ]]; do
             DRY_RUN=true
             shift
             ;;
-        --profile)
-            [[ $# -ge 2 ]] || { print_error "--profile requires a value"; exit 2; }
-            PROFILE="$2"
+        --bundle)
+            [[ $# -ge 2 ]] || { print_error "--bundle requires a value"; exit 2; }
+            BUNDLE="$2"
             shift 2
             ;;
-        --profile=*)
-            PROFILE="${1#--profile=}"
+        --bundle=*)
+            BUNDLE="${1#--bundle=}"
             shift
             ;;
         -h|--help)
@@ -162,34 +156,43 @@ done
 # Profile manifest (scripts/lib/profile.sh)
 # ---------------------------------------------------------------------------
 
-platform_default_profile() {
-    case "$TUIDEV_OS" in
-        Darwin) echo "desktop" ;;
-        *)      echo "minimal" ;;
-    esac
+_has_active_pack() {
+    local needle="$1" p
+    for p in ${ACTIVE_PACKS[@]+"${ACTIVE_PACKS[@]}"}; do
+        [[ "$p" == "$needle" ]] && return 0
+    done
+    return 1
 }
 
-resolve_profile() {
+resolve_bundle() {
     load_tuidev_profile || true
+    ACTIVE_PACKS=()
 
-    if [[ "$PROFILE" == "auto" ]]; then
-        PROFILE="${TUIDEV_PROFILE_NAME:-$(platform_default_profile)}"
-    fi
-
-    if [[ "$PROFILE" == custom ]]; then
-        if [[ "$TUIDEV_PROFILE_FOUND" == true && "$TUIDEV_PACK_CORE" == false ]]; then
-            # Non-core bundle/pack install (e.g. --bundle care or --bundle guard):
-            # do not force core/shell checks.
-            print_info "Profile is 'custom' (non-core bundle/pack install): skipping core/shell checks."
+    local p
+    if [[ "$BUNDLE" == "auto" ]]; then
+        if [[ "$TUIDEV_PROFILE_FOUND" == true ]]; then
+            while IFS= read -r p; do
+                [[ -n "$p" ]] && ACTIVE_PACKS+=("$p")
+            done < <(tuidev_active_packs)
+            if [[ -n "${TUIDEV_BUNDLES:-}" ]]; then
+                LABEL="$TUIDEV_BUNDLES"
+            elif [[ ${#ACTIVE_PACKS[@]} -gt 0 ]]; then
+                LABEL="custom"
+            else
+                LABEL="base"
+            fi
         else
-            # Pack-only installs record profile=custom; check the core baseline
-            # (packs are covered by the extra_packs section).
-            print_info "Profile is 'custom' (pack-only install): checking the minimal baseline."
-            PROFILE="minimal"
+            LABEL="base"
         fi
-    elif ! tuidev_is_valid_profile "$PROFILE"; then
-        print_error "Invalid profile: $PROFILE (expected ${TUIDEV_VALID_PROFILES[*]}|auto)"
-        exit 2
+    else
+        if ! tuidev_is_valid_bundle "$BUNDLE"; then
+            print_error "Invalid bundle: $BUNDLE (expected ${TUIDEV_VALID_BUNDLES[*]}|auto)"
+            exit 2
+        fi
+        LABEL="$BUNDLE"
+        while IFS= read -r p; do
+            [[ -n "$p" ]] && ACTIVE_PACKS+=("$p")
+        done < <(tuidev_bundle_packs "$BUNDLE")
     fi
 }
 
@@ -370,7 +373,7 @@ core_tool_check_fn() {
 }
 
 check_runtime_base() {
-    section "Base (non-core install)"
+    section "Base"
 
     if ! check_bin check_optional tuidev "tuidev on PATH"; then
         TUIDEV_REACH_SHOWN=true
@@ -391,11 +394,11 @@ check_runtime_base() {
         fi
     fi
 
-    check_na "core shell/CLI probes" "core pack not installed (non-core install)"
+    check_na "core shell/CLI probes" "core pack not installed"
 }
 
 check_core() {
-    section "Core (required in every profile)"
+    section "Core (shell + CLI staples)"
 
     # Every hint the scripts print runs through it: first, so the Fix that
     # makes it runnable comes before the tuidev commands below.
@@ -418,7 +421,7 @@ check_core() {
                 print_fix "eval \"\$($brew_bin shellenv)\"" "add that line to your shell's startup file to keep it"
             fi
         else
-            print_info "Homebrew is not installed: its installer is on https://brew.sh (tuidev doesn't run it for you); then run: tuidev install --core"
+            print_info "Homebrew is not installed: its installer is on https://brew.sh (tuidev doesn't run it for you); then run: tuidev install --pack core"
         fi
     fi
 
@@ -427,11 +430,11 @@ check_core() {
         bin="$(tuidev_formula_binary "$formula")"
         [[ -n "$bin" ]] || continue
         if [[ "$(core_tool_check_fn "$formula")" == check_optional ]]; then
-            # Linux without Homebrew: tuidev install --core can't install it.
+            # Linux without Homebrew: tuidev install --pack core can't install it.
             check_optional "$bin on PATH" "have_cmd $bin" \
                 || print_info "$bin: your distribution may not package it; its own install page: $(pkg_manual_hint "$formula")"
         else
-            check_required "$bin on PATH" "have_cmd $bin" "tuidev install --core"
+            check_required "$bin on PATH" "have_cmd $bin" "tuidev install --pack core"
         fi
     done < <(pack_array core formulae)
 
@@ -445,7 +448,7 @@ check_core() {
 
     # API tokens belong in the secret store, not in shell startup files
     # (docs/secrets.md). `secret scan` prints FILE:LINE: NAME, never a value.
-    check_bin check_optional secret "secret on PATH" "tuidev install --core"
+    check_bin check_optional secret "secret on PATH" "tuidev install --pack core"
     if have_cmd secret; then
         local hits hit
         hits="$(secret scan 2>/dev/null)" || true
@@ -509,14 +512,14 @@ check_remote() {
     # Tailscale: on macOS either the CLI or Tailscale.app counts (the CLI
     # symlink is created after Tailscale.app is launched once).
     if [[ "$TUIDEV_OS" == "Darwin" ]]; then
-        "$fn" "Tailscale installed" "have_cmd tailscale || have_app Tailscale" "tuidev install --remote"
+        "$fn" "Tailscale installed" "have_cmd tailscale || have_app Tailscale" "tuidev install --pack remote"
     else
         # tuidev does not install Tailscale on Linux (no third-party curl | sh);
-        # the same pointer scripts/install/remote.sh prints.
+        # the same pointer scripts/install/packs/remote.sh prints.
         "$fn" "tailscale on PATH" "have_cmd tailscale" \
             || print_info "Tailscale on Linux: install it with its official installer, https://tailscale.com/download/linux (tuidev doesn't run it for you)"
     fi
-    "$fn" "mosh on PATH" "have_cmd mosh" "tuidev install --remote"
+    "$fn" "mosh on PATH" "have_cmd mosh" "tuidev install --pack remote"
 }
 
 # ---------------------------------------------------------------------------
@@ -550,19 +553,19 @@ check_sandbox() {
 
     # Does the strict profile exist where the installer puts it?
     "$fn" "sandbox profile present ($TUIDEV_STATE_DIR/sandbox/strict.sb)" \
-        "[[ -f \"$TUIDEV_STATE_DIR/sandbox/strict.sb\" ]]" "tuidev install --sandbox"
+        "[[ -f \"$TUIDEV_STATE_DIR/sandbox/strict.sb\" ]]" "tuidev install --pack sandbox"
 
     # Is the `sbx` wrapper on PATH?
-    check_bin "$fn" sbx "sbx wrapper on PATH" "tuidev install --sandbox"
+    check_bin "$fn" sbx "sbx wrapper on PATH" "tuidev install --pack sandbox"
 }
 
 # ---------------------------------------------------------------------------
-# Category: ui (desktop GUI)
+# Category: ui (Ghostty)
 # ---------------------------------------------------------------------------
 
 check_ui() {
     local required="$1"
-    section "UI (Ghostty + macOS GUI apps)"
+    section "UI (Ghostty)"
 
     if [[ "$TUIDEV_OS" != "Darwin" ]]; then
         [[ "$BRIEF" == true ]] || print_info "GUI apps are macOS-only; skipping UI probes."
@@ -575,31 +578,10 @@ check_ui() {
     # Ghostty: either the app bundle or the ghostty binary counts. The app
     # is a core cask (core.sh CORE_CASKS); its config is the ui pack's.
     check_gui "$fn" "Ghostty installed" \
-        "have_app Ghostty || have_cmd ghostty" "tuidev install --core"
+        "have_app Ghostty || have_cmd ghostty" "tuidev install --pack core"
     "$fn" "Ghostty config (~/.config/ghostty/config)" \
-        "[[ -f \"$HOME/.config/ghostty/config\" ]]" "tuidev install --ui"
+        "[[ -f \"$HOME/.config/ghostty/config\" ]]" "tuidev install --pack ui"
     check_ghostty_theme
-
-    # The ui pack's other apps (Rectangle) are conveniences beside the
-    # terminal: optional in every profile.
-    local cask app
-    while IFS= read -r cask; do
-        app="$(tuidev_cask_app "$cask")"
-        check_gui check_optional "$app.app" "have_app '$app'" "tuidev install --ui"
-    done < <(pack_array ui casks)
-}
-
-# ---------------------------------------------------------------------------
-# Category: extras (never required)
-# ---------------------------------------------------------------------------
-
-check_extras() {
-    section "Extras (optional quality-of-life tools)"
-
-    local tool
-    while IFS= read -r tool; do
-        check_optional "$tool on PATH" "have_cmd $tool" "tuidev install --extras"
-    done < <(pack_binaries extras)
 }
 
 # ---------------------------------------------------------------------------
@@ -704,17 +686,18 @@ check_cooling_daemon() {
 }
 
 check_packs() {
-    section "Packs (manifest-declared extras)"
+    section "Packs"
 
-    # The remote profile includes --pack tmux, so checking a node as `remote`
-    # checks tmux too, even when the manifest predates that.
     local packs=() p
-    while IFS= read -r p; do
-        packs+=("$p")
-    done < <(tuidev_extra_packs "$PROFILE")
+    for p in ${ACTIVE_PACKS[@]+"${ACTIVE_PACKS[@]}"}; do
+        case "$p" in
+            core|remote|sandbox|ui) continue ;;
+            *) packs+=("$p") ;;
+        esac
+    done
 
     if [[ ${#packs[@]} -eq 0 ]]; then
-        [[ "$BRIEF" == true ]] || print_info "No extra_packs declared in manifest (or manifest absent)."
+        [[ "$BRIEF" == true ]] || print_info "No additional packs active."
         return 0
     fi
 
@@ -723,10 +706,7 @@ check_packs() {
     local pack cooling_ok=true
     for pack in "${packs[@]}"; do
         case "$pack" in
-            # cooling prints its own Fix (check_cooling_daemon below); herdr's
-            # own lines (check_herdr_pack) say why it fails and what to run.
             cooling) check_optional "pack: $pack" "pack_check $pack" || cooling_ok=false ;;
-            herdr)   check_optional "pack: $pack" "pack_check $pack" ;;
             *) check_optional "pack: $pack" "pack_check $pack" "tuidev install --pack $pack" ;;
         esac
     done
@@ -749,187 +729,7 @@ check_packs() {
             is_macos && check_optional "SwiftBar agents plugin" swiftbar_plugin_present "tuidev install --pack monitoring"
             is_macos && check_optional "terminal-notifier (a click on a notification jumps to its session)" "have_cmd terminal-notifier" "tuidev install --pack monitoring" ;;
     esac
-    case " ${packs[*]} " in
-        *" herdr "*) check_herdr_pack ;;
-    esac
     return 0
-}
-
-# The herdr pack. pack_check's line says only that herdr is not on PATH;
-# this says why (not installed, or installed where PATH doesn't look) and
-# what to run. With a herdr to ask: a different herdr first on PATH, its
-# upgrade state, and the palette key (check_herdr_palette).
-check_herdr_pack() {
-    local direct dir tilde='~'
-    direct="$(herdr_direct_path)"; dir="$(dirname "$direct")"
-    if have_cmd herdr; then
-        check_herdr_path_order
-        check_herdr_upgrade
-        check_herdr_palette herdr
-        check_herdr_detection
-        return 0
-    fi
-    if [[ -x "$direct" ]]; then
-        print_info "herdr is installed at ${direct/#"$HOME"/$tilde}, but ${dir/#"$HOME"/$tilde} is not on this shell's PATH"
-        # tuidev's ~/.zshrc block puts ~/.local/bin on PATH; a HERDR_INSTALL_DIR
-        # of your own is yours to add.
-        if herdr_path_by_zshrc; then
-            print_info "a new terminal finds it: tuidev's ~/.zshrc block puts ${dir/#"$HOME"/$tilde} on PATH"
-        else
-            print_fix "$(herdr_path_fix)" "add that line to your shell's startup file to keep it"
-        fi
-        check_herdr_palette "$direct"
-        return 0
-    fi
-    if ! herdr_asset >/dev/null 2>&1; then
-        print_info "herdr is not installed: it publishes no release binary for $(uname -s) $(uname -m)"
-        print_info "install herdr another way (https://herdr.dev) so it is on PATH, then run: tuidev install --pack herdr"
-    else
-        print_info "herdr is not installed (none on PATH, none at ${direct/#"$HOME"/$tilde}): the install could not download it, or never ran"
-        print_fix "tuidev install --pack herdr" "it downloads Herdr's release binary, checks its sha256, and says why if it can't"
-    fi
-    return 0
-}
-
-# tuidev's agent detection overrides replace Herdr's remote manifests whole:
-# one built against a remote Herdr has since replaced hides the new rules
-# until tuidev writes it again (scripts/lib/herdr.sh). The monitoring pack's
-# sampler rebuilds it within minutes (agents' _agents_detect_heal); --fix
-# does it now, with the same sync (herdr-detect).
-check_herdr_detection() {
-    local src="$REPO_DIR/configs/herdr/agent-detection" stale missing agent built rv
-    stale="$(herdr_detection_stale)"; missing="$(herdr_detection_missing "$src")"
-    if [[ "$FIX" == true && -n "$stale$missing" ]] && run_fix herdr-detect && [[ "$DRY_RUN" != true ]]; then
-        stale="$(herdr_detection_stale)"; missing="$(herdr_detection_missing "$src")"
-        [[ -n "$stale$missing" ]] || print_success "Herdr detection: tuidev's overrides follow Herdr's remote manifests again"
-    fi
-    while read -r agent built rv; do
-        [[ -n "$agent" ]] || continue
-        print_warning "Herdr detection: tuidev's $agent override is built on remote manifest $built, and Herdr now has $rv"
-        [[ "$FIX" == true ]] || print_fix "tuidev check --fix" "it rebuilds the override on $rv, or removes it once Herdr's own rules read the screens it covers (tuidev update --configs does too)"
-        OPT_WARN=$((OPT_WARN + 1))
-    done <<< "$stale"
-    while read -r agent; do
-        [[ -n "$agent" ]] || continue
-        print_warning "Herdr detection: Herdr has fetched its $agent manifest, and tuidev's $agent rules are not in yet"
-        [[ "$FIX" == true ]] || print_fix "tuidev check --fix" "it adds them, unless Herdr's own rules already read the screens they cover (tuidev update --configs does too)"
-        OPT_WARN=$((OPT_WARN + 1))
-    done <<< "$missing"
-    return 0
-}
-
-# Another herdr first on PATH than the release binary the pack installed (an
-# older one, Homebrew's): the herdr a shell runs is not the one tuidev keeps
-# current, and may predate the plugin the palette needs.
-check_herdr_path_order() {
-    local direct found tilde='~'
-    direct="$(herdr_direct_path)"
-    found="$(command -v herdr 2>/dev/null)" || return 0
-    [[ -x "$direct" && "$found" != "$direct" ]] || return 0
-    [[ "$(_herdr_resolve "$found")" != "$(_herdr_resolve "$direct")" ]] || return 0
-    print_warning "herdr: PATH finds $found before tuidev's ${direct/#"$HOME"/$tilde}, which is the one tuidev keeps current"
-    print_fix "$(herdr_path_fix)" "to keep it, put that line at the end of your shell's startup file (~/.zshrc.local, with tuidev's ~/.zshrc), after what puts $(dirname "$found") first"
-    OPT_WARN=$((OPT_WARN + 1))
-}
-
-# check_herdr_bounded SECS CMD... — CMD's output (stdout and stderr), given up
-# after SECS seconds (status 124 then, as timeout's).
-check_herdr_bounded() {
-    local secs="$1" pid wd rc=0
-    shift
-    if command -v timeout >/dev/null 2>&1; then timeout "$secs" "$@" 2>&1; return; fi
-    if command -v gtimeout >/dev/null 2>&1; then gtimeout "$secs" "$@" 2>&1; return; fi
-    "$@" 2>&1 &
-    pid=$!
-    ( sleep "$secs" && kill -TERM "$pid" 2>/dev/null ) >/dev/null 2>&1 &
-    wd=$!
-    wait "$pid" 2>/dev/null || rc=$?
-    if kill "$wd" 2>/dev/null; then wait "$wd" 2>/dev/null || true; else rc=124; fi
-    return "$rc"
-}
-
-# check_herdr_palette BIN — does prefix+a open tuidev's palette in Herdr?
-# It needs the tuidev.link plugin linked and enabled (one `herdr plugin
-# list`, which reads Herdr's plugin list and needs no server), tuidev's keys
-# block in ~/.config/herdr/config.toml with the palette in it, and no
-# prefix+a of your own outside it (yours wins). On a Mac, Ghostty's Cmd+P
-# sends prefix+a (check_ghostty_palette_bind). Each problem warns with its
-# Fix; what can't be asked (an agent's sandbox, a hung herdr) is skipped.
-# Nothing runs for you: linking the plugin closes its open popups, so the
-# repair is tuidev install --pack herdr, which you start.
-check_herdr_palette() {
-    local bin="$1" conf="$HOME/.config/herdr/config.toml" out rc=0 line ok=true tilde='~' short plugin="tuidev.link linked, "
-    local key="prefix+a (ctrl+b a)"   # spelled out where it is first met
-    short="${conf/#"$HOME"/$tilde}"
-    out="$(check_herdr_bounded 5 "$bin" plugin list)" || rc=$?
-    if [[ $rc -eq 0 ]]; then
-        line="$(printf '%s\n' "$out" | grep -E '(^|[^A-Za-z0-9_.-])tuidev\.link([^A-Za-z0-9_.-]|$)' | head -n 1)"
-        if [[ -z "$line" ]]; then
-            print_warning "Herdr palette: the tuidev.link plugin is not linked, so $key does nothing"
-            print_fix "tuidev install --pack herdr" "$HERDR_RUN_FROM: it links tuidev.link, then binds its key"
-            OPT_WARN=$((OPT_WARN + 1)); ok=false; key="prefix+a"
-        elif [[ "$line" =~ [[:space:]]disabled([[:space:]]|$) ]]; then
-            print_warning "Herdr palette: the tuidev.link plugin is disabled, so $key does nothing"
-            # By its path when this shell's PATH does not find herdr.
-            if command -v herdr >/dev/null 2>&1; then
-                print_fix "herdr plugin enable tuidev.link"
-            else
-                print_fix "$(sh_path "$bin") plugin enable tuidev.link"
-            fi
-            OPT_WARN=$((OPT_WARN + 1)); ok=false; key="prefix+a"
-        fi
-    elif [[ "$out" == *"unrecognized subcommand"* ]]; then
-        print_warning "Herdr palette: this herdr ($("$bin" --version 2>/dev/null | head -n 1)) has no plugin command, which the palette (tuidev.link) needs"
-        check_herdr_too_old "$bin"
-        OPT_WARN=$((OPT_WARN + 1)); ok=false
-    else
-        plugin=""
-        [[ "$BRIEF" == true ]] || print_info "Herdr palette: tuidev.link plugin: skipped: herdr plugin list $([[ $rc -eq 124 ]] && echo "did not answer in 5 s" || echo "failed: $(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | head -n 1)")"
-    fi
-    if ! grep -q 'tuidev\.link\.palette' <<< "$(read_managed_block "$conf" tuidev-keys 2>/dev/null)"; then
-        print_warning "Herdr palette: Herdr has no $key palette key in $short"
-        print_fix "tuidev install --pack herdr" "$HERDR_RUN_FROM: it links tuidev.link, then binds its key"
-        OPT_WARN=$((OPT_WARN + 1)); ok=false
-    elif herdr_own_palette_key "$conf"; then
-        print_warning "Herdr palette: $short binds $key to something of yours, outside tuidev's keys, and yours wins: it is not the palette"
-        print_info "Remove your prefix+a binding from $short (or point it at tuidev.link.palette), then run: herdr server reload-config"
-        OPT_WARN=$((OPT_WARN + 1)); ok=false
-    fi
-    [[ "$ok" == false || "$BRIEF" == true ]] || print_success "Herdr palette: prefix+a (${plugin}its keys in $short)"
-    check_ghostty_palette_bind "$ok"
-    return 0
-}
-
-# check_herdr_too_old BIN — the Fix for a herdr that predates plugins, by how
-# it was installed: the release binary updates itself (tuidev update
-# --packages), Homebrew's is replaced by it (the pack), and one installed
-# another way is updated that way (report_herdr_update's `other`).
-check_herdr_too_old() {
-    case "$(herdr_install_kind)" in
-        direct) print_fix "tuidev update --packages && tuidev install --pack herdr" \
-                    "the first updates herdr, the second links tuidev.link; $HERDR_RUN_FROM" ;;
-        brew)   print_fix "tuidev install --pack herdr" \
-                    "it puts Herdr's release binary in place of Homebrew's, then links tuidev.link; $HERDR_RUN_FROM" ;;
-        *)      print_info "this herdr ($(command -v herdr 2>/dev/null || echo "$1")) was installed another way: update it the way it was installed, then run: tuidev install --pack herdr" ;;
-    esac
-}
-
-# herdr_own_palette_key FILE — FILE binds prefix+a outside tuidev's
-# tuidev-keys block to something other than the palette (a [[keys.command]]
-# table with key = "prefix+a").
-herdr_own_palette_key() {
-    [[ -f "$1" ]] || return 1
-    awk -v b="$(tuidev_block_begin tuidev-keys)" -v e="$(tuidev_block_end tuidev-keys)" '
-        function judge() { if (k == "prefix+a" && c != "tuidev.link.palette") found = 1; k = ""; c = "" }
-        function val(s) { sub(/^[^=]*=[[:space:]]*/, "", s); gsub(/["'\''[:space:]]/, "", s); return s }
-        $0 == b { judge(); inb = 1; next }
-        $0 == e { inb = 0; next }
-        inb     { next }
-        { sub(/#.*/, "") }
-        /^[[:space:]]*\[/ { judge(); next }
-        /^[[:space:]]*key[[:space:]]*=/     { k = val($0) }
-        /^[[:space:]]*command[[:space:]]*=/ { c = val($0) }
-        END { judge(); exit !found }' "$1"
 }
 
 # check_ghostty_theme — a `theme = NAME` of yours in a Ghostty config tuidev
@@ -951,153 +751,6 @@ check_ghostty_theme() {
     [[ -n "$theme" ]] || return 0
     print_info "Ghostty: your theme = $theme in ${conf/#"$HOME"/$tilde} is not what you see: tuidev's block sets the colours itself, and Ghostty lets those win over a theme"
     print_info "         tuidev theme list shows the themes tuidev can apply (tuidev theme NAME)"
-}
-
-# check_ghostty_palette_bind [PALETTE_OK] — on a Mac, Cmd+P in Ghostty is the
-# palette in one press: the herdr pack's tuidev-ghostty-herdr block binds it
-# to send prefix+a (keybind = cmd+p=text:\x02a). Looks for that line in
-# ~/.config/ghostty/config, last bind of Cmd+P wins (a later `keybind =
-# clear` drops it). A Cmd+P of your own after it is your choice: a note, not
-# a warning. The pack writes its block only into a Ghostty config tuidev
-# manages (the ui pack's tuidev-ghostty block): without that, a note says so.
-# PALETTE_OK (true by default) is whether prefix+a itself works, so the
-# warning may say Herdr still has it. Linux has no Cmd key: prefix+a is the
-# claim there, and nothing is said; nor without Ghostty.
-check_ghostty_palette_bind() {
-    local palette_ok="${1:-true}" conf="$HOME/.config/ghostty/config" act tilde='~' still=""
-    [[ "$TUIDEV_OS" == Darwin ]] || return 0
-    [[ -f "$conf" ]] || have_app Ghostty || have_cmd ghostty || return 0
-    act="$(awk '
-        /^[[:space:]]*keybind[[:space:]]*=/ {
-            v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
-            if (v == "clear") { a = ""; next }
-            while (v ~ /^(global|all|unconsumed|performable):/) sub(/^[a-z]+:/, "", v)
-            i = index(v, "="); if (!i) next
-            t = substr(v, 1, i - 1); gsub(/[[:space:]]/, "", t)
-            # The same keys the herdr pack takes as a Cmd+P of yours
-            # (_herdr_ghostty_own_key): key_p too, and a sequence from it.
-            if (t ~ /^(cmd|command|super)\+(p|key_p)(>.*)?$/) a = substr(v, i + 1)
-        }
-        END { print a }' "$conf" 2>/dev/null)"
-    if [[ "$act" == 'text:\x02a' ]]; then
-        [[ "$BRIEF" == true ]] || print_success "Ghostty: Cmd+P sends prefix+a (the palette, in Herdr)"
-    elif [[ -z "$act" ]]; then
-        if ! grep -qxF "$(tuidev_block_begin tuidev-ghostty)" "$conf" 2>/dev/null; then
-            [[ "$BRIEF" == true ]] || print_info "Ghostty: Cmd+P is not the palette here; the herdr pack binds it only in a Ghostty config tuidev manages, which the ui pack writes (tuidev install --ui)"
-            return 0
-        fi
-        # tuidev's bind is there and a later `keybind = clear` of yours
-        # drops it: the pack would write the same block again.
-        if grep -qxF "$(tuidev_block_begin tuidev-ghostty-herdr)" "$conf" 2>/dev/null; then
-            [[ "$BRIEF" == true ]] || print_info "Ghostty: a keybind = clear of yours after tuidev's block drops Cmd+P, so it is not the palette; in Herdr prefix+a is"
-            return 0
-        fi
-        [[ "$palette_ok" != true ]] || still=" (in Herdr, prefix+a still opens it)"
-        print_warning "Ghostty: no Cmd+P for the palette in ${conf/#"$HOME"/$tilde}$still"
-        if tuidev_file_read_only "$conf"; then
-            print_info "${conf/#"$HOME"/$tilde} is read-only, so tuidev leaves it as it is: make it writable, then run tuidev install --pack herdr"
-        else
-            print_fix "tuidev install --pack herdr" "then reload Ghostty's config: Cmd+Shift+, in Ghostty"
-        fi
-        OPT_WARN=$((OPT_WARN + 1))
-    else
-        [[ "$BRIEF" == true ]] || print_info "Ghostty: your config binds Cmd+P itself (cmd+p=$act), so it is not the palette; in Herdr prefix+a is"
-    fi
-}
-
-# After a Herdr upgrade: agent integrations the new binary would install
-# differently (`herdr integration status` says `outdated`, e.g. 0.9.5 stopped
-# installing Codex turn hooks), and a running server still on the old
-# binary. Both are warnings with the command that fixes them. A stale server
-# never needs a restart: `herdr update --handoff` moves it live (a systemd
-# unit's own reload, for a server systemd runs), or it picks up the new
-# binary whenever it next starts. Homebrew's herdr can't do the former, so
-# it points at the commands that switch it to the release binary.
-check_herdr_upgrade() {
-    local status outdated fix="" name kind hint
-    # A wedged server is what this looks for: never wait on it for long.
-    herdr_bounded() {
-        if command -v timeout >/dev/null 2>&1; then
-            timeout 5 herdr "$@"
-        elif command -v gtimeout >/dev/null 2>&1; then
-            gtimeout 5 herdr "$@"
-        else
-            local pid wd rc=0
-            herdr "$@" &
-            pid=$!
-            ( sleep 5 && kill -TERM "$pid" 2>/dev/null ) >/dev/null 2>&1 &
-            wd=$!
-            wait "$pid" 2>/dev/null || rc=$?
-            kill "$wd" 2>/dev/null || true
-            wait "$wd" 2>/dev/null || true
-            return "$rc"
-        fi
-    }
-    # Captured first: under pipefail, a reader that stops early would fail
-    # the pipe. An integration's name is its first word ("letta (experimental)"),
-    # kept only when it is a plain name (it goes into a command to run).
-    status="$(herdr_bounded integration status 2>/dev/null)" || status=""
-    outdated="$(printf '%s\n' "$status" | awk -F: '$2 ~ /^ outdated/ { split($1, w, " "); if (w[1] ~ /^[A-Za-z0-9_.-]+$/) print w[1] }')"
-    if [[ -z "$status" ]]; then
-        :   # nothing to judge by
-    elif [[ -z "$outdated" ]]; then
-        [[ "$BRIEF" == true ]] || print_success "herdr integrations current"
-    else
-        for name in $outdated; do fix="${fix:+$fix; }herdr integration install $name"; done
-        print_warning "herdr integrations outdated: ${outdated//$'\n'/ } (run: $fix)"
-        OPT_WARN=$((OPT_WARN + 1))
-    fi
-    kind="$(herdr_install_kind)"
-    if [[ "$kind" == brew ]]; then
-        print_warning "herdr is Homebrew's, which can't hand a running server over to a new binary (run: tuidev install --pack herdr or tuidev update --packages, which install the release binary)"
-        OPT_WARN=$((OPT_WARN + 1))
-    fi
-    status="$(herdr_bounded status 2>/dev/null)" || status=""
-    # --fix hands it over when that is safe (herdr_handoff_safe: the release
-    # binary, not inside a Herdr pane, no supervisor that would restart or
-    # stop it), then asks again.
-    if [[ "$status" == *"server_binary_stale: yes"* && "$FIX" == true && "$kind" == direct ]] && herdr_handoff_safe \
-        && run_fix herdr-handoff && [[ "$DRY_RUN" != true ]]; then
-        status="$(herdr_bounded status 2>/dev/null)" || status=""
-        [[ "$status" == *"server_binary_stale: yes"* ]] || print_success "herdr server handed over to the new binary (its panes kept running)"
-    fi
-    if [[ "$status" == *"server_binary_stale: yes"* ]]; then
-        hint="it picks up the new binary whenever it next starts"
-        if [[ "$kind" == direct ]]; then
-            if herdr_handoff_safe; then
-                hint="herdr update --handoff moves it live, panes and all; tuidev check --fix runs it; else $hint"
-                [[ "$FIX" != true || "$DRY_RUN" == true ]] || hint="herdr update --handoff did not move it (run herdr update --handoff to see why); else $hint"
-            else
-                hint="no herdr update --handoff: $REPLY; else $hint"
-            fi
-        fi
-        print_warning "herdr server runs an older binary than the client ($hint)"
-        OPT_WARN=$((OPT_WARN + 1))
-    fi
-    [[ "$kind" == direct ]] && herdr_cutover_hint
-    check_herdr_logs
-    return 0
-}
-
-# Herdr's logs (~/.config/herdr/herdr-{server,client}.log) grow for as long as
-# the server lives; 0.9.5 leaves no rotated siblings behind. The running server
-# holds its log open, so they are trimmed while it is stopped: the next time
-# it restarts anyway, never as a reason to restart it. HERDR_LOG_WARN_MB
-# (default 50) sets the bar.
-check_herdr_logs() {
-    local dir="${HERDR_CONFIG_DIR:-$HOME/.config/herdr}" limit f kb big=""
-    limit="${HERDR_LOG_WARN_MB:-50}"
-    [[ "$limit" =~ ^[0-9]+$ ]] || limit=50   # "50MB" or "abc" must not abort make check
-    limit=$(( 10#$limit * 1024 ))
-    for f in "$dir"/herdr-server.log "$dir"/herdr-client.log "$dir"/herdr.log; do
-        [[ -f "$f" ]] || continue
-        kb="$(du -k "$f" 2>/dev/null | awk '{ print $1 }')"
-        [[ "$kb" =~ ^[0-9]+$ ]] || continue
-        if (( kb > limit )); then big="${big:+$big, }${f##*/} $(( kb / 1024 ))M"; fi
-    done
-    [[ -n "$big" ]] || return 0
-    print_warning "herdr logs are large: $big (trim them the next time the server is stopped anyway, before it starts again: in $dir: for f in herdr*.log; do tail -n 2000 \"\$f\" > \"\$f.tmp\" && mv \"\$f.tmp\" \"\$f\"; done)"
-    OPT_WARN=$((OPT_WARN + 1))
 }
 
 # Probe: agents finds and loads its modules (when not, `agents --help` names
@@ -1139,7 +792,7 @@ _p() { P_STATUS="$1" P_DETAIL="${2:-}" P_FIX="${3:-}" P_ACTION="${4:-}"; }
 pack_active() { [[ "$RT_ACTIVE" == *" $1 "* ]]; }
 
 # rt_active_init — RT_ACTIVE: the packs the install recorded (the profile
-# file), never a forced --profile: --fix repairs only what was chosen here.
+# file), never a forced --bundle: --fix repairs only what was chosen here.
 # Empty without a recorded install. Once a run.
 rt_active_init() {
     local p
@@ -1199,13 +852,10 @@ report_row() {
 # runs), cli and notify (~/.local/bin/tuidev and notify.sh, as every install
 # writes them), prompt-sh (~/.local/bin/tuidev-sh, the prompt's shell link:
 # tuidev_install_prompt_shell), configs (what tuidev update --configs does:
-# fix_configs),
-# herdr-detect (tuidev's Herdr detection overrides against Herdr's remote
-# manifests), herdr-handoff (a stale Herdr server onto the new binary:
-# fix_herdr_handoff), systemd:UNIT (enable and start it), drop-gone and
-# record-jobs (the manifest), completions (group and other write off zsh
-# completion dirs of yours, never sudo; check_compaudit sets
-# COMPL_MINE_CMD). Under --dry-run each prints what it would do.
+# fix_configs), systemd:UNIT (enable and start it), drop-gone and record-jobs
+# (the manifest), completions (group and other write off zsh completion dirs
+# of yours, never sudo; check_compaudit sets COMPL_MINE_CMD). Under --dry-run
+# each prints what it would do.
 run_fix() {
     local a="$1" rest
     [[ "$FIX_DONE" != *" $a "* ]] || return 0
@@ -1218,8 +868,6 @@ run_fix() {
         notify)    fix_quiet "$TILDE/.local/bin/notify.sh, from these files" tuidev_install_notify "$REPO_DIR" ;;
         prompt-sh) fix_quiet "$TILDE/.local/bin/tuidev-sh, the prompt's shell link" tuidev_install_prompt_shell ;;
         configs)   fix_quiet "tuidev update --configs: these files' migrations and configs" fix_configs ;;
-        herdr-detect) fix_quiet "Herdr agent detection: tuidev's overrides against Herdr's remote manifests" fix_herdr_detect ;;
-        herdr-handoff) fix_quiet "herdr update --handoff: the running Herdr server onto the new binary, its panes kept" fix_herdr_handoff ;;
         systemd:*) print_step "--fix: start ${a#systemd:}"; run_cmd systemctl --user enable --now "${a#systemd:}" ;;
         drop-gone) print_step "--fix: drop the manifest records of files that are gone"; manifest_drop_gone ;;
         record-jobs) print_step "--fix: record tuidev's jobs in the manifest"; manifest_record_jobs ;;
@@ -1250,9 +898,8 @@ fix_cli() {
 # keeps it to tuidev's own lines: a copy of them outside a block, in a
 # file of yours, stays (update --configs offers to remove it).
 # TUIDEV_CONFIGS_ONLY=1 keeps it to configs: the packs it re-runs install no
-# package, download no release and run no sudo (pkg.sh, release.sh,
-# herdr_core.sh, brew.sh, reltree.sh, the cooling, fnm and tmux packs); the
-# version is still recorded.
+# package, download no release and run no sudo (pkg.sh, release.sh, brew.sh,
+# the cooling, fnm and tmux packs); the version is still recorded.
 fix_configs() {
     local rc=0 pending
     # A pending migration may install or download (it runs before the
@@ -1267,30 +914,6 @@ fix_configs() {
     TUIDEV_FROM_CHECK=1 TUIDEV_CONFIGS_ONLY=1 "${BASH:-bash}" "$REPO_DIR/scripts/update.sh" --configs --yes --no-check < /dev/null || rc=$?
     tuidev_update_lock >/dev/null 2>&1 \
         || print_warning "--fix: another tuidev update started meanwhile; the repairs after this one run without the lock"
-    return "$rc"
-}
-
-# fix_herdr_detect — the herdr pack's detection step (herdr_detection_sync),
-# with the release binary when there is one.
-fix_herdr_detect() {
-    local herdr
-    herdr="$(herdr_direct_path)"; [[ -x "$herdr" ]] || herdr=herdr
-    herdr_detection_sync "$herdr" "$REPO_DIR/configs/herdr/agent-detection"
-}
-
-# fix_herdr_handoff — herdr update --handoff, once herdr_handoff_safe says it
-# may run (the stale-server row offers it only then). With stdin closed
-# herdr answers its own "stop the old server?" with no: no server with
-# panes is ever stopped, and a handoff it can't do leaves the old one running.
-# It may install the latest herdr release first: that file is then checked
-# as tuidev update --packages checks one (herdr_verify_update).
-fix_herdr_handoff() {
-    local bin before rc=0
-    herdr_handoff_safe || { print_warning "no herdr update --handoff: $REPLY"; return 1; }
-    bin="$(herdr_direct_path)"
-    before="$(file_sha256 "$bin" 2>/dev/null)" || before=""
-    _herdr_timeout 600 "$bin" update --handoff < /dev/null || rc=$?
-    herdr_verify_update "$bin" "$before" || rc=1
     return "$rc"
 }
 
@@ -1319,10 +942,9 @@ fix_name() {
         _monitoring_agents) echo "agents command and modules" ;;
         _monitoring_sampler) echo "sampler" ;;
         _monitoring_memguard) echo "memory guard" ;;
-        _monitoring_link) echo "link watcher" ;;
         _monitoring_linux_units) echo "sampler and memory guard units" ;;
-        _herdr_core_launchagent|_herdr_core_systemd) echo "herdr-core job" ;;
         _core_install_secret) echo "secret command" ;;
+        secret_install) echo "secret command" ;;
         sandbox_install) echo "sbx and Seatbelt profiles" ;;
         *) echo "$1" ;;
     esac
@@ -1489,7 +1111,9 @@ bin_owner() {
         tuidev)          REPLY=cli ;;
         notify.sh)       REPLY=notify ;;
         agents|mcp-lazy) pack_active monitoring || return 1; REPLY=pack:monitoring:_monitoring_agents ;;
-        secret)          pack_active core || return 1; REPLY=pack:core:_core_install_secret ;;
+        secret)          if pack_active secret; then REPLY=pack:secret:secret_install
+                         elif pack_active core; then REPLY=pack:core:_core_install_secret
+                         else return 1; fi ;;
         sbx)             [[ "$TUIDEV_OS" == Darwin ]] && pack_active sandbox || return 1
                          REPLY=pack:sandbox:sandbox_install ;;
         *)               return 1 ;;
@@ -1826,13 +1450,13 @@ notifier_there() {
 # notifier.fail: epoch, exit status, the first line of its stderr and of
 # its stdout; a banner it posts since removes the file). A warning with
 # what it said: every banner is then osascript's (Script Editor's, a click
-# goes nowhere), or only the Herdr toast. Only the record is read: no
-# banner is posted to find out. A missing terminal-notifier is the
-# monitoring pack's line (check_packs), not this one.
+# goes nowhere). Only the record is read: no banner is posted to find out.
+# A missing terminal-notifier is the monitoring pack's line (check_packs),
+# not this one.
 # shellcheck disable=SC2329  # run through runtime_row
 probe_notifier() {
     local f="$TUIDEV_STATE_DIR/run/notifier.fail" ts="" rc="" err="" out="" now age said
-    local then="so a notification is osascript's banner, which a click can't take to the session, or the Herdr toast alone"
+    local then="so a notification is osascript's banner, which a click can't take to the session"
     _p none
     [[ "$TUIDEV_OS" == Darwin && -r "$f" ]] && notifier_there || return 0
     IFS=$'\t' read -r ts rc err out _ < "$f" || true
@@ -2065,10 +1689,10 @@ check_runtime() {
     done <<< "$RT_JOBS"
     check_jobs
     check_versions
-    if [[ "$PROFILE" == custom && "$TUIDEV_PROFILE_FOUND" == true && "$TUIDEV_PACK_CORE" == false ]]; then
-        check_na "prompt/starship/tuidev-sh probes" "core pack not installed (non-core install)"
-    else
+    if pack_active core; then
         check_prompt
+    else
+        check_na "prompt/starship/tuidev-sh probes" "core pack not installed"
     fi
     check_hooks
     check_notifier
@@ -2089,96 +1713,58 @@ fix_begin() {
 # Orchestration
 # ---------------------------------------------------------------------------
 
-show_profile_banner() {
+show_banner() {
     [[ "$BRIEF" == true ]] && return 0
-    print_header "Health check — profile: $PROFILE"
+    print_header "Health check — $LABEL"
     print_info "Platform: $(uname -s) $(uname -r)"
     if $TUIDEV_PROFILE_FOUND; then
         print_info "Manifest: $TUIDEV_PROFILE_FILE_DEFAULT"
         [[ -n "$TUIDEV_PROFILE_INSTALLED_AT" ]] && print_info "Installed at: $TUIDEV_PROFILE_INSTALLED_AT"
         [[ -n "$TUIDEV_PROFILE_REPO" ]]         && print_info "Repo: $TUIDEV_PROFILE_REPO"
     else
-        print_info "Manifest: (not found; using platform defaults)"
+        print_info "Manifest: (not found; checking base runtime)"
     fi
     if [[ -f "$TUIDEV_ENV_FILE_DEFAULT" ]]; then
         print_info "Env file: $TUIDEV_ENV_FILE_DEFAULT"
     fi
 }
 
-# check_group NAME FN [LEVEL] — run a built-in group's probes, unless this
-# machine's install left NAME out (`--without NAME`, recorded as
-# excluded_packs): then one line says so and nothing is required of it.
-check_group() {
-    local name="$1" fn="$2"
-    shift 2
-    if tuidev_is_excluded "$name"; then
-        print_info "$name: excluded on this machine (--without $name); not checked"
-        return 0
-    fi
-    # A group the profile does not require and the install never chose: its
-    # tools being absent is how it should be, not a warning per tool.
-    if [[ "${1:-optional}" != required ]] && ! in_install "$name"; then
-        case "$name:$TUIDEV_OS" in
-            sandbox:Darwin|ui:Darwin|remote:*|extras:*) check_na "$name" "not part of this install: tuidev install --$name adds it" ;;
-            *) check_na "$name" "macOS only" ;;
-        esac
-        return 0
-    fi
-    "$fn" "$@"
-}
-
-# in_install NAME — the recorded install has the built-in group NAME. With
-# no install recorded, every group counts as in it.
-in_install() {
-    $TUIDEV_PROFILE_FOUND || return 0
-    case "$1" in
-        remote)  $TUIDEV_PACK_REMOTE ;;
-        sandbox) $TUIDEV_PACK_SANDBOX ;;
-        ui)      $TUIDEV_PACK_UI ;;
-        extras)  $TUIDEV_PACK_EXTRAS ;;
-        *)       return 0 ;;
-    esac
-}
-
 run_checks() {
-    local non_core=false
-    if [[ "$PROFILE" == custom && "$TUIDEV_PROFILE_FOUND" == true && "$TUIDEV_PACK_CORE" == false ]]; then
-        non_core=true
-    fi
-
-    if [[ "$non_core" == true ]]; then
-        check_runtime_base
-    else
-        # Core is always required.
+    if _has_active_pack core; then
         check_core
+    else
+        check_runtime_base
     fi
 
-    # Remote: required only in the `remote` profile, optional elsewhere.
-    case "$PROFILE" in
-        remote)  check_group remote check_remote required ;;
-        *)       check_group remote check_remote optional ;;
-    esac
-
-    # Sandbox: required in desktop, full and remote (macOS only); optional in minimal.
-    case "$PROFILE" in
-        desktop|full|remote) check_group sandbox check_sandbox required ;;
-        *)              check_group sandbox check_sandbox optional ;;
-    esac
-
-    # UI: required in desktop and full (macOS only); skipped entirely on Linux.
-    case "$PROFILE" in
-        desktop|full) check_group ui check_ui required ;;
-        *)       check_group ui check_ui optional ;;
-    esac
-
-    # Extras + packs are never required (excluded packs are not listed).
-    check_group extras check_extras
-    check_packs
-    if [[ "$non_core" == true ]]; then
-        check_na "shell startup clash/compinit probes" "core pack not installed (non-core install)"
+    if _has_active_pack remote; then
+        check_remote required
     else
+        check_na "remote" "not part of this install: tuidev install --pack remote adds it"
+    fi
+
+    if _has_active_pack sandbox; then
+        check_sandbox required
+    elif [[ "$TUIDEV_OS" == "Darwin" ]]; then
+        check_na "sandbox" "not part of this install: tuidev install --pack sandbox adds it"
+    else
+        check_na "sandbox" "macOS only"
+    fi
+
+    if _has_active_pack ui; then
+        check_ui required
+    elif [[ "$TUIDEV_OS" == "Darwin" ]]; then
+        check_na "ui" "not part of this install: tuidev install --pack ui adds it"
+    else
+        check_na "ui" "macOS only"
+    fi
+
+    check_packs
+
+    if _has_active_pack core; then
         check_shell_clashes
         check_zshrc_compinit
+    else
+        check_na "shell startup clash/compinit probes" "core pack not installed"
     fi
     check_power
     check_runtime
@@ -2194,12 +1780,12 @@ print_summary() {
     echo
 
     if [[ $REQ_FAIL -eq 0 && $RUN_FAIL -eq 0 ]]; then
-        printf '%bAll required and runtime checks passed for profile: %s%b\n' "$GREEN" "$PROFILE" "$NC"
+        printf '%bAll required and runtime checks passed (%s)%b\n' "$GREEN" "$LABEL" "$NC"
         return 0
     fi
     if [[ $REQ_FAIL -gt 0 ]]; then
-        printf '%b%d required check(s) failed for profile: %s%b\n' "$RED" "$REQ_FAIL" "$PROFILE" "$NC"
-        printf '%bRun the installer for this profile or install the missing tools.%b\n' "$YELLOW" "$NC"
+        printf '%b%d required check(s) failed (%s)%b\n' "$RED" "$REQ_FAIL" "$LABEL" "$NC"
+        printf '%bRun the installer for the missing packs or install the missing tools.%b\n' "$YELLOW" "$NC"
     fi
     if [[ $RUN_FAIL -gt 0 ]]; then
         printf '%b%d runtime check(s) failed%b\n' "$RED" "$RUN_FAIL" "$NC"
@@ -2215,9 +1801,9 @@ print_summary() {
 }
 
 main() {
-    resolve_profile
+    resolve_bundle
     fix_begin
-    show_profile_banner
+    show_banner
     run_checks
     if print_summary; then
         exit 0

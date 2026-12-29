@@ -5,12 +5,12 @@
 # Run `make` with no args to see the help.
 
 .PHONY: help \
-        install install-minimal install-desktop install-remote install-full install-dry \
+        install install-care install-guard install-server install-shell install-dry \
         uninstall \
         update update-check update-packages update-configs update-migrations update-all \
         update-security perf perf-fix spotlight spotlight-fix disk disk-fix disk-agent mem tune \
         test test-core test-ui test-all test-lib \
-        check check-minimal check-desktop check-remote check-full \
+        check \
         lint validate-configs validate check-links check-paths \
         sbx-test sandbox-up sandbox-down \
         adopt fix-completions clean \
@@ -44,23 +44,23 @@ help: ## Show this help message
 # Install
 # ----------------------------------------------------------------------------
 
-install: ## Interactive install (defaults to desktop on macOS, minimal on Linux)
+install: ## Interactive install (defaults to care on macOS, server on Linux)
 	@./install.sh
 
-install-minimal: ## Install the minimal profile (core only)
-	@./install.sh --profile minimal
+install-care: ## Install the care bundle (monitoring + cooling)
+	@./install.sh --bundle care
 
-install-desktop: ## Install the desktop profile (core + ui + sandbox)
-	@./install.sh --profile desktop
+install-guard: ## Install the guard bundle (sandbox + secret + ai-clis + release-age + ci)
+	@./install.sh --bundle guard
 
-install-remote: ## Install the remote profile (core + remote + sandbox + tmux pack)
-	@./install.sh --profile remote
+install-server: ## Install the server bundle (remote + sandbox + tmux + monitoring)
+	@./install.sh --bundle server
 
-install-full: ## Install the full profile (complete agent workstation)
-	@./install.sh --profile full
+install-shell: ## Install the shell bundle (core + ui + fnm)
+	@./install.sh --bundle shell
 
-install-dry: ## Preview install for a profile (PROFILE=desktop make install-dry)
-	@./install.sh --dry-run --profile $(if $(PROFILE),$(PROFILE),desktop)
+install-dry: ## Preview install for a bundle (BUNDLE=care make install-dry)
+	@./install.sh --dry-run --bundle $(if $(BUNDLE),$(BUNDLE),care)
 
 uninstall: ## Run the uninstaller
 	@./uninstall.sh
@@ -69,13 +69,13 @@ uninstall: ## Run the uninstaller
 # Update
 # ----------------------------------------------------------------------------
 
-update: ## Update everything interactively (profile-aware)
+update: ## Update everything interactively (bundle/pack-aware)
 	@./scripts/update.sh
 
 update-check: ## Preview available updates (no changes)
 	@./scripts/update.sh --check
 
-update-packages: ## Update packages (brew, apt, dnf, pacman) for the installed profile only
+update-packages: ## Update packages (brew, apt, dnf, pacman) for active packs only
 	@./scripts/update.sh --packages
 
 update-configs: ## Re-apply managed blocks and pack-owned configs
@@ -142,20 +142,8 @@ test-all: ## Run all tags including ui
 test-lib: ## Run the scripts/lib unit-test harnesses
 	@./scripts/test_lib.sh
 
-check: ## Health check for the active profile
+check: ## Health check for the active install
 	@./scripts/health_check.sh
-
-check-minimal: ## Health check against the minimal profile
-	@./scripts/health_check.sh --profile minimal
-
-check-desktop: ## Health check against the desktop profile
-	@./scripts/health_check.sh --profile desktop
-
-check-remote: ## Health check against the remote profile
-	@./scripts/health_check.sh --profile remote
-
-check-full: ## Health check against the full profile
-	@./scripts/health_check.sh --profile full
 
 # ----------------------------------------------------------------------------
 # Lint + validate
@@ -163,10 +151,9 @@ check-full: ## Health check against the full profile
 
 # One file list for `make lint` and CI.
 SHELL_FILES := install.sh uninstall.sh scripts/*.sh scripts/lib/*.sh \
-               scripts/install/*.sh scripts/install/packs/*.sh \
+               scripts/install/packs/*.sh \
                scripts/migrations/*.sh get.sh bin/tuidev bin/sbx bin/secret bin/agents lib/agents/*.sh configs/swiftbar/*.sh \
-               configs/herdr/plugins/*/*.sh \
-               docs/assets/tapes/*.sh docs/assets/tapes/herdr/*.sh docs/assets/tapes/bin/agents docs/assets/tapes/offline/curl
+               docs/assets/tapes/*.sh docs/assets/tapes/bin/agents docs/assets/tapes/offline/curl
 
 lint: ## Shellcheck every shell script (install, scripts, libs, packs, migrations, sbx)
 	@command -v shellcheck >/dev/null 2>&1 || { echo "shellcheck not found. brew install shellcheck"; exit 1; }
@@ -189,7 +176,7 @@ validate: validate-configs ## Alias for validate-configs
 # ----------------------------------------------------------------------------
 
 sbx-test: ## Smoke-test the Seatbelt wrapper: deny ~/.ssh, allow project
-	@command -v sbx >/dev/null 2>&1 || { echo "sbx not installed. Run make install-desktop or ./install.sh --sandbox"; exit 1; }
+	@command -v sbx >/dev/null 2>&1 || { echo "sbx not installed. Run make install-guard or ./install.sh --pack sandbox"; exit 1; }
 	@echo -e "${BLUE}sbx smoke test${NC}"
 	@echo -e "1. ${YELLOW}sbx -- ls $$PWD${NC}  (should succeed)"
 	@sbx -- ls $$PWD >/dev/null 2>&1 && echo -e "   ${GREEN}PASS${NC}" || echo -e "   ${RED}FAIL${NC}"

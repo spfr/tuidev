@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# tuidev - Update Script (profile-aware, macOS and Linux)
+# tuidev - Update Script (bundle/pack-aware, macOS and Linux)
 # ============================================================================
 # Reads the installer-written profile ($TUIDEV_STATE_DIR/profile, normally
 # ~/.config/tuidev/profile) and scopes updates (brew or apt/dnf/pacman packages, managed config
@@ -10,7 +10,7 @@
 # Usage:
 #   ./scripts/update.sh                    # interactive menu
 #   ./scripts/update.sh --check            # preview only
-#   ./scripts/update.sh --packages         # upgrade packages for active packs (and herdr, herdr-core)
+#   ./scripts/update.sh --packages         # upgrade packages for active packs
 #   ./scripts/update.sh --configs          # re-apply managed blocks + pack configs
 #   ./scripts/update.sh --migrations       # run pending one-shot migrations
 #   ./scripts/update.sh --repo             # git pull the repo
@@ -46,14 +46,8 @@ REPO_DIR="$(dirname "$SCRIPT_DIR")"
 . "$SCRIPT_DIR/lib/gitconfig.sh"
 # shellcheck source=lib/pkg.sh disable=SC1091
 . "$SCRIPT_DIR/lib/pkg.sh"
-# shellcheck source=lib/herdr.sh disable=SC1091
-. "$SCRIPT_DIR/lib/herdr.sh"
-# shellcheck source=lib/herdr_core.sh disable=SC1091
-. "$SCRIPT_DIR/lib/herdr_core.sh"
 # shellcheck source=lib/fnm.sh disable=SC1091
 . "$SCRIPT_DIR/lib/fnm.sh"
-# shellcheck source=lib/uv.sh disable=SC1091
-. "$SCRIPT_DIR/lib/uv.sh"
 # shellcheck source=lib/perf.sh disable=SC1091
 . "$SCRIPT_DIR/lib/perf.sh"
 # shellcheck source=lib/version.sh disable=SC1091
@@ -89,9 +83,7 @@ run on its own opens a menu of these modes.
 
 Modes (pick one):
   --check             Preview outdated packages and config drift; mutate nothing
-  --packages          upgrade packages (brew, apt, dnf, pacman) of active packs,
-                      and Herdr's release binary (herdr update --handoff),
-                      and the herdr-core tuidev installed (herdr-core update)
+  --packages          upgrade packages (brew, apt, dnf, pacman) of active packs
   --configs           Re-apply repo managed blocks and pack-owned configs
                       (runs pending migrations first)
   --migrations        Run pending one-shot migrations only
@@ -148,17 +140,14 @@ confirm() {
 
 # ----------------------------------------------------------------------------
 # Profile manifest — scripts/lib/profile.sh owns the parsing and the
-# TUIDEV_PACK_* / TUIDEV_EXTRA_PACKS globals; tuidev_active_packs lists them.
+# TUIDEV_BUNDLES / TUIDEV_PACKS globals; tuidev_active_packs lists them.
 # ----------------------------------------------------------------------------
 
 # (Re)read the profile. Called again after migrations, which may edit it.
-# shellcheck disable=SC2034  # profile.sh globals, read by tuidev_active_packs
 load_profile() {
     if ! load_tuidev_profile; then
         print_warning "tuidev profile manifest not found at $TUIDEV_PROFILE_FILE_DEFAULT"
-        print_info   "Treating as legacy install — every built-in pack counts as active."
-        TUIDEV_PACK_CORE=true; TUIDEV_PACK_REMOTE=true; TUIDEV_PACK_SANDBOX=true
-        TUIDEV_PACK_UI=true;   TUIDEV_PACK_EXTRAS=true
+        print_info   "No active packs recorded; existing managed blocks will still be checked."
     fi
 
     # The env file carries TUIDEV_REPO for the repo-sync step.
@@ -193,27 +182,19 @@ MANAGED_BLOCKS=(
     "$HOME/.zshrc|$REPO_DIR/configs/zsh/.zshrc|tuidev-zshrc"
     "$HOME/.config/starship.toml|$REPO_DIR/configs/starship/starship.toml|tuidev-starship"
     "$HOME/.config/tmux/tmux.conf|$REPO_DIR/configs/tmux/tmux.conf|tuidev-tmux"
-    "$HOME/.config/herdr/config.toml|$REPO_DIR/configs/herdr/keys.toml|tuidev-keys"
-    "$HOME/.config/herdr/config.toml|$REPO_DIR/configs/herdr/sidebar.toml|tuidev-sidebar"
 )
 
-# tmux.conf belongs to --pack tmux: check (and re-apply) its block only where
-# that pack is active or the block is already in the file, so an update never
-# creates a tmux.conf on a machine without the pack.
-# The Herdr keys block names the tuidev.link plugin's actions, so only
-# --pack herdr, which links that plugin first, ever creates it: an update
-# refreshes it where it already is. So does the sidebar block, which the pack
-# adds only while your config has no [ui.sidebar.spaces] or [ui.sidebar.agents]
-# of its own (an update never rewrites its block beside either: a duplicate table).
+# Refresh managed blocks only where their owning pack is active or the block
+# is already in the file, so an update never creates files for uninstalled packs.
 managed_block_applies() {
     local dest="$1" id="$2"
     case "$id" in
         tuidev-zshrc|tuidev-starship)
-            grep -qx core <<<"$(tuidev_active_packs)" && return 0 ;;
-        tuidev-tmux) grep -qx tmux <<<"$(tuidev_active_packs)" && return 0 ;;
-        tuidev-keys) ;;
-        tuidev-sidebar) ! herdr_has_own_sidebar "$dest" || return 1 ;;
-        *)           return 0 ;;
+            tuidev_has_pack core && return 0 ;;
+        tuidev-tmux)
+            tuidev_has_pack tmux && return 0 ;;
+        *)
+            return 0 ;;
     esac
     [[ -f "$dest" ]] && grep -qxF "$(tuidev_block_begin "$id")" "$dest" 2>/dev/null
 }
@@ -298,7 +279,7 @@ DRIFT_DUPLICATE=()
 _adopt_cmd() {
     case "$1" in
         tuidev-tmux) echo "tuidev install --pack tmux" ;;
-        *)           echo "tuidev install --core" ;;
+        *)           echo "tuidev install --pack core" ;;
     esac
 }
 
@@ -592,102 +573,6 @@ report_apple_container() {
     print_info 'upgrade from a real terminal (needs sudo): container system stop && update-container.sh, then "$(tuidev home)/scripts/container.sh" up'
 }
 
-# Herdr updates itself (scripts/lib/herdr.sh): the release binary gets
-# `herdr update`, with --handoff while a server runs and no supervisor would
-# fight it; a server a systemd user unit runs is handed over by the unit's own
-# reload instead, after the release binary is put in place; never brew. A Homebrew herdr (HERDR_FORMULAE is gone) is switched
-# to the release binary, retried on every run until that succeeds.
-report_herdr_update() {
-    case " $(tuidev_active_packs | tr '\n' ' ') " in *" herdr "*) ;; *) return 0 ;; esac
-    local kind ver
-    kind="$(herdr_install_kind)"
-    echo ""
-    case "$kind" in
-        direct)
-            ver="$("$(herdr_direct_path)" --version 2>/dev/null | awk '{ print $2 }')" || ver=""
-            echo -e "  ${BOLD}herdr${NC} (${ver:-unknown}, release binary, updates itself):"
-            if [[ "$MODE" == "check" ]]; then
-                if [[ -n "$(herdr_systemd_units)" ]]; then
-                    print_info "--packages installs the new release, then runs systemctl --user reload for each herdr unit whose reload hands over (never herdr update --handoff)"
-                else
-                    print_info "--packages runs herdr update (--handoff while a server runs: its panes keep running)"
-                fi
-                return 0
-            fi
-            confirm "Update herdr?" || return 0
-            herdr_self_update
-            _herdr_after_update ;;
-        brew)
-            echo -e "  ${BOLD}herdr${NC} (Homebrew, which can't update itself or hand a running server over):"
-            if [[ "$MODE" == "check" ]]; then
-                print_info "--packages installs the release binary in $(herdr_direct_path) in its place"
-                return 0
-            fi
-            confirm "Switch herdr to its release binary?" || return 0
-            tuidev_manifest_enable
-            herdr_switch_to_direct \
-                || print_warning "herdr: the release binary is not installed yet; tuidev update --packages (or tuidev install --pack herdr) tries again"
-            tuidev_manifest_disable
-            [[ "$(herdr_install_kind)" != direct ]] || _herdr_after_update ;;
-        other)
-            echo -e "  ${BOLD}herdr${NC} ($(command -v herdr), installed another way): update it the way it was installed" ;;
-        none)
-            echo -e "  ${BOLD}herdr${NC}: not installed (tuidev install --pack herdr)" ;;
-    esac
-}
-
-# herdr-core updates itself too (scripts/lib/herdr_core.sh): a release
-# install in ~/.local/bin (tuidev's, or one Herdr's installer or app put
-# there) gets `herdr-core update`, which swaps the binary and restarts a
-# running core with its terminals kept. One from elsewhere is left to what
-# installed it.
-report_herdr_core_update() {
-    case " $(tuidev_active_packs | tr '\n' ' ') " in *" herdr-core "*) ;; *) return 0 ;; esac
-    local kind ver
-    kind="$(herdr_core_install_kind)"
-    ver="$(herdr_core_version "$(herdr_core_path)")" || ver=""
-    echo ""
-    case "$kind" in
-        tuidev|release)
-            # A release install in ~/.local/bin updates itself the same way
-            # whoever put it there (tuidev, Herdr's installer or its app), as
-            # herdr's direct kind does.
-            # tuidev can't tell Herdr's Linux binary from one built and
-            # copied in by hand, so the question says what goes in its place.
-            local from="installed by tuidev" ask="Update herdr-core?"
-            if [[ "$kind" == release ]]; then
-                from="not installed by tuidev: Herdr's installer or app"
-                ask="Update herdr-core (Herdr's latest release replaces $(herdr_core_path))?"
-            fi
-            echo -e "  ${BOLD}herdr-core${NC} (${ver:-unknown}, ${from}, updates itself):"
-            if [[ "$MODE" == "check" ]]; then
-                print_info "--packages runs herdr-core update (a running core restarts; its terminals keep running)"
-                return 0
-            fi
-            confirm "$ask" || return 0
-            herdr_core_self_update ;;
-        other)
-            echo -e "  ${BOLD}herdr-core${NC} ($(command -v herdr-core 2>/dev/null || herdr_core_path), installed another way): update it the way it was installed" ;;
-        none)
-            echo -e "  ${BOLD}herdr-core${NC}: not installed (tuidev install --pack herdr-core)" ;;
-    esac
-}
-
-# _herdr_after_update — herdr itself changed (or was asked to): a server
-# still on the old binary is named with what moves it (never touched here),
-# and since a new server may fetch newer agent manifests, it fetches them
-# now and tuidev's detection overrides follow them (the herdr pack's step).
-_herdr_after_update() {
-    local herdr
-    [[ "$DRY_RUN" != true ]] || return 0
-    herdr="$(herdr_direct_path)"; [[ -x "$herdr" ]] || return 0
-    herdr_stale_server_note
-    herdr_refresh_manifests "$herdr" || true
-    tuidev_manifest_enable
-    herdr_detection_sync "$herdr" "$REPO_DIR/configs/herdr/agent-detection"
-    tuidev_manifest_disable
-}
-
 # Node through fnm: brew upgrades fnm (FNM_FORMULAE), never the Node versions
 # it installed, so security releases never reached them. Install the newest
 # patch of each installed major and move the default along within its major;
@@ -743,72 +628,13 @@ _node_default_follow() {
     fi
 }
 
-# uv and the Pythons it manages (scripts/lib/uv.sh). Homebrew's uv is the
-# extras pack's formula; the standalone installer's updates itself. Its
-# Pythons move to their minor's latest patch after uv itself, which is what
-# learns of new builds. Runs whenever uv is installed.
-report_uv_update() {
-    local kind self stale count managed have latest updated=false
-    kind="$(uv_install_kind)"
-    [[ "$kind" == none ]] && return 0
-    echo ""
-    case "$kind" in
-        standalone)
-            if ! self="$(uv_self_check)"; then
-                echo -e "  ${BOLD}uv${NC} (standalone, status unknown):"
-                print_warning "uv self update --dry-run failed (no network, or GitHub's rate limit: set UV_GITHUB_TOKEN)"
-                PKG_UNKNOWN=$((PKG_UNKNOWN + 1))
-            elif [[ -n "$self" ]]; then
-                echo -e "  ${BOLD}uv${NC} (standalone, updates itself):"
-                read -r have latest <<<"$self"
-                printf "    ${CYAN}•${NC} uv %s → %s\n" "$have" "$latest"
-                PKG_OUTDATED_TOTAL=$((PKG_OUTDATED_TOTAL + 1))
-                if [[ "$MODE" != "check" ]] && confirm "Update uv?"; then
-                    if run_cmd uv self update; then updated=true; else print_warning "uv self update failed"; fi
-                fi
-            else
-                echo -e "  ${BOLD}uv${NC} (standalone):"
-                print_success "up to date"
-            fi ;;
-        brew)  echo -e "  ${BOLD}uv${NC} (Homebrew): upgraded with the extras pack's formulae" ;;
-        other) echo -e "  ${BOLD}uv${NC} ($(command -v uv), installed another way): update it the way it was installed" ;;
-    esac
-
-    managed="$(uv_python_managed)"
-    [[ -n "$managed" ]] || return 0
-    if ! stale="$(uv_python_stale)"; then
-        print_warning "uv python list failed; managed Pythons not checked"
-        PKG_UNKNOWN=$((PKG_UNKNOWN + 1))
-        return 0
-    fi
-    count=0
-    [[ -n "$stale" ]] && count="$(printf '%s\n' "$stale" | wc -l | tr -d ' ')"
-    echo -e "  ${BOLD}uv-managed Python${NC} (${count} behind, as far as this uv knows):"
-    if [[ -n "$stale" ]]; then
-        while read -r have latest; do
-            printf "    ${CYAN}•${NC} %s → %s\n" "$have" "$latest"
-        done <<<"$stale"
-        PKG_OUTDATED_TOTAL=$((PKG_OUTDATED_TOTAL + count))
-    else
-        print_success "every installed minor is on its latest patch"
-    fi
-    [[ "$MODE" == "check" ]] && return 0
-    # A uv just updated may know newer builds than the list above.
-    [[ -n "$stale" || "$updated" == true ]] || return 0
-    confirm "Upgrade uv-managed Pythons to their latest patch?" || return 0
-    run_cmd uv python upgrade || print_warning "uv python upgrade failed"
-}
-
 run_packages_mode() {
     print_section "Checking pack-scoped package updates"
 
     local mgr
     if ! mgr="$(pkg_manager)"; then
         print_warning "no supported package manager (brew, apt-get, dnf, pacman) — skipping package updates"
-        report_herdr_update
-        report_herdr_core_update
         report_node_update
-        report_uv_update
         return 0
     fi
 
@@ -824,8 +650,6 @@ run_packages_mode() {
     PKG_UNKNOWN=0
     NATIVE_OUTDATED=()
 
-    # Built-in and extra packs are reported the same way, so fnm's
-    # FNM_FORMULAE and hunk's HUNK_FORMULAE are tracked just like core's.
     local pack any_pack=false
     for pack in $(tuidev_active_packs); do
         any_pack=true
@@ -838,10 +662,7 @@ run_packages_mode() {
     fi
 
     report_apple_container
-    report_herdr_update
-    report_herdr_core_update
     report_node_update
-    report_uv_update
 
     if [[ "$MODE" != "check" && ${#NATIVE_OUTDATED[@]} -gt 0 ]]; then
         echo ""
@@ -988,12 +809,12 @@ run_configs_mode() {
     # warns and goes on: under set -e a failed step here would end the run
     # before the version below is recorded, and tuidev check would then say
     # the configs applied are the previous release's.
-    if grep -qx core <<<"$(tuidev_active_packs)"; then
+    if tuidev_has_pack core; then
         tuidev_git_defaults || print_warning "git defaults not set (continuing)"
     fi
     # So is the hooks' notify.sh (install.sh writes it outside any pack).
     tuidev_install_notify "$REPO_DIR" || print_warning "$HOME/.local/bin/notify.sh not installed (continuing; tuidev check --fix tries again)"
-    if grep -qx core <<<"$(tuidev_active_packs)"; then
+    if tuidev_has_pack core; then
         # And the prompt's shell link, pointed at dash where there is one now.
         tuidev_install_prompt_shell || print_warning "$HOME/.local/bin/tuidev-sh not linked (continuing; the prompt's pin marks run in sh)"
     fi
@@ -1241,7 +1062,7 @@ check_ssh_perms() {
 }
 
 check_seatbelt_drift() {
-    # Paths must match scripts/install/sandbox.sh: installed to
+    # Paths must match scripts/install/packs/sandbox.sh: installed to
     # $TUIDEV_STATE_DIR/sandbox/ from configs/sandbox/profiles/*.sb.
     local sb_src="$REPO_DIR/configs/sandbox/profiles"
     local sb_dest="$TUIDEV_STATE_DIR/sandbox"
@@ -1358,93 +1179,11 @@ take_update_lock() {
     trap _update_exit EXIT
 }
 
-# Packs newly added to the user's profile in a newer release. Where the
-# recorded profile is full, which is every pack tuidev ships, --self and
-# --all install them (install_new_packs), saying which; packs this machine
-# left out with --without are not among them. --check and --dry-run only
-# say so. Any other profile gets the exact command to add them.
-check_profile_new_packs() {
-    local missing
-    missing="$(tuidev_profile_missing_packs | tr '\n' ' ')"
-    missing="${missing% }"
-    [[ -n "$missing" ]] || return 0
-    print_section "New packs in profile '${TUIDEV_PROFILE_NAME}'"
-    if [[ "$TUIDEV_PROFILE_NAME" == full ]]; then
-        if [[ "$MODE" == check ]]; then
-            print_info "Added to 'full' since your install: $missing. tuidev update installs them (packs you left out with --without stay out)."
-        else
-            print_info "Added to 'full' since your install: $missing. Installing them now (packs you left out with --without stay out)."
-            # shellcheck disable=SC2086  # a word list on purpose
-            install_new_packs $missing
-        fi
-        return 0
-    fi
-    print_info "Added to '${TUIDEV_PROFILE_NAME}' since your install: $missing"
-    # Name each pack: a pack-only install adds exactly these and leaves the
-    # packs this machine excluded (--without) alone.
-    local p flags=""
-    for p in $missing; do
-        case "$p" in
-            core|remote|sandbox|ui|extras) flags="$flags --$p" ;;
-            *)                             flags="$flags --pack $p" ;;
-        esac
-    done
-    print_info "Add them anytime: tuidev install$flags"
-}
-
-# install_new_packs PACK... — each as an install of it runs it (its
-# entrypoint, what it writes in the manifest), in the order given
-# (TUIDEV_FULL_PACKS': monitoring before herdr-core, whose job runs agents),
-# then recorded in the profile: extra_packs, or its group's line for a
-# built-in one. Each warns and goes on.
-install_new_packs() {
-    local p
-    tuidev_manifest_enable
-    for p in "$@"; do
-        if ! pack_script "$p" >/dev/null; then
-            print_warning "pack '$p' is not in these files; skipping"
-            continue
-        fi
-        if [[ "$DRY_RUN" == true ]]; then
-            echo -e "${YELLOW}  [DRY RUN]${NC} $(pack_entrypoint "$p") (pack=$p), then $p recorded in $TUIDEV_PROFILE_FILE_DEFAULT"
-            continue
-        fi
-        print_step "installing the new pack: $p"
-        _pack_reapply "$p" || print_warning "pack $p reported an error (continuing)"
-        tuidev_manifest_record pack "$p" || true
-        _profile_record_pack "$p" \
-            || print_warning "could not record $p in $TUIDEV_PROFILE_FILE_DEFAULT (continuing; the next update offers it again)"
-    done
-    tuidev_manifest_disable
-    load_profile >/dev/null
-}
-
-# _profile_record_pack PACK — PACK in the profile, its other lines kept.
-# shellcheck disable=SC2034  # profile.sh globals, read by tuidev_profile_write
-_profile_record_pack() {
-    local rc=0
-    case "$1" in
-        core|remote|sandbox|ui|extras)
-            load_tuidev_profile || return 1
-            case "$1" in
-                core)    TUIDEV_PACK_CORE=true ;;
-                remote)  TUIDEV_PACK_REMOTE=true ;;
-                sandbox) TUIDEV_PACK_SANDBOX=true ;;
-                ui)      TUIDEV_PACK_UI=true ;;
-                extras)  TUIDEV_PACK_EXTRAS=true ;;
-            esac
-            tuidev_profile_write ;;
-        *)  tuidev_profile_add_pack "$1" || rc=$?
-            [[ $rc -le 1 ]] ;;   # 1: it was recorded already
-    esac
-}
-
-# Brief post-update health verification for real updates on a valid recorded
-# profile. Non-fatal so optional/runtime warnings never fail `tuidev update`.
+# Brief post-update health verification for real updates on a recorded install.
+# Non-fatal so optional/runtime warnings never fail `tuidev update`.
 run_post_update_check() {
     [[ "$DRY_RUN" != true && "$NO_CHECK" != true ]] || return 0
     [[ "$TUIDEV_PROFILE_FOUND" == true ]] || return 0
-    [[ "$TUIDEV_PROFILE_NAME" == custom ]] || tuidev_is_valid_profile "$TUIDEV_PROFILE_NAME" || return 0
     [[ -x "$REPO_DIR/scripts/health_check.sh" ]] || return 0
     print_section "Health check (brief)"
     "$REPO_DIR/scripts/health_check.sh" --brief || true
@@ -1459,7 +1198,6 @@ run_mode() {
             run_migrations_mode
             run_configs_mode
             run_repo_mode
-            check_profile_new_packs
             run_perf_mode report
             ;;
         packages)      run_packages_mode ;;
@@ -1470,7 +1208,6 @@ run_mode() {
             run_repo_mode          # first, as in --all
             run_migrations_mode
             run_configs_mode
-            check_profile_new_packs
             run_post_update_check
             ;;
         security)      run_security_mode ;;
@@ -1480,7 +1217,6 @@ run_mode() {
             run_packages_mode
             run_migrations_mode
             run_configs_mode
-            check_profile_new_packs
             run_perf_mode report
             run_post_update_check
             ;;
@@ -1501,7 +1237,7 @@ echo -e "  ${BLUE}Date:${NC}    $(date '+%Y-%m-%d %H:%M:%S')"
 load_profile
 
 if $TUIDEV_PROFILE_FOUND; then
-    echo -e "  ${BLUE}Profile:${NC} ${TUIDEV_PROFILE_NAME:-?}"
+    [[ -z "${TUIDEV_BUNDLES:-}" ]] || echo -e "  ${BLUE}Bundles:${NC} $TUIDEV_BUNDLES"
     echo -e "  ${BLUE}Packs:${NC}   $(tuidev_active_packs | paste -sd, -)"
 fi
 

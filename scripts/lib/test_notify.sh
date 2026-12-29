@@ -3,13 +3,11 @@
 # hooks (and, opt-in, Codex) call.
 # Run: bash scripts/lib/test_notify.sh  -> exit 0 on pass.
 #
-# Stub uname, terminal-notifier, osascript, agents, herdr, tmux, notify-send,
-# curl, ioreg and lsappinfo on PATH record their arguments, one per line:
-# nothing is shown, and this Mac's own lock, idle time, front app and Herdr
-# focus never reach a test (ioreg and lsappinfo say "away" unless a test
-# sets them). Timing checks bound a hang with a wide margin (a stub that
-# hangs for a minute must be cut off well before), never how fast a run
-# is: a loaded machine can take seconds to start a process.
+# Stub uname, terminal-notifier, osascript, agents, tmux, notify-send and curl
+# on PATH record their arguments, one per line: nothing is shown. Timing
+# checks bound a hang with a wide margin (a stub that hangs for a minute must
+# be cut off well before), never how fast a run is: a loaded machine can take
+# seconds to start a process.
 # The timeout and escaping helpers notify.sh shares with lib/agents (it
 # stands alone, so it carries its own copies) are run side by side. The last
 # test runs the real agents under a fake claude process; it is skipped where
@@ -32,19 +30,14 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$tmp/bin" "$tmp/log" "$tmp/home"
 # Only what a test sets reaches notify.sh (run passes these through).
-unset TMUX HERDR_ENV SSH_CONNECTION NTFY_URL TN TN_FAIL TN_HANG TN_RC TN_OUT TN_ERR AGENTS_OUT STUB_UNAME \
-    STUB_LOCKED STUB_IDLE STUB_FRONT STUB_PROBE_FAIL TUIDEV_NOTIFY_BANNER TUIDEV_NOTIFY_PRESENT_IDLE STDIN CLAUDE_PROJECT_DIR \
-    AGENTS_DATA_DIR XDG_STATE_HOME AGENTS_HISTORY AGENTS_CONF HERDR_PANE_ID STUB_FOCUS STUB_HERDR \
+unset TMUX SSH_CONNECTION NTFY_URL TN TN_FAIL TN_HANG TN_RC TN_OUT TN_ERR AGENTS_OUT STUB_UNAME \
+    STDIN CLAUDE_PROJECT_DIR AGENTS_DATA_DIR XDG_STATE_HOME AGENTS_HISTORY AGENTS_CONF \
     TUIDEV_STATE_DIR XDG_CONFIG_HOME TUIDEV_NOTIFY_BG_WAIT AGENTS_RUN_DIR \
     AGENTS_NOTIFY_QUIET AGENTS_NOTIFY_OFF STUB_HHMM TUIDEV_NOTIFY_PROJECT
 # The project a notification names (TUIDEV_NOTIFY_PROJECT, which run passes
 # on): none, so that what the tests below read is what they passed; "its
 # project" further down unsets NAMED to get the session's own.
 NAMED=""
-# The pane a Herdr session runs in (Herdr sets HERDR_PANE_ID in each pane):
-# run passes it on, and it is the herdr stub's focused pane unless a test
-# says otherwise.
-HERDR_PANE_ID=w1:p1
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
 pass() { echo "PASS: $1"; }
@@ -66,33 +59,6 @@ stub uname 'echo "${STUB_UNAME:-Darwin}"'
 stub terminal-notifier "$TN_BODY"
 stub osascript 'exit 0'
 stub agents 'printf "%s" "${AGENTS_OUT-}"; [[ -n "${AGENTS_OUT-}" ]]'
-# herdr: `pane get PANE` (the focus probe) logs to log/herdr-pane and
-# answers as Herdr 0.9.5 does, PANE focused when it is STUB_FOCUS (default
-# w1:p1), under a title that spells "focused":true and another pane_id
-# inside a string; any other call (the toast) logs to log/herdr.
-# STUB_HERDR: fail (Herdr's error, exit 1), hang (a minute), other (it
-# answers for another pane, focused).
-herdr_stub() {
-    sed "s|@LOG@|$tmp/log|g" > "$tmp/bin/herdr" <<'EOF'
-#!/bin/bash
-if [[ "$1 $2" == "pane get" ]]; then
-    printf '%s\n' "$@" > "@LOG@/herdr-pane"
-    case "${STUB_HERDR:-}" in
-        fail)  echo '{"error":{"code":"pane_not_found","message":"pane not found"},"id":"cli:pane:get"}'; exit 1 ;;
-        hang)  exec sleep 60 ;;
-        other) set -- pane get w9:p9 ;;
-    esac
-    f=false
-    [[ "$3" == "${STUB_FOCUS-w1:p1}" || "${STUB_HERDR:-}" == other ]] && f=true
-    t='\"focused\":true \"pane_id\":\"w1:p1\"'
-    printf '{"id":"cli:pane:get","result":{"pane":{"agent":"claude","agent_status":"blocked","focused":%s,"pane_id":"%s","tab_id":"w1:t1","terminal_title":"%s","workspace_id":"w1"},"type":"pane_info"}}\n' "$f" "$3" "$t"
-    exit 0
-fi
-printf '%s\n' "$@" > "@LOG@/herdr"
-EOF
-    chmod +x "$tmp/bin/herdr"
-}
-herdr_stub
 stub tmux 'exit 0'
 stub notify-send 'exit 0'
 stub curl 'exit 0'
@@ -100,19 +66,6 @@ stub curl 'exit 0'
 # answer for a gui domain that is not there). Logged, so a test can tell it
 # was asked. Linux runs get a DISPLAY, unless STUB_DISPLAY is empty.
 stub launchctl '[[ -z "$STUB_NOGUI" ]] || { echo "Bootstrap failed: 125: Domain does not support specified action" >&2; exit 125; }'
-# ioreg: the lock state (STUB_LOCKED, default No) and the seconds since the
-# last input (STUB_IDLE, default 600: away). lsappinfo: the app in front
-# (STUB_FRONT, a bundle id). STUB_PROBE_FAIL makes both fail.
-stub ioreg '[[ -z "$STUB_PROBE_FAIL" ]] || exit 1
-case "$*" in
-    *IOConsoleLocked*) echo "  \"IOConsoleLocked\" = ${STUB_LOCKED:-No}" ;;
-    *HIDIdleTime*) echo "    | |   \"HIDIdleTime\" = ${STUB_IDLE:-600}000000000" ;;
-esac'
-stub lsappinfo '[[ -z "$STUB_PROBE_FAIL" ]] || exit 1
-case "$1" in
-    front) echo "ASN:0x0-0x1a2b:" ;;
-    info) printf "%s\n" "[ NULL ]  ASN:0x0-0x1a2b: (in front) " "    bundleID=\"${STUB_FRONT:-com.mitchellh.ghostty}\"" ;;
-esac'
 JQ="$(command -v jq || true)"
 [[ -z "$JQ" ]] || ln -s "$JQ" "$tmp/bin/jq"
 
@@ -132,15 +85,10 @@ run() {
     env -i HOME="$tmp/home" PATH="$tmp/bin:/usr/bin:/bin" \
         TUIDEV_TERMINAL_NOTIFIER="${TN-$tmp/bin/terminal-notifier}" \
         ${AGENTS_OUT+AGENTS_OUT="$AGENTS_OUT"} ${STUB_UNAME:+STUB_UNAME="$STUB_UNAME"} \
-        ${TN_FAIL:+TN_FAIL=1} ${TN_HANG:+TN_HANG=1} ${TMUX:+TMUX="$TMUX"} ${HERDR_ENV:+HERDR_ENV="$HERDR_ENV"} \
+        ${TN_FAIL:+TN_FAIL=1} ${TN_HANG:+TN_HANG=1} ${TMUX:+TMUX="$TMUX"} \
         ${TN_RC:+TN_RC="$TN_RC"} ${TN_OUT:+TN_OUT="$TN_OUT"} ${TN_ERR:+TN_ERR="$TN_ERR"} \
         ${TUIDEV_STATE_DIR:+TUIDEV_STATE_DIR="$TUIDEV_STATE_DIR"} ${XDG_CONFIG_HOME:+XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} \
-        ${HERDR_PANE_ID:+HERDR_PANE_ID="$HERDR_PANE_ID"} ${STUB_FOCUS:+STUB_FOCUS="$STUB_FOCUS"} ${STUB_HERDR:+STUB_HERDR="$STUB_HERDR"} \
         ${SSH_CONNECTION:+SSH_CONNECTION="$SSH_CONNECTION"} ${NTFY_URL:+NTFY_URL="$NTFY_URL"} \
-        ${STUB_LOCKED:+STUB_LOCKED="$STUB_LOCKED"} ${STUB_IDLE:+STUB_IDLE="$STUB_IDLE"} \
-        ${STUB_FRONT:+STUB_FRONT="$STUB_FRONT"} ${STUB_PROBE_FAIL:+STUB_PROBE_FAIL=1} \
-        ${TUIDEV_NOTIFY_BANNER:+TUIDEV_NOTIFY_BANNER="$TUIDEV_NOTIFY_BANNER"} \
-        ${TUIDEV_NOTIFY_PRESENT_IDLE:+TUIDEV_NOTIFY_PRESENT_IDLE="$TUIDEV_NOTIFY_PRESENT_IDLE"} \
         ${CLAUDE_PROJECT_DIR:+CLAUDE_PROJECT_DIR="$CLAUDE_PROJECT_DIR"} \
         ${AGENTS_DATA_DIR:+AGENTS_DATA_DIR="$AGENTS_DATA_DIR"} ${XDG_STATE_HOME:+XDG_STATE_HOME="$XDG_STATE_HOME"} \
         ${AGENTS_HISTORY+AGENTS_HISTORY="$AGENTS_HISTORY"} ${AGENTS_CONF:+AGENTS_CONF="$AGENTS_CONF"} \
@@ -237,80 +185,18 @@ TMUX=/tmp/x,1,0 AGENTS_OUT="$GHOSTTY" run "T" "M" "S"
 quiet "tmux on a Mac"
 [[ "$(log tmux)" == $'display-message\n-l\n[T] S: M' ]] || fail "tmux message: $(log tmux)"
 [[ "$(arg -execute)" == *"jump --notify $TOK" ]] || fail "no clickable banner inside tmux on a Mac: $(log terminal-notifier)"
-HERDR_ENV=1 AGENTS_OUT="$GHOSTTY" run "T" "M"
-[[ "$(log herdr)" == $'notification\nshow\nT\n--body\nM' ]] || fail "herdr toast: $(log herdr)"
-called terminal-notifier || fail "no banner inside Herdr on a Mac"
-HERDR_ENV=1 SSH_CONNECTION="10.0.0.1 1 10.0.0.2 22" run "T" "M"
-if ! called herdr || called terminal-notifier || called osascript; then fail "a banner on the Mac for a session reached over ssh"; fi
-HERDR_ENV=1 SSH_CONNECTION="10.0.0.1 1 10.0.0.2 22" AGENTS_OUT="$TOK"$'\t-\t-\t'"$CLICK" run "T" "M"
-if called terminal-notifier || called osascript; then fail "a banner for an ssh session agents finds in no app here"; fi
+TMUX=/tmp/x,1,0 SSH_CONNECTION="10.0.0.1 1 10.0.0.2 22" run "T" "M"
+if ! called tmux || called terminal-notifier || called osascript; then fail "a banner on the Mac for a session reached over ssh"; fi
 SSH_CONNECTION="10.0.0.1 1 10.0.0.2 22" run "T" "M"
-called terminal-notifier || fail "over ssh with no toast or status line, the Mac's banner is the only channel"
-pass "on a Mac, away from it, the banner fires inside Herdr and tmux too (not over ssh, where the toast or status line is enough)"
-
-# --- At the Mac: the toast is the one alert ----------------------------------------------
-HERDR_ENV=1 STUB_IDLE=5 AGENTS_OUT="$GHOSTTY" run "T" "M"
-quiet "present in Herdr"
-if ! called herdr || called terminal-notifier || called osascript; then fail "a banner while at the Mac with Ghostty in front: $(log terminal-notifier)"; fi
-[[ "$(log herdr-pane)" == $'pane\nget\nw1:p1' ]] || fail "Herdr not asked about the session's pane: $(log herdr-pane)"
-TMUX=/tmp/x,1,0 STUB_IDLE=5 AGENTS_OUT="$GHOSTTY" run "T" "M"
-if ! called tmux || ! called terminal-notifier; then fail "tmux at the Mac: its status line is silent and brief, the banner stays"; fi
-STUB_IDLE=5 AGENTS_OUT="$GHOSTTY" run "T" "M"
-called terminal-notifier || fail "a plain Ghostty tab, at the Mac: the banner is its only alert"
-pass "at the Mac (unlocked, input within 2 min, the session's terminal in front, its pane focused): inside Herdr, no banner; tmux and a plain tab keep it"
-
-# Pane by pane: Herdr's focused pane must be the session's own.
-HERDR_ENV=1 STUB_IDLE=5 STUB_FOCUS=w1:p2 AGENTS_OUT="$GHOSTTY" run "T" "M"
-quiet "another pane focused"
-if ! called herdr || ! called terminal-notifier; then fail "another Herdr pane focused: no banner: $(log herdr-pane)"; fi
-HERDR_ENV=1 STUB_IDLE=5 STUB_HERDR=other AGENTS_OUT="$GHOSTTY" run "T" "M"
-called terminal-notifier || fail "Herdr answered for another pane (focused): no banner"
-HERDR_ENV=1 STUB_IDLE=5 STUB_HERDR=fail AGENTS_OUT="$GHOSTTY" run "T" "M"
-quiet "herdr fails"
-called terminal-notifier || fail "Herdr can't answer: no banner"
-HERDR_ENV=1 HERDR_PANE_ID="" STUB_IDLE=5 AGENTS_OUT="$GHOSTTY" run "T" "M"
-if called herdr-pane || ! called terminal-notifier; then fail "no HERDR_PANE_ID: Herdr asked, or no banner"; fi
-HERDR_ENV=1 HERDR_PANE_ID='w1:p1"; touch x' STUB_IDLE=5 AGENTS_OUT="$GHOSTTY" run "T" "M"
-if called herdr-pane || ! called terminal-notifier; then fail "a malformed HERDR_PANE_ID: Herdr asked, or no banner"; fi
-HERDR_ENV=1 AGENTS_OUT="$GHOSTTY" run "T" "M"
-! called herdr-pane || fail "Herdr asked about focus while you are away (the cheap probes come first)"
-start=$SECONDS
-HERDR_ENV=1 STUB_IDLE=5 STUB_HERDR=hang AGENTS_OUT="$GHOSTTY" run "T" "M"
-quiet "herdr hangs"
-called terminal-notifier || fail "a hung Herdr: no banner"
-[[ $((SECONDS - start)) -lt 40 ]] || fail "a hung herdr pane get held the hook $((SECONDS - start)) s (its stub sleeps 60)"
-pass "inside Herdr, at the Mac: another pane or tab focused, Herdr failing, hanging or naming another pane, or no pane id: the banner"
-
-HERDR_ENV=1 STUB_IDLE=5 STUB_FRONT=com.google.Chrome AGENTS_OUT="$GHOSTTY" run "T" "M"
-called terminal-notifier || fail "another app in front: no banner"
-HERDR_ENV=1 STUB_IDLE=5 STUB_FRONT=com.googlecode.iterm2 AGENTS_OUT="$GHOSTTY" run "T" "M"
-called terminal-notifier || fail "another terminal than the session's in front: no banner"
-HERDR_ENV=1 STUB_IDLE=5 AGENTS_OUT="" run "T" "M"
-called terminal-notifier || fail "the session unknown to agents: no banner"
-HERDR_ENV=1 STUB_IDLE=5 AGENTS_OUT="$TOK"$'\t-\t-\t'"$CLICK" run "T" "M"
-called terminal-notifier || fail "a Herdr session no client shows (detached): no banner"
-HERDR_ENV=1 STUB_IDLE=5 STUB_LOCKED=Yes AGENTS_OUT="$GHOSTTY" run "T" "M"
-called terminal-notifier || fail "screen locked: no banner"
-HERDR_ENV=1 STUB_IDLE=120 AGENTS_OUT="$GHOSTTY" run "T" "M"
-called terminal-notifier || fail "idle 2 min: no banner"
-HERDR_ENV=1 STUB_IDLE=5 STUB_PROBE_FAIL=1 AGENTS_OUT="$GHOSTTY" run "T" "M"
-called terminal-notifier || fail "a failed probe: no banner"
-pass "another app in front, a session agents can't place (detached Herdr), a locked screen, 2 min idle or a failed probe: the banner, as before"
-
-HERDR_ENV=1 STUB_IDLE=5 TUIDEV_NOTIFY_BANNER=always AGENTS_OUT="$GHOSTTY" run "T" "M"
-called terminal-notifier || fail "TUIDEV_NOTIFY_BANNER=always: no banner"
-HERDR_ENV=1 STUB_IDLE=5 TUIDEV_NOTIFY_PRESENT_IDLE=0 AGENTS_OUT="$GHOSTTY" run "T" "M"
-called terminal-notifier || fail "TUIDEV_NOTIFY_PRESENT_IDLE=0: no banner"
-HERDR_ENV=1 STUB_IDLE=200 TUIDEV_NOTIFY_PRESENT_IDLE=300 AGENTS_OUT="$GHOSTTY" run "T" "M"
-! called terminal-notifier || fail "TUIDEV_NOTIFY_PRESENT_IDLE=300, idle 200 s: a banner"
-pass "TUIDEV_NOTIFY_BANNER=always and TUIDEV_NOTIFY_PRESENT_IDLE=0 keep the banner; the idle limit is configurable"
+called terminal-notifier || fail "over ssh with no status line, the Mac's banner is the only channel"
+pass "on a Mac, the banner fires inside tmux too (not over ssh, where tmux's status line is enough)"
 
 # --- The hook's own message ----------------------------------------------------------------
 if [[ -n "$JQ" ]]; then
     printf '%s' '{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}' > "$tmp/hook.json"
-    STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/p HERDR_ENV=1 AGENTS_OUT="$GHOSTTY" run "Claude Code" "Needs your approval" "Permission"
+    STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/p TMUX=/tmp/x,1,0 AGENTS_OUT="$GHOSTTY" run "Claude Code" "Needs your approval" "Permission"
     quiet "hook message"
-    [[ "$(log herdr)" == $'notification\nshow\nClaude Code\n--body\nPermission: Claude needs your permission to use Bash' ]] || fail "toast body: $(log herdr)"
+    [[ "$(log tmux)" == $'display-message\n-l\n[Claude Code] Permission: Claude needs your permission to use Bash' ]] || fail "tmux body: $(log tmux)"
     [[ "$(arg -message)" == "Claude needs your permission to use Bash" ]] || fail "banner message: $(arg -message)"
     STDIN="$tmp/hook.json" AGENTS_OUT="$GHOSTTY" run "T" "M"
     [[ "$(arg -message)" == M ]] || fail "stdin read outside a Claude Code hook: $(arg -message)"
@@ -320,7 +206,7 @@ if [[ -n "$JQ" ]]; then
     printf '%s' 'not json "message"' > "$tmp/hook.json"
     STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/p AGENTS_OUT="$GHOSTTY" run "T" "M"
     [[ "$(arg -message)" == M ]] || fail "not JSON: $(arg -message)"
-    pass "under a Claude Code hook, its JSON message replaces the fixed one (toast and banner); any other stdin, or anything else, keeps it"
+    pass "under a Claude Code hook, its JSON message replaces the fixed one (tmux and banner); any other stdin, or anything else, keeps it"
 else
     echo "SKIP: no jq: the hook-message test not run"
 fi
@@ -340,7 +226,7 @@ rm "$tmp/bin/notify-send"
 STUB_UNAME=Linux NTFY_URL=https://ntfy.example/topic run "T" "M"
 [[ "$(log curl)" == *"Title: T"$'\n--data-raw\nM\n'"https://ntfy.example/topic" ]] || fail "ntfy: $(log curl)"
 stub notify-send 'exit 0'
-pass "Linux unchanged: Herdr or tmux, else notify-send, else ntfy"
+pass "Linux unchanged: tmux, else notify-send, else ntfy"
 
 # --- No desktop session: no banner, no wait for one, ntfy next ----------------------------
 # An SSH-only account on a Mac: terminal-notifier would wait out its timeout
@@ -369,11 +255,11 @@ if called notify-send || called curl; then fail "headless Linux, no ntfy: someth
 pass "a Linux box with no DISPLAY or WAYLAND_DISPLAY: no notify-send, ntfy when set"
 
 # --- Silent, exit 0, bounded --------------------------------------------------------------
-for s in terminal-notifier osascript agents herdr tmux notify-send curl; do
+for s in terminal-notifier osascript agents tmux notify-send curl; do
     stub "$s" 'echo "noise on stdout"; echo "noise on stderr" >&2; exit 3'
 done
 for u in Darwin Linux; do
-    STUB_UNAME=$u TMUX=/tmp/x,1,0 HERDR_ENV=1 NTFY_URL=https://ntfy.example/t run "T" "M"
+    STUB_UNAME=$u TMUX=/tmp/x,1,0 NTFY_URL=https://ntfy.example/t run "T" "M"
     quiet "everything fails ($u)"
 done
 run; quiet "no arguments"; ! called terminal-notifier || fail "notified with no message"
@@ -395,7 +281,6 @@ pass "prints nothing and exits 0 whatever fails; a hung notifier is cut off (and
 
 # --- The notification log (notify.tsv, for agents report --view waits) -------------------
 for s in tmux notify-send curl; do stub "$s" 'exit 0'; done   # working again
-herdr_stub
 state="$tmp/home/.local/state"
 ntsv="$state/tuidev/agents/notify.tsv"
 # nlast — the log's last line; nlines — how many it has.
@@ -413,10 +298,8 @@ IFS=$'\t' read -r ts tok proj kind chans skip extra <<<"$(nlast)"
 [[ "$tok|$proj|$kind|$chans|$skip|${extra:-}" == "$TOK|billing|Permission|banner|-|" ]] || fail "log line: $(nlast)"
 if [[ "$(uname)" == Darwin ]]; then m="$(stat -f %Lp "$ntsv")"; else m="$(stat -c %a "$ntsv")"; fi
 [[ "$m" == 600 ]] || fail "notify.tsv mode $m"
-HERDR_ENV=1 STUB_IDLE=5 AGENTS_OUT="$GHOSTTY" run "Claude Code" "M" "Idle"
-[[ "$(nlast | cut -f2,4-6)" == "$TOK"$'\tIdle\therdr\tpresent' ]] || fail "at the Mac in Herdr: $(nlast)"
-HERDR_ENV=1 SSH_CONNECTION="10.0.0.1 1 10.0.0.2 22" run "T" "M"
-[[ "$(nlast | cut -f2,4-6)" == $'-\t-\therdr\tremote' ]] || fail "over ssh, no session, no subtitle: $(nlast)"
+TMUX=/tmp/x,1,0 SSH_CONNECTION="10.0.0.1 1 10.0.0.2 22" run "T" "M"
+[[ "$(nlast | cut -f2,4-6)" == $'-\t-\ttmux\tremote' ]] || fail "over ssh, no session, no subtitle: $(nlast)"
 TMUX=/tmp/x,1,0 AGENTS_OUT="$GHOSTTY" run "T" "M" "Agent Teams"
 [[ "$(nlast | cut -f4-6)" == $'Agent Teams\ttmux,banner\t-' ]] || fail "tmux and a banner: $(nlast)"
 TN="" run "T" "M"
@@ -427,35 +310,35 @@ stub osascript 'exit 3'; rm "$tmp/bin/notify-send"
 TN_FAIL=1 run "T" "M"
 [[ "$(nlast | cut -f5,6)" == $'none\t-' ]] || fail "nothing worked: $(nlast)"
 stub osascript 'exit 0'; stub notify-send 'exit 0'
-[[ "$(nlines)" == 7 ]] || fail "one line per notification: $(nlines)"
+[[ "$(nlines)" == 6 ]] || fail "one line per notification: $(nlines)"
 pass "notify.tsv: one line per notification (session, project, kind, channels, why the banner was skipped), only once the data directory exists"
 
 CLAUDE_PROJECT_DIR=$'/Users/NAME/code/repo/.claude/worktrees/feat\tx' run "T" "M" $'Perm\tis\nsion'
 IFS=$'\t' read -r _ _ proj kind chans skip extra <<<"$(nlast)"
-[[ "$proj|$kind|${extra:-}" == "repo/feat x|Perm is sion|" && "$(grep -c . "$ntsv")" == 8 ]] || fail "control characters in a field: $(tail -2 "$ntsv")"
+[[ "$proj|$kind|${extra:-}" == "repo/feat x|Perm is sion|" && "$(grep -c . "$ntsv")" == 7 ]] || fail "control characters in a field: $(tail -2 "$ntsv")"
 CLAUDE_PROJECT_DIR=/Users/NAME/code/app/ run "T" "M" "$(printf 'x%.0s' $(seq 1 120))"
 [[ "$(nlast | cut -f3)" == app && "$(nlast | cut -f4)" == "$(printf 'x%.0s' $(seq 1 80))" ]] || fail "a long subtitle, a trailing slash: $(nlast)"
 run "T" "M" "   "
 [[ "$(nlast | cut -f4)" == - ]] || fail "a blank subtitle: $(nlast)"
 run; run "T"
-[[ "$(nlines)" == 10 ]] || fail "logged a call that showed nothing"
+[[ "$(nlines)" == 9 ]] || fail "logged a call that showed nothing"
 pass "notify.tsv fields: control characters as spaces, at most 80 characters, blank as -"
 
 AGENTS_HISTORY=0 run "T" "M"
 mkdir -p "$tmp/home/.config"
 printf '# history\n  AGENTS_HISTORY="0"  # off\n' > "$tmp/home/.config/agents.conf"
 run "T" "M"
-[[ "$(nlines)" == 10 ]] || fail "logged with AGENTS_HISTORY=0: $(nlast)"
+[[ "$(nlines)" == 9 ]] || fail "logged with AGENTS_HISTORY=0: $(nlast)"
 AGENTS_HISTORY=1 run "T" "M"
-[[ "$(nlines)" == 11 ]] || fail "the environment's AGENTS_HISTORY=1 does not win over agents.conf"
+[[ "$(nlines)" == 10 ]] || fail "the environment's AGENTS_HISTORY=1 does not win over agents.conf"
 printf 'AGENTS_HISTORY=1\nAGENTS_HISTORY=0\n' > "$tmp/conf"
 AGENTS_CONF="$tmp/conf" run "T" "M"
-[[ "$(nlines)" == 12 ]] || fail "AGENTS_CONF: the first AGENTS_HISTORY line wins, as agents reads it"
+[[ "$(nlines)" == 11 ]] || fail "AGENTS_CONF: the first AGENTS_HISTORY line wins, as agents reads it"
 rm "$tmp/home/.config/agents.conf"
 mkdir -p "$tmp/xdg/tuidev/agents" "$tmp/own"
 XDG_STATE_HOME="$tmp/xdg" run "T" "M"
 AGENTS_DATA_DIR="$tmp/own" run "T" "M"
-[[ "$(nlines)" == 12 && -s "$tmp/xdg/tuidev/agents/notify.tsv" && -s "$tmp/own/notify.tsv" ]] || fail "XDG_STATE_HOME or AGENTS_DATA_DIR not followed"
+[[ "$(nlines)" == 11 && -s "$tmp/xdg/tuidev/agents/notify.tsv" && -s "$tmp/own/notify.tsv" ]] || fail "XDG_STATE_HOME or AGENTS_DATA_DIR not followed"
 chmod 500 "$state/tuidev/agents"
 run "T" "M"; quiet "a data directory it can't write"
 chmod 700 "$state/tuidev/agents"
@@ -477,8 +360,8 @@ mkdir -p "$tmp/code/shop"
 ( cd "$tmp/code/shop" && run "Codex CLI" "Turn complete" "Done" )
 [[ "$(arg -subtitle)" == "Done in shop" ]] || fail "the working directory's project: $(arg -subtitle)"
 # The channels with no subtitle field carry it in front of the message.
-CLAUDE_PROJECT_DIR=/Users/NAME/code/billing HERDR_ENV=1 STUB_IDLE=1 run "Claude Code" "Needs your approval" "Permission"
-[[ "$(log herdr)" == $'notification\nshow\nClaude Code\n--body\nPermission in billing: Needs your approval' ]] || fail "the toast does not name the project: $(log herdr)"
+CLAUDE_PROJECT_DIR=/Users/NAME/code/billing TMUX=/tmp/x,1,0 run "Claude Code" "Needs your approval" "Permission"
+[[ "$(log tmux)" == $'display-message\n-l\n[Claude Code] Permission in billing: Needs your approval' ]] || fail "the tmux message does not name the project: $(log tmux)"
 CLAUDE_PROJECT_DIR=/Users/NAME/code/billing TN="" run "Claude Code" "Needs your approval" "Permission"
 [[ "$(log osascript)" == *$'Claude Code\nNeeds your approval\nPermission in billing\nGlass' ]] || fail "osascript's banner does not name the project: $(log osascript)"
 # TUIDEV_NOTIFY_PROJECT: another name, or none (tuidev's own "update").
@@ -499,12 +382,12 @@ NAMED=""
 # --- Volume: kinds turned off, quiet hours ------------------------------------------------
 stub date 'if [[ "$1" == +%H%M && -n "$STUB_HHMM" ]]; then echo "$STUB_HHMM"; else exec /bin/date "$@"; fi'
 # shown — did the last run show anything, on any channel, or log it?
-shown() { called terminal-notifier || called osascript || called herdr || called tmux || called notify-send || called curl; }
+shown() { called terminal-notifier || called osascript || called tmux || called notify-send || called curl; }
 n0="$(nlines)"
 AGENTS_NOTIFY_OFF="idle teammate" run "Claude Code" "Waiting for your input" "Idle"
 if shown; then fail "a kind turned off was shown"; fi
 quiet "a kind turned off"
-AGENTS_NOTIFY_OFF="idle teammate" HERDR_ENV=1 TMUX=x NTFY_URL=https://ntfy.invalid/t run "Claude Code" "Teammate idle" "Agent Teams"
+AGENTS_NOTIFY_OFF="idle teammate" TMUX=x NTFY_URL=https://ntfy.invalid/t run "Claude Code" "Teammate idle" "Agent Teams"
 if shown; then fail "a kind turned off was shown in the terminal or pushed"; fi
 [[ "$(nlines)" == "$n0" ]] || fail "a silenced notification was logged: $(nlast)"
 AGENTS_NOTIFY_OFF="idle teammate" run "Claude Code" "Needs your approval" "Permission"
@@ -560,16 +443,9 @@ pass "AGENTS_NOTIFY_OFF silences a kind and AGENTS_NOTIFY_QUIET the hours, on ev
 
 # --- A terminal-notifier that fails -------------------------------------------------------
 # osascript's banner (Script Editor's: a click goes nowhere) is the fallback
-# only when nothing else showed the notification: never on top of a Herdr
-# toast. tmux's status line is silent and brief, so tmux alone still gets it.
+# when terminal-notifier fails or is missing (including inside tmux, whose
+# status line is silent and brief).
 mkdir -p "$state/tuidev/agents"
-HERDR_ENV=1 TN_FAIL=1 AGENTS_OUT="$GHOSTTY" run "T" "M"
-quiet "a Herdr toast, terminal-notifier fails"
-if ! called herdr || ! called terminal-notifier || called osascript; then fail "a Herdr toast, terminal-notifier failing: osascript's banner on top of the toast"; fi
-[[ "$(nlast | cut -f5,6)" == $'herdr\t-' ]] || fail "a Herdr toast, terminal-notifier failing: $(nlast)"
-HERDR_ENV=1 TN="" AGENTS_OUT="$GHOSTTY" run "T" "M"
-if ! called herdr || called osascript; then fail "a Herdr toast, no terminal-notifier: osascript's banner on top of the toast"; fi
-[[ "$(nlast | cut -f5)" == herdr ]] || fail "a Herdr toast, no terminal-notifier: $(nlast)"
 TN_FAIL=1 AGENTS_OUT="$GHOSTTY" run "T" "M"
 called osascript || fail "nothing else showed it, terminal-notifier failing: no osascript"
 [[ "$(nlast | cut -f5)" == osascript ]] || fail "terminal-notifier failing: $(nlast)"
@@ -579,7 +455,7 @@ if ! called tmux || ! called osascript; then fail "tmux alone, terminal-notifier
 TMUX=/tmp/x,1,0 TN="" run "T" "M"
 [[ "$(nlast | cut -f5)" == tmux,osascript ]] || fail "tmux, no terminal-notifier: $(nlast)"
 rm -rf "$state"
-pass "terminal-notifier failing or missing: no osascript on top of a Herdr toast (logged as herdr); with nothing else, or tmux alone, osascript"
+pass "terminal-notifier failing or missing: falls back to osascript (including inside tmux)"
 
 # The failure is recorded for tuidev check: run/notifier.fail under tuidev's
 # state directory, which notify.sh never creates.
@@ -718,7 +594,7 @@ pass "notify.sh and lib/agents read a quiet window the same way (past midnight, 
 # (`notify.sh --turn-end`) notes those from its background_tasks; the idle
 # notification is then held back: nothing shown, nothing logged.
 if [[ -n "$JQ" ]]; then
-    stub terminal-notifier "$TN_BODY"; stub osascript 'exit 0'; herdr_stub
+    stub terminal-notifier "$TN_BODY"; stub osascript 'exit 0'
     # A held notification waits for its hold to run out (held_later): here a
     # wait of minutes ends at once, so no test leaves one behind.
     printf '#!/bin/bash\n[[ "${1%%%%.*}" -le 100 ]] || exit 1\nexec /bin/sleep "$@"\n' > "$tmp/bin/sleep"; chmod +x "$tmp/bin/sleep"
@@ -743,11 +619,11 @@ if [[ -n "$JQ" ]]; then
     turn_end() { STDIN="$tmp/stop.json" TUIDEV_STATE_DIR="$bs" run --turn-end; }
     # idle [VAR=VALUE...] — the shipped idle hook's call, in Herdr and tmux, away from the Mac.
     idle() { STDIN="$tmp/hook.json" CLAUDE_PROJECT_DIR=/Users/NAME/code/billing TUIDEV_STATE_DIR="$bs" AGENTS_DATA_DIR="$tmp/bgdata" \
-        HERDR_ENV=1 AGENTS_OUT="$GHOSTTY" run "Claude Code" "Waiting for your input" "Idle"; }
+        TMUX=/tmp/x,1,0 AGENTS_OUT="$GHOSTTY" run "Claude Code" "Waiting for your input" "Idle"; }
     # blines — the lines notify.sh logged (a data directory of this test's own).
     mkdir -p "$tmp/bgdata"
     blines() { if [[ -f "$tmp/bgdata/notify.tsv" ]]; then grep -c . "$tmp/bgdata/notify.tsv"; else echo 0; fi; }
-    shown() { called terminal-notifier || called osascript || called herdr || called tmux || called notify-send || called curl; }
+    shown() { called terminal-notifier || called osascript || called tmux || called notify-send || called curl; }
 
     stop_json "Started the build; I will report when it ends." shell:b1task001
     t0="$(date +%s)"; turn_end; t1="$(date +%s)"
@@ -770,7 +646,7 @@ if [[ -n "$JQ" ]]; then
     # idle prompt and one with no session id all show.
     for t in permission_prompt elicitation_dialog; do
         note_json "$t"; idle
-        [[ "$(arg -message)" == "Claude is waiting for your input" && -f "$tmp/log/herdr" ]] || fail "$t held back: $(ls "$tmp/log")"
+        [[ "$(arg -message)" == "Claude is waiting for your input" && -f "$tmp/log/tmux" ]] || fail "$t held back: $(ls "$tmp/log")"
     done
     note_json idle_prompt 99999999-2222-3333-4444-555555555555; idle
     called terminal-notifier || fail "another session's idle notification held back"
