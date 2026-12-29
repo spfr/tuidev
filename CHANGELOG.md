@@ -21,7 +21,7 @@ Clean v4 redesign focused on workstation care, security guardrails, headless ser
 
 - **Dropped `fleet`, Herdr, `herdr-core`, `board`, and `link` watcher**: removed `herdr`, `herdr-core`, and `orchestration` packs, `agents board`/`link`/`herdr`/`hc`, `dev.tuidev.link`, `dev.tuidev.hc`, `sbx --allow-herdr`, `tuidev-ghostty-herdr`, and Herdr theme rendering ([VISION.md](VISION.md), [Roadmap](docs/roadmap.md)).
 - **Dropped editor and window-manager extras**: removed `nvim`, `vim`, `hunk`, and `extras` packs, `docs/nvim.md`, `docs/vim.md`, `docs/orchestration.md`, and Rectangle from `ui` (`ui` now installs Ghostty config only) ([Bundles and packs](docs/profiles.md)).
-- **Dropped pre-v4 migration scripts**: removed historical `scripts/migrations/2026*.sh` scripts while keeping the migration runner and `scripts/migrations/README.md` ([Updating](docs/updating.md)).
+- **Dropped pre-v4 migration scripts**: removed historical `scripts/migrations/2026*.sh` scripts while keeping the migration runner, `scripts/migrations/README.md`, and the single v3→v4 cleanup migration below ([Updating](docs/updating.md)).
 
 ### Changed
 
@@ -33,6 +33,7 @@ Clean v4 redesign focused on workstation care, security guardrails, headless ser
 
 - **Seven attested release assets**: `tuidev.tar.gz`, `tuidev.tar.gz.sha256`, `get.sh`, and standalone per-bundle installers `care.sh`, `guard.sh`, `server.sh`, and `shell.sh` ([Updating](docs/updating.md#installed-with-getsh-or-from-a-clone)).
 - **Bundle lifecycle commands**: `tuidev bundles`, `tuidev add <bundle|pack>...`, and `tuidev remove <bundle|pack>... [--dry-run] [--yes] [--force]` manage installed bundles and packs cleanly with shared-pack protection ([Updating](docs/updating.md#removing-a-bundle-or-pack-tuidev-remove)).
+- **v3 → v4 cleanup migration**: `scripts/migrations/202612280000_v4_cleanup_retired.sh` unloads retired `dev.tuidev.{link,hc}` LaunchAgents (`tuidev-hc.{timer,service}` on Linux) and removes stale v3 runtime files while leaving user-owned configs untouched ([Updating](docs/updating.md)).
 
 ## [3.35.0] - 2026-12-28
 

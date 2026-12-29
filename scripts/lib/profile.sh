@@ -118,7 +118,7 @@ tuidev_is_valid_bundle() {
 # Shared by install.sh's chooser, --list-packs, and docs/tests.
 tuidev_pack_summary() {
     case "$1" in
-        monitoring)        echo "agents CLI/board/reports, memory guard, sampler, bottom, SwiftBar menu bar & clickable alerts (macOS)" ;;
+        monitoring)        echo "agents CLI/limits/reports, memory guard, sampler, bottom, SwiftBar menu bar & clickable alerts (macOS)" ;;
         cooling)           echo "Apple Silicon fan daemon built with swiftc; keeps MacBooks cool under agent load (asks for sudo once)" ;;
         sandbox)           echo "Seatbelt profiles and the sbx wrapper to keep commands away from your keys (macOS only)" ;;
         secret)            echo "OS secret-store CLI (bin/secret -> ~/.local/bin/secret) for API tokens instead of dotfiles" ;;
@@ -158,7 +158,7 @@ tuidev_pack_tag() {
 # Crisp 1-line explanation + when-to-skip guidance for the interactive toggle wizard.
 tuidev_pack_blurb() {
     case "$1" in
-        monitoring)        echo "agents CLI/board/reports, memory guard, sampler & SwiftBar menu bar" ;;
+        monitoring)        echo "agents CLI/limits/reports, memory guard, sampler & SwiftBar menu bar" ;;
         cooling)           echo "Apple Silicon fan control under agent load (asks for sudo once)" ;;
         sandbox)           echo "Seatbelt profiles + sbx wrapper to keep commands off keys (macOS only)" ;;
         secret)            echo "Store API tokens in the OS keychain/keyring instead of plaintext dotfiles" ;;
