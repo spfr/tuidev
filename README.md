@@ -106,11 +106,13 @@ Whether you live in Claude Desktop, Codex App, Antigravity, Cursor, or a termina
 - **Ghostty config**: `--pack ui` installs Ghostty config (`tuidev-ghostty` managed block) in one matching palette. [Theming](docs/theming.md)
 - **Node version management**: `--pack fnm` installs `fnm` cleanly without touching existing projects.
 
-<img src="docs/assets/cli.gif" width="800" alt="The shipped zsh in a repo under the Starship prompt. z ap jumps to ~/api; lt draws the repo as a tree with file icons; cat src/routes.py shows the file through bat with syntax highlighting and git change marks; Ctrl-T opens fzf, and typing cach narrows the files to src/cache.py with a highlighted preview; Ctrl-R opens atuin's history search filtered to test commands; tokei counts the repo's lines by language.">
+<img src="docs/assets/cli.gif" width="800" alt="The shipped zsh in a repo under the Starship prompt. z ap jumps to ~/api; lt draws the repo as a tree with file icons; cat src/routes.py shows the file through bat with syntax highlighting and git change marks; Ctrl-T opens fzf, and typing cach narrows the files to src/cache.py with a highlighted preview; rg cache src searches the repo; git diff renders through delta.">
 
 ### Install, update, and remove cleanly
 
 Every install is recorded, and `tuidev remove` or `tuidev uninstall` removes only what it recorded. `tuidev update` fetches the latest release and keeps your edits; `tuidev update --rollback` goes back to the release before. `tuidev check` probes only the bundles and packs you installed (never nagging about shell configs on a non-`core` machine), and `tuidev check --fix` repairs what it safely can. Nothing updates itself, and tuidev sends no telemetry: its only request of its own is a daily check for the latest release tag, which `tuidev latest off` stops. [Updating](docs/updating.md)
+
+<img src="docs/assets/clips/install.gif" width="800" alt="The one-line install in a terminal, captioned: You see every change before it is made. curl -fsSL https://github.com/spfr/tuidev/releases/latest/download/get.sh | bash downloads and unpacks the release, shows the interactive bundle menu (Mac / Workstation care, Security & sandbox guard, Clean shell baseline, Always-on / headless server, Custom), opens the toggle wizard with 1+ and adds secret alongside monitoring and cooling, then previews every change with p (--dry-run) and asks again before writing anything.">
 
 <details>
 <summary>Or hand it to your agent</summary>

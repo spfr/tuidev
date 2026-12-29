@@ -6,9 +6,8 @@
 # Usage: scripts/screenshots.sh [NAME...]     e.g. scripts/screenshots.sh sbx menu
 #
 # NAME is a tape (docs/assets/tapes/NAME.tape), `menu`, `clip-menu` (the
-# menu's clip, rendered with it), `clip-remote` (cut from the remote
-# screencast) or `clips` (every clip); none means all. A clip (clip-*.tape)
-# writes docs/assets/clips/NAME.mp4; then its caption from
+# menu's clip, rendered with it) or `clips` (every clip); none means all. A
+# clip (clip-*.tape) writes docs/assets/clips/NAME.mp4; then its caption from
 # docs/assets/tapes/clips.txt is burned in at the bottom (CLIP_CAPTIONS=0
 # leaves it out) and NAME.gif is made from it, with ffmpeg and ImageMagick. Each
 # tape gets a throwaway HOME, built by docs/assets/tapes/demo-setup.sh (and
@@ -38,38 +37,24 @@ fi
 
 cd "$REPO_DIR"
 
-# The remote clip is not a tape: it is cut from the screencast remote.tape
-# records, with the browser shot cut in (remote-cut.mp4, made by hand:
-# docs/assets/tapes/README.md), at these seconds: the three machines, the
-# map with atlas's preview selected, then Enter and the page atlas serves, in
-# the browser here, which the clip ends on.
-REMOTE_CUT="docs/assets/remote-cut.mp4"
-REMOTE_SEGMENTS="0-4 15.5-21 22.5-27"
-
-tapes=() menu=0 remote=0
+tapes=() menu=0
 if [[ $# -gt 0 ]]; then
     for name in "$@"; do
         name="${name%.tape}"; name="${name##*/}"
         case "$name" in
             menu|clip-menu) menu=1; continue ;;
-            clip-remote)
-                [[ -f "$REMOTE_CUT" ]] || die "the remote clip is cut from $REMOTE_CUT, which is not here (docs/assets/tapes/README.md says how it is made)"
-                remote=1; continue ;;
             clips)
                 for tape in "$TAPES_DIR"/clip-*.tape; do tapes+=("$tape"); done
-                menu=1 remote=1; continue ;;
+                menu=1; continue ;;
         esac
-        [[ -f "$TAPES_DIR/$name.tape" ]] || die "no tape $TAPES_DIR/$name.tape (or: menu, clip-menu, clip-remote, clips)"
-        case "$name" in
-            herdr|board) die "the $name tape was retired in v4" ;;
-        esac
+        [[ -f "$TAPES_DIR/$name.tape" ]] || die "no tape $TAPES_DIR/$name.tape (or: menu, clip-menu, clips)"
         tapes+=("$TAPES_DIR/$name.tape")
     done
 else
-    menu=1 remote=1
+    menu=1
     for tape in "$TAPES_DIR"/*.tape; do
         case "$(basename "$tape")" in
-            theme.tape|herdr.tape|board.tape) continue ;;   # shared settings or retired tapes
+            theme.tape) continue ;;   # shared settings
         esac
         tapes+=("$tape")
     done
@@ -141,21 +126,6 @@ clip_finish() {
         -loop 0 "$gif"
     if command_exists gifsicle; then gifsicle -b -O3 --lossy=30 "$gif" 2>/dev/null || print_warning "gifsicle could not optimize $gif"; fi
 }
-# clip_remote — docs/assets/clips/remote.mp4: REMOTE_SEGMENTS of REMOTE_CUT
-# end to end, the last frame held 2 s as the tapes do; then clip_finish.
-clip_remote() {
-    local seg a b i=0 graph="" ins=""
-    command_exists ffmpeg || { print_warning "ffmpeg not found: no remote clip (brew install ffmpeg)"; return 0; }
-    for seg in $REMOTE_SEGMENTS; do
-        a="${seg%-*}" b="${seg#*-}"
-        graph+="[0:v]trim=start=$a:end=$b,setpts=PTS-STARTPTS[s$i];"
-        ins+="[s$i]"; i=$((i + 1))
-    done
-    graph+="${ins}concat=n=$i:v=1:a=0,fps=$CLIP_FPS,tpad=stop_mode=clone:stop_duration=2[out]"
-    ffmpeg -v error -y -i "$REMOTE_CUT" -filter_complex "$graph" -map "[out]" \
-        -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -an "$CLIPS_DIR/remote.mp4"
-    clip_finish remote
-}
 
 mkdir -p "$CLIPS_DIR"
 for tape in "${tapes[@]}"; do
@@ -204,15 +174,6 @@ if [[ $menu == 1 ]]; then
     bash "$SCRIPT_DIR/render_menu.sh"
     if [[ -s "$CLIPS_DIR/menu.mp4" ]]; then clip_finish menu; fi
 fi
-if [[ $remote == 1 ]]; then
-    if [[ -f "$REMOTE_CUT" ]]; then
-        print_step "cutting the remote clip from $REMOTE_CUT"
-        clip_remote
-    else
-        print_warning "skipping the remote clip: $REMOTE_CUT is not here (it is made by hand: docs/assets/tapes/README.md)"
-        remote=0
-    fi
-fi
 
 print_success "screenshots rendered:"
 for tape in "${tapes[@]}"; do
@@ -222,11 +183,6 @@ for tape in "${tapes[@]}"; do
 done
 if [[ $menu == 1 ]]; then
     for out in docs/assets/menu-light.webp docs/assets/menu-dark.webp docs/assets/menu.gif "$CLIPS_DIR/menu.mp4" "$CLIPS_DIR/menu.gif"; do
-        if [[ -f "$out" ]]; then printf '  %s  %s KB\n' "$out" "$(( $(wc -c < "$out") / 1024 ))"; fi
-    done
-fi
-if [[ $remote == 1 ]]; then
-    for out in "$CLIPS_DIR/remote.mp4" "$CLIPS_DIR/remote.gif"; do
         if [[ -f "$out" ]]; then printf '  %s  %s KB\n' "$out" "$(( $(wc -c < "$out") / 1024 ))"; fi
     done
 fi

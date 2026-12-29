@@ -595,12 +595,11 @@ if command -v tmux >/dev/null 2>&1; then
   function tls { tmux list-sessions 2>/dev/null || echo "no tmux sessions"; }
 fi
 
-# Herdr (>= 0.9.2) and tmux set TERM_PROGRAM=herdr / tmux, which hyperlink
-# detection (Claude Code, supports-hyperlinks) doesn't recognize, so agents
-# stop emitting OSC 8 links. Herdr renders them (Ctrl+click) and the shipped
-# tmux.conf passes them through, so advertise it; an explicit value, including
-# 0, wins.
-[[ ( -n "$HERDR_ENV" || -n "$TMUX" ) && -z "${FORCE_HYPERLINK+x}" ]] && export FORCE_HYPERLINK=1
+# tmux sets TERM_PROGRAM=tmux, which hyperlink detection (Claude Code,
+# supports-hyperlinks) doesn't recognize, so agents stop emitting OSC 8 links.
+# The shipped tmux.conf passes them through, so advertise it; an explicit
+# value, including 0, wins.
+[[ -n "$TMUX" && -z "${FORCE_HYPERLINK+x}" ]] && export FORCE_HYPERLINK=1
 
 # ============================================================================
 # Update helpers
@@ -758,7 +757,7 @@ fi
 # ============================================================================
 # Optional pack shell fragments
 # ============================================================================
-# Each opt-in pack that needs shell hooks (e.g. `--pack nvim`) drops a
+# Each pack that needs shell hooks (e.g. `--pack release-age`) drops a
 # *.zsh file into ~/.config/tuidev/shell.d/. Sourced last so PATH (node,
 # cargo, brew) is fully resolved before any fragment's `command -v` guards run.
 if [[ -d "$_tuidev_state/shell.d" ]]; then

@@ -1,6 +1,7 @@
-# docs/assets/cli.gif: the shipped zsh and the tools it wires in, in the demo
-# repo: autosuggestions and syntax highlighting, zoxide's `z`, eza's tree, bat
-# behind `cat`, fzf's Ctrl-T with a bat preview, atuin's Ctrl-R, and tokei.
+# docs/assets/cli.gif: the shipped zsh and the core tools it wires in, in the
+# demo repo: autosuggestions and syntax highlighting, zoxide's `z`, eza's tree,
+# bat behind `cat`, fzf's Ctrl-T with a bat preview, `rg`, and `git diff`
+# through delta.
 # Render: make screenshots
 Source docs/assets/tapes/theme.tape
 Output docs/assets/cli.gif
@@ -45,17 +46,14 @@ Sleep 1800ms
 Escape
 Sleep 300ms
 
-# atuin (Ctrl-R): search everything you ran
-Ctrl+R
-Sleep 800ms
-Type "test"
-Sleep 1800ms
-Escape
-Sleep 400ms
-Ctrl+L
+# ripgrep: fast search across the repo
+Type "rg cache src"
+Sleep 300ms
+Enter
+Sleep 1600ms
 
-# tokei: what the repo is made of
-Type "tokei"
+# delta: readable diffs in git
+Type "git diff"
 Sleep 300ms
 Enter
 Sleep 2500ms

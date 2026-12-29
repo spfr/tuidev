@@ -2,7 +2,7 @@
 # Build the screenshot demo's throwaway home (docs/assets/tapes/README.md):
 # demo-setup.sh DIR. Idempotent. Everything in it is made up: three projects
 # (myapp, api, web), a fake SSH key for sbx to deny, and the state bin/agents
-# reads (keep-awake record, Herdr socket, the stub symlinks).
+# reads (keep-awake record, memory guard lock, the stub symlinks).
 set -eo pipefail
 
 home="${1:?usage: demo-setup.sh DIR}"
@@ -56,6 +56,14 @@ fi
 # A made-up week of CPU samples and cleanups, for `agents report` and the menu.
 bash "$tapes/demo-history.sh" "$home"
 
+# Hook wait records (as Claude Code / Codex hooks write under waiting/) so
+# `agents` and the SwiftBar menu show one blocked session and one to review.
+waiting="$home/.local/state/tuidev/agents/waiting"
+mkdir -p "$waiting"
+now="$(date +%s)"
+printf '%d\tblocked\tapi\t2101@Wed_Oct_14_04:19:50_2026\n' "$((now - 360))" > "$waiting/demo-api"
+printf '%d\tdone\tweb\t3101@Wed_Oct_14_09:12:48_2026\n' "$((now - 720))" > "$waiting/demo-web"
+
 # With DEMO_HOG=1 (clip-hog.tape), the runaway test in fixtures/hog/ passed
 # the guard's warning size two minutes ago: its incident, as the guard writes it.
 mem="$home/.local/state/tuidev/agents/memory.tsv"
@@ -64,13 +72,6 @@ if [[ -n "${DEMO_HOG:-}" && ! -f "$mem" ]]; then
     chmod 600 "$mem"
 fi
 
-for tool in ps lsof launchctl sysctl memory_pressure pmset notifyutil herdr top; do
+for tool in ps lsof launchctl sysctl memory_pressure pmset notifyutil top; do
     ln -sf "$tapes/demo-stub.sh" "$home/.demo/stubs/$tool"
 done
-
-# bin/agents asks Herdr only when its socket exists; the stub answers instead.
-sock="$home/.demo/herdr.sock"
-if [[ ! -S "$sock" ]] && command -v perl >/dev/null 2>&1; then
-    perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => $ARGV[0], Listen => 1) or exit 1' "$sock" 2>/dev/null \
-        || echo "demo-setup: could not create $sock; sessions will show no Herdr status" >&2
-fi
