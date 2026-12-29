@@ -254,7 +254,7 @@ _agents_forward_sweep() {
                 [[ "$k" == asked ]] || continue
                 _agents_forward_still "$s" "$l" "$lab" "$tgt" "$rp" "$e" "$k" || continue
                 _agents_forward_drop "$l" "$tgt"
-                echo "agents link: closed localhost:$l ($lab:$rp): its ssh had ended" >&2 ;;
+                echo "agents forward: closed localhost:$l ($lab:$rp): its ssh had ended" >&2 ;;
             unanswered)
                 _agents_now now
                 _agents_forward_miss "$l" || true
@@ -264,7 +264,7 @@ _agents_forward_sweep() {
                 _AGENTS_FWD_MISS=$((_AGENTS_FWD_MISS + 1)); [[ $_AGENTS_FWD_MISS -le 99 ]] || _AGENTS_FWD_MISS=99
                 if [[ "$k" == asked && $_AGENTS_FWD_MISS -ge 2 ]]; then
                     _agents_forward_drop "$l" "$tgt"
-                    echo "agents link: closed localhost:$l ($lab:$rp): nothing answered there twice in a row" >&2
+                    echo "agents forward: closed localhost:$l ($lab:$rp): nothing answered there twice in a row" >&2
                 else
                     printf '%s\t%s\n' "$_AGENTS_FWD_MISS" "$now" > "$dir/f.$l.miss" 2>/dev/null || true
                 fi ;;

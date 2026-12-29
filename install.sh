@@ -1491,7 +1491,7 @@ _print_next_steps() {
         printf '%b\n' "  - Your zshrc lines:    ${TUIDEV_SHELL_COUNT} meet tuidev's block (listed above)   |   ${YELLOW}tuidev install --agent-merge${NC}  writes a prompt for Claude Code or Codex to sort them out with you"
     fi
     if _landed monitoring agents; then
-        printf '%b\n' "  - Monitor agents:      ${YELLOW}agents${NC}   |   ${YELLOW}agents board${NC}   |   ${YELLOW}agents watch${NC}"
+        printf '%b\n' "  - Monitor agents:      ${YELLOW}agents${NC}   |   ${YELLOW}agents limits${NC}   |   ${YELLOW}agents watch${NC}"
     fi
     if _landed tmux tmux; then
         printf '%b\n' "  - Durable sessions:    ${YELLOW}t NAME${NC}  (attach or create)   |   ${YELLOW}tls${NC}  (list sessions)"
