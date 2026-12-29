@@ -34,7 +34,7 @@ _agents_term_cols() {
 
 # _agents_help_asked CMD [ARG...] — true when CMD's arguments ask for its
 # help: -h or --help before any "--". For a command that runs another one
-# (hc run, hc auto, open-term) or takes any text (config set), only as the
+# (open-term) or takes any text (config set), only as the
 # word right after it: what follows is that command's or the value's own.
 _agents_help_asked() {
     local cmd="$1" a
@@ -42,7 +42,6 @@ _agents_help_asked() {
     case "$cmd" in
         _*)        return 1 ;;
         open-term) set -- "${1:-}" ;;
-        hc)        case "${1:-}" in run|auto|_mirror) set -- "${2:-}" ;; esac ;;
         config)    [[ "${1:-}" != set ]] || set -- "${2:-}" ;;
     esac
     for a in "$@"; do
@@ -64,12 +63,6 @@ agents_main() {
     [[ $# -gt 0 ]] && shift
     if _agents_help_asked "$cmd" "$@"; then
         agents_usage_cmd "$cmd"
-        return
-    fi
-    # In front of every agent typed in a Herdr pane: no colors or width to set.
-    if [[ "$cmd" == hc && "${1:-}" == auto ]]; then
-        shift
-        agents_hc_auto "$@"
         return
     fi
     AGENTS_DRY_RUN=false AGENTS_YES=false AGENTS_CONFIRM_GUI=false AGENTS_NOTIFY=false AGENTS_STUCK=false
@@ -143,14 +136,10 @@ agents_main() {
         cool)     agents_cool "$@" ;;
         mem)      agents_mem "$@" ;;
         map)      agents_map "$@" ;;
-        board)    agents_board "$@" ;;
         ports)    agents_ports "$@" ;;
         forward)  agents_forward "$@" ;;
-        link)     agents_link "$@" ;;
         push)     agents_push "$@" ;;
         open)     agents_remote_open "$@" ;;
-        herdr)    agents_herdr "$@" ;;
-        hc)       agents_hc "$@" ;;
         bar)      agents_bar "$@" ;;
         thermal)  _agents_no_args "agents thermal" "$@" || return
                   local lvl; lvl="$(agents_thermal_level)"

@@ -4,11 +4,10 @@
 # lib_waits and report_fmt.
 #
 # waits.tsv (agents sample, history.sh), one row per session and sample
-# while Herdr shows it blocked or done, or, for a Claude Code session outside
-# Herdr, while its hooks say it waits (hooks.sh):
+# while Claude Code's hooks say it waits (hooks.sh):
 #   epoch project agent status session secs
 # blocked: waiting for your answer (a permission prompt, a question); done:
-# finished, not yet looked at (outside Herdr: from the idle prompt to your
+# finished, not yet looked at (from the idle prompt to your
 # next one); secs: the part of the time since the sample before that it
 # waited, at most 5 minutes. notify.tsv (scripts/notify.sh), one row per notification:
 #   epoch session project kind channels banner_skipped
@@ -129,7 +128,7 @@ function view_waits(   i, p, a, k, o, n) {
     vhead("waits")
     if (!WaL) {
         if (hist != 1) print "history is off (AGENTS_HISTORY=0): no waits or notifications are recorded"
-        else print "no waits recorded yet (waits.tsv, notify.tsv): each agents sample adds the sessions waiting on you (from Herdr, or Claude Code's hooks outside it), and each notification the hooks send is logged"
+        else print "no waits recorded yet (waits.tsv, notify.tsv): each agents sample adds the sessions waiting on you (from Claude Code's hooks), and each notification the hooks send is logged"
         return
     }
     if (!WaPC) { print "no waits or notifications in this window"; return }
@@ -153,7 +152,7 @@ function view_waits(   i, p, a, k, o, n) {
     for (i = 1; i <= WaKC && i <= 5; i++) o = o " \302\267 " kindn(WaKO[i]) " " WaKn[WaKO[i]]
     k = skipw()
     printf "%sNOTIFICATIONS%s  %d%s%s\n\n", b, e, WaN, o, (k == "" ? "" : " \302\267 " k)
-    th("blocked: waiting for your answer; fresh: finished, not yet looked at, for its first " rough(PARKED_S) "; parked: finished longer than that (outside Herdr: until your next prompt). Counted once a minute while the menu runs.")
+    th("blocked: waiting for your answer; fresh: finished, not yet looked at, for its first " rough(PARKED_S) "; parked: finished longer than that (until your next prompt). Counted once a minute while the menu runs.")
 }
 
 # waits_headline — the three numbers: summing them would make one larger than

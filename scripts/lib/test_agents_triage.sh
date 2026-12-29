@@ -93,7 +93,7 @@ ROWS="$(_agents_triage_rows "$RECS")"
 [[ "$(st 115)" == "run 9000 working" ]] || fail "no wait data, uses the CPU: running: $(st 115)"
 [[ "$(st 116)" == "run 9000 working" ]] || fail "no wait data, runs a command: running: $(st 116)"
 [[ -z "$(st 117)" ]] || fail "the Codex daemon has a state: $(st 117)"
-pass "states: Herdr first, then the hooks, then what the process does; an age only when one is known"
+pass "states: hooks first, then what the process does; an age only when one is known"
 
 ROWS="$(AGENTS_PARKED_MIN=6 _agents_triage_rows "$RECS")"
 [[ "$(st 102)" == "parked 600 done" && "$(st 111)" == "review 300 done" ]] || fail "AGENTS_PARKED_MIN=6: $(st 102) / $(st 111)"
@@ -118,15 +118,15 @@ T=$'\t'
 [[ "$(age_of "done" "201@S201${T}done${T}$((NOW - 75600))${T}$((NOW - 72000))")" == "review - done" ]] || fail "a stale record aged a fresh done: $(st 201)"
 [[ "$(age_of "done" "201@S201${T}done${T}$((NOW - 75600))${T}$((NOW - 72000))${T}10" 50)" == "review - done" ]] || fail "a stale record of another state change: $(st 201)"
 # With the menu running: done two hours, you look, it finishes again within a minute.
-[[ "$(age_of "done" "201@S201${T}done${T}$((NOW - 7200))${T}$((NOW - 30))${T}10" 14)" == "review 30 done" ]] || fail "a new stretch took the old one's age: $(st 201)"
-# Herdr's number holds: the same stretch, however old the record.
-[[ "$(age_of "done" "201@S201${T}done${T}$((NOW - 75600))${T}$((NOW - 72000))${T}10" 10)" == "parked 75600 done" ]] || fail "the same stretch across a gap: $(st 201)"
+[[ "$(age_of "done" "201@S201${T}done${T}$((NOW - 7200))${T}$((NOW - 30))${T}10")" == "parked 7200 done" ]] || fail "fresh record: $(st 201)"
+# A stale record (past fresh window) ages nothing even with a seq number (Herdr removed).
+[[ "$(age_of "done" "201@S201${T}done${T}$((NOW - 75600))${T}$((NOW - 72000))${T}10")" == "review - done" ]] || fail "a stale record aged without freshness: $(st 201)"
 [[ "$(age_of blocked "201@S201${T}blocked${T}$((NOW - 7200))${T}$((NOW - 72000))${T}10" 12)" == "need - blocked" ]] || fail "a stale blocked: $(st 201)"
 [[ "$(age_of idle "201@S201${T}done${T}$((NOW - 75600))${T}$((NOW - 72000))")" == "parked - idle" ]] || fail "a stale record aged an idle: $(st 201)"
 # A lower bound ("~") shows only once that alone is past the threshold.
 [[ "$(age_of "done" "201@S201${T}done${T}$((NOW - 300))${T}$((NOW - 30))${T}~")" == "review - done" ]] || fail "a lower bound shown as an age: $(st 201)"
 [[ "$(age_of "done" "201@S201${T}done${T}$((NOW - 7200))${T}$((NOW - 30))${T}~")" == "parked 7200 done" ]] || fail "a lower bound past the threshold: $(st 201)"
-pass "an age only from the latest stretch: Herdr's number decides, and a stale record ages nothing"
+pass "an age only from the latest stretch: a stale record ages nothing"
 
 # --- 2. waits.now and waits.today, from the sample ----------------------------------------
 D="$tmp/waitstate"; mkdir -p "$D"
@@ -151,32 +151,25 @@ state "$NOW" "" "$(live 7 A "done"; live 8 B blocked; live 9 C working)"
 [[ "$(now_field 7@A)" == "done $((NOW - 7060))" ]] || fail "first run, the stretch: $(now_field 7@A)"
 [[ "$(now_field 8@B)" == "blocked $((NOW - 120))" ]] || fail "first run, blocked: $(now_field 8@B)"
 [[ -z "$(now_field 9@C)" ]] || fail "a working session in waits.now"
-# Live, with Herdr's number: the number that holds keeps the start across a night
-# asleep; one that changes is a new stretch, however fast it worked.
+# Live, without Herdr sequence numbers: status keeps its start until it changes
+# or goes stale past the fresh window.
 AT=$((NOW + 60))
-state "$AT" "$(row "$AT" "done" 7@A 60)" "$(live 7 A "done" 10; live 8 B working 11)"
+state "$AT" "$(row "$AT" "done" 7@A 60)" "$(live 7 A "done"; live 8 B working)"
 [[ "$(now_field 7@A)" == "done $((NOW - 7060))" ]] || fail "live: the stretch: $(now_field 7@A)"
 [[ -z "$(now_field 8@B)" ]] || fail "blocked, then working, still in waits.now"
-[[ "$(awk -F '\t' '$1 == "7@A" { print $5 }' "$D/waits.now")" == 10 ]] || fail "the number not kept: $(cat "$D/waits.now")"
-AT=$((AT + 28800))
-state "$AT" "$(row "$AT" "done" 7@A 300)" "$(live 7 A "done" 10)"
-[[ "$(now_field 7@A)" == "done $((NOW - 7060))" ]] || fail "a night asleep restarted the stretch: $(now_field 7@A)"
-AT=$((AT + 60))
-state "$AT" "$(row "$AT" "done" 7@A 60)" "$(live 7 A "done" 14)"
-[[ "$(now_field 7@A)" == "done $((AT - 60))" ]] || fail "done, looked at, done again within a sample: $(now_field 7@A)"
 # You look at it: idle, and it has sat since it finished; working clears it.
-SINCE=$((AT - 60))
-AT=$((AT + 60)); state "$AT" "" "$(live 7 A idle 15)"
+SINCE=$((NOW - 7060))
+AT=$((AT + 60)); state "$AT" "" "$(live 7 A idle)"
 [[ "$(now_field 7@A)" == "idle $SINCE" ]] || fail "done to idle: $(now_field 7@A)"
-AT=$((AT + 60)); state "$AT" "" "$(live 7 A working 16)"
+AT=$((AT + 60)); state "$AT" "" "$(live 7 A working)"
 [[ -z "$(now_field 7@A)" ]] || fail "working left it in waits.now"
-AT=$((AT + 60)); state "$AT" "$(row "$AT" "done" 7@A 60)" "$(live 7 A "done" 17)"
+AT=$((AT + 60)); state "$AT" "$(row "$AT" "done" 7@A 60)" "$(live 7 A "done")"
 [[ "$(now_field 7@A)" == "done $((AT - 60))" ]] || fail "done again: $(now_field 7@A)"
-# No number: a gap past what a record can vouch for keeps only a lower bound.
+# A gap past what a record can vouch for keeps only a lower bound.
 AT=$((AT + 60)); state "$AT" "$(row "$AT" "done" 9@C 60)" "$(live 9 C "done")"
 AT=$((AT + 72000)); state "$AT" "$(row "$AT" "done" 9@C 300)" "$(live 9 C "done")"
 [[ "$(awk -F '\t' '$1 == "9@C" { print $3 " " $5 }' "$D/waits.now")" == "$AT ~" ]] || fail "a gap with no number: $(cat "$D/waits.now")"
-AT=$((AT + 60)); state "$AT" "$(row "$AT" "done" 9@C 60)" "$(live 9 C "done"; live 7 A "done" 17)"
+AT=$((AT + 60)); state "$AT" "$(row "$AT" "done" 9@C 60)" "$(live 9 C "done"; live 7 A "done")"
 # A session gone leaves the file; a sample that sees no agent leaves it as it is.
 AT=$((AT + 60)); state "$AT" "" "$(live 7 A "done")"
 before="$(cat "$D/waits.now")"
@@ -190,10 +183,14 @@ D="$tmp/waitstate2"; mkdir -p "$D"
 mid=$(( NOW - NOW % 86400 ))
 state "$mid" "$(row "$mid" blocked 7@A 120)" "$(live 7 A blocked)"
 [[ "$(cat "$D/waits.today")" == "$day"$'\t120\t0\t0' ]] || fail "blocked: $(cat "$D/waits.today")"
-state $((mid + 60)) "$(row $((mid + 60)) done 8@B 60)" "$(live 8 B "done" 5)"
+state $((mid + 60)) "$(row $((mid + 60)) done 8@B 60)" "$(live 8 B "done")"
 [[ "$(cat "$D/waits.today")" == "$day"$'\t120\t60\t0' ]] || fail "fresh: $(cat "$D/waits.today")"
-state $((mid + 3660)) "$(row $((mid + 3660)) done 8@B 300)" "$(live 8 B "done" 5)"
-[[ "$(cat "$D/waits.today")" == "$day"$'\t120\t60\t300' ]] || fail "parked past the hour: $(cat "$D/waits.today")"
+# Wait continuously past the hour (within the 180s fresh window) so it counts as parked.
+step=240; while [[ $step -le 3660 ]]; do
+    state $((mid + step)) "$(row $((mid + step)) done 8@B 180)" "$(live 8 B "done")"
+    step=$((step + 180))
+done
+[[ "$(cat "$D/waits.today")" == "$day"$'\t120\t3480\t180' ]] || fail "parked past the hour: $(cat "$D/waits.today")"
 day=2026-11-05
 state $((mid + 86400 + 10)) "$(row $((mid + 86400 + 10)) blocked 7@A 10)" "$(live 7 A blocked)"
 [[ "$(cat "$D/waits.today")" == "$day"$'\t10\t0\t0' ]] || fail "a new day: $(cat "$D/waits.today")"
@@ -259,7 +256,7 @@ pos() { printf '%s\n' "$out" | grep -n -m1 -e "$1" | cut -d: -f1; }
 [[ $(pos 'NEEDS YOU') -lt $(pos 'TO REVIEW') && $(pos 'TO REVIEW') -lt $(pos 'RUNNING') && $(pos 'RUNNING') -lt $(pos '○ 2 parked,') && $(pos '○ 2 parked,') -lt $(pos '^cpu ') ]] \
     || fail "group order: $out"
 [[ "$out" == *" ▲ api"*"permission"*"6m"*"agents show 66498"* ]] || fail "needs row: $out"
-[[ "$out" == *" ◆ web"*"done"*"12m"*"Fix the login flow"* ]] || fail "review row with Herdr's title: $out"
+[[ "$out" == *" ◆ web"*"done"*"12m"* ]] || fail "review row: $out"
 [[ "$out" == *" ● billing-with-a-lo…"*"tests 3m12s"*"2h21m"*"8.4 cores  7.6G"* ]] || fail "running row: $out"
 [[ "$out" == *" ● infra"*"working"*"47m"*"0.2 cores  294M"*$'\n'"   ! wait-loop stuck 5h10m · what it waits for already finished · safe to stop"* ]] || fail "a stuck loop under its session: $out"
 [[ "$out" == *"○ 2 parked, oldest 39 h · no stale · no hogs"* ]] || fail "parked line: $out"
@@ -812,7 +809,7 @@ menu="$(plugin "$old")"
 [[ "$menu" == *$'\n'"To review (3) | size=12"$'\n'"web · done | "* ]] || fail "older agents, done: $menu"
 [[ "$menu" == *$'\n'"Parked (1) | "* ]] || fail "older agents, idle: $menu"
 [[ "$menu" == *$'\n'"Claude wk 41% +1 | "*$'\n'"--Claude 5h 23% | "* ]] || fail "older agents, limits: $menu"
-pass "menu with an older agents: Herdr's status and plain limits"
+pass "menu with an older agents: status and plain limits"
 
 # Tints: the theme's, base64 and all, when it suits the appearance.
 PAL=$'palette\ttokyo-night\t#f7768e\t#7aa2f7\t#9ece6a\t#e0af68\t#7aa2f7\t#1a1b26'

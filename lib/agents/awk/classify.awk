@@ -120,7 +120,7 @@ END {
         }
         if (under) continue
         # A process that hosts a session (an agent, an interactive shell, a
-        # tmux/screen/zellij/herdr/pm2 server) shelters every ancestor.
+        # tmux/screen/zellij/pm2 server) shelters every ancestor.
         host = (kind[p] != "" || interactive_shell(av[p]) || supervisor(av[p]))   # hosts(), kind[] known
         q = p; d = 0
         while (q > 1 && (q in pp) && d++ < 64) {

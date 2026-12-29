@@ -39,10 +39,10 @@ _agents_fzf() {
     if [[ -n "${AGENTS_TESTING:-}" && -n "${AGENTS_FZF:-}" ]]; then echo "$AGENTS_FZF"; else echo fzf; fi
 }
 
-# _agents_pick_list — the list (awk/pick.awk), Herdr from its cache.
+# _agents_pick_list — the list (awk/pick.awk).
 _agents_pick_list() {
     local r
-    r="$(AGENTS_HERDR_MODE=async agents_collect)" || return 1
+    r="$(agents_collect)" || return 1
     printf '%s\n' "$r" | _agents_awk "lib_fmt pick" -v home="$HOME"
 }
 

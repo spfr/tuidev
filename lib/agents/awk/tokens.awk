@@ -215,7 +215,6 @@ function subs_init() {
     subs("wrangler", "d1 delete deploy dev kv login pages publish queues r2 rollback secret tail")
     subs("heroku", "addons apps config logs pg ps releases restart rollback run")
     subs("tmux", "attach attach-session capture-pane kill-pane kill-server kill-session kill-window new new-session new-window send-keys split-window")
-    subs("herdr", "agent pane session")
     subs("gem bundle", "add exec install list outdated uninstall update")
     subs("rails", "console db generate new routes runner server test")
     subs("mix", "compile deps.get ecto.migrate ecto.reset format phx.server release run test")

@@ -25,7 +25,7 @@
 #   (the checks for a row from another machine), snapshot.sh (agents_collect,
 #   agents_snapshot), classify.sh (_agents_non_preview_pids), pick.sh
 #   (_agents_pick_list, _agents_fzf), remote.sh (machines, ssh, ports),
-#   forward.sh, link.sh (agents_link_click), system.sh (agents_system),
+#   forward.sh, system.sh (agents_system),
 #   where.sh (_agents_rex_remote_pane, _agents_rex_remote_show,
 #   _agents_rex_remote_peek: a pane of Rex on another machine),
 #   kill.sh/reap.sh/where.sh through agents_main.
@@ -179,7 +179,7 @@ _agents_map_files() {
 #   file<TAB>PATH<TAB>SESSION            (_agents_map_files)
 _agents_map_rows() {
     local r list _load cores memfree _level _batt _state na=0 ns=0 cpu line pid tok
-    r="$(AGENTS_HERDR_MODE=async agents_collect)" || return 1
+    r="$(agents_collect)" || return 1
     # AGENTS_MAP_ROOT=DIR (the environment only; the screencast's fleet sets
     # it, docs/assets/tapes/remote-demo.sh): only what runs under DIR, so a
     # recording of a throwaway home never lists the sessions of the person
@@ -257,8 +257,7 @@ _agents_map_ports() {
 # for each machine that is a host Rex knows (the machine list's word, HOST
 # the label Rex has for it: a row of that kind another machine sent is
 # dropped); then "fwd" rows for the forwards open here, checked meanwhile
-# (_agents_forward_states; --cached, the menu bar's board: no probe, the
-# link watcher's last finding).
+# (_agents_forward_states; --cached, the menu bar's summary: no probe).
 _agents_map_all() {
     local cached="" only dir label target f l lab _t rp e _k now state tab=$'\t'
     if [[ "${1:-}" == --cached ]]; then cached=--cached; shift; fi
@@ -500,16 +499,16 @@ _agents_map_plain() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 # _agents_map_rex_go MACHINE ID — go to a session on a machine that is a host
 # Rex knows: its pane, in Rex here (where.sh: _agents_rex_remote_show).
 # False, with nothing done, for any other machine and when Rex has no pane
-# that holds it (a session there in tmux, in Herdr or on a plain ssh login).
+# that holds it (a session there in tmux or on a plain ssh login).
 _agents_map_rex_go() {
     _agents_map_target "$1" && [[ -n "$_AGENTS_M_REX" ]] || return 1
     _agents_rex_remote_show "$_AGENTS_M_REX" "$_AGENTS_M_TARGET" "${2%%@*}"
 }
 
 # _agents_map_peek MACHINE ID LINES — the end of a session's pane on another
-# machine, as plain text: what `agents peek` says there (its tmux or Herdr
-# pane); when that has none and the machine is a host Rex knows, its pane of
-# Rex, read from here (_agents_rex_remote_peek); else that machine's reason.
+# machine, as plain text: what `agents peek` says there (its tmux pane);
+# when that has none and the machine is a host Rex knows, its pane of Rex,
+# read from here (_agents_rex_remote_peek); else that machine's reason.
 _agents_map_peek() {
     local out rp
     _agents_map_target "$1" || return 1

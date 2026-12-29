@@ -2,8 +2,7 @@
 # lib/agents/remote.sh — your other machines: who they are, what listens
 # there, and files to and from them.
 #
-# A machine is a saved Herdr machine (`herdr machine list`: its label and SSH
-# target), a host in AGENTS_REMOTE_HOSTS, or a host Rex knows (`rex hosts`:
+# A machine is a host in AGENTS_REMOTE_HOSTS or a host Rex knows (`rex hosts`:
 # its label and its ssh:// address); one known more than one way is one
 # machine. Everything goes over plain ssh,
 # with BatchMode: nothing here asks for a password, and a machine that needs
@@ -13,9 +12,9 @@
 # Owns: the machine list, the ssh command line, `agents ports`, `agents push`
 #   and `agents open`.
 # Uses: config.sh, util.sh, snapshot.sh (_agents_listeners, _agents_cwds),
-#   forward.sh (the forwards a port list marks), link.sh (agents_link_click),
-#   pick.sh (_agents_fzf), where.sh (_agents_rex: the rex command),
-#   memory.sh (_agents_mem_ps_ok: can the process table be read).
+#   forward.sh (the forwards a port list marks), pick.sh (_agents_fzf),
+#   where.sh (_agents_rex: the rex command), memory.sh (_agents_mem_ps_ok: can
+#   the process table be read).
 # Public: agents_ports, agents_push, _agents_push_one, agents_remote_open, _agents_machines,
 #   _agents_machine, _agents_ssh, _agents_ssh_mux, _agents_open_local, _agents_open_ext,
 #   _agents_remote_fetch_open, _agents_rex_hosts.
@@ -35,8 +34,8 @@ _AGENTS_OPEN_MAX=$((50 * 1024 * 1024))   # bytes of one fetched file
 _agents_ssh() { _agents_ssh_fwd -o ClearAllForwardings=yes "$@"; }
 # _agents_ssh_mux ARGS... — the same over one shared connection a machine,
 # kept two minutes after its last use (with 15 s keepalives, 45 s to drop a
-# dead link or sleep): short commands (`ports`, `map`, `board`, `push`, `open`,
-# `link reply`) and `agents link watch` reuse one handshake. Never for a forward
+# dead link or sleep): short commands (`ports`, `map`, `push`, `open`)
+# reuse one handshake. Never for a forward
 # or its control commands: those name their own socket, and ssh takes the first
 # ControlPath it is given.
 _agents_ssh_mux() {
@@ -139,27 +138,16 @@ _agents_self_host() {
 }
 
 # _agents_machines — "LABEL<TAB>TARGET<TAB>SELECTED[<TAB>REXHOST]" for each
-# machine: Herdr's enabled saved machines (SELECTED 1 for the one its window
-# shows), then AGENTS_REMOTE_HOSTS (label and target the same), then the
-# hosts Rex knows (_agents_rex_hosts). REXHOST is the label Rex has for a
-# machine that is one of its hosts. A Rex host that is already listed (the
-# same label, the same target, or a target ssh resolves to the same user,
-# host and port: _agents_ssh_dest, asked only when there is a Rex host no
-# name matches) adds REXHOST to that line and no line of its own; one that
-# is this machine (_agents_self_host) adds nothing. A target that fails
-# _agents_target_ok is left out.
+# machine: AGENTS_REMOTE_HOSTS (label and target the same), then the hosts
+# Rex knows (_agents_rex_hosts). SELECTED is 0 (kept for format parity).
+# REXHOST is the label Rex has for a machine that is one of its hosts. A Rex
+# host that is already listed (the same label, the same target, or a target
+# ssh resolves to the same user, host and port: _agents_ssh_dest, asked only
+# when there is a Rex host no name matches) adds REXHOST to that line and no
+# line of its own; one that is this machine (_agents_self_host) adds nothing.
+# A target that fails _agents_target_ok is left out.
 _agents_machines() {
     local label target sel h seen=" " n=0 i hit rl rt key hk self="" tab=$'\t' L=() T=() S=() R=() K=()
-    if [[ -z "${AGENTS_NO_HERDR:-}" ]] && command -v herdr >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-        while IFS=$'\t' read -r label target sel; do
-            _agents_label label "$label"
-            if [[ -z "$label" ]] || ! _agents_target_ok "$target"; then continue; fi
-            case "$seen" in *" $label "*) continue ;; esac
-            seen+="$label "
-            L[n]="$label" T[n]="$target" S[n]="$sel" R[n]="" K[n]=""; n=$((n + 1))
-        done < <(_agents_timeout 5 herdr machine list --json 2>/dev/null \
-            | jq -r '.[]? | select(.enabled != false) | [.label, .target, (if .selected then 1 else 0 end)] | @tsv' 2>/dev/null)
-    fi
     for h in ${AGENTS_REMOTE_HOSTS:-}; do
         _agents_target_ok "$h" || continue
         _agents_label label "$h"
@@ -198,9 +186,8 @@ _agents_machines() {
 # _agents_machine NAME — set _AGENTS_M_LABEL, _AGENTS_M_TARGET and
 # _AGENTS_M_REX (the label Rex has for it, "" when it is no host of Rex's)
 # for NAME: a machine's label, its target, the label Rex has for it, or any
-# ssh host. Without NAME: the machine Herdr's window shows, else the only
-# machine there is. False (with the reason on stderr) when it names nothing
-# usable.
+# ssh host. Without NAME: the only machine there is. False (with the reason
+# on stderr) when it names nothing usable.
 _agents_machine() {
     local name="${1:-}" label target sel rexh list n=0
     list="$(_agents_machines)"
@@ -377,13 +364,11 @@ _agents_ports_table() {
         }'
 }
 
-# _agents_ports_go MACHINE PORT — open that port in your browser. A local
-# port goes through agents_link_click: on a machine someone is attached to
-# from elsewhere, that is their browser, through a tunnel.
+# _agents_ports_go MACHINE PORT — open that port in your browser.
 _agents_ports_go() {
     [[ "$2" =~ ^[0-9]{1,5}$ ]] || { echo "agents: not a port: $2" >&2; return 2; }
     if [[ "$1" == local ]]; then
-        agents_link_click "http://localhost:$2"
+        _agents_open_local "http://localhost:$2"
     else
         agents_forward open "$1" "$2"
     fi

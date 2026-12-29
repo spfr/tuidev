@@ -8,7 +8,7 @@
 # CPU time, memory and threads; its children; the ports its tree listens on
 # and the files it has open; which session it is and what that session is
 # doing (activity.sh: the end of its transcript); and where it lives (its
-# tmux pane, Herdr, ssh or terminal app; where.sh). One ps snapshot, one
+# tmux pane, ssh or terminal app; where.sh). One ps snapshot, one
 # collect over it, one lsof of the process (with a timeout) and a bounded read
 # of one transcript: a fraction of a second, so --watch redraws it every 2 s.
 #
@@ -69,7 +69,7 @@ _agents_show_once() {
     local extra="" info="" open now t
     _agents_bg 6 _agents_show_tree "$pid"
     _agents_bg 9 _agents_show_proc "$pid"
-    recs="$(AGENTS_HERDR_MODE=async agents_collect)"
+    recs="$(agents_collect)"
     _agents_bg_wait tree 6 || true
     _agents_bg_wait proc 9 || true
     [[ -n "$recs" ]] || return 1

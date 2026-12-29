@@ -206,8 +206,6 @@ _agents_cwds() {
     for p in "$@"; do want+="$p,"; done
     printf '%s\n' "$FIX_CWDS" | awk -F '\t' -v want="$want" 'index(want, "," $1 ",") { print $1 "\t" $2 }'
 }
-# Herdr knows 90419 (by its directory) and its session id; no pane or title.
-_agents_herdr() { printf 'claude\tworking\t%s\t-\t-\tsess-90419-herdr\n' "$HOME/work/app"; }
 # Claude Code's own records: 5000's (its start: 6h before the clock, 03:00
 # UTC), and one a crash left for an earlier process with 84091's pid.
 mkdir -p "$HOME/.claude/sessions"

@@ -191,7 +191,7 @@ Running (6) · 10 flagged | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjo
 ----Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 sfimage=arrow.up.forward.app
 ----~/work/app | symbolize=false
 ----claude · pid 90419 · up 1h42m · 4 children · ports 41234,41235 | symbolize=false
-----working · in tmux pane main:2.1 | symbolize=false
+----in tmux pane main:2.1 | symbolize=false
 ----MCP: 1 server · 2 procs · 200M | size=11
 -------
 ----Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=90419@Wed_Oct_14_07:31:08_2026 param5=60 sfimage=eye

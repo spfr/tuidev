@@ -152,7 +152,7 @@ pass "AGENTS_JOB_<JOB> patterns extend the defaults; broken ones are reported an
 
 # agents json: each entry's job, and the jobs summary.
 cwds="$(printf '%s\t%s\n' 100 /Users/NAME/repo 200 "$HOME/repo" 101 /Users/NAME/repo)"
-enr="$(printf '%s\n' "$recs" | agents_enrich "$cwds" "")"
+enr="$(printf '%s\n' "$recs" | agents_enrich "$cwds")"
 [[ -n "$(printf '%s\n' "$enr" | awk -F '\t' '$1 == "job" && $2 == 100 && $15 == "repo"')" ]] || fail "job records do not carry the root's project"
 json="$(printf '%s\n' "$enr" | agents_json)"
 if command -v jq >/dev/null 2>&1; then
@@ -227,14 +227,13 @@ agents_sample || fail "third sample failed"
 [[ "$(head -1 "$AGENTS_DATA_DIR/today.tsv")" == "2026-10-15"$'\t0' ]] || fail "today.tsv not reset on a new day: $(head -1 "$AGENTS_DATA_DIR/today.tsv")"
 pass "today.tsv: today's totals, busiest job first, reset at midnight"
 
-# Waits: each sample appends the sessions Herdr shows blocked or done,
-# credited the time since the last sample, at most 5 minutes.
+# Waits Claude Code's hooks recorded (agents hook wait-start|wait-end):
+# credited the part of each interval the wait was open; ended ones and those
+# of exited sessions removed.
 (
-    AGENTS_DATA_DIR="$tmp/waits" herdr_out=""
+    AGENTS_DATA_DIR="$tmp/hwaits"
     # shellcheck disable=SC2317,SC2329  # called by the functions under test
     agents_snapshot() { cat "$tmp/snap.w"; }
-    # shellcheck disable=SC2317,SC2329
-    _agents_herdr() { [[ "$1" == sync ]] && printf '%s' "$herdr_out"; }
     {
         psl 1 0 0.0 20000 10:00.00 13-16:00:00 08:00:00 /sbin/launchd
         psl 290 1 0.0 3000 0:00.10 05:00:00 04:00:00 -zsh
@@ -242,38 +241,6 @@ pass "today.tsv: today's totals, busiest job first, reset at midnight"
         psl 400 290 1.0 300000 0:30.00 30:00 08:30:00 codex
         psl 500 1 0.0 50000 0:01.00 50:00 08:10:00 "npx -y some-mcp"
     } > "$tmp/snap.w"
-    herdr_out=$'claude\tblocked\t/Users/NAME/code/app\ncodex\tdone\t/Users/NAME/code/svc\n'
-    agents_sample || fail "waits: first sample"
-    FAKE_NOW=$((FAKE_NOW + 90)); agents_sample || fail "waits: second sample"
-    FAKE_NOW=$((FAKE_NOW + 7200)); agents_sample || fail "waits: a sample after a sleep"
-    herdr_out=$'claude\tworking\t/Users/NAME/code/app\ncodex\tidle\t/Users/NAME/code/svc\n'
-    FAKE_NOW=$((FAKE_NOW + 60)); agents_sample || fail "waits: a sample with nobody waiting"
-    t0=$((FAKE_NOW - 7350))
-    want="$(printf '%s\n' \
-        "$t0"$'\tapp\tclaude\tblocked\t300@Wed_Oct_14_08:00:00_2026\t60' \
-        "$t0"$'\tsvc\tcodex\tdone\t400@Wed_Oct_14_08:30:00_2026\t60' \
-        "$((t0 + 90))"$'\tapp\tclaude\tblocked\t300@Wed_Oct_14_08:00:00_2026\t90' \
-        "$((t0 + 90))"$'\tsvc\tcodex\tdone\t400@Wed_Oct_14_08:30:00_2026\t90' \
-        "$((t0 + 7290))"$'\tapp\tclaude\tblocked\t300@Wed_Oct_14_08:00:00_2026\t300' \
-        "$((t0 + 7290))"$'\tsvc\tcodex\tdone\t400@Wed_Oct_14_08:30:00_2026\t300')"
-    [[ "$(cat "$AGENTS_DATA_DIR/waits.tsv")" == "$want" ]] || fail "waits.tsv:"$'\n'"$(cat "$AGENTS_DATA_DIR/waits.tsv")"$'\n'"want:"$'\n'"$want"
-    [[ "$(perm "$AGENTS_DATA_DIR/waits.tsv")" == 600 ]] || fail "waits.tsv mode $(perm "$AGENTS_DATA_DIR/waits.tsv")"
-    # A sample in the same second credits nothing; a clock that went back, nothing.
-    herdr_out=$'claude\tblocked\t/Users/NAME/code/app\n'
-    agents_sample; FAKE_NOW=$((FAKE_NOW - 30)); agents_sample
-    [[ "$(grep -c . "$AGENTS_DATA_DIR/waits.tsv")" == 6 ]] || fail "waits credited with no time passed: $(tail -2 "$AGENTS_DATA_DIR/waits.tsv")"
-)
-pass "sample: waits.tsv gets each session Herdr shows blocked or done, credited the time since the last sample (60 s for the first, at most 5 min)"
-
-# Waits Claude Code's hooks recorded (agents hook wait-start|wait-end, for
-# sessions outside Herdr): credited like Herdr's, the part of each interval
-# the wait was open; ended ones and those of exited sessions removed.
-(
-    AGENTS_DATA_DIR="$tmp/hwaits" herdr_out=""
-    # shellcheck disable=SC2317,SC2329  # called by the functions under test
-    agents_snapshot() { cat "$tmp/snap.w"; }
-    # shellcheck disable=SC2317,SC2329
-    _agents_herdr() { [[ "$1" == sync ]] && printf '%s' "$herdr_out"; }
     w="$AGENTS_DATA_DIR/waiting" d="$AGENTS_DATA_DIR/waited"
     C=300@Wed_Oct_14_08:00:00_2026
     mkdir -p "$w" "$d"
@@ -304,19 +271,13 @@ pass "sample: waits.tsv gets each session Herdr shows blocked or done, credited 
     [[ "$(rows | tail -1)" == "$((t0 + 210))"$'\tapp\tclaude\tdone\t'"$C"$'\t15' && "$(grep -c . "$AGENTS_DATA_DIR/waits.tsv")" == 4 ]] \
         || fail "hook waits, within one interval / before the last sample: $(rows)"
     [[ -z "$(ls "$d")" ]] || fail "hook waits: ended waits kept: $(ls "$d")"
-    # An open wait after the Mac slept: at most 5 minutes, like Herdr's.
+    # An open wait after the Mac slept: at most 5 minutes.
     printf '%s\tblocked\tapp\t%s\n' "$((FAKE_NOW - 30))" "$C" > "$w/sid-d"
     FAKE_NOW=$((FAKE_NOW + 7200)); agents_sample
     [[ "$(rows | tail -1)" == "$((t0 + 7410))"$'\tapp\tclaude\tblocked\t'"$C"$'\t300' ]] || fail "hook waits, after a sleep: $(rows | tail -1)"
-    # Herdr counts the same session this sample: its row only, never both.
-    herdr_out=$'claude\tblocked\t/Users/NAME/code/app\n'
-    FAKE_NOW=$((FAKE_NOW + 60)); agents_sample
-    [[ "$(rows | tail -1 | cut -f2-)" == $'app\tclaude\tblocked\t'"$C"$'\t60' && "$(grep -c . "$AGENTS_DATA_DIR/waits.tsv")" == 6 ]] \
-        || fail "hook waits: counted twice with Herdr: $(rows | tail -2)"
-    [[ -f "$w/sid-d" ]] || fail "hook waits: Herdr's count removed the hook's open wait"
     # A sample that sees no agent at all (a ps that shows only its own
     # processes): the open wait is neither credited nor removed.
-    herdr_out=""; cp "$tmp/snap.w" "$tmp/snap.w.all"
+    cp "$tmp/snap.w" "$tmp/snap.w.all"
     psl 1 0 0.0 20000 10:00.00 13-16:00:00 08:00:00 /sbin/launchd > "$tmp/snap.w"
     n="$(grep -c . "$AGENTS_DATA_DIR/waits.tsv")"
     FAKE_NOW=$((FAKE_NOW + 60)); agents_sample
@@ -325,7 +286,7 @@ pass "sample: waits.tsv gets each session Herdr shows blocked or done, credited 
     FAKE_NOW=$((FAKE_NOW + 60)); agents_sample
     [[ -f "$w/sid-d" && "$(rows | tail -1 | cut -f2-)" == $'app\tclaude\tblocked\t'"$C"$'\t60' ]] || fail "hook waits, agents seen again: $(rows | tail -1)"
 )
-pass "sample: the hooks' waits (sessions outside Herdr) are credited like Herdr's, the part of each interval they were open (at most 5 min), never twice with Herdr; ended and exited ones removed, none when the sample sees no agent"
+pass "sample: the hooks' waits are credited the part of each interval they were open (at most 5 min); ended and exited ones removed, none when the sample sees no agent"
 
 # The lock: a sample while another one runs returns at once, writing nothing.
 mkdir "$AGENTS_DATA_DIR/sample.lock"
@@ -553,7 +514,7 @@ pass "report: --since today, bad options refused, a friendly line without histor
 
 # 6. The menu's Today row and where the CPU goes, from a fixture `agents tsv`.
 FAKE_NOW=1760400000
-enr2="$(agents_snapshot | AGENTS_SELF=9999 AGENTS_UID=501 agents_classify "" "" | agents_enrich "$(_agents_cwds 300 400 500)" "")"
+enr2="$(agents_snapshot | AGENTS_SELF=9999 AGENTS_UID=501 agents_classify "" "" | agents_enrich "$(_agents_cwds 300 400 500)")"
 printf '%s\n' "$enr2" > "$tmp/tsv"
 printf 'hist\tdue\t3600\ttest\t1800\n' >> "$tmp/tsv"
 # shellcheck disable=SC2016  # $1 belongs to the stub
@@ -646,60 +607,6 @@ sched AGENTS_AUTO_REAP=1 AGENTS_HISTORY=0; [[ "$(calls)" == "reap --auto --throt
 echo $((FAKE_NOW - 60)) > "$sd/sample.stamp"; printf '%s\n101@x\t1\t1\n' "$FAKE_NOW" > "$sd/sample.state"
 sched AGENTS_AUTO_REAP=1; [[ "$(calls)" == "sample|reap --auto --throttle --notify|" ]] || fail "a due sample, then auto-reap: $(calls)"
 pass "sample --scheduled: auto-reap (AGENTS_AUTO_REAP=1) after the sample, unless a menu runs it or no sample saw anything under an agent"
-
-# Herdr detection: the sampler runs the repo's sync (a stand-in that logs
-# "sync") when tuidev's override is behind Herdr's remote manifest, or the
-# remote is fetched with tuidev's rules not in yet; it looks every 5 minutes,
-# with file reads only, and syncs once for a given state (again after a day).
-hr="$tmp/hrepo"; mkdir -p "$hr/configs/herdr/agent-detection" "$hr/scripts"
-: > "$hr/configs/herdr/agent-detection/agy.rules.toml"
-# shellcheck disable=SC2016
-printf '#!/bin/sh\necho sync >> "$SCHED_LOG"\nexit "${SYNC_RC:-0}"\n' > "$hr/scripts/herdr_detection.sh"
-hremote="$HOME/.local/state/herdr/agent-detection/remote"; hconf="$HOME/.config/herdr/agent-detection"; hcov="$HOME/.config/tuidev/herdr-detection"
-remote() { mkdir -p "$hremote"; printf 'id = "agy"\nversion = "%s"\n\n[[rules]]\nid = "x"\nversion = "not this"\n' "$1" > "$hremote/agy.toml"; }
-override() { mkdir -p "$hconf"; printf '%s\n# a comment\n# tuidev-remote-version: %s\n\nid = "agy"\nversion = "%s"\n' "$_AGENTS_DETECT_MARK" "$1" "$1" > "$hconf/agy.toml"; }
-look() { rm -f "$sd/run/detect.stamp"; sched TUIDEV_REPO="$hr"; }
-echo $((FAKE_NOW - 10)) > "$sd/sample.stamp"; rm -rf "${sd:?}/run" "$HOME/.local/state/herdr" "$HOME/.config/herdr" "$hcov"
-sched TUIDEV_REPO="$hr"; [[ -z "$(calls)" && ! -e "$sd/run/detect.stamp" ]] || fail "detect: no Herdr manifests, yet it looked: $(calls)"
-remote 2026.12.01.1
-sched TUIDEV_REPO="$hr"; [[ "$(calls)" == "sync|" ]] || fail "detect: a fetched remote, no override: $(calls)"
-[[ "$(sed -n 2p "$sd/run/detect.tried")" == "missing agy 2026.12.01.1" ]] || fail "detect.tried: $(cat "$sd/run/detect.tried")"
-sched TUIDEV_REPO="$hr"; [[ -z "$(calls)" ]] || fail "detect: looked again within 5 minutes: $(calls)"
-look; [[ -z "$(calls)" ]] || fail "detect: the same state synced twice within a day: $(calls)"
-# A day later.
-{ echo $((FAKE_NOW - 86400)); echo "missing agy 2026.12.01.1"; } > "$sd/run/detect.tried"
-look; [[ "$(calls)" == "sync|" ]] || fail "detect: the same state a day later: $(calls)"
-override 2026.12.01.1; look
-[[ -z "$(calls)" && ! -e "$sd/run/detect.tried" ]] || fail "detect: a current override: $(calls) $(cat "$sd/run/detect.tried" 2>&1)"
-remote 2026.12.03.1; look; [[ "$(calls)" == "sync|" ]] || fail "detect: a stale override: $(calls)"
-[[ "$(sed -n 2p "$sd/run/detect.tried")" == "stale agy 2026.12.01.1 2026.12.03.1" ]] || fail "detect.tried, stale: $(cat "$sd/run/detect.tried")"
-printf 'id = "agy"\nversion = "mine"\n' > "$hconf/agy.toml"; look; [[ -z "$(calls)" ]] || fail "detect: a hand-written override: $(calls)"
-rm -f "$hconf/agy.toml"; mkdir -p "$hcov"; echo "2026.12.03.1 1-2" > "$hcov/agy.covered"; look
-[[ -z "$(calls)" ]] || fail "detect: a remote found to read the screens itself: $(calls)"
-remote 2026.12.04.1; look; [[ "$(calls)" == "sync|" ]] || fail "detect: a newer remote than the one found covering: $(calls)"
-sched TUIDEV_REPO="$tmp/nowhere" TUIDEV_HOME="$tmp/nowhere"; [[ -z "$(calls)" ]] || fail "detect: no tuidev files: $(calls)"
-# An update holds the lock (the script exits 75): that is no attempt. Nothing
-# is recorded, so the next look retries; an earlier record stays as it was.
-rm -f "$sd/run/detect.tried"
-rm -f "$sd/run/detect.stamp"; sched TUIDEV_REPO="$hr" SYNC_RC=75
-[[ "$(calls)" == "sync|" && ! -e "$sd/run/detect.tried" ]] || fail "detect: lock busy recorded an attempt: $(calls) $(cat "$sd/run/detect.tried" 2>&1)"
-look; [[ "$(calls)" == "sync|" ]] || fail "detect: the look after a busy lock did not retry: $(calls)"
-[[ -r "$sd/run/detect.tried" ]] || fail "detect: a real run recorded nothing"
-{ echo $((FAKE_NOW - 86400 - 5)); echo "missing agy 2026.12.01.1"; } > "$sd/run/detect.tried"; before="$(cat "$sd/run/detect.tried")"
-rm -f "$sd/run/detect.stamp"; sched TUIDEV_REPO="$hr" SYNC_RC=75
-[[ "$(calls)" == "sync|" && "$(cat "$sd/run/detect.tried")" == "$before" ]] || fail "detect: lock busy changed an earlier record: $(cat "$sd/run/detect.tried")"
-# The installed release is run, not the clone TUIDEV_REPO names.
-rel="$tmp/hhome/current"; mkdir -p "$rel/configs/herdr/agent-detection" "$rel/scripts"
-: > "$rel/configs/herdr/agent-detection/agy.rules.toml"
-# shellcheck disable=SC2016
-printf '#!/bin/sh\necho release >> "$SCHED_LOG"\n' > "$rel/scripts/herdr_detection.sh"
-rm -f "$sd/run/detect.stamp" "$sd/run/detect.tried"; sched TUIDEV_REPO="$hr" TUIDEV_HOME="$tmp/hhome"
-[[ "$(calls)" == "release|" ]] || fail "detect: a clone beside a release: $(calls)"
-rm -rf "$tmp/hhome" "$sd/run/detect.tried"; look; [[ "$(calls)" == "sync|" ]] || fail "detect: a clone install without a release: $(calls)"
-herdr_mark="$(sed -n "s/^HERDR_DETECT_MARK='\(.*\)'$/\1/p" "$REPO_DIR/scripts/lib/herdr.sh")"
-[[ -n "$herdr_mark" && "$herdr_mark" == "$_AGENTS_DETECT_MARK" ]] || fail "agents' override mark is not herdr.sh's: $herdr_mark"
-rm -rf "$HOME/.local/state/herdr" "$HOME/.config/herdr" "$hcov" "${sd:?}/run"
-pass "sample --scheduled: a stale or missing Herdr detection override runs the repo's sync, once a state (again after a day), looked at every 5 minutes; nothing without Herdr's manifests"
 
 # The real command: the fast path's no-op writes nothing and prints nothing;
 # a bad option is refused.

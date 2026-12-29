@@ -55,7 +55,7 @@ _agents_auto_due() {
 agents_reap_auto() {
     local recs plan tokens="" reasons="" t r s notify="$AGENTS_NOTIFY"
     if [[ "${AGENTS_THROTTLE:-false}" == true ]] && ! _agents_auto_due; then return 0; fi
-    recs="$(AGENTS_HERDR_MODE=async agents_collect)" || return 1
+    recs="$(agents_collect)" || return 1
     plan="$(printf '%s\n' "$recs" | agents_assess | agents_auto_tokens)"
     if [[ -z "$plan" ]]; then
         echo "nothing to reap automatically"

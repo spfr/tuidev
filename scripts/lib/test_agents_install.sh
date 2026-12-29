@@ -114,9 +114,9 @@ used="$(sed -nE 's/.*_agents_awk(_eval)? "([a-z_ ]+)".*/\2/p' "$REPO_DIR"/lib/ag
     || fail "modules run awk programs bin/agents does not check: $(LC_ALL=C comm -23 <(echo "$used") <(echo "$listed") | tr '\n' ' ')"
 pass "_AGENTS_AWK_FILES lists every awk program, and the modules run only those"
 
-# 3d. The fast paths (_AGENTS_FAST_PATHS: hc auto, statusline, bar poke, the
-# wait hooks) load a few modules: each list must define everything its call
-# can reach. What it can reach is read from the full load: every function the
+# 3d. The fast paths (_AGENTS_FAST_PATHS: statusline, bar poke, the wait
+# hooks, sample --scheduled) load a few modules: each list must define
+# everything its call can reach. What it can reach is read from the full load: every function the
 # call's body names, then theirs, and every setting or constant (AGENTS_*,
 # _AGENTS_*) they name that a module sets. fast_missing MODULES CALL prints
 # what MODULES, sourced alone in a clean shell, leave undefined.
@@ -156,7 +156,7 @@ fast_missing() {
         done <<<"$3"' _ "$REPO_DIR" "$1" "$need"
 }
 rows="$(bash -c '. "$1"; printf "%s\n" "${_AGENTS_FAST_PATHS[@]}"' _ "$REPO_DIR/bin/agents")"
-[[ "$(printf '%s\n' "$rows" | grep -c .)" -ge 5 ]] || fail "fewer fast paths than hc auto, statusline, bar poke and the wait hooks: $rows"
+[[ "$(printf '%s\n' "$rows" | grep -c .)" -ge 5 ]] || fail "fewer fast paths than statusline, bar poke, the wait hooks and sample --scheduled: $rows"
 while IFS='|' read -r words mods call; do
     [[ "$mods" == config\ * ]] || fail "fast path '$words' does not load config first: $mods"
     for m in $mods; do [[ " $(bash -c '. "$1"; echo "$_AGENTS_MODULES"' _ "$REPO_DIR/bin/agents") " == *" $m "* ]] || fail "fast path '$words': no module $m"; done
@@ -192,15 +192,15 @@ pass "a fast path whose list lost its call's module falls back to loading every 
 # 4. A missing module, or no modules at all: a clear error, nothing half loaded.
 mv "$lib/tsv.sh" "$tmp/tsv.sh"
 out="$("$bin" --help 2>&1)" && fail "agents ran without tsv.sh"
-[[ "$out" == "agents: missing $lib/tsv.sh (reinstall: tuidev install --pack monitoring)" ]] || fail "missing module message: $out"
+[[ "$out" == "agents: missing $lib/tsv.sh (reinstall: tuidev add care)" ]] || fail "missing module message: $out"
 mv "$tmp/tsv.sh" "$lib/tsv.sh"
 mv "$lib/awk/report_runs.awk" "$tmp/report_runs.awk"
 out="$("$bin" tsv 2>&1)" && fail "agents ran without awk/report_runs.awk"
-[[ "$out" == "agents: missing $lib/awk/report_runs.awk (reinstall: tuidev install --pack monitoring)" ]] || fail "missing awk program message: $out"
+[[ "$out" == "agents: missing $lib/awk/report_runs.awk (reinstall: tuidev add care)" ]] || fail "missing awk program message: $out"
 mv "$tmp/report_runs.awk" "$lib/awk/report_runs.awk"
 mv "$lib" "$tmp/lib-away"
 out="$("$bin" --help 2>&1)" && fail "agents ran without its modules"
-[[ "$out" == "agents: missing $HOME/.local/lib/tuidev/agents/ (reinstall: tuidev install --pack monitoring)" ]] || fail "missing modules message: $out"
+[[ "$out" == "agents: missing $HOME/.local/lib/tuidev/agents/ (reinstall: tuidev add care)" ]] || fail "missing modules message: $out"
 # shellcheck source=/dev/null
 ( . "$bin" ) 2>/dev/null && fail "sourcing agents without its modules succeeded"
 mv "$tmp/lib-away" "$lib"

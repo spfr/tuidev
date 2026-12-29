@@ -468,11 +468,10 @@ done
 # Dry run: says what it would record, writes nothing.
 wclear; run_hook wait-start "$(wait_json permission_prompt)" -n
 [[ "$(cat "$tmp/out")" == "agents hook: $SESSION_TOK waits on you (blocked) in myapp" && ! -e "$W/$sess" ]] || fail "dry wait-start: $(cat "$tmp/out")"
-# Nothing recorded: not a wait, in Herdr, history off, no recent sample, no
+# Nothing recorded: not a wait, history off, no recent sample, no
 # session above the hook, a session_id unfit for a file name. Silent, rc 0.
 wclear
 run_hook wait-start "$(wait_json auth_success)"; quiet_ok "auth_success"
-HERDR_ENV=1 run_hook wait-start "$(wait_json permission_prompt)"; quiet_ok "in Herdr"
 AGENTS_HISTORY=0 run_hook wait-start "$(wait_json permission_prompt)"; quiet_ok "history off"
 run_hook wait-start "$(wait_json permission_prompt ../../x)"; quiet_ok "a path as session_id"
 ( SNAP="$(printf '%s\n' "$SNAP" | sed 's/claude --continue/node server.js/')"
@@ -541,11 +540,10 @@ wclear
 # Dry run: what it would record.
 run_hook wait-start "$(pr_json)" -n
 [[ "$(cat "$tmp/out")" == "agents hook: $SESSION_TOK waits on you (blocked) in myapp" && ! -e "$W/$sess" ]] || fail "dry PermissionRequest: $(cat "$tmp/out")"
-# No wait: no dialog shows (dontAsk mode, claude -p deny it unasked), in
-# Herdr, history off, a bad session id, no sample within the hour.
+# No wait: no dialog shows (dontAsk mode, claude -p deny it unasked),
+# history off, a bad session id, no sample within the hour.
 run_hook wait-start "$(pr_json "$sess" dontAsk)"; silent "PermissionRequest in dontAsk mode"
 CLAUDE_CODE_ENTRYPOINT=sdk-cli run_hook wait-start "$(pr_json)"; silent "PermissionRequest under claude -p"
-HERDR_ENV=1 run_hook wait-start "$(pr_json)"; silent "PermissionRequest in Herdr"
 AGENTS_HISTORY=0 run_hook wait-start "$(pr_json)"; silent "PermissionRequest, history off"
 run_hook wait-start "$(pr_json ../../x)"; silent "PermissionRequest, a path as session_id"
 echo $(( $(date +%s) - 7200 )) > "$AGENTS_DATA_DIR/sample.stamp"

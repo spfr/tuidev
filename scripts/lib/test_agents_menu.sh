@@ -517,13 +517,13 @@ m="$(big)"
 [[ "$m" == *$'\n'"Hogs (2) · Messages, yes | sfimage=flame $VIEW param3=hogs symbolize=false"$'\n'* ]] || fail "Hogs does not open agents hogs: $(printf '%s\n' "$m" | grep '^Hogs')"
 has "--yes · 95% now · 75% avg | $VIEW param3=why param4=9100@Wed_Oct_14_09:13:30_2026 symbolize=false sfimage=flame"$'\n' "a hog opens agents why"
 [[ "$m" == *$'\n'"--npm exec chrome-devtools-mcp@latest · "*" | $VIEW param3=why param4=60829@Wed_Oct_14_08:23:56_2026 symbolize=false sfimage=puzzlepiece.extension"$'\n'* ]] || fail "a stale tree does not open agents why: $(printf '%s\n' "$m" | grep 'chrome-devtools-mcp@latest · ')"
-# The other states that used to have such rows: Herdr's maintenance, the phone
-# warning, a release, the map and its forwards, lid mode, the fans, No signal
-# and Parked, a session with a flagged command and duplicates.
+# The other states that used to have such rows: a release, the map and its
+# forwards, lid mode, the fans, No signal and Parked, a session with a flagged
+# command and duplicates.
 now="$(date +%s)"
 sess() { printf 'agent\t%s\tclaude\t600\t1.0\t1.0\t1000\t0\tS%s\t-\tme\t%s\t/w/p%s\tclaude\tp%s' "$1" "$1" "$2" "$1" "$1"; }
 states=(
-    "$(sess 61 idle)"$'\n'"$(sess 63 -)"$'\n'$'hhealth\tserver\tstale\t0.9.4\t0.9.5\nhhealth\toutdated\tclaude letta\nrelease\t3.0.0\t3.1.0\nhc\theadless\tno\t0'
+    "$(sess 61 idle)"$'\n'"$(sess 63 -)"$'\n'$'release\t3.0.0\t3.1.0'
     "$(sess 61 working)"$'\n'$'map\tat\t'"$now"$'\nmap\tmach\tlocal\tcpu 5% · 1 session\nmap\tmach\tdevbox\tcpu 40% · 2 sessions\nmap\tport\tlocal\t5173\tnode\tshop\t-\t-\nmap\tfwd\t47000\tdevbox\t3000\tactive'
     "$(sess 61 working)"$'\n'$'awake\toff\t-\t0\nlid\toff\t-\t0\t28800\ncool\tstale\tauto\t55\tmacos\t1350,1458\t60\t95\t0\t-'
     "$(sess 61 working)"$'\n'$'awake\tlid\t8800\t'"$((now + 9000))"$'\nlid\ton\t4242\t'"$((now + 9000))"$'\t28800\ncool\ton\tmax\t72\tmacos\t1521,1642\t60\t95\t0\t-'
@@ -540,18 +540,13 @@ for s in "${states[@]}"; do
     printf '%s\n' "$s" > "$tmp/v.tsv"
     [[ -z "$(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")" ]] || fail "a click stops a process unasked: $(printf '%s\n' "$m" | stops_unasked "$tmp/v.tsv")"
 done
-# Text that tells you what to type is text: no click at all.
+# Maintenance is a plain parent (no bash/refresh).
 m="$(menu "${states[0]}" "$SYS")"
-for t in "------herdr server stop | sfimage=terminal symbolize=false" "------then: herdr | sfimage=terminal symbolize=false" \
-         "----herdr integration install claude | sfimage=terminal symbolize=false" "--agents hc up --restart | sfimage=terminal symbolize=false"; do
-    has $'\n'"$t"$'\n' "a command to type is plain text"
-done
 bad="$(printf '%s\n' "$m" | grep '^Maintenance' | grep -e 'bash=' -e 'refresh=' || true)"
-[[ "$m" == *$'\n'"Maintenance (3) | size=12 sfimage=wrench.and.screwdriver "* && -z "$bad" ]] || fail "Maintenance is not a plain parent: $(printf '%s\n' "$m" | grep '^Maintenance')"
-[[ "$m" == *$'\n'"Phone: herdr-core runs outside your desktop login | "*" $VIEW param3=hc symbolize=false"$'\n'* ]] || fail "the phone warning does not open agents hc: $(printf '%s\n' "$m" | grep '^Phone')"
+[[ "$m" == *$'\n'"Maintenance (1) | size=12 sfimage=wrench.and.screwdriver "* && -z "$bad" ]] || fail "Maintenance is not a plain parent: $(printf '%s\n' "$m" | grep '^Maintenance')"
 [[ "$m" == *$'\n'"No signal (1) | "*" $A param1=open-term terminal=false param2=watch symbolize=false"$'\n'* && "$m" == *$'\n'"Parked (1)"*" | "*" $A param1=open-term terminal=false param2=watch symbolize=false"$'\n'* ]] \
     || fail "No signal and Parked do not open agents watch: $(printf '%s\n' "$m" | grep -e '^No signal' -e '^Parked')"
-pass "no row only redraws the menu: each one with refresh=true runs something, the folded rows open their view in a terminal, commands to type are plain text; Refresh is the one exception"
+pass "no row only redraws the menu: each one with refresh=true runs something, the folded rows open their view in a terminal; Refresh is the one exception"
 
 # --- 8. Muting a program's memory warnings ----------------------------------------------------------------------
 # Where the menu shows a memory warning for a program (a red memory hog in an

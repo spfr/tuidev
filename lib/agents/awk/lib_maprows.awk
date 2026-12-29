@@ -1,6 +1,5 @@
 # lib/agents/awk/lib_maprows.awk — the checks for a row another machine sent
-# (`agents map`: sys, proc, port, file, fwd), in one place, so the list and the
-# menu bar's board accept or refuse the same row. What a machine sends is
+# (`agents map`: sys, proc, port, file, fwd), in one place. What a machine sends is
 # UNTRUSTED text: an id is used only when it has the shape of one, no control
 # character reaches the terminal, and every text has a length.
 #
@@ -72,7 +71,7 @@ function mr_fwd() {
     return 1
 }
 # A machine's Rex host is this machine's own word (remote.sh's machine list):
-# map.sh and board.sh drop a row of this kind that another machine sent.
+# map.sh drops a row of this kind that another machine sent.
 function mr_rex() {
     if ($3 == "" || length($3) > 128 || clean($3) != $3) return 0
     R_rexhost = $3

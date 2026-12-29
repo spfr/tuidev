@@ -191,7 +191,7 @@ Running (6) · 10 flagged | sfimage=circle.fill sfconfig=eyJyZW5kZXJpbmdNb2RlIjo
 ----Jump to session | bash="@TMP@/menu-agents" terminal=false param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 sfimage=arrow.up.forward.app
 ----~/work/app | symbolize=false
 ----claude · pid 90419 · up 1h42m · 4 children · ports 41234,41235 | symbolize=false
-----working · in tmux pane main:2.1 | symbolize=false
+----in tmux pane main:2.1 | symbolize=false
 ----MCP: 1 server · 2 procs · 200M | size=11
 -------
 ----Peek | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=peek param4=90419@Wed_Oct_14_07:31:08_2026 param5=60 sfimage=eye
@@ -572,13 +572,6 @@ CPU 84% · Mem 58% · Thermal nominal | sfimage=cpu bash="@TMP@/menu-agents" par
 --Memory guard: not set up (agents mem guard) | sfimage=shield.slash sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjOEU4RTkzIl19 bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=mem
 ----Memory view (agents mem) | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=mem sfimage=memorychip
 ---
-Maintenance (2) | size=12 sfimage=wrench.and.screwdriver sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjOEU4RTkzIl19
---Herdr server 0.9.4 → 0.9.5 on next restart | sfimage=arrow.triangle.2.circlepath sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjOEU4RTkzIl19 symbolize=false
-----The version difference is fine; restarting the server restarts every Herdr session | size=11
---Herdr integrations outdated: claude codex | sfimage=puzzlepiece.extension sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjOEU4RTkzIl19 symbolize=false
-----Reinstall each, in a terminal: | size=11
-----herdr integration install claude | sfimage=terminal symbolize=false
-----herdr integration install codex | sfimage=terminal symbolize=false
 tuidev 9.9.9 · Claude Code's hooks do not call agents (+1 more) | size=12 sfimage=exclamationmark.triangle sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19 bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=bar param4=fix symbolize=false
 --Repair it (tuidev update --configs) | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=bar param4=fix sfimage=wrench.and.screwdriver
 --Check this install | bash="@TMP@/menu-agents" param1=open-term terminal=false param2=--hold param3=bar param4=check sfimage=stethoscope

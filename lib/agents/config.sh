@@ -25,7 +25,7 @@
 # match its shape, and anything else is reported and ignored.
 AGENTS_CONF="${AGENTS_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agents.conf}"
 _AGENTS_CONF_KEYS="AGENTS_HOG_PCT AGENTS_HOG_MIN AGENTS_HOG_NOW AGENTS_HOG_SUSTAIN AGENTS_HOG_TOP AGENTS_GRACE"
-_AGENTS_CONF_KEYS+=" AGENTS_AWAKE_POLL AGENTS_NAMES AGENTS_DESKTOP AGENTS_NO_HERDR AGENTS_TERMINAL AGENTS_BAR_TITLE"
+_AGENTS_CONF_KEYS+=" AGENTS_AWAKE_POLL AGENTS_NAMES AGENTS_DESKTOP AGENTS_TERMINAL AGENTS_BAR_TITLE"
 _AGENTS_CONF_KEYS+=" AGENTS_BAR_SECTIONS AGENTS_BAR_ICON AGENTS_BAR_TOP AGENTS_BAR_REFRESH AGENTS_BAR_LOGIN"
 _AGENTS_CONF_KEYS+=" AGENTS_TOOL_LONG AGENTS_LS_TOOLS AGENTS_WAIT_STUCK"
 _AGENTS_CONF_KEYS+=" AGENTS_LID AGENTS_LID_MAX AGENTS_LID_MIN_BATTERY"
@@ -34,7 +34,7 @@ _AGENTS_CONF_KEYS+=" AGENTS_SAMPLER"
 _AGENTS_CONF_KEYS+=" AGENTS_HOOK_REAP AGENTS_HOOK_LOG AGENTS_STATUSLINE_CMD"
 _AGENTS_CONF_KEYS+=" AGENTS_NOTIFY_QUIET AGENTS_NOTIFY_OFF"
 _AGENTS_CONF_KEYS+=" AGENTS_MEM_GUARD AGENTS_MEM_WARN AGENTS_MEM_KILL AGENTS_MEM_RATE AGENTS_MEM_POLL AGENTS_MEM_IDLE AGENTS_MEM_IGNORE"
-_AGENTS_CONF_KEYS+=" AGENTS_LINK AGENTS_REMOTE_HOSTS AGENTS_REX_HOSTS AGENTS_GLYPHS AGENTS_HERDR_NAMES AGENTS_HC_MIRROR AGENTS_HC_MIRROR_FIT AGENTS_HC_UP AGENTS_HC_AUTO"
+_AGENTS_CONF_KEYS+=" AGENTS_REMOTE_HOSTS AGENTS_REX_HOSTS AGENTS_GLYPHS"
 _AGENTS_CONF_KEYS+=" AGENTS_JOB_TEST AGENTS_JOB_BUILD AGENTS_JOB_SERVER AGENTS_JOB_BROWSER AGENTS_JOB_MCP"
 _AGENTS_CONF_KEYS+=" AGENTS_PARKED_MIN AGENTS_THEME AGENTS_COLOR_NEED AGENTS_COLOR_DONE AGENTS_COLOR_RUN"
 _AGENTS_CONF_KEYS+=" AGENTS_COLOR_WARN AGENTS_COLOR_DIM AGENTS_COLOR_ACCENT"
@@ -73,9 +73,9 @@ _agents_conf_valid() {
         AGENTS_HOG_PCT|AGENTS_HOG_MIN|AGENTS_HOG_NOW|AGENTS_HOG_SUSTAIN|AGENTS_HOG_TOP|AGENTS_GRACE|AGENTS_AWAKE_POLL|AGENTS_BAR_TOP|AGENTS_TOOL_LONG|AGENTS_LS_TOOLS|AGENTS_WAIT_STUCK)
             [[ "$2" =~ ^[0-9]+$ ]] ;;
         AGENTS_NAMES)       [[ "$2" =~ ^[A-Za-z0-9._\ -]+$ ]] ;;
-        AGENTS_DESKTOP|AGENTS_NO_HERDR)    [[ "$2" =~ ^[01]?$ ]] ;;
+        AGENTS_DESKTOP)    [[ "$2" =~ ^[01]?$ ]] ;;
         AGENTS_TERMINAL)    [[ "$2" =~ ^(auto|ghostty|iterm|terminal|wezterm|kitty)$ ]] ;;
-        AGENTS_LID|AGENTS_HISTORY|AGENTS_AUTO_REAP|AGENTS_LINK|AGENTS_REX_HOSTS|AGENTS_HERDR_NAMES|AGENTS_HC_MIRROR|AGENTS_HC_MIRROR_FIT|AGENTS_HC_UP|AGENTS_HC_AUTO) [[ "$2" =~ ^[01]?$ ]] ;;
+        AGENTS_LID|AGENTS_HISTORY|AGENTS_AUTO_REAP|AGENTS_REX_HOSTS) [[ "$2" =~ ^[01]?$ ]] ;;
         AGENTS_REMOTE_HOSTS) [[ -z "$2" || "$2" =~ ^[A-Za-z0-9][A-Za-z0-9._@:/-]*(\ +[A-Za-z0-9][A-Za-z0-9._@:/-]*)*$ ]] ;;
         AGENTS_HISTORY_DAYS) [[ "$2" =~ ^[1-9][0-9]{0,3}$ ]] ;;
         AGENTS_MEM_GUARD)   [[ "$2" =~ ^(kill|warn|off)$ ]] ;;
@@ -233,18 +233,12 @@ _agents_env_check AGENTS_MEM_KILL 0
 _agents_env_check AGENTS_MEM_RATE 200
 _agents_env_check AGENTS_MEM_POLL 5
 _agents_env_check AGENTS_MEM_IDLE 20
-# Your other machines (remote.sh, forward.sh, link.sh). AGENTS_LINK: 1 (the
-# default) lets `agents link watch` follow them, so a click on a localhost
-# link in one of their Herdr panes opens here through a tunnel; 0 turns the
-# watcher off. AGENTS_REMOTE_HOSTS: ssh hosts to treat as machines besides the
-# ones saved in Herdr (`herdr machine list`) and the hosts Rex knows (`rex
-# hosts`), space-separated. AGENTS_REX_HOSTS: 1 (the default) counts the
-# hosts Rex knows as machines; 0 leaves them out. The watcher follows a Rex
-# host only when Herdr or AGENTS_REMOTE_HOSTS names it too.
-AGENTS_LINK="${AGENTS_LINK:-1}"
+# Your other machines (remote.sh, forward.sh). AGENTS_REMOTE_HOSTS: ssh hosts
+# to treat as machines besides the hosts Rex knows (`rex hosts`),
+# space-separated. AGENTS_REX_HOSTS: 1 (the default) counts the hosts Rex knows
+# as machines; 0 leaves them out.
 AGENTS_REMOTE_HOSTS="${AGENTS_REMOTE_HOSTS:-}"
 AGENTS_REX_HOSTS="${AGENTS_REX_HOSTS:-1}"
-_agents_env_check AGENTS_LINK 1
 _agents_env_check AGENTS_REMOTE_HOSTS ""
 _agents_env_check AGENTS_REX_HOSTS 1
 # The reports' API-equivalent cost: API list prices ship (lib/agents/
@@ -294,37 +288,6 @@ AGENTS_BAR_SECTIONS="${AGENTS_BAR_SECTIONS-needs review running parked limits to
 # The mark in front of each kind of session, wherever one is listed (glyph.sh
 # has the defaults): KIND=GLYPH words replace single ones, "off" shows none.
 AGENTS_GLYPHS="${AGENTS_GLYPHS:-}"
-# Herdr's labels (herdrlabel.sh): 1 (the default) names each tab after what
-# runs in it, rolls up each workspace's sessions in the sidebar ($tuidev_agents) and
-# marks agent rows; 0 leaves Herdr's labels alone (`agents herdr reset` puts
-# back what it set).
-AGENTS_HERDR_NAMES="${AGENTS_HERDR_NAMES:-1}"
-_agents_env_check AGENTS_HERDR_NAMES 1
-# herdr-core mirrors (hcmirror.sh), experimental: 1 mirrors every agent pane
-# of this machine's Herdr into herdr-core while one runs, so Herdr's phone
-# app lists them; 0 (the default) mirrors nothing and ends the mirrors an
-# earlier sync started (`agents hc run` still works). Off by default because
-# a pane takes its mirror's size, and the phone app sets that.
-AGENTS_HC_MIRROR="${AGENTS_HC_MIRROR:-0}"
-_agents_env_check AGENTS_HC_MIRROR 0
-# With mirrors on: 1 (the default) gives a mirrored pane its own size back
-# when you focus it at the desk, while the phone still shows it (the
-# tuidev.link plugin's pane.focused hook runs `agents hc mirror fit -q`);
-# 0 leaves the size to the phone until it lets go. The command by hand fits
-# either way.
-AGENTS_HC_MIRROR_FIT="${AGENTS_HC_MIRROR_FIT:-1}"
-_agents_env_check AGENTS_HC_MIRROR_FIT 1
-# The herdr-core pack's job (`agents hc up -q`, hc.sh), at login and every 5
-# minutes: 1 (the default) starts a core that is not running; 0 starts
-# nothing, so a core you stopped stays down.
-AGENTS_HC_UP="${AGENTS_HC_UP:-1}"
-_agents_env_check AGENTS_HC_UP 1
-# Automatic hosting (hc.sh, `agents hc auto`): 1 hosts a claude or codex typed
-# in a Herdr pane in herdr-core by itself (the herdr-core pack's shell
-# fragment), so the phone lists it; it starts the plain way whenever that
-# cannot work. 0 (the default) leaves every start alone.
-AGENTS_HC_AUTO="${AGENTS_HC_AUTO:-0}"
-_agents_env_check AGENTS_HC_AUTO 0
 AGENTS_BAR_ICON="${AGENTS_BAR_ICON:-terminal}"
 AGENTS_BAR_TOP="${AGENTS_BAR_TOP:-3}"
 # The menu bar's backstop timer: it refreshes when something changes
@@ -363,7 +326,7 @@ AGENTS_SYSTEM_PATTERN='^/(Applications|System|Library|usr/(libexec|sbin|bin))/|\
 
 # Never stale and never signalled, whatever runs under them: a process whose
 # tree holds an agent, an interactive or login shell, or a session supervisor.
-AGENTS_SUPERVISOR_NAMES="tmux screen SCREEN zellij herdr pm2 abduco dtach"
+AGENTS_SUPERVISOR_NAMES="tmux screen SCREEN zellij pm2 abduco dtach"
 AGENTS_SHELL_NAMES="zsh bash fish sh dash ksh tcsh nu"
 export AGENTS_SUPERVISOR_NAMES AGENTS_SHELL_NAMES   # read by the awk programs
 # Never signalled (kill and term refuse them): the session's own processes and
@@ -457,7 +420,6 @@ AGENTS_PARKED_MIN|60|Minutes a finished session stays "to review" before it coun
 AGENTS_TOOL_LONG|20|Minutes before a command a session runs is flagged as long-running.
 AGENTS_LS_TOOLS|5|Commands listed under each session in `agents ls`.
 AGENTS_WAIT_STUCK|60|Minutes before a polling loop on a quiet file is flagged as stuck; 0 never flags one.
-AGENTS_NO_HERDR||1 never asks Herdr for agent status.
 # Hogs: processes eating CPU
 AGENTS_HOG_PCT|50|Lifetime-average CPU% that makes a long-running process a hog.
 AGENTS_HOG_MIN|30|Minutes a process must have run before that average counts.
@@ -497,15 +459,9 @@ AGENTS_JOB_BUILD||Commands that count as builds.
 AGENTS_JOB_SERVER||Commands that count as dev servers.
 AGENTS_JOB_BROWSER||Commands that count as headless browsers.
 AGENTS_JOB_MCP||Commands that count as MCP servers.
-# Other machines and Herdr
-AGENTS_LINK|1|1 opens here what you click in a Herdr pane of another machine (`agents link`); 0 turns the watcher off.
-AGENTS_REMOTE_HOSTS||ssh hosts that count as your machines besides the ones saved in Herdr, space-separated.
+# Other machines
+AGENTS_REMOTE_HOSTS||ssh hosts that count as your machines, space-separated.
 AGENTS_REX_HOSTS|1|1 counts the hosts Rex knows as your machines; 0 leaves them out.
-AGENTS_HERDR_NAMES|1|1 names Herdr's tabs after what runs in them; 0 leaves Herdr's labels alone.
-AGENTS_HC_MIRROR|0|1 mirrors every agent pane into herdr-core for Herdr's phone app (experimental).
-AGENTS_HC_MIRROR_FIT|1|1 gives a mirrored pane its own size back when you focus it at the desk.
-AGENTS_HC_UP|1|1 lets the herdr-core pack's job start a core that is not running; 0 starts nothing.
-AGENTS_HC_AUTO|0|1 hosts a claude or codex typed in a Herdr pane in herdr-core by itself.
 # Look: colors, marks and the terminal
 AGENTS_THEME|auto|auto, ansi, none, or a palette's name (catppuccin-mocha, tokyo-night).
 AGENTS_COLOR_NEED||The color of what needs you, as a palette key or #rrggbb; empty takes the theme's.
@@ -587,7 +543,6 @@ _agents_conf_set() {
                 "${BASH:-bash}" "$AGENTS_PATH" mem restart >/dev/null 2>&1 \
                     || echo "agents: the memory guard did not restart: agents mem restart" >&2
             fi ;;
-        AGENTS_LINK|AGENTS_REMOTE_HOSTS) echo "agents link restart applies it to the link watcher" ;;
         AGENTS_BAR_REFRESH)              echo "tuidev update --configs renames the menu plugin to match" ;;
     esac
     return 0

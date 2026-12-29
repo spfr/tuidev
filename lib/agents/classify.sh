@@ -3,7 +3,7 @@
 #
 # Owns: agents_classify (one awk pass over a snapshot: agent trees, stale
 #   helpers, dev-server candidates, hogs, what each session runs, jobs) and
-#   agents_enrich (cwds, Herdr status, projects, flags), the rule for a
+#   agents_enrich (cwds, projects, flags), the rule for a
 #   session's project name, and which processes are test runs or other
 #   non-preview listeners.
 # Uses: config.sh (the patterns), util.sh (_agents_awk, _agents_now), mcp.sh
@@ -15,17 +15,17 @@
 # agents_classify LISTENERS KEEP_PIDS [PANES] < SNAPSHOT
 # LISTENERS: "pid port" lines. KEEP_PIDS: pids never flagged (our own
 # keep-awake holder). Prints tab-separated records, 14 columns:
-#   type pid kind age_s cpu avg rss_kib kids start ports user herdr cwd args
+#   type pid kind age_s cpu avg rss_kib kids start ports user status cwd args
 # type is agent | stale | cand (a dev-server candidate agents_enrich confirms
 # by cwd) | hog (CPU, or an RSS past AGENTS_MEM_WARN GB: listed first in an
-# agent tree, last outside every one). A hog's herdr column says where it
+# agent tree, last outside every one). A hog's status column says where it
 # runs and why it is listed: the pid of the session (the tree's root) it runs
 # under; outside every agent tree, cpu (a CPU hog) or mem (there only for
 # the memory it holds: an app, a browser, a system service, which nothing
 # flags, tints or counts). Unknown fields are "-". Plus "watch PID PATH read|exists"
 # records: the file a polling loop waits on, and whether its condition reads
 # it or only tests that it exists (agents_collect checks its age,
-# agents_enrich drops them), "where PID tmux|herdr|ssh|app|- PLACE" records
+# agents_enrich drops them), "where PID tmux|ssh|app|- PLACE" records
 # for each session (awk/lib_where.awk; PANES: tmux's "pane_pid<TAB>
 # session:window.pane" lines, where.sh), "job" records (awk/lib_jobs.awk) and,
 # last, "hot PID START SINCE TS CPUTIME CONFIRMED" streaks when AGENTS_HOG_CLOCK and
@@ -107,19 +107,14 @@ agents_project() {
     _AGENTS_CWD="$1" HOME="$HOME" _agents_awk_eval lib_proc 'BEGIN { print projname(ENVIRON["_AGENTS_CWD"]) }'
 }
 
-# agents_enrich CWDS HERDR [WATCHED [PANES [RPANES]]] < RECORDS — fill in cwd
+# agents_enrich CWDS [WATCHED [RPANES]] < RECORDS — fill in cwd
 # ("pid<TAB>cwd" lines, or _agents_cwds --stdout's, whose "pid<TAB>path<TAB>1"
-# lines it skips) and Herdr status (_agents_herdr's "kind<TAB>status<TAB>cwd
-# [<TAB>pane<TAB>title[<TAB>session]]" lines), and append column 15, the
-# project name (agents_project). A session's Herdr agent is the one of its
-# kind in its pane (PANES: _agents_pane_env's "pid<TAB>pane" lines), else the
-# only one of its kind in its directory that no session claimed by pane;
-# each match also adds a "herdr PID PANE TITLE" record ("-" for unknown)
-# after the agent rows. Then one "ident PID PANE SESSION REXSESSION REXBLOCK"
-# record per agent row, the key other tools join on: its Herdr pane, its CLI
-# session id (Claude Code's sessions/PID.json, else Herdr's, else a --resume
-# on its command line) and, in a Rex terminal, Rex's session and block ids
-# (RPANES: _agents_rex_panes' "pid SESSION BLOCK" lines), "-" for unknown. A dev-server candidate is kept, as stale,
+# lines it skips), and append column 15, the project name (agents_project).
+# Emits one "ident PID - SESSION REXSESSION REXBLOCK" record per agent row,
+# the key other tools join on: its CLI session id (Claude Code's
+# sessions/PID.json, else a --resume on its command line) and, in a Rex
+# terminal, Rex's session and block ids (RPANES: _agents_rex_panes'
+# "pid SESSION BLOCK" lines), "-" for unknown. A dev-server candidate is kept, as stale,
 # only when its cwd is under one of _agents_cwd_roots. Agent rows come first,
 # ordered by what needs you: blocked, working, idle/done, unknown, the daemon;
 # then activity rows, where column 15 is the origin (main, or the worktree a
@@ -132,7 +127,7 @@ agents_enrich() {
     local now cdir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
     _agents_now now
     AGENTS_CLAUDE_DIR="$cdir" AGENTS_ENRICH_NOW="$now" \
-    AGENTS_CWDS="$1" AGENTS_HERDR="$2" AGENTS_WATCHED="${3:-}" AGENTS_HPANES="${4:-}" AGENTS_RPANES="${5:-}" AGENTS_CWD_ROOTS="$(_agents_cwd_roots)" HOME="$HOME" \
+    AGENTS_CWDS="$1" AGENTS_WATCHED="${2:-}" AGENTS_RPANES="${3:-}" AGENTS_CWD_ROOTS="$(_agents_cwd_roots)" HOME="$HOME" \
     AGENTS_TOOL_LONG="$AGENTS_TOOL_LONG" AGENTS_HOG_NOW="$AGENTS_HOG_NOW" AGENTS_WAIT_STUCK="$AGENTS_WAIT_STUCK" \
     _agents_awk "lib_proc lib_activity enrich" -F '\t' -v OFS='\t'
 }

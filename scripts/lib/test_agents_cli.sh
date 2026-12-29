@@ -34,7 +34,7 @@ pass() { echo "PASS: $1"; }
 . "$REPO_DIR/bin/agents"
 
 # Nothing here may act on the machine: each of these says so and fails.
-for c in launchctl systemctl open osascript pbcopy caffeinate ssh tmux herdr herdr-core fzf sudo terminal-notifier; do
+for c in launchctl systemctl open osascript pbcopy caffeinate ssh tmux fzf sudo terminal-notifier; do
     eval "$c() { echo \"$c \$*\" >> \"$tmp/acted\"; return 1; }"
 done
 acted() { [[ ! -s "$tmp/acted" ]] || fail "$1 ran: $(cat "$tmp/acted")"; }
@@ -45,7 +45,6 @@ _agents_listeners() { :; }
 _agents_keep_pids() { :; }
 _agents_tmux_up() { return 1; }
 _agents_cwds() { :; }
-_agents_herdr() { :; }
 _agents_mcp_load() { _AGENTS_MCP_ROWS=""; }
 _agents_mem_top() { return 1; }
 _agents_is_root() { return 1; }
@@ -91,17 +90,12 @@ acted "a --help"
 # takes any text, reads it only as its own first word.
 run mem mute --help;            [[ $RC -eq 0 && "$OUT" == *"agents mem mute NAME|PID"* ]] || fail "agents mem mute --help: $RC $ERR"
 run bar poke --help;            [[ $RC -eq 0 && "$OUT" == *"agents bar poke"* ]] || fail "agents bar poke --help: $RC $ERR"
-run hc run --help;              [[ $RC -eq 0 && "$OUT" == *"agents hc run"* ]] || fail "agents hc run --help: $RC $ERR"
-run hc auto --help;             [[ $RC -eq 0 && "$OUT" == *"agents hc auto"* ]] || fail "agents hc auto --help: $RC $ERR"
-_agents_help_asked hc run claude --help && fail "hc run CMD --help was taken as agents' own"
-_agents_help_asked hc auto claude --help && fail "hc auto CMD --help was taken as agents' own"
-_agents_help_asked hc run --name x -- claude -h && fail "a -h after -- was taken as agents' own"
 _agents_help_asked open-term --hold mem --help && fail "open-term CMD --help was taken as agents' own"
 _agents_help_asked config set AGENTS_STATUSLINE_CMD -h && fail "config set KEY -h was taken as a request for help"
 _agents_help_asked config set --help || fail "config set --help is a request for help"
 _agents_help_asked _awake-loop --help && fail "an internal command took --help"
 # The runs that load few modules (bin/agents' fast paths) take the full load for their help.
-for words in "statusline" "bar poke" "hook wait-start" "hook wait-end" "sample --scheduled" "hc auto"; do
+for words in "statusline" "bar poke" "hook wait-start" "hook wait-end" "sample --scheduled"; do
     # shellcheck disable=SC2086
     _agents_fast $words --help && fail "agents $words --help took the fast path, which has no usage"
     # shellcheck disable=SC2086
@@ -109,7 +103,6 @@ for words in "statusline" "bar poke" "hook wait-start" "hook wait-end" "sample -
     # shellcheck disable=SC2086
     _agents_fast $words || fail "agents $words no longer takes its fast path"
 done
-_agents_fast hc auto claude --help || fail "hc auto CMD --help left the fast path: it is CMD's"
 out="$(bash "$REPO_DIR/bin/agents" statusline --help 2>&1 </dev/null)" || fail "bin/agents statusline --help: $out"
 [[ "$out" == "usage:"$'\n'"  agents statusline"* ]] || fail "bin/agents statusline --help: $out"
 run --help; [[ $RC -eq 0 && "$OUT" == "agents — "* && "$OUT" == *"agents CMD --help"* ]] || fail "agents --help: $RC"

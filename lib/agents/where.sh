@@ -1,34 +1,29 @@
 # shellcheck shell=bash
 # lib/agents/where.sh — where a process lives, and going there.
 #
-# A session runs in a tmux pane, in a Herdr pane, over ssh or in a terminal
-# app's window: the first of these up its ancestry (awk/lib_where.awk). tmux
-# is asked once per run, with one list-panes, and only when its server's
-# socket exists; everything else comes from the ps snapshot. agents_collect
-# hands the pane map to agents_classify, which adds a "where" record per
-# session (the menu's summaries show it).
+# A session runs in a tmux pane, over ssh or in a terminal app's window:
+# the first of these up its ancestry (awk/lib_where.awk). tmux is asked once
+# per run, with one list-panes, and only when its server's socket exists;
+# everything else comes from the ps snapshot. agents_collect hands the pane
+# map to agents_classify, which adds a "where" record per session (the menu's
+# summaries show it).
 #
 # `agents jump` resolves the rest when you click, never on a refresh: which
-# Herdr pane (the one its environment names, HERDR_PANE_ID; else by the
-# Claude Code session id Herdr reports, else the pane
-# whose processes include it, else, for a jump to a session whose id is
-# known, the only agent of its kind in its directory), which tmux client,
-# and which window or tab of the terminal app shows
-# it (by tty, through the app's AppleScript: Ghostty 1.3 and later, iTerm2,
-# Terminal; any other app is only brought forward). A terminal of Rex is
-# found by the session and pane its environment names (REX_SESSION,
-# REX_BLOCK): `rex focus` selects its tab and pane, and Rex's AppleScript
-# shows that session. A session on another machine that is a host Rex knows
-# (remote.sh's machine list) is found in Rex's own listing of that host's
-# panes and shown the same way: Rex.app here shows it.
+# tmux client, and which window or tab of the terminal app shows it (by tty,
+# through the app's AppleScript: Ghostty 1.3 and later, iTerm2, Terminal; any
+# other app is only brought forward). A terminal of Rex is found by the
+# session and pane its environment names (REX_SESSION, REX_BLOCK): `rex focus`
+# selects its tab and pane, and Rex's AppleScript shows that session. A session
+# on another machine that is a host Rex knows (remote.sh's machine list) is
+# found in Rex's own listing of that host's panes and shown the same way:
+# Rex.app here shows it.
 #
 # Owns: the tmux pane map, a process's place, the session a notification
 #   jumps to (`agents root-of`), `agents jump` and `agents peek`, the rex
 #   command, and a Rex pane on another machine (found, shown, read).
 # Uses: config.sh, util.sh (_agents_awk, _agents_timeout, _agents_token,
 #   _AGENTS_TOKEN_RE), snapshot.sh (agents_snapshot, _agents_start,
-#   agents_secs, _agents_pane_env, _agents_rex_env_raw,
-#   _agents_rex_env_parse), activity.sh (_agents_session_of), terminal.sh
+#   agents_secs, _agents_rex_env_raw, _agents_rex_env_parse), terminal.sh
 #   (agents_terminal: the app to bring forward when none is found), notify.sh
 #   (_agents_notify, _agents_jump_command), remote.sh (_agents_ssh_mux: a
 #   process's ancestors on another machine);
@@ -60,12 +55,11 @@ _agents_panes() {
     return 0
 }
 
-# agents_where PID [SNAPSHOT [PANES]] — awk/where.awk's answer: first
-# "HOW<TAB>PLACE<TAB>ROOT<TAB>KIND<TAB>TARGET" (HOW: tmux, herdr, ssh, app or
-# -; ROOT the agent session PID is or runs under; TARGET the tmux pane's id),
-# then the Herdr clients' "client
-# PID APP" lines; nothing when PID is not running. The snapshot and the pane
-# map are read when not given.
+# agents_where PID [SNAPSHOT [PANES]] — awk/where.awk's answer:
+# "HOW<TAB>PLACE<TAB>ROOT<TAB>KIND<TAB>TARGET" (HOW: tmux, ssh, app or -;
+# ROOT the agent session PID is or runs under; TARGET the tmux pane's id).
+# Nothing when PID is not running. The snapshot and the pane map are read
+# when not given.
 agents_where() {
     local snap="${2-}" panes="${3-}"
     [[ -n "$snap" ]] || snap="$(agents_snapshot)"
@@ -111,8 +105,8 @@ _agents_app_bundle() {
 # shows it (awk/root.awk) and that app's bundle id; and CLICK, the /bin/sh
 # command a click runs to jump there (_agents_jump_command, the one place it
 # is built: notify.sh posts it as is). "-" for any of the last three when
-# unknown. One ps, no tmux or Herdr call: a hook runs it every time it
-# notifies. Nothing, and false, when PID runs under no agent.
+# unknown. One ps, no tmux call: a hook runs it every time it notifies.
+# Nothing, and false, when PID runs under no agent.
 agents_root_of() {
     local snap="${2-}" tok app click
     [[ "${1:-}" =~ ^[0-9]+$ ]] || { echo "usage: agents root-of PID" >&2; return 2; }
@@ -376,58 +370,12 @@ _agents_tmux_client() {
         | sort -rn | awk 'NR == 1 && $2 ~ /^[0-9]+$/ { print $2 "\t" $3 }'
 }
 
-# _agents_herdr_pane ROOT KIND CWD SESSION [guess] — the id of the Herdr
-# pane the agent ROOT runs in: the pane its environment names
-# (HERDR_PANE_ID, _agents_pane_env), when Herdr lists it; else the agent
-# Herdr reports with session id SESSION, else the pane whose processes
-# include ROOT (herdr pane process-info, pane by pane); else, with guess and
-# a SESSION (a jump: a wrong pane only costs a look), the only agent of KIND
-# in CWD. Nothing when Herdr can't tell.
-_agents_herdr_pane() {
-    local root="$1" kind="$2" cwd="$3" sid="$4" guess="${5:-}" list pane="" p env=""
-    command -v herdr >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 0
-    list="$(_agents_timeout 2 herdr agent list 2>/dev/null | jq -r '.result.agents[]? |
-        [(.pane_id // "-"), (.agent // "-"), (.cwd // "-"), (.agent_session.value // "-")] | map(tostring) | @tsv' 2>/dev/null)"
-    [[ -n "$list" ]] || return 0
-    [[ "$root" =~ ^[0-9]+$ ]] && env="$(_agents_pane_env "$root" | cut -f2)"
-    [[ -z "$env" ]] || pane="$(awk -F '\t' -v e="$env" '$1 == e { print $1; exit }' <<< "$list")"
-    [[ -n "$pane" || -z "$sid" || "$sid" == - ]] || pane="$(awk -F '\t' -v s="$sid" '$4 == s { print $1; exit }' <<< "$list")"
-    if [[ -z "$pane" ]]; then
-        while IFS=$'\t' read -r p _; do
-            [[ "$p" =~ ^[A-Za-z0-9:_-]+$ ]] || continue
-            if _agents_timeout 2 herdr pane process-info --pane "$p" 2>/dev/null \
-                | jq -e --argjson r "$root" '.result.process_info | ([.shell_pid] + [.foreground_processes[]?.pid]) | index($r) != null' >/dev/null 2>&1; then
-                pane="$p"; break
-            fi
-        done <<<"$list"
-    fi
-    if [[ -z "$pane" && "$guess" == guess && -n "$sid" && "$sid" != - ]]; then
-        pane="$(printf '%s\n' "$list" | awk -F '\t' -v k="$kind" -v c="$cwd" '$2 == k && $3 == c { n++; m = $1 } END { if (n == 1) print m }')"
-    fi
-    [[ "$pane" =~ ^[A-Za-z0-9:_-]+$ ]] && printf '%s\n' "$pane"
-    return 0
-}
-
-# _agents_herdr_target VAR PID ROOT KIND [guess] — set VAR to the Herdr pane
-# of PID, whose agent session is ROOT (KIND): _agents_herdr_pane with its
-# directory and, for Claude Code, the session id it recorded for ROOT.
-_agents_herdr_target() {
-    local _root="$3" _cwd _sid="" _age
-    [[ "$_root" =~ ^[0-9]+$ ]] || _root="$2"
-    _cwd="$(_agents_cwds "$_root" | cut -f2)"
-    if [[ "$4" == claude ]]; then
-        _age="$(agents_secs "$(LC_ALL=C ps -o etime= -p "$_root" 2>/dev/null | tr -d ' ')")"
-        _sid="$(_agents_session_of "$_root" claude "$_age" | awk -F '\t' '$1 == "session" { print $2 }')"
-    fi
-    printf -v "$1" '%s' "$(_agents_herdr_pane "$_root" "$4" "${_cwd:--}" "$_sid" "${5:-}")"
-}
-
 # _agents_jump_to PID SNAPSHOT — go to PID's place (agents_jump); its outcome
 # on stdout, false when there is nowhere to go.
 _agents_jump_to() {
-    local pid="$1" snap="$2" where how place root kind target client app="" tty="" pane
+    local pid="$1" snap="$2" where how place root target client app="" tty=""
     where="$(agents_where "$pid" "$snap" "$(_agents_panes)")"
-    IFS=$'\t' read -r how place root kind target <<<"${where%%$'\n'*}"
+    IFS=$'\t' read -r how place root _ target <<<"${where%%$'\n'*}"
     case "$how" in
         tmux)
             [[ -n "$target" && "$target" != - ]] || target="$place"
@@ -436,15 +384,6 @@ _agents_jump_to() {
             IFS=$'\t' read -r client tty <<<"$(_agents_tmux_client)"
             [[ -z "$client" ]] || app="$(agents_where "$client" "$snap" "" | awk -F '\t' 'NR == 1 && $1 == "app" { print $2 }')"
             echo "tmux pane $place" ;;
-        herdr)
-            # The pane: by the session Herdr reports (the agent's), else its
-            # processes, else (a guess) its directory.
-            _agents_herdr_target pane "$pid" "$root" "$kind" guess
-            [[ -z "$pane" ]] || _agents_timeout 2 herdr agent focus "$pane" >/dev/null 2>&1 || pane=""
-            # The terminal a Herdr client runs in.
-            IFS=$'\t' read -r _ client app <<<"$(awk -F '\t' '$1 == "client" { print; exit }' <<< "$where")"
-            [[ -z "$client" ]] || tty="$(_agents_tty "$client")"
-            if [[ -n "$pane" ]]; then echo "Herdr pane $pane"; else echo "Herdr (its pane not found)"; fi ;;
         app)
             app="$place"; tty="$(_agents_tty "$pid")"
             [[ -n "$tty" || ! "$root" =~ ^[0-9]+$ ]] || tty="$(_agents_tty "$root")"
@@ -454,16 +393,16 @@ _agents_jump_to() {
         *)   echo "pid $pid runs in no terminal agents can find"; return 1 ;;
     esac
     [[ -n "$app" && "$app" != - ]] || app="$(_agents_app_name "$(agents_terminal)")"
-    # Rex: the session and pane of PID (or of the tmux or Herdr client that
-    # shows it), which no tty names.
+    # Rex: the session and pane of PID (or of the tmux client that shows it),
+    # which no tty names.
     [[ "$app" != Rex ]] || ! _agents_rex_show "${client:-$pid}" "$root" || return 0
     _agents_term_focus "$app" "$tty" || true
 }
 
 # agents_jump [--notify] (--app Codex|Antigravity|Claude | PID[@START]) — go
-# to where PID runs, so you can answer it: its Herdr pane or tmux pane
-# (focused), then the window or tab of the terminal app that shows it (in Rex:
-# its session, tab and pane); else that app. With --app APP, bring that desktop app forward. With --notify (the menu,
+# to where PID runs, so you can answer it: its tmux pane (focused), then the
+# window or tab of the terminal app that shows it (in Rex: its session, tab
+# and pane); else that app. With --app APP, bring that desktop app forward. With --notify (the menu,
 # which has no terminal) a failure is a notification.
 agents_jump() {
     local notify="" app="" want_app="" a token="" pid snap msg rc=0
@@ -503,23 +442,18 @@ agents_jump() {
 }
 
 # agents_peek PID[@START] [LINES] — the last LINES (default 40, at most 2000)
-# lines of the tmux pane PID runs in, or of its Herdr pane (herdr pane read),
-# as plain text.
+# lines of the tmux pane PID runs in, as plain text.
 agents_peek() {
-    local pid lines="${2:-40}" how place root kind target pane
+    local pid lines="${2:-40}" how place target
     [[ $# -le 2 ]] || { _agents_no_args "agents peek" "${@:3}"; return; }
     _agents_pid_token pid "${1:-}" "agents peek PID[@START] [LINES]" || return
     [[ "$lines" =~ ^[1-9][0-9]{0,3}$ && $lines -le 2000 ]] || { echo "usage: agents peek PID[@START] [LINES] (1 to 2000)" >&2; return 2; }
-    IFS=$'\t' read -r how place root kind target <<<"$(agents_where "$pid" | head -1)"
+    IFS=$'\t' read -r how place _ _ target <<<"$(agents_where "$pid" | head -1)"
     case "$how" in
         tmux)  [[ -n "$target" && "$target" != - ]] || target="$place"
                printf '%s── tmux %s · pid %s ──%s\n' "$C_DIM" "$place" "$pid" "$C_0"
                tmux capture-pane -p -J -S "-$lines" -t "$target" ;;
-        herdr) _agents_herdr_target pane "$pid" "$root" "$kind"   # never a guess: it prints what it reads
-               [[ -n "$pane" ]] || { echo "agents: pid $pid runs in Herdr, but its pane was not found" >&2; return 1; }
-               printf '%s── Herdr %s · pid %s ──%s\n' "$C_DIM" "$pane" "$pid" "$C_0"
-               _agents_timeout 3 herdr pane read "$pane" --lines "$lines" --format text 2>/dev/null ;;
         "")    echo "agents: pid $pid is not running" >&2; return 1 ;;
-        *)     echo "agents: pid $pid is not in a tmux or Herdr pane${place:+ (it runs in ${place/#-/a terminal})}: nothing to peek at" >&2; return 1 ;;
+        *)     echo "agents: pid $pid is not in a tmux pane${place:+ (it runs in ${place/#-/a terminal})}: nothing to peek at" >&2; return 1 ;;
     esac
 }

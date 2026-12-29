@@ -89,7 +89,6 @@ function title(   s, c) {
 function where_text(   k, p) {
     k = wh[1]; p = wh[2]
     if (k == "tmux") return "tmux pane " p
-    if (k == "herdr") return "Herdr" (nonempty(p) ? " in " p : "")
     if (k == "app") return p
     if (k == "ssh") return "an ssh session"
     return ""

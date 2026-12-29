@@ -4,17 +4,15 @@
 # Owns: the ps snapshot, a process's start time, listening ports, working
 #   directories, the pids never flagged stale (launchd jobs, systemd
 #   services, our own keep-awake holder), the listener plan (which processes
-#   lsof can leave out), Herdr's view (cached), the Herdr pane each session
-#   runs in (HERDR_PANE_ID in its environment, kept per PID@START), Herdr's
-#   health (an hourly check: a stale server, outdated integrations), and
-#   agents_collect, the full record set every view starts from.
+#   lsof can leave out), and agents_collect, the full record set every view
+#   starts from.
 # Uses: config.sh, util.sh, classify.sh (agents_classify, agents_enrich),
 #   watched.sh (_agents_watched, _agents_watch_info), awake.sh
 #   (_agents_awake_pid), runs.sh (_agents_runs_feed), where.sh
 #   (_agents_tmux_up, _agents_panes).
 # Public: agents_snapshot, agents_collect, agents_secs, _agents_start,
-#   _agents_cwds, _agents_proc_paths, _agents_pane_env, _agents_herdr_health,
-#   _agents_rex_env_raw, _agents_rex_env_parse, _agents_rex_panes.
+#   _agents_cwds, _agents_proc_paths, _agents_rex_env_raw,
+#   _agents_rex_env_parse, _agents_rex_panes.
 
 # One line per process: pid ppid uid user %cpu rss(KiB) cputime etime
 # lstart(5 words) args. BSD option syntax, which macOS and procps both take.
@@ -153,239 +151,6 @@ _agents_proc_paths() {
     fi
 }
 
-# Herdr's view: "agent<TAB>status<TAB>cwd<TAB>pane<TAB>title<TAB>session"
-# per agent pane, "-" for what it does not say. The title is the pane's task
-# title (terminal_title_stripped): control characters become spaces, at most
-# 60 characters; the session is the agent's own session id, as Herdr's
-# integration reports it (agent_session.value). A cache written before the
-# last three columns existed still reads (agents_enrich takes three). Silent
-# when Herdr, its socket or jq is missing, or when AGENTS_NO_HERDR=1; false
-# when Herdr did not answer.
-_agents_herdr_query() {
-    local out
-    out="$(herdr agent list 2>/dev/null)" || return 1
-    printf '%s\n' "$out" | jq -r '.result.agents[]? | [(.agent // "-"), (.agent_status // "-"), (.cwd // "-"), (.pane_id // "-"),
-        ((.terminal_title_stripped // "") | tostring | gsub("[[:cntrl:]]"; " ") | gsub("  +"; " ") | sub("^ +"; "")
-            | .[0:60] | sub(" +$"; "") | if . == "" then "-" else . end),
-        ((.agent_session | if type == "object" then .value elif type == "string" then . else null end) // "-"
-            | tostring | gsub("[[:cntrl:]]"; "") | if . == "" then "-" else . end),
-        (.state_change_seq // "-")] | map(tostring) | @tsv' 2>/dev/null
-}
-_agents_herdr() {
-    [[ -z "${AGENTS_NO_HERDR:-}" ]] || return 0
-    command -v herdr >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 0
-    [[ -S "${HERDR_SOCKET_PATH:-$HOME/.config/herdr/herdr.sock}" ]] || return 0
-    _agents_herdr_cached "${1:-sync}"
-}
-
-# _agents_herdr_cached sync|async — Herdr's answer, cached for 10s in the run
-# dir. Herdr answers in milliseconds, so a stale cache is refreshed first:
-# sync (the terminal) waits up to 2s for it; async (the menu bar) up to 1s,
-# and only when that fails (Herdr slow, or another refresh holds the lock)
-# serves the cache while it is under a minute old and refreshes it in the
-# background.
-_agents_herdr_cached() {
-    local cache="$AGENTS_RUN_DIR/herdr.tsv" now age
-    _agents_now now
-    _agents_stamp_age age "$cache" "$now"    # a damaged cache counts as stale
-    if [[ $age -lt 10 ]]; then _agents_herdr_show "$cache"; return 0; fi
-    if [[ "$1" == async ]]; then
-        if _agents_herdr_refresh 1; then _agents_herdr_show "$cache"; return 0; fi
-        [[ $age -lt 60 ]] && _agents_herdr_show "$cache"
-        _agents_detach _agents_herdr_refresh
-        return 0
-    fi
-    _agents_herdr_refresh 2 || true
-    [[ -r "$cache" ]] && _agents_herdr_show "$cache"
-    return 0
-}
-
-# _agents_herdr_show CACHE — its answer: every line after the epoch.
-_agents_herdr_show() {
-    local line
-    { read -r _; while IFS= read -r line; do printf '%s\n' "$line"; done; } < "$1"
-}
-
-# _agents_herdr_refresh [SECS] — rewrite the cache from a fresh query, given
-# SECS (default 2) to answer; one refresh at a time. False when it did not:
-# another refresh holds the lock, or Herdr did not answer in time.
-_agents_herdr_refresh() {
-    local lock="$AGENTS_RUN_DIR/herdr.lock" now out rc=1
-    mkdir -p "$AGENTS_RUN_DIR" 2>/dev/null || return 1
-    _agents_lock "$lock" || return 1
-    _agents_strftime now %s
-    if out="$(_agents_timeout "${1:-2}" _agents_herdr_query)"; then
-        _agents_replace "$AGENTS_RUN_DIR/herdr.tsv" "$now${out:+$'\n'$out}" && rc=0
-    fi
-    _agents_unlock "$lock"
-    return "$rc"
-}
-
-# _agents_herdr_health — what a Herdr upgrade left behind, as records for the
-# menu, from a cache in the run dir that a background check rewrites (never
-# waited on: the first refresh after it has nothing):
-#   hhealth server stale SV CV      the server runs an older binary than the
-#                                   client (herdr status: server_binary_stale),
-#                                   with the server's and the client's versions
-#   hhealth outdated NAME…          integrations herdr integration status
-#                                   reports outdated (space-separated names)
-# The check runs at most once an hour while all is current, but every
-# _AGENTS_HHEALTH_RETRY seconds while the cache reports a problem (fixing one,
-# by a restart or a reinstall, clears its row within a minute), and at once
-# when Herdr's server restarted after the last check: its socket, which a
-# starting server binds anew, is newer than the cache (bash's -nt, no fork).
-# Nothing when all is current, when Herdr is not installed, with
-# AGENTS_NO_HERDR=1, or under the test harness (AGENTS_TESTING, whose run dir
-# must not meet this machine's Herdr: a test unsets it and redefines
-# _agents_herdr_health_check).
-_AGENTS_HHEALTH_RETRY=60
-_agents_herdr_health() {
-    [[ -z "${AGENTS_NO_HERDR:-}" && -z "${AGENTS_TESTING:-}" ]] || return 0
-    command -v herdr >/dev/null 2>&1 || return 0
-    local cache="$AGENTS_RUN_DIR/herdr.health" now age line rows="" ttl=3600
-    local sock="${HERDR_SOCKET_PATH:-$HOME/.config/herdr/herdr.sock}"
-    _agents_now now
-    _agents_stamp_age age "$cache" "$now"
-    if [[ -r "$cache" ]]; then
-        { read -r _; while IFS= read -r line; do [[ "$line" == hhealth$'\t'* ]] && rows+="$line"$'\n'; done; } < "$cache"
-    fi
-    [[ -z "$rows" ]] || ttl=$_AGENTS_HHEALTH_RETRY
-    if [[ $age -ge $ttl ]] || { [[ -e "$sock" && -e "$cache" && "$sock" -nt "$cache" ]]; }; then
-        _agents_detach _agents_herdr_health_refresh
-    fi
-    printf '%s' "$rows"
-    return 0
-}
-
-# Rewrite the health cache (one check at a time); its stamp is written even
-# when Herdr does not answer, so a broken Herdr is asked once an hour too.
-_agents_herdr_health_refresh() {
-    local lock="$AGENTS_RUN_DIR/herdr-health.lock" out
-    mkdir -p "$AGENTS_RUN_DIR" 2>/dev/null || return 0
-    _agents_lock "$lock" || return 0
-    out="$(_agents_herdr_health_check)"
-    _agents_replace "$AGENTS_RUN_DIR/herdr.health" "$(date +%s)${out:+$'\n'$out}" || true
-    _agents_unlock "$lock"
-    return 0
-}
-
-# _agents_herdr_health_check — the hhealth records, from `herdr status` and
-# `herdr integration status` (5s each). The stale-server record also names
-# the server's and the client's versions ("version:" under "server:" and
-# "client:"; "-" when absent or not a plain version):
-#   hhealth server stale SERVER_VERSION CLIENT_VERSION
-# Integration lines read "NAME[ (experimental)]: outdated (v3 < v4) (PATH)":
-# only the name is kept.
-# shellcheck disable=SC2016  # awk source
-_agents_herdr_health_check() {
-    _agents_timeout 5 herdr status 2>/dev/null \
-        | awk 'function ver(v) { return (v ~ /^[0-9A-Za-z._+-]+$/ && length(v) <= 32) ? v : "-" }
-               /^[^ \t]/ { sec = $1 }
-               $1 == "version:" && sec == "server:" { sv = $2 }
-               $1 == "version:" && sec == "client:" { cv = $2 }
-               $1 == "server_binary_stale:" && $2 == "yes" { st = 1 }
-               END { if (st) print "hhealth\tserver\tstale\t" ver(sv) "\t" ver(cv) }'
-    _agents_timeout 5 herdr integration status 2>/dev/null \
-        | awk '/^[A-Za-z0-9_.-]+( \([^)]*\))?: outdated/ { n = $1; sub(/:$/, "", n); s = s (s == "" ? "" : " ") n }
-               END { if (s != "") print "hhealth\toutdated\t" s }'
-}
-
-# _agents_herdr_panes HERDR RECORDS — agents_enrich's PANES: _agents_pane_env
-# for the sessions whose "where" record (in RECORDS) places them in Herdr;
-# asked only when HERDR (_agents_herdr's answer) lists agents. agents_collect
-# and agents_sample both use it, so a sample's waits see the exact pane too.
-_agents_herdr_panes() {
-    local t p k st lp="" lst="" hosted=() toks=""
-    [[ -n "$1" ]] || return 0
-    # An agent row (its start is column 9) comes just before its where row.
-    while IFS=$'\t' read -r t p k _ _ _ _ _ st _; do
-        if [[ "$t" == agent ]]; then lp="$p"; lst="$st"
-        elif [[ "$t" == where && "$k" == herdr ]]; then
-            hosted+=("$p")
-            [[ "$p" != "$lp" || -z "$lst" ]] || toks+=" $p@$lst"
-        fi
-    done <<<"$2"
-    [[ ${#hosted[@]} -eq 0 ]] || _AGENTS_PANE_TOKENS="$toks" _agents_pane_env "${hosted[@]}"
-    return 0
-}
-
-# _agents_pane_env PID... — "pid<TAB>pane" for each PID started in a Herdr
-# pane: HERDR_PANE_ID from its environment, which Herdr sets in every pane
-# (so the agent in it knows exactly which pane it is, whatever its cwd). One
-# read for all of them: /proc/PID/environ on Linux, else one `ps -E` (macOS
-# shows a process's environment after its command line; only your own),
-# given 2s. Never under the test harness (AGENTS_TESTING), whose fixture
-# pids would meet this machine's processes: a test redefines it.
-#
-# On macOS that ps is half the cost of a refresh's Herdr part (its
-# environment dumps, and the timeout's processes), and every refresh asks
-# about the same sessions. But a process's environment is the one it was
-# exec'd with, and a session does not exec again while it runs: so its
-# answer (a pane, or none) holds for as long as it lives, and is kept in the
-# run dir (pane.env), keyed by PID@START. _AGENTS_PANE_TOKENS
-# (_agents_herdr_panes) names the PID@START of the pids asked about; a pid
-# without one, or whose token is not in the cache (new, or a reused pid), is
-# asked about. Only an answer ps gave in full is kept.
-_agents_pane_env() {
-    [[ $# -gt 0 && -z "${AGENTS_TESTING:-}" ]] || return 0
-    local p kv out="" toks=" ${_AGENTS_PANE_TOKENS:-} " cache="$AGENTS_RUN_DIR/pane.env" have=$'\n' keep="" tok pane ask=() raw rc=0 line
-    if [[ -r /proc/self/environ ]]; then
-        for p in "$@"; do
-            [[ "$p" =~ ^[0-9]+$ ]] || continue
-            while IFS= read -r -d '' kv; do
-                [[ "$kv" == HERDR_PANE_ID=* ]] && { out+="$p $kv"$'\n'; break; }
-            done 2>/dev/null < "/proc/$p/environ"
-        done
-        [[ -z "$out" ]] || printf '%s' "$out" | _agents_pane_env_parse
-        return 0
-    fi
-    if [[ -n "${toks// /}" && -r "$cache" ]]; then
-        while IFS= read -r line; do have+="$line"$'\n'; done < "$cache"
-    fi
-    for p in "$@"; do
-        tok=""
-        if [[ "$toks" == *" $p@"* ]]; then tok="${toks#*" $p@"}"; tok="$p@${tok%% *}"; fi
-        if [[ -n "$tok" && "$have" == *$'\n'"$tok"$'\t'* ]]; then
-            pane="${have#*$'\n'"$tok"$'\t'}"; pane="${pane%%$'\n'*}"
-            keep+="$tok"$'\t'"$pane"$'\n'
-            [[ "$pane" == - ]] || out+="$p"$'\t'"$pane"$'\n'
-        else
-            ask+=("$p")
-        fi
-    done
-    if [[ ${#ask[@]} -gt 0 ]]; then
-        raw="$(_agents_timeout 2 env LC_ALL=C ps -E -ww -o pid=,command= -p "$(_agents_commas "${ask[@]}")" 2>/dev/null)" || rc=$?
-        # Every pid ps printed, "-" for one with no pane; the cut-off keeps nothing.
-        while IFS=$'\t' read -r p pane; do
-            [[ -n "$p" ]] || continue
-            [[ "$pane" == - ]] || out+="$p"$'\t'"$pane"$'\n'
-            [[ $rc -eq 124 || "$toks" != *" $p@"* ]] && continue
-            tok="${toks#*" $p@"}"; keep+="$p@${tok%% *}"$'\t'"$pane"$'\n'
-        done <<<"$(printf '%s\n' "$raw" | _agents_pane_env_parse all)"
-    fi
-    printf '%s' "$out"
-    # Rewritten (whole, never half) only when this run's answers differ.
-    if [[ -n "$keep" && $'\n'"$keep" != "$have" && -d "$AGENTS_RUN_DIR" ]]; then
-        _agents_replace "$cache" "${keep%$'\n'}" || true
-    fi
-    return 0
-}
-
-# _agents_pane_env_parse [all] < LINES — "pid<TAB>pane" from "PID COMMAND…
-# ENV…" lines: the last HERDR_PANE_ID= word (the environment comes after the
-# arguments), and only a pane id made of [A-Za-z0-9:_-]. With all, also
-# "pid<TAB>-" for each process without one.
-# shellcheck disable=SC2016  # awk source
-_agents_pane_env_parse() {
-    awk -v all="${1:-}" '{
-        p = $1; s = $0; id = ""; sub(/^[ \t]*[0-9]+/, "", s)
-        while (match(s, /[ \t]HERDR_PANE_ID=[^ \t]*/)) { id = substr(s, RSTART + 15, RLENGTH - 15); s = substr(s, RSTART + RLENGTH) }
-        if (p !~ /^[0-9]+$/) next
-        if (id ~ /^[A-Za-z0-9:_-]+$/) print p "\t" id
-        else if (all != "") print p "\t-"
-    }'
-}
-
 # _agents_rex_env_raw PID... — one "PID WORD…" line per PID that runs, its
 # environment among the words: /proc/PID/environ on Linux, else one `ps -E`
 # (macOS shows a process's environment after its command line; only your
@@ -433,11 +198,10 @@ _agents_rex_env_parse() {
 
 # _agents_rex_panes RECORDS — agents_enrich's RPANES: "pid<TAB>SESSION<TAB>
 # BLOCK<TAB>SERVER" (_agents_rex_env_parse) for the sessions whose "where"
-# record (in RECORDS) places them in Rex. As with a Herdr pane
-# (_agents_pane_env), a session's environment holds for as long as it lives:
-# its answer is kept in the run dir (rex.env), keyed by PID@START, and only
-# a session not in it is asked about, all of them in one read. Never under
-# the test harness (AGENTS_TESTING): a test redefines it.
+# record (in RECORDS) places them in Rex. A session's environment holds for as
+# long as it lives: its answer is kept in the run dir (rex.env), keyed by
+# PID@START, and only a session not in it is asked about, all of them in one
+# read. Never under the test harness (AGENTS_TESTING): a test redefines it.
 _agents_rex_panes() {
     [[ -z "${AGENTS_TESTING:-}" ]] || return 0
     local t p k r st lp="" lst="" tok rest out="" keep="" have=$'\n' cache="$AGENTS_RUN_DIR/rex.env" line raw rc=0 ask=() toks=" "
@@ -570,9 +334,8 @@ _agents_take_plan() {
 # agents_collect — the full record set for this moment, ending in
 # "probe listen ok|fail": whether the listening ports could be listed (when
 # not, a stale tree's "no ports" proves nothing, and auto-reap leaves it).
-# Each session's "where" record (its tmux pane, Herdr, ssh or terminal app)
-# comes just before, and agents_enrich's "herdr" records (the Herdr pane and
-# task title of each session Herdr lists) with the agent rows. With _AGENTS_FEED=1 (agents tsv) and history on, it also
+# Each session's "where" record (its tmux pane, ssh or terminal app)
+# comes just before. With _AGENTS_FEED=1 (agents tsv) and history on, it also
 # hands what it saw to the run ledger (_agents_runs_feed): the same snapshot
 # and lsof, plus the tool shells' stdout from that lsof.
 agents_collect() {
@@ -604,7 +367,7 @@ agents_collect() {
     local hotf="$AGENTS_RUN_DIR/hog.state" hot="" newhot=""
     [[ -r "$hotf" ]] && hot="$(<"$hotf")"
     _agents_collect_classify
-    local type pid kind rest watch="" where="" runs="" herdr
+    local type pid kind rest watch="" where="" runs=""
     set --
     while IFS=$'\t' read -r type pid kind rest; do
         case "$type" in
@@ -618,8 +381,7 @@ agents_collect() {
     done <<<"$recs"
     [[ "$newhot" == "$hot" ]] || { mkdir -p "$AGENTS_RUN_DIR" && _agents_replace "$hotf" "$newhot"; } 2>/dev/null
     _agents_cwds_hinted pids 8 "$hint" ${feed:+--stdout} "$@"
-    herdr="$(_agents_herdr "${AGENTS_HERDR_MODE:-sync}")"
-    enr="$(printf '%s\n' "$recs" | agents_enrich "$pids" "$herdr" "$(_agents_watched "$watch")" "$(_agents_herdr_panes "$herdr" "$recs")" "$(_agents_rex_panes "$recs")")"
+    enr="$(printf '%s\n' "$recs" | agents_enrich "$pids" "$(_agents_watched "$watch")" "$(_agents_rex_panes "$recs")")"
     [[ -z "$enr" ]] || printf '%s\n' "$enr"
     # Runs are tool commands and stale trees: with neither, nothing to feed.
     [[ -z "$feed" || -z "$runs" ]] || _agents_runs_feed "$enr" "$recs" "$pids"

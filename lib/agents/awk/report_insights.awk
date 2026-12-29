@@ -29,7 +29,7 @@
 #   denied      a command or tool you denied DENY_MANY times or more: DENY_S
 #               a denial.
 # Waits (report_waits) count past their own threshold too:
-#   waited      sessions waited on you (blocked or done, in Herdr) half an
+#   waited      sessions waited on you (blocked or done) half an
 #               hour or more: a sixth of those seconds (an hour = 10 CPU-min).
 
 # wword / pword: this window and the one before it, in a sentence.

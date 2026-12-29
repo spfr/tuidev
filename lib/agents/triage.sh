@@ -7,27 +7,23 @@
 #   ○ parked   finished longer ago than that, or looked at and left idle
 #   ? unknown  nothing says: not counted as any of those
 #
-# Herdr says what a session in one of its panes is: blocked, done, working or
-# idle (it clears done once you look at the pane, so idle is parked at once:
-# nothing is left to review). Claude Code's hooks say it for a session outside
-# Herdr (waiting/, hooks.sh): blocked or done, from the moment it began. With
-# neither (Codex in a plain tab, history off, no sample in the last hour, which
-# `agents` then says, or Herdr not answering), all that can be known is whether it does anything:
-# running while it runs a command or uses _AGENTS_BUSY_CPU% of a core. Otherwise
-# it could as well be blocked as finished, so it gets a row of its own: parked
-# means we know.
+# Claude Code's hooks say when a session waits on you (waiting/, hooks.sh):
+# blocked or done, from the moment it began. With nothing saying (Codex in a
+# plain tab, history off, or no sample in the last hour, which `agents` then
+# says), all that can be known is whether it does anything: running while it
+# runs a command or uses _AGENTS_BUSY_CPU% of a core. Otherwise it could as
+# well be blocked as finished, so it gets a row of its own: parked means we
+# know.
 #
-# How long comes from waits.now, and only from the latest stretch: Herdr numbers
-# each state change, so its number tells a new stretch from an old record however
-# old that is. Without one, a record older than _AGENTS_SAMPLE_FRESH seconds says
-# nothing. Either way a session whose age can't be established stays to review
-# with none shown: it never skips To review on a guess.
+# How long comes from waits.now, and only from the latest stretch. A record
+# older than _AGENTS_SAMPLE_FRESH seconds says nothing. A session whose age
+# can't be established stays to review with none shown: it never skips To
+# review on a guess.
 #
 # Each `agents sample` rewrites two small files, so a refresh never reads all of
 # waits.tsv (awk/waits_state.awk):
 #   waits.now    TOKEN STATUS SINCE LAST SEQ  per live session blocked, done or
-#                idle. SEQ: Herdr's number for that state change, "-" for none,
-#                "~" when SINCE is only a lower bound (a gap with no number)
+#                idle. SEQ: "-", or "~" when SINCE is only a lower bound (a gap)
 #   waits.today  DAY BLOCKED_S FRESH_S PARKED_S  today's waits by class
 #
 # Owns: the states (awk/triage.awk), those files, the view `agents` opens with

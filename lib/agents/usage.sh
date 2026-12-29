@@ -94,18 +94,18 @@ LOOK
   agents show [--json] [--watch] PID[@START]
                                one process in detail: what and whose it is, its
                                verdict, session (id, model, what it is doing now),
-                               where it lives (tmux, Herdr, terminal), CPU, memory,
+                               where it lives (tmux, terminal), CPU, memory,
                                threads, ports, files, children; --watch redraws
   agents pick                  browse it all in fzf: the preview is agents show;
                                enter jumps, ctrl-p peeks, ctrl-d details, ctrl-k kills
   agents jump [--notify] PID[@START]
-                               go to where it runs: its Herdr or tmux pane, then the
+                               go to where it runs: its tmux pane, then the
                                terminal tab that shows it (Ghostty, iTerm, Terminal, Rex)
   agents root-of PID           the agent session PID runs under, as PID@START, with
                                the terminal app that shows it, its bundle id and the
                                command that jumps there (notify.sh: a banner's click)
   agents peek PID[@START] [LINES]
-                               the last LINES (40) lines of its tmux or Herdr pane
+                               the last LINES (40) lines of its tmux pane
   agents mcp [DIR]             the MCP servers Claude Code and Codex are configured
                                with (all, or those a session in DIR loads): name,
                                scope, copies running now (one per session) and
@@ -121,8 +121,8 @@ LOOK
   agents bar poke [--settle]   refresh the menu bar now (macOS, SwiftBar running the
                                plugin; else nothing): at most one every 2s, the last
                                of a burst at the window's end; --settle: once more
-                               then. Claude Code's hooks, Herdr's events and the
-                               menu itself run it; AGENTS_BAR_REFRESH is the backstop
+                               then. Claude Code's hooks and the menu itself run it;
+                               AGENTS_BAR_REFRESH is the backstop
   agents bar start [--login]   start SwiftBar when it is installed and not running
                                (macOS); --login is the pack's run at login, which
                                AGENTS_BAR_LOGIN=0 turns off
@@ -138,22 +138,14 @@ LOOK
                                it, informational; --copy puts it on the clipboard.
                                Without a PID: every flagged item, one line each
 
-OTHER MACHINES (over ssh: Herdr's saved machines, AGENTS_REMOTE_HOSTS, Rex's hosts)
-  agents board [MACHINE|local] every session on every machine in one list, by what
-                               you would do about it: Needs you, To review, Working,
-                               the parked folded away; the right side follows the
-                               cursor (why it waits, what runs under it, the end of
-                               its pane). enter goes there, tab changes the lens
-                               (Attention, Tree, Machines), ctrl-p lists everything
-                               you can do, ? the keys. In Herdr: prefix+space
+OTHER MACHINES (over ssh: AGENTS_REMOTE_HOSTS, Rex's hosts)
   agents map [MACHINE|local]   what runs where, in fzf, on every machine: previews
                                and dev servers first (port, project, where each
                                opens), then what was left behind, the sessions (one
                                line each; ctrl-e lists what they run) and the
                                machines. enter opens or goes there, ctrl-k stops
                                what is under the cursor (asked first, on its
-                               machine), ctrl-s sweeps a machine (agents reap). In
-                               Herdr: prefix+m
+                               machine), ctrl-s sweeps a machine (agents reap)
   agents ports [--pick] [MACHINE|local]
                                what listens where: each TCP port of yours here and
                                on your machines, its command, cwd and where it opens;
@@ -171,94 +163,6 @@ OTHER MACHINES (over ssh: Herdr's saved machines, AGENTS_REMOTE_HOSTS, Rex's hos
                                print the paths (macOS: copied too), to paste there
   agents open [--no-open] MACHINE /PATH
                                fetch one file (up to 50 MB) and open it here
-  agents link [status]         the watcher: with it, a Ctrl-click on a localhost
-                               link or a file link in a Herdr pane of another machine
-                               opens here (a tunnel on a port from 47000, then your
-                               browser; the file, fetched). The monitoring pack runs it as a LaunchAgent
-                               (macOS); elsewhere run 'agents link watch'.
-                               AGENTS_LINK=0 turns it off
-                               The other way: a file dropped onto a Claude Code
-                               session elsewhere pastes a path that is only here;
-                               its prompt hook asks for it, and you are asked, in a
-                               dialog, before anything is sent
-  agents link restart          restart the LaunchAgent (after editing the settings)
-
-HERDR'S LABELS (this machine's Herdr; AGENTS_HERDR_NAMES=0 leaves them alone)
-  agents herdr [status]        each tab's label, what a sync would make it and whose
-                               it is; each workspace's roll-up
-  agents herdr sync [--throttle] [--poke] [-n] [-q]
-                               name each tab after what runs in it (the kind's mark,
-                               then the session's task title or the pane's
-                               directory, "+N" for more agents), roll up each
-                               workspace's sessions and how many are blocked for
-                               the sidebar (\$tuidev_agents, \$tuidev_need), give
-                               agent rows the time a waiting state began
-                               (\$tuidev_since) and their own task title where
-                               the tab's name does not say it (\$tuidev_session),
-                               and mark them. Only a tab still
-                               showing Herdr's number, or the name a sync gave it:
-                               one you renamed stays yours. Herdr's events run it
-                               (the tuidev.link plugin); --throttle: not within 30s
-                               of the last; --poke: an agent's state changed, so
-                               read Herdr's agents again and refresh the menu bar
-                               first
-  agents herdr reset [-n]      put back every tab number a sync replaced and clear
-                               what it reported
-  agents herdr reset [-n] TAB_ID...
-                               hand those tabs back to auto-naming, one you renamed
-                               too (agents herdr lists their ids): named now as a
-                               sync would, else their number; nothing else changes
-
-FROM YOUR PHONE (herdr-core, the runtime Herdr's phone app talks to; --pack herdr-core)
-  agents hc [status]           is herdr-core running, and in your desktop login (on
-                               macOS a core the phone started over SSH is not: its
-                               agents cannot reach the Keychain)
-  agents hc up [--restart] [-q]
-                               start it in the desktop login; a core that runs is left
-                               alone, and one started over SSH is restarted only with
-                               --restart (that ends its terminals). At the Mac, not
-                               over SSH. -q: the herdr-core pack's job (at login and
-                               every 5 minutes) says a problem once; AGENTS_HC_UP=0
-                               turns that job off
-  agents hc run [--name NAME] [--] CMD [ARG...]
-                               start CMD (claude, codex --no-daemon) in herdr-core, in
-                               this directory, and put this terminal on it: the phone
-                               lists it, and it outlives the pane. In a Herdr pane the
-                               sidebar shows its state. ctrl+\\ detaches. It gets the
-                               core's environment with this shell's PATH, not
-                               the shell's other variables
-  agents hc auto CMD [ARG...]  off unless AGENTS_HC_AUTO=1: what claude and codex typed
-                               in a Herdr pane run (the herdr-core pack's shell
-                               fragment). Hosts an interactive start in herdr-core
-                               as run does, with this directory and PATH, when a core
-                               already runs (in the desktop login, on macOS); else
-                               runs CMD as typed
-  agents hc attach TERMINAL    back onto one (herdr-core ls names them)
-  agents hc ls                 what the phone lists from this machine: each core
-                               terminal (hosted or a mirror, its state, its
-                               directory), then how many agent panes of this
-                               machine's Herdr it cannot reach, and why. Never
-                               starts a core
-  agents hc mirror [status]    experimental, off unless AGENTS_HC_MIRROR=1: each agent
-                               pane of this machine's Herdr and its mirror in
-                               herdr-core, a core terminal attached to the pane, so
-                               the phone lists the agents you already run. A pane
-                               takes its mirror's size, which the phone app sets;
-                               a phone-sized pane is named
-  agents hc mirror sync [-n] [-q]
-                               start a mirror for each agent pane without one and end
-                               those whose pane has no agent left. Herdr's events run
-                               it (with agents herdr sync) while herdr-core is up
-  agents hc mirror fit [PANE]  give a mirrored pane (default: the focused one) its
-                               own size back while the phone still shows it; the
-                               phone sees its top left until it sets a size again.
-                               Focusing the pane at the desk does it
-                               (AGENTS_HC_MIRROR_FIT=0: not)
-  agents hc mirror end         end every mirror; the agents stay in their panes
-  agents hc mirror off [PANE]  no mirror for this pane (or PANE) from now on: its
-                               mirror ends, and syncs leave it out until on, or
-                               until the pane is gone
-  agents hc mirror on [PANE]   mirror it again
 
 HISTORY (local, names only; AGENTS_HISTORY=0 records nothing)
   agents report [--view VIEW] [--since 24h|7d|30d|today] [--json]
@@ -342,8 +246,8 @@ CLAUDE CODE HOOKS AND STATUS LINE (shipped in ~/.claude/settings.json; JSON on s
   agents hook session-end      on /clear or /resume: stop the session's polling
                                loops and what its finished subagents left
     -n, --dry-run              print what it would stop (or AGENTS_DRY_RUN=true)
-  agents hook wait-start       Notification: a session outside Herdr starts
-                               waiting on you (permission or idle prompt)
+  agents hook wait-start       Notification: a session starts waiting on you
+                               (permission or idle prompt)
   agents hook wait-end         its next prompt, tool run or turn end ends it
   Only tasks matched to their own process (its stdout is the task's output
   file) under the claude that runs the hook. AGENTS_HOOK_REAP=0 turns it off;
@@ -390,7 +294,7 @@ SAFETY
   WindowServer, your terminal), or a process hosting a shell or an agent below
   it. Refuses to run as root. Re-checks each process's start time before every
   signal. Never marks as stale anything that hosts a session (an agent, a
-  shell, tmux/screen/zellij/herdr/pm2), a launchd job or a systemd service.
+  shell, tmux/screen/zellij/pm2), a launchd job or a systemd service.
   Keep-awake uses caffeinate (macOS) or systemd-inhibit (Linux); a closed lid
   still sleeps unless the Mac is on AC with an external display (closed-display
   mode). Only 'awake lid' uses 'pmset disablesleep', after macOS's own admin

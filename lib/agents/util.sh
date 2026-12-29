@@ -457,7 +457,7 @@ _agents_path_is_minimal() {
 }
 
 # _agents_ensure_path — when `agents` runs directly under a minimal system
-# PATH (SwiftBar menu clicks, non-login SSH from `map`/`board`, launchd/systemd),
+# PATH (SwiftBar menu clicks, non-login SSH from `map`, launchd/systemd),
 # insert ~/.local/bin and existing user/Homebrew prefixes ahead of system dirs.
 # Leaves custom/caller/test PATHs and AGENTS_TESTING runs untouched.
 _agents_ensure_path() {

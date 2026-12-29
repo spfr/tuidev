@@ -125,16 +125,15 @@ w() { agents_where "$1" "$SNAP" "$(_agents_panes)" | head -1; }
 [[ "$(w 601)" == $'app\tGhostty\t600\tclaude\t-' ]]     || fail "a command in a Ghostty tab: $(w 601)"
 [[ "$(w 980)" == $'app\tRex\t980\tclaude\t-' ]]         || fail "a session in a Rex terminal (its server is a helper app): $(w 980)"
 [[ "$(w 721)" == $'tmux\twork:1.2\t720\tclaude\t%15' ]] || fail "an MCP server in a tmux pane: $(w 721)"
-[[ "$(w 820)" == $'herdr\t-\t820\tclaude\t-' ]]         || fail "a Herdr pane: $(w 820)"
+[[ "$(w 820)" == $'-\t-\t820\tclaude\t-' ]]             || fail "a bare process (no tmux/app/ssh): $(w 820)"
 [[ "$(w 920)" == $'ssh\t-\t920\tclaude\t-' ]]           || fail "over ssh: $(w 920)"
 [[ "$(w 960)" == $'app\tiTerm\t960\tcodex\t-' ]]        || fail "iTerm: $(w 960)"
 [[ "$(agents_where 721 "$SNAP" $'710\twork:1.2' | head -1)" == $'tmux\twork:1.2\t720\tclaude\twork:1.2' ]] || fail "a pane map without ids: $(agents_where 721 "$SNAP" $'710\twork:1.2' | head -1)"
-[[ "$(agents_where 820 "$SNAP" "" | grep '^client')" == $'client\t830\tGhostty' ]] || fail "the Herdr client's app"
 [[ -z "$(agents_where 4242 "$SNAP" "")" ]]               || fail "a pid that is not running"
 recs="$(printf '%s\n' "$SNAP" | agents_classify "" "" "$(_agents_panes)" | awk -F '\t' '$1 == "where"' | LC_ALL=C sort)"
-[[ "$recs" == "$(printf 'where\t%s\t%s\t%s\n' 600 app Ghostty 720 tmux work:1.2 820 herdr - 920 ssh - 960 app iTerm 980 app Rex | LC_ALL=C sort)" ]] \
+[[ "$recs" == "$(printf 'where\t%s\t%s\t%s\n' 600 app Ghostty 720 tmux work:1.2 820 - - 920 ssh - 960 app iTerm 980 app Rex | LC_ALL=C sort)" ]] \
     || fail "classify's where records:"$'\n'"$recs"
-pass "where: tmux pane, Herdr, ssh, or the terminal app, from each process's ancestry; a where record per session"
+pass "where: tmux pane, ssh, or the terminal app, from each process's ancestry; a where record per session"
 
 # --- agents root-of: the session a notification jumps to --------------------------------
 # ro PID [SNAPSHOT] — root-of's line without its last field, the click command.
@@ -142,7 +141,7 @@ ro() { local o; o="$(agents_root_of "$1" "${2:-$SNAP}")" || return; printf '%s\n
 T=Wed_Oct_14_08:00:00_2026
 [[ "$(ro 600)" == "600@$T"$'\tGhostty\tcom.mitchellh.ghostty' ]] || fail "root-of a session in Ghostty: $(ro 600)"
 [[ "$(ro 602)" == "600@$T"$'\tGhostty\tcom.mitchellh.ghostty' ]] || fail "root-of through its tool shells: $(ro 602)"
-[[ "$(ro 820)" == "820@$T"$'\tGhostty\tcom.mitchellh.ghostty' ]] || fail "root-of in Herdr: the app its client runs in: $(ro 820)"
+[[ "$(ro 820)" == "820@$T"$'\t-\t-' ]] || fail "root-of bare process: $(ro 820)"
 [[ "$(ro 980)" == "980@$T"$'\tRex\tcom.superlogical.rex' ]] || fail "root-of in Rex: $(ro 980)"
 [[ "$(ro 960)" == "960@$T"$'\tiTerm\tcom.googlecode.iterm2' ]]   || fail "root-of in iTerm: $(ro 960)"
 [[ "$(ro 920)" == "920@$T"$'\t-\t-' ]]                            || fail "root-of over ssh: $(ro 920)"
@@ -166,7 +165,7 @@ click="$(agents_root_of 602 "$SNAP" | cut -f4)"
 [[ "$click" == "PATH='$PATH' '$AGENTS_PATH' jump --notify 600@$T" ]] || fail "root-of's click command: $click"
 [[ "$(AGENTS_PATH=agents agents_root_of 602 "$SNAP" | cut -f4)" == - ]] || fail "a click command without an absolute agents"
 [[ "$(PATH="$PATH"$'\n'"/x" agents_root_of 602 "$SNAP" | cut -f4)" == - ]] || fail "a click command split by a newline in PATH"
-pass "root-of: the outermost agent above a pid as PID@START, its terminal app (tmux and Herdr: their clients'), bundle id and the click's command; nothing for no agent"
+pass "root-of: the outermost agent above a pid as PID@START, its terminal app (tmux: its clients'), bundle id and the click's command; nothing for no agent"
 
 # --- agents jump ------------------------------------------------------------------------
 clear_logs
@@ -174,47 +173,6 @@ out="$(agents_jump 721)" || fail "jump to a tmux pane failed: $out"
 [[ "$out" == "pid 721: tmux pane work:1.2" ]] || fail "jump output: $out"
 [[ "$(log tmux)" == *"select-window -t %15"*"select-pane -t %15"*"switch-client -t %15"* ]] || fail "tmux calls: $(log tmux)"
 pass "jump: a tmux pane is selected by its id (shown by its place) and the last client switched to it"
-
-clear_logs
-out="$(agents_jump 820)" || fail "jump to Herdr failed: $out"
-[[ "$out" == "pid 820: Herdr pane w2:p1" && "$(log herdr)" == *"agent focus w2:p1"* ]] || fail "Herdr by its directory: $out / $(log herdr)"
-[[ "$(log osascript)" == *"Ghostty"*"/dev/ttys003"* ]] || fail "the Herdr client's Ghostty tab is not focused: $(log osascript)"
-# By the session id Claude Code recorded for the pid (preferred over the directory).
-cc_session 820 '"sessionId":"sess-820","name":"api-1","status":"busy","version":"2.1.0"'
-clear_logs; agents_jump 820 >/dev/null
-[[ "$(log herdr)" == *"agent focus w1:p1"* ]] || fail "Herdr by session id: $(log herdr)"
-rm -f "$CLAUDE_CONFIG_DIR/sessions/820.json"
-# Neither: the pane whose processes include it.
-printf '%s\n' '{"result":{"agents":[{"pane_id":"w3:p1","agent":"claude","cwd":"/x"},{"pane_id":"w2:p1","agent":"claude","cwd":"/y"}]}}' > "$tmp/herdr.json"
-clear_logs; agents_jump 820 >/dev/null
-[[ "$(log herdr)" == *"pane process-info --pane w3:p1"*"agent focus w2:p1"* ]] || fail "Herdr by process-info: $(log herdr)"
-printf '%s\n' "$HERDR_AGENTS" > "$tmp/herdr.json"
-# Its processes come before a guess by its directory: another agent alone in
-# that directory is not it. The guess is a jump's last resort, and only for
-# a session whose id is known.
-printf '%s\n' '{"result":{"agents":[{"pane_id":"w9:p9","agent":"claude","cwd":"/work/api","agent_session":{"value":"zzz"}},{"pane_id":"w2:p1","agent":"claude","cwd":"/x"}]}}' > "$tmp/herdr.json"
-clear_logs; agents_jump 820 >/dev/null
-[[ "$(log herdr)" == *"agent focus w2:p1"* ]] || fail "Herdr: a guess by directory came before the exact process check: $(log herdr)"
-printf '%s\n' '{"result":{"agents":[{"pane_id":"w9:p9","agent":"claude","cwd":"/work/api","agent_session":{"value":"zzz"}}]}}' > "$tmp/herdr.json"
-clear_logs; out="$(agents_jump 820)"
-[[ "$out" == "pid 820: Herdr (its pane not found)" && "$(log herdr)" != *"agent focus"* ]] || fail "Herdr: a guess without a session id: $out / $(log herdr)"
-cc_session 820 '"sessionId":"sess-820"'
-clear_logs; agents_jump 820 >/dev/null
-[[ "$(log herdr)" == *"agent focus w9:p9"* ]] || fail "Herdr: no last-resort guess for a known session: $(log herdr)"
-rm -f "$CLAUDE_CONFIG_DIR/sessions/820.json"
-# The pane its environment names (HERDR_PANE_ID) comes first, exact: no
-# process-info round; one Herdr no longer lists is passed over.
-_agents_pane_env() { [[ "$1" == 820 && -n "${PANE_820:-}" ]] && printf '820\t%s\n' "$PANE_820"; return 0; }
-printf '%s\n' '{"result":{"agents":[{"pane_id":"w2:p1","agent":"claude","cwd":"/work/api","agent_session":{"value":"sess-820"}},{"pane_id":"w7:p2","agent":"claude","cwd":"/elsewhere"}]}}' > "$tmp/herdr.json"
-cc_session 820 '"sessionId":"sess-820"'
-clear_logs; out="$(PANE_820=w7:p2 agents_jump 820)"
-[[ "$out" == "pid 820: Herdr pane w7:p2" && "$(log herdr)" == *"agent focus w7:p2"* && "$(log herdr)" != *"process-info"* ]] \
-    || fail "Herdr by the pane in its environment: $out / $(log herdr)"
-clear_logs; out="$(PANE_820=w5:p5 agents_jump 820)"
-[[ "$(log herdr)" == *"agent focus w2:p1"* ]] || fail "a pane Herdr does not list was focused: $out / $(log herdr)"
-rm -f "$CLAUDE_CONFIG_DIR/sessions/820.json"
-printf '%s\n' "$HERDR_AGENTS" > "$tmp/herdr.json"
-pass "jump: a Herdr pane by HERDR_PANE_ID, else session id, else its processes, else (a known session) its directory; then the Herdr client's terminal tab"
 
 clear_logs
 out="$(agents_jump 601)" || fail "jump to Ghostty failed: $out"
@@ -262,20 +220,9 @@ pass "jump: a Rex terminal by its session and pane (rex focus, then Rex's AppleS
 # --- agents peek ------------------------------------------------------------------------
 clear_logs
 out="$(agents_peek 721 60)"; [[ "$out" == *"tmux work:1.2"*"pane text" && "$(log tmux)" == *"capture-pane -p -J -S -60 -t %15"* ]] || fail "peek tmux: $out / $(log tmux)"
-out="$(agents_peek 820)"; [[ "$out" == *"Herdr w2:p1"*"herdr pane text" && "$(log herdr)" == *"pane read w2:p1 --lines 40 --format text"* ]] || fail "peek Herdr: $out / $(log herdr)"
-# Peek never guesses: a pane it cannot tell is not read, even with another
-# agent alone in the directory (and a session id it knows).
-printf '%s\n' '{"result":{"agents":[{"pane_id":"w9:p9","agent":"claude","cwd":"/work/api","agent_session":{"value":"zzz"}}]}}' > "$tmp/herdr.json"
-cc_session 820 '"sessionId":"sess-820"'
-clear_logs
-if out="$(agents_peek 820 2>&1)"; then fail "peek guessed a Herdr pane: $out"; fi
-[[ "$out" == *"its pane was not found"* && "$(log herdr)" != *"pane read"* ]] || fail "peek guessed a Herdr pane: $out / $(log herdr)"
-printf '%s\n' '{"result":{"agents":[{"pane_id":"w9:p9","agent":"claude","cwd":"/work/api"},{"pane_id":"w8:p1","agent":"claude","cwd":"/y","agent_session":{"value":"sess-820"}}]}}' > "$tmp/herdr.json"
-clear_logs; out="$(agents_peek 820)"; [[ "$(log herdr)" == *"pane read w8:p1"* ]] || fail "peek by session id: $out / $(log herdr)"
-rm -f "$CLAUDE_CONFIG_DIR/sessions/820.json"; printf '%s\n' "$HERDR_AGENTS" > "$tmp/herdr.json"
-[[ "$(agents_peek 601 2>&1)" == *"not in a tmux or Herdr pane (it runs in Ghostty)"* ]] || fail "peek a Ghostty tab"
+[[ "$(agents_peek 601 2>&1)" == *"not in a tmux pane (it runs in Ghostty)"* ]] || fail "peek a Ghostty tab"
 [[ "$(agents_peek 721 0 2>&1)" == usage:* && "$(agents_peek 721 3000 2>&1)" == usage:* ]] || fail "peek LINES bounds"
-pass "peek: a tmux pane's last lines, a Herdr pane's through herdr pane read; nothing else"
+pass "peek: a tmux pane's last lines; nothing else"
 
 # --- agents show ------------------------------------------------------------------------
 _agents_show_proc() { printf 'f\tfiles\t12\nf\tthreads\t9\n'; }
@@ -320,12 +267,6 @@ for st in '' ',"procStart":"soon"' ',"procStart":1791996400'; do
     printf '{"sessionId":"sess-x"%s}\n' "$st" > "$CLAUDE_CONFIG_DIR/sessions/600.json"
     [[ "$(agents_show 601)" != *sess-x* ]] || fail "a session record without a usable procStart names a process: $st"
 done
-# Jump trusts the same record only for the process that wrote it.
-printf '%s\n' "$HERDR_AGENTS" > "$tmp/herdr.json"
-printf '{"sessionId":"sess-820"}\n' > "$CLAUDE_CONFIG_DIR/sessions/820.json"
-clear_logs; agents_jump 820 >/dev/null
-[[ "$(log herdr)" == *"agent focus w2:p1"* ]] || fail "jump by a session record without a procStart: $(log herdr)"
-rm -f "$CLAUDE_CONFIG_DIR/sessions/820.json"
 pass "show: what it is, its session (id, name, model, version; origin, tokens and API-equivalent cost once the scanner has seen it), where, cpu, threads, files, activity, children; JSON"
 
 # _agents_activity reads only the end of a transcript.

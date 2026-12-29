@@ -18,18 +18,16 @@
 # stale one; agent is 1 once a sample has seen it under an agent (kept while
 # it lives, so an orphan keeps it): the provenance auto-reap needs before it
 # stops a stale tree. Once those files are in place (and the feed it counted
-# removed), each sample appends to waits.tsv the sessions Herdr shows
-# blocked or done (_agents_waits_rows) and the waits Claude Code's hooks
-# recorded for sessions outside Herdr (_agents_hook_waits_rows; hooks.sh
-# writes them), keeps how long each live session has waited (triage.sh:
-# waits.now, waits.today), scans the transcripts for tokens
+# removed), each sample appends to waits.tsv the waits Claude Code's hooks
+# recorded (hooks.sh writes them), keeps how long each live session has waited
+# (triage.sh: waits.now, waits.today), scans the transcripts for tokens
 # (tokens.sh; a failure there never stops the sample), updates the run
 # ledger (runs.sh; a failure there never makes the next sample count history
 # twice) and then the menu's top insight (report.sh: insight.txt). A sample
 # that finds nothing going on (_agents_sample_quiet) writes the stamp and the
 # baseline only; the history keeps a gap, which every reader takes for idle.
 #
-# Uses: config.sh, util.sh, snapshot.sh (_agents_herdr, _agents_herdr_panes),
+# Uses: config.sh, util.sh, snapshot.sh,
 #   classify.sh, events.sh (the data directory and the events lock), runs.sh (the run
 #   ledger), tokens.sh (_agents_tokens_scan, _agents_tokens_prune), report.sh
 #   (agents_insight_write), triage.sh (_agents_waits_state), bar.sh
@@ -56,7 +54,7 @@ agents_sample() {
 }
 
 _agents_sample_locked() {
-    local dir="$AGENTS_DATA_DIR" now day ps recs type pid kind rest paths enr feed="" prev="" herdr waits
+    local dir="$AGENTS_DATA_DIR" now day ps recs type pid kind rest paths enr feed="" prev="" waits
     read -r now day <<<"$(date '+%s %Y-%m-%d')"
     # The last sample that counted (sample.state's epoch): what waits credit.
     [[ ! -r "$dir/sample.state" ]] || read -r prev < "$dir/sample.state"
@@ -82,10 +80,7 @@ _agents_sample_locked() {
         esac
     done <<<"$recs"
     paths="$(_agents_cwds --stdout "$@")"
-    # Herdr's status (blocked, done…) as the terminal sees it, by each
-    # session's own pane (_agents_herdr_panes): what waits count.
-    herdr="$(_agents_herdr sync)"
-    enr="$(printf '%s\n' "$recs" | agents_enrich "$paths" "$herdr" "" "$(_agents_herdr_panes "$herdr" "$recs")")"
+    enr="$(printf '%s\n' "$recs" | agents_enrich "$paths")"
     [[ ${#_AGENTS_RUNS_FED[@]} -eq 0 ]] || feed="$(cat "${_AGENTS_RUNS_FED[@]}" 2>/dev/null)"
     { printf '%s\n' "$enr"; printf '%s\n' "$recs"; [[ -z "$feed" ]] || printf '%s\n' "$feed"; } \
         | _agents_sample_rows "$now" "$day" "$dir" >> "$dir/history.tsv" || return 1
@@ -96,8 +91,7 @@ _agents_sample_locked() {
     [[ ${#_AGENTS_RUNS_FED[@]} -eq 0 ]] || rm -f "${_AGENTS_RUNS_FED[@]}"
     # The sessions waiting on you, once the interval they are credited is
     # committed (a sample that fails before this credits nothing twice).
-    waits="$(printf '%s\n' "$enr" | _agents_waits_rows "$now" "$prev"
-             printf '%s\n' "$enr" | _agents_hook_waits_rows "$now" "$prev")"
+    waits="$(printf '%s\n' "$enr" | _agents_hook_waits_rows "$now" "$prev")"
     { [[ -z "$waits" ]] || printf '%s\n' "$waits" >> "$dir/waits.tsv"; } \
         || echo "agents: waits.tsv was not updated" >&2
     # What the views read instead of that file (triage.sh).
@@ -149,31 +143,15 @@ _agents_sample_rows() {
 # menu), not a session waiting all along.
 _AGENTS_WAIT_CAP=300
 
-# _agents_waits_rows NOW PREV < ENRICHED_RECORDS — waits.tsv's rows (stdout):
-#   epoch project agent status session secs
-# one per agent session whose Herdr status is blocked (waiting for your
-# answer) or done (finished, not yet looked at); session is its PID@START,
-# secs the time since PREV, the last sample's epoch, at most
-# _AGENTS_WAIT_CAP (60 without one; nothing when no time passed). The Codex
-# daemon is never one.
-_agents_waits_rows() {
-    LC_ALL=C awk -F '\t' -v now="$1" -v prev="$2" -v cap="$_AGENTS_WAIT_CAP" '
-        BEGIN { s = prev ~ /^[0-9]+$/ ? now - prev : 60; if (s > cap) s = cap; if (s < 0) s = 0 }
-        s > 0 && $1 == "agent" && NF >= 15 && ($12 == "blocked" || $12 == "done") && $3 != "daemon" {
-            print now "\t" $15 "\t" $3 "\t" $12 "\t" $2 "@" $9 "\t" s
-        }'
-}
-
 # _agents_hook_waits_rows NOW PREV < ENRICHED_RECORDS — waits.tsv's rows
-# (stdout, agent claude) for the waits Claude Code's hooks recorded outside
-# Herdr (hooks.sh: waiting/ and waited/ in the data directory), credited
-# like _agents_waits_rows: the part of the sample's interval (since PREV,
-# at most _AGENTS_WAIT_CAP) the wait was open, ending at its END for an
-# ended one. A session Herdr counted this sample (blocked or done) is left
-# to Herdr. Then removes the ended waits, and the open ones whose session
-# (PID@START) is no longer an agent here: it exited without a hook. A sample
-# that sees no agent at all (a ps that shows only its own processes, under
-# a sandbox) can't tell, so it neither credits nor removes open waits.
+# (stdout, agent claude) for the waits Claude Code's hooks recorded
+# (hooks.sh: waiting/ and waited/ in the data directory): the part of the
+# sample's interval (since PREV, at most _AGENTS_WAIT_CAP) the wait was open,
+# ending at its END for an ended one. Then removes the ended waits, and the
+# open ones whose session (PID@START) is no longer an agent here: it exited
+# without a hook. A sample that sees no agent at all (a ps that shows only
+# its own processes, under a sandbox) can't tell, so it neither credits nor
+# removes open waits.
 _agents_hook_waits_rows() {
     local dir="$AGENTS_DATA_DIR" f line waits="" out
     for f in "$dir"/waiting/* "$dir"/waited/*; do
@@ -186,7 +164,6 @@ _agents_hook_waits_rows() {
         BEGIN { s = prev ~ /^[0-9]+$/ ? now - prev : 60; if (s > cap) s = cap; if (s < 0) s = 0 }
         $1 == "agent" && NF >= 15 && $3 != "daemon" {
             live[$2 "@" $9] = 1; nlive++
-            if (s > 0 && ($12 == "blocked" || $12 == "done")) herdr[$2 "@" $9] = 1
         }
         END {
             n = split(ENVIRON["H_WAITS"], w, "\n")
@@ -200,7 +177,7 @@ _agents_hook_waits_rows() {
                 ok = start ~ /^[0-9]+$/ && (st == "blocked" || st == "done") && tok ~ /^[0-9]+@[A-Za-z0-9_:]+$/
                 if (ok && !ended && !(tok in live)) { if (nlive) print "rm\t" path; continue }
                 if (ended || !ok) print "rm\t" path
-                if (!ok || tok in herdr) continue
+                if (!ok) continue
                 from = now - s; if (start + 0 > from) from = start + 0
                 to = ended && end < now ? end : now
                 if (to > from) print "row\t" now "\t" (proj == "" ? "-" : proj) "\tclaude\t" st "\t" tok "\t" (to - from)
@@ -294,7 +271,6 @@ agents_sample_scheduled() {
     if _agents_sample_due "$now"; then
         "${BASH:-bash}" "$AGENTS_PATH" sample >/dev/null || rc=$?
     fi
-    _agents_detect_heal "$now" || true
     [[ "$AGENTS_AUTO_REAP" == 1 ]] || return "$rc"
     ! _agents_bar_target "$now" || return "$rc"
     if [[ "$AGENTS_HISTORY" == 1 ]]; then
@@ -302,126 +278,6 @@ agents_sample_scheduled() {
     fi
     "${BASH:-bash}" "$AGENTS_PATH" reap --auto --throttle --notify >/dev/null || rc=$?
     return "$rc"
-}
-
-# --- Herdr agent detection, kept current by the sampler ----------------------
-# tuidev's detection overrides (~/.config/herdr/agent-detection/AGENT.toml,
-# scripts/lib/herdr.sh) are Herdr's remote manifest plus tuidev's rules, and
-# replace that manifest whole. Herdr's server fetches new manifests on its own
-# schedule (~/.local/state/herdr/agent-detection/remote); an override built on
-# the one before then shadows the new one. So the sampler looks, every
-# _AGENTS_DETECT_EVERY seconds and with file reads only (_agents_detect_state),
-# and when an override is stale, or Herdr has fetched a manifest tuidev's
-# rules are not in yet, it runs the repo's scripts/herdr_detection.sh: the
-# herdr pack's own sync, with its checks, in the foreground (a launchd or
-# systemd job's leftover processes do not outlive it). Once for a given
-# state, then again after _AGENTS_DETECT_RETRY (detect.tried in the run dir:
-# a sync that keeps the override as it is, for a reason it warned about,
-# is not run every few minutes). A run that exits 75 because an update holds
-# the lock did not happen: it is not recorded, and the next look tries again.
-# Nothing without Herdr's manifests.
-_AGENTS_DETECT_EVERY=300
-_AGENTS_DETECT_RETRY=86400
-# The first line of an override tuidev wrote: HERDR_DETECT_MARK in
-# scripts/lib/herdr.sh (test_agents_history.sh keeps the two the same).
-_AGENTS_DETECT_MARK='# tuidev-managed: Herdr agent detection override (tuidev install --pack herdr)'
-
-# _agents_detect_version FILE — REPLY: a manifest's top-level version (the
-# version = "…" line before its first table), "" for none. Builtins only.
-_agents_detect_version() {
-    local line re='^[[:space:]]*version[[:space:]]*=[[:space:]]*"([^"]*)"'
-    REPLY=""
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        [[ ! "$line" =~ ^[[:space:]]*\[ ]] || return 0
-        if [[ "$line" =~ $re ]]; then REPLY="${BASH_REMATCH[1]}"; return 0; fi
-    done < "$1"
-}
-
-# _agents_detect_repo — REPLY: tuidev's files, with the sync script in them;
-# false when there is none. The release in TUIDEV_HOME/current first (what a
-# release install's repo= records anyway): the sampler runs this under
-# launchd every day, so it must not be a dev clone on some branch that
-# TUIDEV_REPO or an old repo= names. repo= only without a release, a clone
-# install, where it is the install. (bin/tuidev's _tuidev_repo tries repo=
-# first: the same answer for both kinds of install, which have one or the
-# other, and not for a clone beside a release.)
-_agents_detect_repo() {
-    local line state="${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}"
-    REPLY="${TUIDEV_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/tuidev}/current"
-    [[ -f "$REPLY/scripts/herdr_detection.sh" ]] && return 0
-    REPLY="${TUIDEV_REPO:-}"
-    if [[ -z "$REPLY" && -r "$state/profile" ]]; then
-        while IFS= read -r line; do
-            case "$line" in repo=*) REPLY="${line#repo=}" ;; esac
-        done < "$state/profile"
-    fi
-    [[ -n "$REPLY" && -f "$REPLY/scripts/herdr_detection.sh" ]] && return 0
-    REPLY=""
-    return 1
-}
-
-# _agents_detect_state REPO — REPLY: one line for each agent with rules in
-# REPO whose remote manifest Herdr has fetched and that needs the sync:
-# "stale AGENT BUILT REMOTE" (tuidev's override is built on an older remote),
-# "missing AGENT REMOTE" (no override yet, and no sync found the remote reads
-# those screens itself), "recheck AGENT REMOTE" (a sync found an older remote
-# read them: this one may not). "" when all is current. A file of yours in
-# tuidev's place is yours: never counted.
-_agents_detect_state() {
-    local src="$1/configs/herdr/agent-detection" f agent rv built line first cov
-    local conf="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/agent-detection"
-    local remote="${XDG_STATE_HOME:-$HOME/.local/state}/herdr/agent-detection/remote"
-    local covered="${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}/herdr-detection"
-    local out=""
-    for f in "$src"/*.rules.toml; do
-        [[ -f "$f" ]] || continue
-        agent="${f##*/}"; agent="${agent%.rules.toml}"
-        [[ -f "$remote/$agent.toml" ]] || continue
-        _agents_detect_version "$remote/$agent.toml"; rv="$REPLY"
-        [[ -n "$rv" ]] || continue
-        if [[ -e "$conf/$agent.toml" ]]; then
-            first="" built=""
-            { IFS= read -r first; } < "$conf/$agent.toml" 2>/dev/null || true
-            [[ "$first" == "$_AGENTS_DETECT_MARK" ]] || continue
-            while IFS= read -r line; do
-                case "$line" in "# tuidev-remote-version: "*) built="${line#"# tuidev-remote-version: "}"; break ;; esac
-            done < "$conf/$agent.toml"
-            [[ -z "$built" || "$built" == "$rv" ]] || out+="stale $agent $built $rv"$'\n'
-        elif [[ -f "$covered/$agent.covered" ]]; then
-            cov=""; { read -r cov _; } < "$covered/$agent.covered" 2>/dev/null || true
-            [[ "$cov" == "$rv" ]] || out+="recheck $agent $rv"$'\n'
-        else
-            out+="missing $agent $rv"$'\n'
-        fi
-    done
-    REPLY="$out"
-}
-
-# _agents_detect_heal NOW — the sampler's look, and the sync when it is due.
-_agents_detect_heal() {
-    local now="$1" age repo state tried="$AGENTS_RUN_DIR/detect.tried" at="" was="" line
-    [[ -d "${XDG_STATE_HOME:-$HOME/.local/state}/herdr/agent-detection/remote" ]] || return 0
-    _agents_stamp_age age "$AGENTS_RUN_DIR/detect.stamp" "$now"
-    [[ $age -ge $_AGENTS_DETECT_EVERY ]] || return 0
-    { mkdir -p "$AGENTS_RUN_DIR" 2>/dev/null && _agents_replace "$AGENTS_RUN_DIR/detect.stamp" "$now"; } || return 0
-    _agents_detect_repo || return 0
-    repo="$REPLY"
-    _agents_detect_state "$repo"; state="$REPLY"
-    if [[ -z "$state" ]]; then rm -f "$tried"; return 0; fi
-    if [[ -r "$tried" ]]; then
-        { IFS= read -r at; while IFS= read -r line; do was+="$line"$'\n'; done; } < "$tried"
-        [[ "$at" =~ ^[0-9]+$ ]] || at=0
-        [[ "$was" != "$state" || $(( now - at )) -ge $_AGENTS_DETECT_RETRY ]] || return 0
-    fi
-    # Recorded before the run (a sampler killed mid-sync must not retry every
-    # 5 minutes), and put back when the script says it did not run (75: an
-    # update holds the lock): that is no attempt, and the next look tries again.
-    local before="" rc=0
-    [[ ! -r "$tried" ]] || before="$(<"$tried")"
-    _agents_replace "$tried" "$now"$'\n'"${state%$'\n'}" || return 0
-    "${BASH:-bash}" "$repo/scripts/herdr_detection.sh" < /dev/null > /dev/null 2>&1 || rc=$?
-    [[ $rc -eq 75 ]] || return 0
-    if [[ -n "$before" ]]; then _agents_replace "$tried" "$before" || true; else rm -f "$tried"; fi
 }
 
 # _AGENTS_SAMPLE_STALE — seconds after which the newest sample says no

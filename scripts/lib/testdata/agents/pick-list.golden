@@ -1,5 +1,5 @@
 PID	-	TYPE           PID   CPU%    MEM     AGE  NAME                   WHAT
-90419	90419@Wed_Oct_14_07:31:08_2026	claude       90419  102.4   1.0G   1h42m  app                    working · claude --continue
+90419	90419@Wed_Oct_14_07:31:08_2026	claude       90419  102.4   1.0G   1h42m  app                    claude --continue
 90466	90466@Wed_Oct_14_07:31:11_2026	  mcp        90466    0.0   200M   1h42m  chrome-devtools        npm exec chrome-devtools-mcp@latest
 22443	22443@Wed_Oct_14_09:11:12_2026	  other      22443  102.1   180M      2m  -                      /tmp/go-build1/b001/web.test -test.count=1
 84091	84091@Wed_Oct_14_08:40:22_2026	claude       84091    6.8   632M     33m  shop/fix-cart          claude

@@ -163,7 +163,7 @@ x|60
 EOF
 pass "the next-refresh table: 10 s while a command runs or an unreported session works, a countdown's end, else the backstop; the interval read alike in the plugin and agents"
 
-# --- 4. The plugin: idle fast path, early refresh, bar.alive, Herdr sync ---------------------
+# --- 4. The plugin: idle fast path, early refresh, bar.alive ---------------------
 M="$tmp/m"; mkdir -p "$M/cache"; ln -s "$PLUGIN" "$M/agents.1m.sh"   # SwiftBar's name for it
 # shellcheck disable=SC2016  # the stubs' own variables
 # MARK_DURING=FILE: the reading writes FILE (a hook's mark landing mid-run).
@@ -349,43 +349,24 @@ mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme MARK_DURING="$R/bar.dirty"
 rm -f "$R/bar.dirty"
 pass "bar.alive: SwiftBar's pid (the parent, or above a shell wrapper), only under SwiftBar; a dead keeper's window is let go"
 
-# Herdr's labels from the menu: while an agent runs in a Herdr pane, at most
-# every 30 s (the stamp read in the plugin), never on the idle fast path.
-idle_tsv
-printf 'agent\t300\tcodex\t60\t1.0\t0.1\t1000\t0\tWed_Oct_14_08:00:00_2026\t-\tme\tworking\t/w\tcodex\tw\n' >> "$M/tsv"
-rm -f "$M/calls" "$R/herdr-labels.stamp"
-mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme
-for _ in $(seq 20); do grep -q '^herdr' "$M/calls" 2>/dev/null && break; sleep 0.1; done
-grep -qx 'herdr sync --throttle -q' "$M/calls" || fail "no Herdr sync with an agent in Herdr: $(cat "$M/calls")"
-date +%s > "$R/herdr-labels.stamp"; rm -f "$M/calls"
-mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; sleep 0.3
-! grep -q '^herdr' "$M/calls" || fail "a Herdr sync within 30 s of the last"
-idle_tsv; rm -f "$R/herdr-labels.stamp" "$M/calls"
-mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; sleep 0.3
-! grep -q '^herdr' "$M/calls" || fail "a Herdr sync with no agent in Herdr"
-pass "the menu starts agents herdr sync --throttle only with an agent in Herdr and its stamp 30 s old"
-
-# Who is unreported: Codex working outside Herdr, 10 s; the same in a Herdr
-# pane (Herdr's events) or Claude Code (its hooks), and Codex not working,
-# the backstop.
-date +%s > "$R/herdr-labels.stamp"
+# Who is unreported: Codex or agy working, 10 s; Claude Code (its hooks),
+# and Codex not working, the backstop.
 while IFS='|' read -r kind hcol state want; do
     [[ -n "$kind" ]] || continue
     idle_tsv; rm -f "$R/bar.next"
     printf 'triage\t300\t%s\t60\tx\nagent\t300\t%s\t60\t1.0\t0.1\t1000\t0\tWed_Oct_14_08:00:00_2026\t-\tme\t%s\t/w\t%s\tw\n' "$state" "$kind" "$hcol" "$kind" >> "$M/tsv"
     mbar SWIFTBAR_PLUGIN_REFRESH_REASON=URLScheme; now="$(date +%s)"
     got=none; [[ ! -r "$R/bar.next" ]] || { read -r due _ < "$R/bar.next"; got=$(( (due - now + 1) / 10 * 10 )); }
-    [[ "$got" == "$want" ]] || fail "$kind ($state, Herdr: $hcol): early refresh $got, want $want"
+    [[ "$got" == "$want" ]] || fail "$kind ($state, status: $hcol): early refresh $got, want $want"
 done <<'EOF'
 codex|-|run|10
 agy|-|run|10
-codex|working|run|none
 claude|-|run|none
 codex|-|unknown|none
 codex|-|parked|none
 EOF
 printf '%s %s\n' 0 stale > "$R/bar.next"
-pass "a working session nothing reports on (Codex or agy outside Herdr) brings the next refresh to 10 s; in Herdr, Claude Code, or not working: the backstop"
+pass "a working session nothing reports on (Codex or agy) brings the next refresh to 10 s; Claude Code or not working: the backstop"
 
 # --- 5. Once a minute on a 60 s timer ---------------------------------------------------------
 (

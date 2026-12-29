@@ -3,9 +3,9 @@
 #   PID@START APP
 # (the outermost claude or codex process from t up, as agents_where names a
 # session's ROOT, and its start time; APP: the terminal app that shows it,
-# "-" when that can't be told from the process table). A tmux or Herdr
-# session's app is the app every tmux (or Herdr) client runs in, when they
-# all run in one. Nothing when t is not running or runs under no agent.
+# "-" when that can't be told from the process table). A tmux session's app
+# is the app every tmux client runs in, when they all run in one. Nothing when
+# t is not running or runs under no agent.
 # Needs lib_proc and lib_where.
 NF >= 14 { p = $1 + 0; pp[p] = $2 + 0; av[p] = argv($0); st[p] = lstart(); ord[++n] = p }
 END {
@@ -19,9 +19,8 @@ END {
     if (root == "") exit
     # Its place, without a tmux pane map: a tmux server above it is tmux.
     split(where_of(root), w, "\t")
-    app = (w[1] == "app" || w[1] == "herdr") ? w[2] : "-"
-    if (w[1] == "herdr") mux = "herdr"
-    else if (w[1] == "-") {
+    app = (w[1] == "app") ? w[2] : "-"
+    if (w[1] == "-") {
         q = pp[root]; d = 0
         while (q > 1 && (q in pp) && d++ < 64) { if (base(av[q]) ~ /^tmux:?$/) { mux = "tmux"; break } q = pp[q] }
     }
@@ -32,7 +31,7 @@ END {
             b = base(av[p]); sub(/:$/, "", b)    # Linux names them "tmux: server", "tmux: client"
             if (b != mux) continue
             split(where_of(p), c, "\t")
-            if ((c[1] != "app" && c[1] != "herdr") || c[2] == "-") continue
+            if (c[1] != "app" || c[2] == "-") continue
             if (found == "") found = c[2]
             else if (found != c[2]) found = "-"
         }

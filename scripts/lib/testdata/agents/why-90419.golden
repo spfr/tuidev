@@ -5,7 +5,7 @@ verdict: informational — a live agent session
 confidence: high
 
 evidence:
-  a claude session in app (working)
+  a claude session in app
   running 1h42m · 102% CPU · 4 child processes
 
 next:

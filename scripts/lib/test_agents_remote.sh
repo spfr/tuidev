@@ -1,8 +1,6 @@
 #!/bin/bash
 # Unit tests for the other-machines commands: lib/agents/remote.sh (machines,
-# `agents ports`, push, open), forward.sh (`agents forward`) and link.sh
-# (`agents link`: the fifo, a click, the watcher's requests), and the Herdr
-# plugin that calls them (configs/herdr/plugins/tuidev-link).
+# `agents ports`, push, open) and forward.sh (`agents forward`).
 # Run: bash scripts/lib/test_agents_remote.sh  -> exit 0 on pass.
 #
 # No network and no real ssh: AGENTS_SSH is a stand-in that records its
@@ -25,9 +23,9 @@ bg=""
 srv=""
 drop_tmp=""
 trap '[[ -z "$bg" ]] || kill $bg 2>/dev/null; [[ -z "$srv" ]] || kill $srv 2>/dev/null; rm -rf "$tmp"; [[ -z "$drop_tmp" ]] || rm -rf "$drop_tmp"' EXIT
-for v in XDG_CONFIG_HOME XDG_STATE_HOME TUIDEV_STATE_DIR AGENTS_HISTORY AGENTS_LINK; do unset "$v"; done
+for v in XDG_CONFIG_HOME XDG_STATE_HOME TUIDEV_STATE_DIR AGENTS_HISTORY; do unset "$v"; done
 export HOME="$tmp/home" NO_COLOR=1 TZ=UTC AGENTS_CONF="$tmp/none.conf" AGENTS_DATA_DIR="$tmp/data" AGENTS_RUN_DIR="$tmp/run"
-export AGENTS_TESTING=1 AGENTS_NO_HERDR=1 AGENTS_REMOTE_HOSTS="devbox workbox"
+export AGENTS_TESTING=1 AGENTS_REMOTE_HOSTS="devbox workbox"
 NOW=1792170000
 export AGENTS_NOW="$NOW" FAKE="$tmp/fake"
 mkdir -p "$HOME" "$FAKE"
@@ -107,22 +105,9 @@ for bad in "-oProxyCommand=x" "a b" 'x;y' ""; do
 done
 _agents_conf_valid AGENTS_REMOTE_HOSTS "devbox me@workbox ssh://me@box:2222" || fail "valid AGENTS_REMOTE_HOSTS refused"
 _agents_conf_valid AGENTS_REMOTE_HOSTS "-oProxyCommand=x" && fail "an option as a host passed the config check"
-if command -v jq >/dev/null 2>&1; then
-    mkdir -p "$tmp/bin"
-    cat > "$tmp/bin/herdr" <<'EOF'
-#!/bin/bash
-[[ "$*" == "machine list --json" ]] || exit 1
-echo '[{"id":"1","label":"Build box","target":"me@build","enabled":true,"selected":true},
-       {"id":"2","label":"off","target":"off","enabled":false,"selected":false},
-       {"id":"3","label":"evil","target":"-oProxyCommand=x","enabled":true,"selected":false}]'
-EOF
-    chmod +x "$tmp/bin/herdr"
-    out="$(PATH="$tmp/bin:$PATH" AGENTS_NO_HERDR="" AGENTS_REMOTE_HOSTS="devbox" _agents_machines)"
-    [[ "$out" == "Build_box${T}me@build${T}1"$'\n'"devbox${T}devbox${T}0" ]] || fail "Herdr's machines: $out"
-    ( PATH="$tmp/bin:$PATH"; AGENTS_NO_HERDR=""; _agents_machine && [[ "$_AGENTS_M_LABEL" == Build_box ]] ) \
-        || fail "the machine Herdr's window shows is not the default"
-fi
-pass "machines: Herdr's enabled ones and AGENTS_REMOTE_HOSTS; a target that could be an option is never one"
+out="$(AGENTS_REMOTE_HOSTS="devbox -oProxyCommand=x workbox" _agents_machines)"
+[[ "$out" == "devbox${T}devbox${T}0"$'\n'"workbox${T}workbox${T}0" ]] || fail "AGENTS_REMOTE_HOSTS machines: $out"
+pass "machines: AGENTS_REMOTE_HOSTS; a target that could be an option is never one"
 
 # --- 1b. SSH multiplexing ------------------------------------------------------------------
 mode_of() {
@@ -326,28 +311,11 @@ onprobe 'printf "47000\tdevbox\tdevbox\t3000\t%s\tasked\n" "$((NOW + 2))" > "$AG
 [[ -z "$(agents_forward close --dead)" && -e "$fdir/f.47000" ]] || fail "race: close --dead closed a forward made again meanwhile"
 noprobe; rm -f "$FAKE/slow"
 agents_forward close --all >/dev/null
-# A click that reuses a request's forward and finds it answering forgets its misses.
-agents_forward_open devbox devbox 3000 asked; printf '1\t%s\n' "$NOW" > "$fdir/f.47000.miss"
-( reset; _AGENTS_LINK_T=0 _AGENTS_LINK_N=0; _agents_link_handle devbox devbox "open-url${T}http://localhost:3000/" 2>/dev/null
-  [[ "$(opened)" == "http://127.0.0.1:47000/" && ! -e "$fdir/f.47000.miss" ]] ) || fail "a click that found the forward answering kept its misses"
-agents_forward close --all >/dev/null
-# A forward of yours that a click asks for again stays yours, and is never closed for not answering.
-printf '#!/bin/bash\nexit 56\n' > "$tmp/curl56"; chmod +x "$tmp/curl56"
-agents_forward open --no-open devbox 3000 >/dev/null
-( reset; _AGENTS_LINK_T=0 _AGENTS_LINK_N=0; _agents_link_handle devbox devbox "open-url${T}http://localhost:3000/" 2>/dev/null
-  [[ "$(opened)" == "http://127.0.0.1:3000/" && "$(cut -f6 "$fdir/f.3000")" == yours ]] ) || fail "a click on a port you forwarded: $(cat "$fdir"/f.* 2>&1)"
-( reset; AGENTS_CURL="$tmp/curl56" _AGENTS_LINK_T=0 _AGENTS_LINK_N=0; _agents_link_handle devbox devbox "open-url${T}http://localhost:3000/" 2>/dev/null
-  [[ -z "$(opened)" && -e "$fdir/f.3000" && -e "$FAKE/up.f.3000.sock" ]] ) || fail "a click that found nothing answering closed your forward"
-# ...while one the click made, or a request's, still goes.
-( reset; AGENTS_CURL="$tmp/curl56" _AGENTS_LINK_T=0 _AGENTS_LINK_N=0; _agents_link_handle devbox devbox "open-url${T}http://localhost:3001/" 2>/dev/null
-  [[ -z "$(opened)" && "$(_agents_forward_records | cut -f1 | tr '\n' ' ')" == "3000 " ]] ) || fail "a click kept a forward it made onto nothing: $(_agents_forward_records)"
-agents_forward close --all >/dev/null
 # No forwards: a wake does nothing at all, not even a probe or an ssh.
 rm -f "$FAKE/probe.log" "$FAKE/ssh.log"
 _agents_forward_any && fail "forwards found where there are none: $(ls "$fdir")"
 _agents_forward_sweep
 [[ ! -e "$FAKE/probe.log" && ! -e "$FAKE/ssh.log" ]] || fail "a wake with no forwards did work"
-grep -q '_agents_forward_sweep' "$REPO_DIR/lib/agents/link.sh" || fail "the link watcher does not sweep the forwards"
 rm -f "$FAKE/quiet"
 # The real probe sends nothing and only watches the connection: closed at once is nothing served, a
 # connection kept open or a server that speaks first is served, and so is nothing to connect to.
@@ -383,140 +351,6 @@ else
 fi
 unset AGENTS_PROBE
 pass "forward states: active, nothing answers and dead in ls and the map (probed at once; never for the menu bar), close --dead, the watcher's two misses"
-
-# --- 3. A click with nobody attached opens here ---------------------------------------------------
-reset
-agents_link_click "http://localhost:5173/x" >/dev/null || fail "local click failed"
-printf '# notes\n' > "$tmp/notes.md"; printf 'x\n' > "$tmp/run.command"; printf 'x\n' > "$tmp/my notes.md"
-agents_link_click "file://thishost$tmp/notes.md" >/dev/null || fail "local file click failed"
-agents_link_click "file://$tmp/my%20notes.md" >/dev/null || fail "a %20 in a file link"
-[[ "$(opened)" == "http://localhost:5173/x"$'\n'"$tmp/notes.md"$'\n'"$tmp/my notes.md" ]] || fail "opened locally: $(opened)"
-agents_link_click "file://$tmp/run.command" >/dev/null 2>&1 && fail "opened a .command file"
-agents_link_click "file://$tmp/missing.md" >/dev/null 2>&1 && fail "opened a missing file"
-# With no terminal to read why (the plugin), a click that opens nothing says so in a banner.
-said="$( _agents_notify() { printf '%s\n' "$1"; }; agents_link_click "file://$tmp/missing.md" 2>/dev/null || true; agents_link_click "file://$tmp/run.command" 2>/dev/null || true )"
-[[ "$said" == *"that file is gone: missing.md"*"not opened: run.command"* ]] || fail "a click that opened nothing did not say why: $said"
-agents_link_click "javascript:alert(1)" >/dev/null 2>&1 && fail "accepted a javascript: link"
-agents_link_click "file:///a%zz.md" >/dev/null 2>&1 && fail "accepted a bad escape"
-pass "link click, nobody attached: the URL or a viewer's file opens here; nothing else does, and says why"
-
-# --- 4. serve and click: the request reaches the attached watcher ---------------------------
-bash "$REPO_DIR/bin/agents" link serve > "$tmp/serve.out" 2>&1 &
-bg=$!
-for _ in $(seq 1 50); do [[ -s "$tmp/serve.out" ]] && break; sleep 0.1; done
-[[ "$(head -1 "$tmp/serve.out")" == "tuidev-link 1" ]] || fail "serve did not say its protocol: $(cat "$tmp/serve.out")"
-[[ -p "$AGENTS_RUN_DIR/link/l.$bg" ]] || fail "no fifo for the listener: $(ls "$AGENTS_RUN_DIR/link")"
-reset
-out="$(agents_link_click "http://localhost:5173/")" || fail "click with a listener failed"
-[[ "$out" == "sent to the machine you are attached from" && -z "$(opened)" ]] || fail "attached: opened here instead ($out)"
-agents_link_click "$tmp/notes.md" >/dev/null
-# A URL no watcher would act on is not sent (and so not reported as sent).
-out="$(agents_link_click 'https://example.com/' 2>&1)" || true
-[[ "$out" != *"sent to"* ]] || fail "a URL the watcher refuses was reported as sent"
-for _ in $(seq 1 50); do [[ "$(wc -l < "$tmp/serve.out")" -ge 3 ]] && break; sleep 0.1; done
-[[ "$(sed -n 2,3p "$tmp/serve.out")" == "open-url${T}http://localhost:5173/"$'\n'"open-file${T}$tmp/notes.md" ]] || fail "requests: $(cat "$tmp/serve.out")"
-! grep -q example.com "$tmp/serve.out" || fail "a refused URL reached the listener"
-[[ "$(_agents_link_status)" == *"attached to this machine: 1"* ]] || fail "status does not count the listener"
-kill "$bg"; wait "$bg" 2>/dev/null || true; bg=""
-[[ ! -e "$AGENTS_RUN_DIR/link/l.$!" ]] || fail "the fifo outlived its listener"
-# A fifo whose reader is gone is cleaned up, and the click opens here again.
-mkfifo "$AGENTS_RUN_DIR/link/l.999999"
-reset; agents_link_click "http://localhost:1/" >/dev/null
-[[ "$(opened)" == "http://localhost:1/" && ! -e "$AGENTS_RUN_DIR/link/l.999999" ]] || fail "a dead listener swallowed the click"
-pass "link serve: a fifo per listener; a click goes to it, and comes back here when it is gone"
-
-# --- 5. The watcher: what a machine may ask for ---------------------------------------------------
-reset
-# The file request comes first: its fetch must not eat the requests after it.
-printf '%s\n' "tuidev-link 1" ping "open-file${T}/srv/u/notes.md" "open-url${T}http://localhost:4000/app" "open-url${T}http://localhost:5432/" "open-url${T}http://example.com/" \
-    "open-url${T}http://localhost:4000/\$(id)" "open-url${T}http://localhost:1@example.com/" "run${T}rm -rf /" "open-file${T}/srv/u/x.command" \
-    "open-file${T}relative.md" "open-file${T}/srv/u/it's.md" > "$FAKE/serve.devbox"
-printf '# remote notes\n' > "$FAKE/file.devbox"
-_agents_link_session devbox devbox 2>"$tmp/err" || fail "session failed: $(cat "$tmp/err")"
-link_line="$(grep -F 'link serve' "$FAKE/ssh.log")" || fail "link session did not run link serve: $(cat "$FAKE/ssh.log")"
-ssh_has_mux "$link_line" && [[ "$link_line" == *" -T "* ]] || fail "link session did not use _agents_ssh_mux -T: $link_line"
-[[ "$(opened)" == "$AGENTS_DATA_DIR/remote/devbox/notes.md"$'\n'"http://127.0.0.1:47000/app"$'\n'"http://127.0.0.1:47001/" ]] || fail "the watcher opened: $(opened)"
-[[ "$(cat "$AGENTS_DATA_DIR/remote/devbox/notes.md")" == "# remote notes" ]] || fail "the fetched file"
-# A port it asks for never becomes the same port here: localhost:5432 stays yours.
-grep -q -- "-L 127.0.0.1:47001:localhost:5432 devbox" "$FAKE/ssh.log" || fail "a requested forward took the same local port: $(grep -- ' -L ' "$FAKE/ssh.log")"
-[[ "$(grep -c -- ' -L ' "$FAKE/ssh.log")" -eq 2 ]] || fail "tunnels for refused requests: $(cat "$FAKE/ssh.log")"
-[[ "$(wc -l < "$FAKE/fetch.log" | tr -d ' ')" -eq 1 ]] || fail "fetched a refused file: $(cat "$FAKE/fetch.log")"
-[[ "$(cat "$FAKE/fetch.log")" == "[ -f '/srv/u/notes.md' ] && cat < '/srv/u/notes.md'" ]] || fail "the path is not quoted for the far shell: $(cat "$FAKE/fetch.log")"
-[[ "$(cut -f1 "$AGENTS_RUN_DIR/link/h.devbox")" == disconnected ]] || fail "state after a session: $(cat "$AGENTS_RUN_DIR/link/h.devbox")"
-agents_forward close --all >/dev/null
-# A port nobody holds over there: no tab, and its forward is not kept.
-cat > "$tmp/curl" <<'EOF2'
-#!/bin/bash
-exit 56
-EOF2
-chmod +x "$tmp/curl"
-( reset; AGENTS_CURL="$tmp/curl"; AGENTS_NOW=$((NOW + 60)); _agents_link_handle devbox devbox "open-url${T}http://localhost:4100/" 2>/dev/null
-  [[ -z "$(opened)" && "$(agents_forward ls)" == "no forwards"* ]] ) || fail "a tab was opened onto a port nothing answers on"
-out="$(AGENTS_CURL="$tmp/curl" agents_forward open devbox 4101 2>&1)" || fail "your own forward to a quiet port failed"
-[[ "$out" == *"nothing answers on devbox:4101 yet"* && "$(agents_forward ls)" == *"devbox:4101"* ]] || fail "a quiet port of your own forward: $out"
-agents_forward close --all >/dev/null
-# Five requests in ten seconds, then none until the window passes.
-reset; { echo "tuidev-link 1"; for i in 1 2 3 4 5 6 7 8; do printf 'open-url\thttp://localhost:400%s/\n' "$i"; done; } > "$FAKE/serve.devbox"
-_agents_link_session devbox devbox 2>/dev/null
-[[ "$(opened | wc -l | tr -d ' ')" -eq 5 ]] || fail "rate limit: opened $(opened | wc -l)"
-( _AGENTS_LINK_T="$NOW" _AGENTS_LINK_N=9; AGENTS_NOW=$((NOW + 11)); reset
-  _agents_link_handle devbox devbox "open-url${T}http://localhost:4009/" 2>/dev/null
-  [[ "$(opened)" == "http://127.0.0.1:47005/" ]] ) || fail "the rate limit's window did not pass"
-# Eight forwards a machine by request; the ninth is refused. Yours are not capped.
-( reset; for i in 1 2 3 4; do AGENTS_NOW=$((NOW + 20 * i)) _agents_link_handle devbox devbox "open-url${T}http://localhost:500$i/" 2>/dev/null; done
-  [[ "$(grep -c -- ' -L ' "$FAKE/ssh.log")" -eq 2 ]] ) || fail "more than eight requested forwards for one machine"
-# At eight, that machine's requested forwards that nothing answers or whose ssh ended go first.
-( reset; AGENTS_PROBE="$tmp/probe"; printf '47000 47002\n' > "$FAKE/quiet"; rm -f "$FAKE/up.f.47001.sock"
-  [[ "$(ls "$AGENTS_RUN_DIR/forward" | grep -c '^f\.4700[0-7]$')" -eq 8 ]] || fail "the cap test needs eight: $(ls "$AGENTS_RUN_DIR/forward")"
-  AGENTS_NOW=$((NOW + 150)) _agents_link_handle devbox devbox "open-url${T}http://localhost:5009/" 2>"$tmp/cap.err"
-  [[ "$(grep 'make room' "$tmp/cap.err")" == "agents link: closed localhost:47000 (devbox:4001): to make room for a new request"$'\n'"agents link: closed localhost:47001 (devbox:4002): to make room for a new request"$'\n'"agents link: closed localhost:47002 (devbox:4003): to make room for a new request" ]] || fail "at the cap: what it closed is not on the watcher's log: $(cat "$tmp/cap.err")"
-  [[ "$(grep -c -- ' -L ' "$FAKE/ssh.log")" -eq 1 && "$(opened)" == "http://127.0.0.1:47000/" && "$(cut -f4 "$AGENTS_RUN_DIR/forward/f.47000")" == 5009 ]] || fail "at the cap: no room made: $(opened) $(ls "$AGENTS_RUN_DIR/forward")"
-  [[ ! -e "$AGENTS_RUN_DIR/forward/f.47001" && ! -e "$AGENTS_RUN_DIR/forward/f.47002" && -e "$AGENTS_RUN_DIR/forward/f.47003" ]] || fail "at the cap: the wrong forwards closed: $(ls "$AGENTS_RUN_DIR/forward")"
-  rm -f "$FAKE/quiet"
-  # Eight that all answer: refused, and told how to make room (close --dead would free nothing now).
-  agents_forward_open devbox devbox 5010 asked && agents_forward_open devbox devbox 5011 asked || fail "at the cap: room made, yet refused"
-  out="$(agents_forward_open devbox devbox 5012 asked 2>&1)" && fail "a ninth request was let in"
-  [[ "$out" == "agents: devbox already has 8 forwards it asked for, all answering: close one (agents forward ls, then agents forward close LOCALPORT)" ]] || fail "at the cap: the refusal: $out"
-  # A request's forward you open yourself becomes yours; it no longer counts toward the cap.
-  agents_forward open --no-open devbox 5009 >/dev/null
-  [[ "$(cut -f6 "$AGENTS_RUN_DIR/forward/f.47000")" == yours ]] || fail "a request's forward you opened is not yours: $(cat "$AGENTS_RUN_DIR/forward/f.47000")" ) || exit 1
-agents_forward open --no-open devbox 6001 >/dev/null || fail "your own forward was capped"
-agents_forward close --all >/dev/null
-# The size cap is kept here: a far end that sends more is cut off and nothing is kept.
-( reset; _AGENTS_OPEN_MAX=4; rm -rf "$AGENTS_DATA_DIR/remote"
-  AGENTS_NOW=$((NOW + 200)) _agents_link_handle devbox devbox "open-file${T}/srv/u/big.md" 2>/dev/null
-  [[ -z "$(opened)" && -z "$(ls "$AGENTS_DATA_DIR/remote/devbox" 2>/dev/null)" ]] ) || fail "a file past the cap was kept or opened"
-# A line without an end is cut at 2048 characters and is no request.
-reset; { echo "tuidev-link 1"; printf 'open-url\thttp://localhost:4000/'; head -c 5000 /dev/zero | tr '\0' a; echo; } > "$FAKE/serve.devbox"
-_agents_link_session devbox devbox 2>/dev/null
-[[ -z "$(opened)" ]] || fail "a 5000-character line was acted on: $(opened | cut -c1-80)"
-# Not agents at the far end, or no answer: said so, nothing acted on.
-reset; printf 'Welcome to devbox\nopen-url\thttp://localhost:1/\n' > "$FAKE/serve.devbox"
-_agents_link_session devbox devbox 2>/dev/null && fail "a banner was taken for the protocol"
-[[ -z "$(opened)" && "$(cut -f1 "$AGENTS_RUN_DIR/link/h.devbox")" == "no agents there" ]] || fail "wrong protocol: $(cat "$AGENTS_RUN_DIR/link/h.devbox")"
-printf 'tuidev-link none\n' > "$FAKE/serve.devbox"
-_agents_link_session devbox devbox 2>/dev/null && fail "a machine without agents link counted as a session"
-[[ "$(cut -f1 "$AGENTS_RUN_DIR/link/h.devbox")" == "needs tuidev there"* ]] || fail "no link there: $(cat "$AGENTS_RUN_DIR/link/h.devbox")"
-_agents_link_session workbox workbox 2>/dev/null && fail "an unreachable machine counted as a session"
-[[ "$(cut -f1 "$AGENTS_RUN_DIR/link/h.workbox")" == unreachable ]] || fail "unreachable state"
-[[ "$(AGENTS_LINK=0 _agents_link_watch)" == *"link is off"* ]] || fail "AGENTS_LINK=0 did not end the watcher"
-# Reconnecting: a short session doubles the wait, up to a minute; a minute-long
-# one starts it over, and so does a wait the machine slept through (the
-# sixth here: an hour with the lid closed). The clock and sleep are the test's.
-( AGENTS_NOW="$NOW"; n=0; s=0
-  _agents_link_session() { s=$((s + 1)); if [[ $s -eq 9 ]]; then AGENTS_NOW=$((AGENTS_NOW + 90)); else AGENTS_NOW=$((AGENTS_NOW + 1)); fi; return 1; }
-  sleep() { n=$((n + 1)); printf '%s ' "$1" >> "$tmp/waits"
-            AGENTS_NOW=$((AGENTS_NOW + $1)); [[ $n -ne 6 ]] || AGENTS_NOW=$((AGENTS_NOW + 3600))
-            [[ $n -lt 10 ]] || exit 0; }
-  rm -f "$tmp/waits"; _agents_link_loop devbox devbox )
-[[ "$(cat "$tmp/waits")" == "10 20 40 60 60 60 10 20 5 10 " ]] || fail "the link's reconnect waits: $(cat "$tmp/waits")"
-# A watcher killed while it took its lock leaves a half-written holder file:
-# after a minute the lock is taken over all the same, not held for ever.
-mkdir -p "$tmp/stuck.lock"; : > "$tmp/stuck.lock/holder.4242"; touch -t 202601010000 "$tmp/stuck.lock/holder.4242" "$tmp/stuck.lock"
-_agents_lock "$tmp/stuck.lock" || fail "a lock with only a half-written holder file is held for ever"
-_agents_unlock "$tmp/stuck.lock"
-agents_forward close --all >/dev/null
-pass "link watch: loopback URLs on a port of its own choosing, viewers' files under a cap kept here, five in ten seconds, eight forwards, never a command"
 
 # --- 6. Ports ------------------------------------------------------------------------------
 _agents_listeners() { printf '%s 5173\n%s 9229\n' "$$" "$$"; }
@@ -568,152 +402,6 @@ done
 ( _AGENTS_OPEN_MAX=3; agents_remote_open devbox /srv/big.txt >/dev/null 2>&1 ) && fail "fetched past the size cap"
 [[ ! -e "$AGENTS_DATA_DIR/remote/devbox/big.txt" && ! -e "$AGENTS_DATA_DIR/remote/devbox/big.txt.part" ]] || fail "an oversized file was kept"
 pass "push and open: plain names in the drop folder; only a viewer's formats open, under the size cap"
-
-# --- 7b. A dropped file: asked for, consented to, sent -------------------------------------
-unset -f ps   # the ports test's stand-in: a listener is told from its real command line
-# The pasted paths of a prompt: quoted, or with escaped spaces, anywhere in it.
-out="$(_agents_link_drop_paths "see /Users/NAME/Desktop/Shot\\ 1\\ at\\ 10.00.png and '/Users/NAME/My Docs/plan v2.pdf', then /etc/passwd /home/dev/a.txt, /tmp/x.md. src/app.ts /Users/NAME/noext")"
-[[ "$out" == "/Users/NAME/My Docs/plan v2.pdf"$'\n'"/Users/NAME/Desktop/Shot 1 at 10.00.png"$'\n'"/home/dev/a.txt"$'\n'"/tmp/x.md" ]] || fail "dropped paths: $out"
-# A path inside another word is not an absolute path: src/tmp/x.json names no /tmp/x.json.
-[[ -z "$(_agents_link_drop_paths "look at src/tmp/cache.json and app/home/user.ts, see docs(/tmp/a.md) x=/tmp/b.md")" ]] || fail "a relative path was read as absolute: $(_agents_link_drop_paths "look at src/tmp/cache.json and app/home/user.ts")"
-# What may be offered at all: a plain file of yours, by its real path, nowhere hidden.
-real_home="$(cd -P "$HOME" && pwd)"
-# These files must be somewhere a file may be sent from. A test home under a
-# hidden folder or a Library (a CI runner's cache directory) is not: then a
-# folder under /tmp stands in for it as HOME, and without one this part is
-# skipped.
-drop_ok=true
-case "$(printf '%s' "$real_home" | tr '[:upper:]' '[:lower:]')" in
-    */.*|*/library/*)
-        if alt="$(mktemp -d /tmp/tuidev-drop.XXXXXX 2>/dev/null)"; then
-            real_home="$(cd -P "$alt" && pwd)"; drop_tmp="$alt"
-        else
-            drop_ok=false; echo "SKIP: what may be sent (the test home is under a hidden folder, and /tmp is not writable)"
-        fi ;;
-esac
-if [[ "$drop_ok" == true ]]; then
-    keep_home="$HOME"; HOME="$real_home"
-    mkdir -p "$real_home/Desktop" "$real_home/.ssh" "$real_home/Library/Keychains" "$real_home/.config/gh"
-    printf 'png' > "$real_home/Desktop/shot 1.png"; printf 'key' > "$real_home/.ssh/id_ed25519.pub"
-    printf 'k' > "$real_home/Library/Keychains/login.db"; printf 't' > "$real_home/.config/gh/hosts.yml"
-    ln -s "$real_home/.ssh/id_ed25519.pub" "$real_home/Desktop/innocent.txt"; ln -s "$real_home/.ssh" "$real_home/Desktop/dir"
-    _agents_link_may_send "$real_home/Desktop/shot 1.png" || fail "a file on the Desktop may not be sent: $_AGENTS_LINK_WHY"
-    mkdir -p "$real_home/Documents/Library"; printf 'x' > "$real_home/Documents/Library/notes.txt"
-    lower="$(dirname "$real_home")/$(basename "$real_home" | tr '[:lower:]' '[:upper:]')"   # the same home, spelled in capitals
-    for bad in "$real_home/.ssh/id_ed25519.pub" "$real_home/Library/Keychains/login.db" "$real_home/.config/gh/hosts.yml" \
-        "$real_home/library/Keychains/login.db" "$real_home/LIBRARY/Keychains/login.db" "$real_home/Documents/Library/notes.txt" \
-        "$lower/.SSH/id_ed25519.pub" "$tmp/../$(basename "$tmp")/${real_home##*/}/Desktop/shot 1.png" \
-        "$real_home/Desktop/innocent.txt" "$real_home/Desktop/dir/id_ed25519.pub" "$real_home/Desktop/../.ssh/id_ed25519.pub" \
-        "$real_home/Desktop/absent.png" "/etc/hosts" "relative.png" "$real_home/Desktop"; do
-        _agents_link_may_send "$bad" && fail "may send '$bad'"
-    done
-    ( _AGENTS_OPEN_MAX=2; _agents_link_may_send "$real_home/Desktop/shot 1.png" ) && fail "a file past the size cap may be sent"
-    # The watcher: nothing leaves without a yes; a yes sends it and answers where it landed.
-    reset; rm -f "$FAKE/remote.log" "$FAKE"/pushed.*
-    AGENTS_CONSENT=no _agents_link_handle devbox devbox "want-file${T}dabc123${T}$real_home/Desktop/shot 1.png" 2>/dev/null
-    [[ -z "$(ls "$FAKE"/pushed.* 2>/dev/null)" && "$(sed 's/"$HOME\/.local\/bin\/agents" //' "$FAKE/remote.log")" == "devbox|link reply dabc123 no" ]] || fail "a declined file: $(cat "$FAKE/remote.log" 2>&1)"
-    ssh_has_mux "$(grep -F 'link reply dabc123 no' "$FAKE/ssh.log")" || fail "want-file reply (no) did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
-    rm -f "$FAKE/remote.log"
-    # After a no, that machine is not asked about again for five minutes: no dialog, whatever the answer would be.
-    rm -f "$FAKE/remote.log"; _AGENTS_LINK_ASKED=0
-    AGENTS_CONSENT=yes AGENTS_CONSENT_SLEEP=1 AGENTS_NOW=$((NOW + 100)) _agents_link_handle devbox devbox "want-file${T}dabc12a${T}$real_home/Desktop/shot 1.png" 2>/dev/null
-    [[ "$_AGENTS_LINK_ASKED" -eq 0 && -z "$(ls "$FAKE"/pushed.* 2>/dev/null)" && "$(cat "$FAKE/remote.log")" == *"link reply dabc12a no" ]] || fail "asked again within five minutes of a no: asked=$_AGENTS_LINK_ASKED $(cat "$FAKE/remote.log" 2>&1)"
-    reset; rm -f "$FAKE/remote.log"
-    AGENTS_CONSENT=yes AGENTS_NOW=$((NOW + 400)) _agents_link_handle devbox devbox "want-file${T}dabc124${T}$real_home/Desktop/shot 1.png" 2>/dev/null
-    [[ "$(cat "$FAKE/pushed.shot_1.png")" == png ]] || fail "an approved file was not sent"
-    [[ "$(sed 's/"$HOME\/.local\/bin\/agents" //' "$FAKE/remote.log")" == "devbox|link reply dabc124 ok /srv/u/.cache/tuidev/drop/shot_1.png" ]] || fail "the answer to an approved file: $(cat "$FAKE/remote.log")"
-    ssh_has_mux "$(grep -F 'cat > ' "$FAKE/ssh.log")" || fail "want-file push did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
-    ssh_has_mux "$(grep -F 'link reply dabc124 ok' "$FAKE/ssh.log")" || fail "want-file reply (ok) did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
-    # A file that may not be offered is refused before anyone is asked, whatever the answer would be.
-    rm -f "$FAKE/remote.log" "$FAKE"/pushed.*
-    _AGENTS_LINK_ASKED=0
-    AGENTS_CONSENT=yes AGENTS_CONSENT_SLEEP=1 AGENTS_NOW=$((NOW + 600)) _agents_link_handle devbox devbox "want-file${T}dabc125${T}$real_home/.ssh/id_ed25519.pub" 2>/dev/null
-    AGENTS_CONSENT=yes AGENTS_CONSENT_SLEEP=1 AGENTS_NOW=$((NOW + 600)) _agents_link_handle devbox devbox "want-file${T}BAD;id${T}$real_home/Desktop/shot 1.png" 2>/dev/null
-    [[ "$_AGENTS_LINK_ASKED" -eq 0 && -z "$(ls "$FAKE"/pushed.* 2>/dev/null)" && "$(sed 's/"$HOME\/.local\/bin\/agents" //' "$FAKE/remote.log")" == "devbox|link reply dabc125 skip" ]] || fail "a hidden file or a bad id: $(cat "$FAKE/remote.log" 2>&1; ls "$FAKE")"
-    # Three dialogs in five minutes from one machine, whatever you answer; the fourth request is not shown.
-    ( _AGENTS_LINK_ASKED=0 _AGENTS_LINK_WMUTE=0 _AGENTS_LINK_WT=0 _AGENTS_LINK_WN=0; rm -f "$FAKE/remote.log"
-      for i in 1 2 3 4 5; do
-          AGENTS_CONSENT=yes AGENTS_CONSENT_SLEEP=1 AGENTS_NOW=$((NOW + 1000 + 20 * i)) _agents_link_handle devbox devbox "want-file${T}dflood$i${T}$real_home/Desktop/shot 1.png" 2>/dev/null
-      done
-      [[ "$_AGENTS_LINK_ASKED" -eq 3 && "$(grep -c 'reply dflood. ok' "$FAKE/remote.log")" -eq 3 && "$(grep -c 'reply dflood. no' "$FAKE/remote.log")" -eq 2 ]] ) || fail "more than three dialogs in five minutes: $(cat "$FAKE/remote.log")"
-    # The dialog's answers, as osascript gives them: Send, Cancel (-128), and no answer.
-    mkdir -p "$tmp/osa"
-    osa() { printf '#!/bin/sh\n%s\n' "$1" > "$tmp/osa/osascript"; chmod +x "$tmp/osa/osascript"; }
-    osa 'echo "button returned:Send, gave up:false"'
-    ( PATH="$tmp/osa:$PATH"; AGENTS_CONSENT=osascript _agents_link_consent devbox "$real_home/Desktop/shot 1.png" ) || fail "Send was not a yes"
-    osa 'echo "execution error: User canceled. (-128)" >&2; exit 1'
-    ( PATH="$tmp/osa:$PATH"; AGENTS_CONSENT=osascript _agents_link_consent devbox "$real_home/Desktop/shot 1.png"; [[ $? -ne 0 && "$_AGENTS_LINK_WHY" == declined ]] ) || fail "Cancel was not a no"
-    osa 'echo "button returned:, gave up:true"'
-    ( PATH="$tmp/osa:$PATH"; AGENTS_CONSENT=osascript _agents_link_consent devbox "$real_home/Desktop/shot 1.png"; [[ $? -ne 0 && "$_AGENTS_LINK_WHY" == "no answer in 30 s" ]] ) || fail "no answer was not a no"
-    osa 'echo "no window server" >&2; exit 1'
-    ( PATH="$tmp/osa:$PATH"; AGENTS_CONSENT=osascript _agents_link_consent devbox "$real_home/Desktop/shot 1.png"; [[ $? -ne 0 && "$_AGENTS_LINK_WHY" == "the dialog could not be shown: no window server" ]] ) || fail "a dialog that could not be shown: $_AGENTS_LINK_WHY"
-    HOME="$keep_home"
-fi
-reset; _agents_link_want devbox devbox dabc129 /nonexistent/file.txt 2>/dev/null
-ssh_has_mux "$(grep -F 'link reply dabc129 skip' "$FAKE/ssh.log")" || fail "want-file reply (skip) did not use _agents_ssh_mux: $(cat "$FAKE/ssh.log")"
-# The answer, on the machine that asked: only an id and a path of the right shape.
-mkdir -p "$AGENTS_RUN_DIR/link"
-# (Only while a hook waits for it: an answer that comes too late is not kept.)
-_agents_link_reply dabc126 ok /srv/u/.cache/tuidev/drop/a.png 2>/dev/null && fail "an answer nobody waits for was written"
-: > "$AGENTS_RUN_DIR/link/w.dabc126"; : > "$AGENTS_RUN_DIR/link/w.dabc127"
-_agents_link_reply dabc126 ok /srv/u/.cache/tuidev/drop/a.png && [[ "$(cat "$AGENTS_RUN_DIR/link/r.dabc126")" == "ok${T}/srv/u/.cache/tuidev/drop/a.png" ]] || fail "reply ok"
-for bad in "../x ok /a" "dabc127 ok relative" 'dabc127 ok /a/$(id)' "dabc127 maybe /a" "D ok /a"; do
-    # shellcheck disable=SC2086
-    _agents_link_reply $bad 2>/dev/null && fail "reply accepted: $bad"
-done
-# The hook: a pasted path that is not here is asked for, and the session is told where it landed.
-if command -v jq >/dev/null 2>&1; then
-    bash "$REPO_DIR/bin/agents" link serve > "$tmp/serve2.out" 2>&1 &
-    bg=$!
-    for _ in $(seq 1 50); do [[ -s "$tmp/serve2.out" ]] && break; sleep 0.1; done
-    printf 'here\n' > "$tmp/landed.png"
-    ( _AGENTS_LINK_DROP_BUDGET=8
-      printf '{"prompt":"what is in /Users/NAME/Desktop/shot\\\\ 9.png and %s"}' "$tmp/notes.md" | _agents_link_drop > "$tmp/hook.out" 2>&1 ) &
-    hook=$!
-    for _ in $(seq 1 50); do [[ "$(wc -l < "$tmp/serve2.out")" -ge 2 ]] && break; sleep 0.1; done
-    req="$(sed -n 2p "$tmp/serve2.out")"
-    [[ "$req" == "want-file${T}d"*"${T}/Users/NAME/Desktop/shot 9.png" ]] || fail "the hook asked: $(cat "$tmp/serve2.out")"
-    [[ "$(wc -l < "$tmp/serve2.out" | tr -d ' ')" -eq 2 ]] || fail "the hook asked for a file that is here"
-    _agents_link_reply "$(printf '%s' "$req" | cut -f2)" ok "$tmp/landed.png" || fail "could not answer the hook"
-    wait "$hook"
-    [[ "$(cat "$tmp/hook.out")" == "[tuidev] The file /Users/NAME/Desktop/shot 9.png is on the user's own machine, not this one. It has been copied here: read it at $tmp/landed.png" ]] || fail "the hook said: $(cat "$tmp/hook.out")"
-    # Declined: the session is told so, and how the user can send it.
-    ( _AGENTS_LINK_DROP_BUDGET=8; printf '{"prompt":"/Users/NAME/b.pdf"}' | _agents_link_drop > "$tmp/hook.out" 2>&1 ) &
-    hook=$!
-    for _ in $(seq 1 50); do [[ "$(wc -l < "$tmp/serve2.out")" -ge 3 ]] && break; sleep 0.1; done
-    _agents_link_reply "$(sed -n 3p "$tmp/serve2.out" | cut -f2)" no
-    wait "$hook"
-    [[ "$(cat "$tmp/hook.out")" == *"the user did not send it"*"agents push FILE"* ]] || fail "the hook after a no: $(cat "$tmp/hook.out")"
-    # No such file on your machine (a path the prompt only mentions): the session hears nothing.
-    ( _AGENTS_LINK_DROP_BUDGET=8; printf '{"prompt":"write the report to /tmp/tuidev-absent-out.md"}' | _agents_link_drop > "$tmp/hook.out" 2>&1 ) &
-    hook=$!
-    for _ in $(seq 1 50); do [[ "$(wc -l < "$tmp/serve2.out")" -ge 4 ]] && break; sleep 0.1; done
-    _agents_link_reply "$(sed -n 4p "$tmp/serve2.out" | cut -f2)" skip
-    wait "$hook"
-    [[ ! -s "$tmp/hook.out" ]] || fail "the hook spoke about a path that was never a dropped file: $(cat "$tmp/hook.out")"
-    # No answer in time: the session is told it was asked for, and how to get it.
-    ( _AGENTS_LINK_DROP_BUDGET=2; printf '{"prompt":"/Users/NAME/late.pdf"}' | _agents_link_drop > "$tmp/hook.out" 2>&1 ) &
-    hook=$!
-    wait "$hook"
-    [[ "$(sed -n 5p "$tmp/serve2.out")" == "want-file${T}d"*"${T}/Users/NAME/late.pdf" ]] || fail "the hook did not ask for late.pdf: $(cat "$tmp/serve2.out")"
-    [[ "$(cat "$tmp/hook.out")" == *"late.pdf may be on"*"no answer came in time"*"agents push FILE"* ]] || fail "the hook after a timeout: $(cat "$tmp/hook.out")"
-    [[ -z "$(ls "$AGENTS_RUN_DIR/link" | grep -E '^[wr]\.d[0-9]')" ]] || fail "the hook left its wait files: $(ls "$AGENTS_RUN_DIR/link")"
-    kill "$bg"; wait "$bg" 2>/dev/null || true; bg=""
-    # Nobody attached: the hook says nothing and asks nobody.
-    [[ -z "$(printf '{"prompt":"/Users/NAME/c.pdf"}' | _agents_link_drop 2>&1)" ]] || fail "the hook spoke with nobody attached"
-    # The shipped hook command starts agents only when a watcher is attached.
-    hookcmd="$(jq -r '.hooks.UserPromptSubmit[1].hooks[0].command' "$REPO_DIR/configs/claude/settings.json")"
-    [[ "$hookcmd" == *"link drop"* ]] || fail "no drop hook in the shipped settings"
-    [[ "$hookcmd" == "$(jq -r '.hooks.UserPromptSubmit[1].hooks[0].command' "$REPO_DIR/configs/claude/settings.linux.json")" ]] || fail "the Linux settings' drop hook differs"
-    mkdir -p "$tmp/hk/.local/bin" "$tmp/hk/run/link"
-    printf '#!/bin/sh\necho ran >> "%s/hk/ran"\n' "$tmp" > "$tmp/hk/.local/bin/agents"; chmod +x "$tmp/hk/.local/bin/agents"
-    HOME="$tmp/hk" AGENTS_RUN_DIR="$tmp/hk/run" sh -c "$hookcmd" </dev/null || fail "the hook command failed with nobody attached"
-    [[ ! -e "$tmp/hk/ran" ]] || fail "the hook command started agents with nobody attached"
-    mkfifo "$tmp/hk/run/link/l.1"
-    HOME="$tmp/hk" AGENTS_RUN_DIR="$tmp/hk/run" sh -c "$hookcmd" </dev/null
-    [[ -e "$tmp/hk/ran" ]] || fail "the hook command did not start agents with a watcher attached"
-fi
-pass "a dropped file: asked for by the session's hook, refused when hidden, sent only on your yes, and the session is told where it is"
 
 # --- 8. The map ------------------------------------------------------------------------------
 # The marks of kinds of sessions are tested below; the rows here are read without them.
@@ -1189,37 +877,6 @@ exit 0'
     _agents_rex_hosts_raw() { :; }
     pass "a Rex host is a machine: one line with the machine it already is; enter focuses its pane on the host and shows it in Rex, else peeks; map --rex is its join key"
 fi
-
-# --- 9. The Herdr plugin ---------------------------------------------------------------------
-plugin="$REPO_DIR/configs/herdr/plugins/tuidev-link"
-[[ -f "$plugin/herdr-plugin.toml" && -f "$plugin/run.sh" ]] || fail "the plugin's files are missing"
-# Its link pattern claims no more than the watcher will act on.
-pat="$(sed -n '/id = "localhost"/,/action/s/^pattern = "\(.*\)"$/\1/p' "$plugin/herdr-plugin.toml" | sed 's/\\\\/\\/g')"
-[[ -n "$pat" ]] || fail "no localhost pattern in the manifest"
-for u in http://localhost:5173/ https://127.0.0.1:8443/a http://0.0.0.0:3000 'http://[::1]:8080/x'; do
-    [[ "$u" =~ $pat ]] || fail "the plugin does not claim $u"
-    [[ "$u" =~ $_AGENTS_FORWARD_URL_RE ]] || fail "the watcher refuses $u, which the plugin claims"
-done
-for u in https://example.com/ http://localhost.evil.com/ http://127.0.0.1.evil.com:80/ http://localhost:1@example.com/; do
-    [[ ! "$u" =~ $pat ]] || fail "the plugin claims $u"
-done
-grep -q 'id = "ports"' "$plugin/herdr-plugin.toml" || fail "no ports action"
-grep -q 'id = "map"' "$plugin/herdr-plugin.toml" || fail "no map action"
-# Every key the pack binds names an action the manifest has.
-for act in $(sed -n 's/^command = "tuidev\.link\.\(.*\)"$/\1/p' "$REPO_DIR/configs/herdr/keys.toml"); do
-    grep -q "^id = \"$act\"\$" "$plugin/herdr-plugin.toml" || fail "keys.toml binds tuidev.link.$act, which the plugin does not have"
-done
-[[ -n "$(sed -n 's/^command = "tuidev\.link\.\(.*\)"$/\1/p' "$REPO_DIR/configs/herdr/keys.toml")" ]] || fail "keys.toml binds nothing"
-reset
-mkdir -p "$HOME/.local/bin"; ln -s "$REPO_DIR/bin/agents" "$HOME/.local/bin/agents"
-HERDR_PLUGIN_CLICKED_URL="http://localhost:5173/" sh "$plugin/run.sh" click >/dev/null || fail "run.sh click failed"
-[[ "$(opened)" == "http://localhost:5173/" ]] || fail "run.sh click opened: $(opened)"
-sh "$plugin/run.sh" click >/dev/null 2>&1 && fail "run.sh click without a link succeeded"
-AGENTS_BIN="$tmp/nope" sh "$plugin/run.sh" click >/dev/null 2>&1 && fail "run.sh without agents succeeded"
-# A loopback URL with characters the watcher refuses still opens when nobody is attached.
-reset; HERDR_PLUGIN_CLICKED_URL='http://localhost:5173/a[1]' sh "$plugin/run.sh" click >/dev/null || fail "an odd local URL did not open here"
-[[ "$(opened)" == 'http://localhost:5173/a[1]' ]] || fail "odd URL: $(opened)"
-pass "the Herdr plugin: claims only loopback URLs and file links, and hands them to agents link click"
 
 # --- 10. The menu bar: closed reads this machine, open loads the rest ------------------------------
 menu_sh="$REPO_DIR/configs/swiftbar/agents.10s.sh"

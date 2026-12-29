@@ -27,7 +27,7 @@
 # subagent-stop, wait-start, and a wait-end that ended a wait.
 #
 # `agents hook wait-start|wait-end` note when a Claude Code session outside
-# Herdr waits on you, for waits.tsv (see Waits below); session-end also
+# waits on you, for waits.tsv (see Waits below); session-end also
 # ends the wait of the session /clear or /resume left. wait-start runs from
 # the PermissionRequest hook too, and there it must never touch the
 # permission outcome: it prints nothing, so it never returns a decision.
@@ -231,7 +231,7 @@ _agents_hook_log() {
 }
 
 # --- Waits ---------------------------------------------------------------------
-# Herdr shows when a session in one of its panes waits on you, and each
+# when a session waits on you, and each
 # agents sample counts that (history.sh). For a session anywhere else (tmux,
 # a plain tab), Claude Code's hooks say it instead, one file per wait in
 # $AGENTS_DATA_DIR:
@@ -260,7 +260,7 @@ _agents_hook_log() {
 # it: the end is the hook's time less the tool's duration_ms (its run,
 # without the prompt), the moment you approved. A tool that started before
 # the wait opened is another one (a subagent's, run alongside) and ends
-# nothing. agents sample credits both as it credits Herdr's
+# nothing. agents sample credits these waits (history.sh)
 # (_agents_hook_waits_rows), then removes the ended ones and those whose
 # session exited. One write each, no network: the hooks stay cheap, and
 # PermissionRequest's command starts agents only when a wait could open.
@@ -294,11 +294,10 @@ _agents_hook_bg_wait() {
 # Unless: it is no wait (another notification type, or an idle prompt while
 # the session waits for a background command of its own:
 # _agents_hook_bg_wait), no dialog shows (a
-# PermissionRequest in dontAsk mode or claude -p), the session runs in
-# Herdr (HERDR_ENV=1: Herdr's status counts it, so nothing is counted
-# twice), history is off, one is open already (the earlier start stands, but
-# blocked replaces done: blocked always wins), no sample ran within _AGENTS_WAIT_FRESH, or agents finds no session above
-# this hook.
+# PermissionRequest in dontAsk mode or claude -p), history is off, one is
+# open already (the earlier start stands, but blocked replaces done: blocked
+# always wins), no sample ran within _AGENTS_WAIT_FRESH, or agents finds no
+# session above this hook.
 _agents_hook_wait_start() {
     local sid="$1" type="$2" cwd="$3" mode="${4:--}" dir="$AGENTS_DATA_DIR" status now age tok _r proj
     case "$type" in
@@ -311,7 +310,6 @@ _agents_hook_wait_start() {
     if [[ "$type" == PermissionRequest && ( "$mode" == dontAsk || "${CLAUDE_CODE_ENTRYPOINT:-}" == sdk-cli ) ]]; then
         _agents_hook_say "no dialog: Claude Code denies this call unasked"; return 0
     fi
-    [[ "${HERDR_ENV:-}" != 1 ]] || { _agents_hook_say "in a Herdr pane: Herdr's status counts this wait"; return 0; }
     [[ "$AGENTS_HISTORY" == 1 ]] || { _agents_hook_say "AGENTS_HISTORY=$AGENTS_HISTORY: no waits recorded"; return 0; }
     _agents_hook_sid_ok "$sid" || { _agents_hook_say "no usable session_id"; return 0; }
     if [[ "$type" == idle_prompt ]] && _agents_hook_bg_wait "$sid"; then

@@ -4,8 +4,7 @@
 #
 # The SwiftBar plugin (configs/swiftbar/agents.10s.sh) runs on a slow backstop
 # timer (AGENTS_BAR_REFRESH, 1m) and when something asks: Claude Code's hooks
-# (configs/claude/settings.json, and `agents hook` itself), Herdr's agent
-# events (the tuidev.link plugin, through `agents herdr sync --poke`), Codex's
+# (configs/claude/settings.json, and `agents hook` itself), Codex's
 # notify, the menu opening, and the plugin's own early refresh while a command
 # runs. Each asks through a poke, which opens swiftbar://refreshplugin. A poke:
 #   - goes out only where SwiftBar runs the plugin now. On every run the plugin

@@ -165,11 +165,4 @@ for bad in "tuidev update" "tuidev update --ask --yes" "tuidev latest" "tuidev r
 done
 pass "agents open-term runs the tuidev beside agents for exactly 'tuidev update --ask' and refuses any other tuidev command"
 
-# 8. A Herdr sync starts the due check too.
-printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/tuidev.calls"\n' "$tmp" > "$stub/tuidev"; chmod +x "$stub/tuidev"
-rm -f "$tmp/tuidev.calls" "$AGENTS_RUN_DIR/release.kick"; setup 3.23.0 "3.24.0 0 0"
-( unset AGENTS_TESTING; AGENTS_PATH="$stub/agents" AGENTS_HERDR_NAMES=0; agents_herdr_sync -q || true )
-waitcalls || fail "agents herdr sync did not start the due check"
-pass "agents herdr sync starts the due release check"
-
 echo "All agents release tests passed."

@@ -1,6 +1,6 @@
 AGENTS (6) + codex daemon
   PID     KIND    STATUS       AGE   CPU%    MEM KIDS  PORTS       PROJECT                CWD
-  90419   claude  working    1h42m  102.4   1.0G    4  41234,41235 app                    ~/work/app
+  90419   claude  -          1h42m  102.4   1.0G    4  41234,41235 app                    ~/work/app
       mcp: 1 server · 2 procs · 200M (chrome-devtools)
   84091   claude  -            33m    6.8   632M    1  -           shop/fix-cart          ~/work/shop/.claude/worktrees/fix-cart
       └ agents ls · 5s · 0% · -

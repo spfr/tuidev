@@ -44,11 +44,10 @@
 #
 # It runs when it is needed, not all the time. Three states:
 #   - Event: something changed, and something says so: Claude Code's hooks,
-#     Herdr's agent events, Codex's notify (`agents bar poke`: at most one
-#     refresh every 2 s, the last of a burst kept). While a command runs, or a
-#     session works that nothing reports on (Codex, agy, grok outside Herdr),
-#     a run asks for the next one in 10 s itself (bar_next_in); a keep-awake
-#     countdown, at its end.
+#     Codex's notify (`agents bar poke`: at most one refresh every 2 s, the
+#     last of a burst kept). While a command runs, or a session works that
+#     nothing reports on (Codex, agy, grok), a run asks for the next one in
+#     10 s itself (bar_next_in); a keep-awake countdown, at its end.
 #   - Idle: on the timer, a backstop (1m). When the last full run found
 #     nothing going on (no session, command, stale process, hog, warning,
 #     keep-awake or lid sleep; an app that only holds memory is none of
@@ -148,7 +147,7 @@ REASON="${SWIFTBAR_PLUGIN_REFRESH_REASON:-}"
 OPENED=""
 [[ "$REASON" != MenuOpen || $# -ne 0 ]] || OPENED=1
 # agents' run directory, as `agents` and the shipped hooks spell it: the
-# poke's files (lib/agents/bar.sh) and the Herdr sync's stamp.
+# poke's files (lib/agents/bar.sh).
 BAR_RUN="${AGENTS_RUN_DIR:-${TUIDEV_STATE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/tuidev}/run}"
 BAR_IDLE_MAX=300   # the idle fast path keeps an output this many seconds at most
 # load_on_open — start the loader (`open-load`, below) apart from this run.
@@ -460,7 +459,7 @@ indent() {
 }
 # Params carry only fixed words, PID@START tokens and the two trusted paths
 # below (agents and this plugin), double-quoted. Nothing a process controls (a
-# cwd, a name, Herdr's text) ever goes into a param as it is: SwiftBar
+# cwd, a name) ever goes into a param as it is: SwiftBar
 # unescapes backslashes there, a later key overrides an earlier one, and the
 # params become words of a shell command line (unquoted before SwiftBar 2.0).
 # Paths are resolved by `agents cwd|copy-path|reveal PID@START` when you
@@ -640,18 +639,9 @@ hog_rows=()
 mute_ok="" mutes_menu="" mem_muted=""
 G_ANY=""
 BAR_TITLE="triage awake" BAR_SECTIONS="needs review running parked limits today stale hogs machines awake system" BAR_ICON=terminal
-# Herdr's health (hhealth rows) is maintenance, at the bottom: never in Needs
-# you, the tint or the title.
-herdr_stale="" herdr_vers="" herdr_outdated=""
-# herdr-core's phone status (the hc row): its own line in the footer, a warning
-# when the core runs outside the desktop login. Never the title or Needs you.
-hc_state="" hc_n=0
 # A newer tuidev release (the release row): maintenance too, not activity, so
 # it never changes the title, Needs you or the idle fast path.
 rel_have="" rel_new=""
-# Herdr sessions (in a Herdr pane), and whether one works or waits for you:
-# a server restart restarts them all.
-n_in_herdr=0 herdr_busy=""
 job_rows="" mcp_cfg="" hist_state="" hist_total=0 hist_top=- hist_top_s=0 insight_view="" insight_text="" tok_total=0 tok_cache=0
 # Usage: each CLI's limit windows ("name<TAB>window<TAB>pct<TAB>resets<TAB>
 # cli<TAB>age" lines), the highest %, and today's denials and compactions.
@@ -743,8 +733,8 @@ activity_submenu() {   # PID
 # --- Going to a session ---------------------------------------------------------------
 # Where each session lives comes with the snapshot (where rows: W_how_<pid>,
 # W_place_<pid>) for its summary only: Jump to session, Peek and Details run
-# `agents jump|peek|show`, which find it again when you click (a Herdr pane,
-# a tmux pane, the terminal tab that shows it), never on a refresh.
+# `agents jump|peek|show`, which find it again when you click (a tmux pane,
+# the terminal tab that shows it), never on a refresh.
 
 # where_text PID — REPLY: where session PID lives, for people ("" unknown).
 where_text() {
@@ -753,20 +743,19 @@ where_text() {
     REPLY=""
     case "$h" in
         tmux)  cl "$p"; REPLY="in tmux pane $REPLY" ;;
-        herdr) REPLY="in Herdr"; [[ -z "$p" || "$p" == - ]] || { cl "$p"; REPLY="in Herdr (in $REPLY)"; } ;;
         app)   cl "$p"; REPLY="in $REPLY" ;;
         ssh)   REPLY="over ssh" ;;
     esac
 }
 # jump_item TOKEN — REPLY: the Jump to session line (the first of a submenu).
 jump_item() { REPLY="--Jump to session | $NOREF param1=jump param2=--notify param3=$1 sfimage=arrow.up.forward.app"; }
-# look_items TOKEN SESSION — Peek (when SESSION lives in a tmux or Herdr
-# pane) and Details (agents show, live). Appends to SUB.
+# look_items TOKEN SESSION — Peek (when SESSION lives in a tmux pane) and
+# Details (agents show, live). Appends to SUB.
 look_items() {
     local v h=""
     if num "$2"; then v="W_how_$2"; h="${!v-}"; fi
     case "$h" in
-        tmux|herdr) SUB+="--Peek | $TERM_OPEN param2=--hold param3=peek param4=$1 param5=60 sfimage=eye"$'\n' ;;
+        tmux) SUB+="--Peek | $TERM_OPEN param2=--hold param3=peek param4=$1 param5=60 sfimage=eye"$'\n' ;;
     esac
     SUB+="--Details | $TERM_OPEN param2=show param3=--watch param4=$1 sfimage=info.circle"$'\n'
 }
@@ -924,7 +913,7 @@ health_have="" health_ver="" health_login=- health_name="" health_text="" n_heal
 n_tools=0 n_unhooked=0
 agent_rows=()
 desk_rows=()
-while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user herdr cwd args project aflags adup; do
+while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user status cwd args project aflags adup; do
     case "$type" in
         # palette NAME NEED DONE RUN WARN ACCENT BG: first, before anything tinted
         palette) use_palette "$kind" "$age_s" "$pcpu" "$avg" "$kids" ;;
@@ -954,7 +943,7 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
             [[ "$kind" == fact || "$kind" == auto ]] || continue
             cl "$age_s"; aadd ev "$pid" "--$REPLY | symbolize=false"$'\n'
             ;;
-        agent) agent_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$rss"$'\t'"$kids"$'\t'"$start"$'\t'"$ports"$'\t'"$herdr"$'\t'"$cwd"$'\t'"$project") ;;
+        agent) agent_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$rss"$'\t'"$kids"$'\t'"$start"$'\t'"$ports"$'\t'"$status"$'\t'"$cwd"$'\t'"$project") ;;
         desk)  desk_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$avg"$'\t'"$rss"$'\t'"$kids"$'\t'"$start"$'\t'"$ports"$'\t'"$user") ;;
         act)   # act PID CLASS AGE CPU AVG RSS KIDS START PORTS ROOT LABEL CWD CMD ORIGIN FLAGS DUPS
             r="$user"; { num "$r" && num "$pid"; } || continue
@@ -989,28 +978,14 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
                     ;;
                 mcp)
                     v="A_mcpnames_$r"
-                    [[ " ${!v-} " == *" $herdr "* ]] || { aadd mcpnames "$r" " $herdr"; anum mcpn "$r" 1; }
+                    [[ " ${!v-} " == *" $status "* ]] || { aadd mcpnames "$r" " $status"; anum mcpn "$r" 1; }
                     anum mcpprocs "$r" $((kids + 1)); anum mcprss "$r" "$rss"
                     ;;
             esac
             ;;
-        where)  # where PID tmux|herdr|ssh|app|- PLACE
+        where)  # where PID tmux|ssh|app|- PLACE
             num "$pid" || continue
             printf -v "W_how_$pid" '%s' "$kind"; printf -v "W_place_$pid" '%s' "$age_s" ;;
-        herdr)  # herdr PID PANE TITLE: the session's Herdr pane and task title
-            num "$pid" || continue
-            [[ "$age_s" == - ]] || printf -v "H_title_$pid" '%s' "$age_s" ;;
-        hhealth)   # hhealth server stale [SERVER_VERSION CLIENT_VERSION] | hhealth outdated NAME…
-            case "$pid" in
-                server)   if [[ "$kind" == stale ]]; then
-                              herdr_stale=1
-                              [[ "$age_s" =~ ^[0-9][0-9A-Za-z.+-]{0,30}$ && "$pcpu" =~ ^[0-9][0-9A-Za-z.+-]{0,30}$ ]] \
-                                  && herdr_vers="$age_s → $pcpu"
-                          fi ;;
-                outdated) herdr_outdated="$kind" ;;
-            esac ;;
-        hc)        # hc down|headless|core|up GUI MIRRORS: herdr-core's phone status
-            case "$pid" in down|headless|core|up) ! num "$age_s" || { hc_state="$pid"; hc_n="$age_s"; } ;; esac ;;
         release)   # release INSTALLED LATEST: both X.Y.Z, else the row is ignored
             if [[ "$pid" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$kind" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then rel_have="$pid" rel_new="$kind"; fi ;;
         health)    # health version X.Y.Z LOGIN · health problem NAME TEXT
@@ -1047,7 +1022,7 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
                 else stale_menu+="$kl"$'\n'"--Details | $TERM_OPEN param2=show param3=--watch param4=$t sfimage=info.circle"$'\n'; fi
             fi
             ;;
-        hog)     hog_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$avg"$'\t'"$rss"$'\t'"$start"$'\t'"$user"$'\t'"${herdr:--}"$'\t'"$args") ;;
+        hog)     hog_rows+=("$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$avg"$'\t'"$rss"$'\t'"$start"$'\t'"$user"$'\t'"${status:--}"$'\t'"$args") ;;
         # memg STATE GUARD_PID WARN_KIB STOP_KIB LAST_EPOCH LAST_EVENT LAST_WHAT LAST_PROJECT LAST_FP_KIB
         memg)    mem_state="$pid"; mem_warn="$age_s"; mem_stop="$pcpu"; mem_last="$avg"
                  mem_ev="$rss"; mem_what="$kids"; mem_proj="$start"; mem_fp="$ports" ;;
@@ -1082,7 +1057,7 @@ while IFS=$'\t' read -r type pid kind age_s pcpu avg rss kids start ports user h
                  cool_rpms="$avg"; cool_low="$rss"; cool_high="$kids"; cool_err="${ports:--}"; cool_start="${user:--}" ;;
         # job ROOT JOB 0 CPU 0 RSS PROCS START own|sub UNIT KIND CWD NAME PROJECT VIA
         # (NAME and VIA: the MCP server's name and launcher for the mcp job, else "-")
-        job)     job_rows+="$kind"$'\t'"$pcpu"$'\t'"$rss"$'\t'"$kids"$'\t'"$herdr"$'\t'"$project"$'\t'"$pid"$'\t'"$start"$'\t'"$cwd"$'\t'"$args"$'\t'"$user"$'\t'"${aflags:--}"$'\n' ;;
+        job)     job_rows+="$kind"$'\t'"$pcpu"$'\t'"$rss"$'\t'"$kids"$'\t'"$status"$'\t'"$project"$'\t'"$pid"$'\t'"$start"$'\t'"$cwd"$'\t'"$args"$'\t'"$user"$'\t'"${aflags:--}"$'\n' ;;
         # mcpcfg CLI SCOPE NAME SOURCE PROJECT: who configured each MCP server
         mcpcfg)  mcp_cfg+="$pid"$'\t'"$kind"$'\t'"$age_s"$'\t'"$pcpu"$'\t'"$avg"$'\n' ;;
         hist)    hist_state="$pid"; hist_total="$kind"; hist_top="$age_s"; hist_top_s="$pcpu" ;;   # hist STATE TODAY_S TOP TOP_S
@@ -1203,7 +1178,7 @@ fi
 n_attn=0
 running_extra="" run_lead="" run_plain="" n_flag=0 n_flag_act=0
 for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
-    IFS=$'\t' read -r pid kind age_s pcpu rss kids start ports herdr cwd project <<<"$row"
+    IFS=$'\t' read -r pid kind age_s pcpu rss kids start ports status cwd project <<<"$row"
     if [[ "$kind" == daemon ]]; then
         pctv "$pcpu"; pc="$REPLY"; memv "$rss"; m="$REPLY"
         # A daemon has no session to go to: the line opens its details.
@@ -1214,27 +1189,16 @@ for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
         continue
     fi
     n_agents=$((n_agents + 1))
-    # In Herdr and not idle or done (or its state unknown): not a time to
-    # restart Herdr's server.
-    v="W_how_$pid"
-    if [[ "$herdr" != - || "${!v-}" == herdr ]]; then
-        n_in_herdr=$((n_in_herdr + 1))
-        [[ "$herdr" == idle || "$herdr" == "done" ]] || herdr_busy=1
-    fi
     glyph_of "$kind"; mark="$REPLY"
     cl "${project:--}"; name="$REPLY"; [[ "$name" == - || -z "$name" ]] && { cl "$kind"; name="$REPLY"; }
-    # Herdr's task title for the pane, when it has one, says it better than the
-    # project (two sessions of a project are told apart by it); the project and
-    # the kind are the first lines of its submenu.
-    v="H_title_$pid"; who="$name"
-    if [[ -n "${!v-}" ]]; then sh60 "${!v}"; who="$REPLY"; fi
-    # An older `agents` sends no triage row: Herdr's status alone, then.
+    who="$name"
+    # An older `agents` sends no triage row: status alone, then.
     v="T_state_$pid"; state="${!v-}"
     v="T_age_$pid"; tage="${!v-}"
     v="T_label_$pid"; cl "${!v-}"; label="$REPLY"
     if [[ -z "$state" ]]; then
         tage=-
-        case "$herdr" in
+        case "$status" in
             blocked) state=need label=blocked ;;
             "done")  state=review label="done" ;;
             idle)    state=parked label=idle ;;
@@ -1247,7 +1211,7 @@ for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
     # is odd has no click: its submenu still opens.)
     click=""
     tok "$pid" "$start" && click="$NOREF param1=jump param2=--notify param3=$REPLY"
-    session_submenu "$pid" "$start" "$kind" "$age_s" "$kids" "$ports" "$cwd" "$herdr"; sub="$SUB"
+    session_submenu "$pid" "$start" "$kind" "$age_s" "$kids" "$ports" "$cwd" "$status"; sub="$SUB"
     warn_rows "$pid" "$mark$who"
     i=1
     case "$state" in
@@ -1270,10 +1234,9 @@ for row in ${agent_rows[@]+"${agent_rows[@]}"}; do
             unknown_menu+="$mark$who · $label · $REPLY · $m | sfimage=questionmark.circle $TINT_IDLE $click symbolize=false"$'\n'"$sub" ;;
         *)
             n_running=$((n_running + 1))
-            # Claude Code's hooks poke when it stops, and Herdr's events for a
-            # session in one of its panes; nothing tells of any other's end.
-            v="W_how_$pid"
-            [[ "$kind" == claude || "$herdr" != - || "${!v-}" == herdr ]] || n_unhooked=$((n_unhooked + 1))
+            # Claude Code's hooks poke when it stops; nothing tells of any
+            # other's end.
+            [[ "$kind" == claude ]] || n_unhooked=$((n_unhooked + 1))
             if [[ $WN -gt 0 ]]; then
                 # The flag is what you'd want to read; the session is one level down.
                 v="${WT[1]} | sfimage=${WS[1]} ${WD[1]} ${WA[1]} symbolize=false"$'\n'"${WB[1]}"$'-----\n'"$sub"
@@ -1357,37 +1320,9 @@ if [[ "$lid_state" == stale ]]; then
     needs_menu="Restore lid sleep (disabled, nothing restores it)… | sfimage=exclamationmark.triangle.fill $TINT_NEED $ACT param1=awake param2=restore param3=--notify symbolize=false"$'\n'"$needs_menu"
 fi
 
-# Maintenance: Herdr after an upgrade (an hourly check, hhealth rows). A
-# server older than its client is fine (Herdr supports the mismatch) and
-# restarting it restarts every Herdr session, losing their context: so it
-# waits for the next restart, never nags, and offers the commands only
-# while no Herdr session works or waits for you. Integrations older than
-# the client reinstall without a restart. One dim line near the bottom,
-# its submenu holding the rest; never Needs you, the tint or the title.
-# Nothing is run from here.
+# Maintenance: one dim line near the bottom, its submenu holding the rest;
+# never Needs you, the tint or the title.
 maint_menu="" n_maint=0
-if [[ -n "$herdr_stale" ]]; then
-    n_maint=$((n_maint + 1))
-    if [[ -n "$herdr_vers" ]]; then cl "$herdr_vers"; v="Herdr server $REPLY on next restart"
-    else v="Herdr server update on next restart"; fi
-    maint_menu+="--$v | sfimage=arrow.triangle.2.circlepath $TINT_IDLE symbolize=false"$'\n'
-    maint_menu+="----The version difference is fine; restarting the server restarts every Herdr session | size=11"$'\n'
-    if [[ -z "$herdr_busy" ]]; then
-        v="No agents running"; [[ $n_in_herdr -eq 0 ]] || v="Its agents are idle"
-        maint_menu+="----$v: restart now (it also stops shells and servers in its panes) | sfimage=checkmark.circle $TINT_IDLE symbolize=false"$'\n'
-        # What to type, as text: nothing here is a button.
-        maint_menu+="------In a terminal outside Herdr: | size=11"$'\n'
-        maint_menu+="------herdr server stop | sfimage=terminal symbolize=false"$'\n'"------then: herdr | sfimage=terminal symbolize=false"$'\n'
-    fi
-fi
-herdr_names=""
-for v in $herdr_outdated; do [[ "$v" =~ ^[A-Za-z0-9_.-]+$ ]] && herdr_names+=" $v"; done
-if [[ -n "$herdr_names" ]]; then
-    n_maint=$((n_maint + 1))
-    maint_menu+="--Herdr integrations outdated:$herdr_names | sfimage=puzzlepiece.extension $TINT_IDLE symbolize=false"$'\n'
-    maint_menu+="----Reinstall each, in a terminal: | size=11"$'\n'
-    for v in $herdr_names; do maint_menu+="----herdr integration install $v | sfimage=terminal symbolize=false"$'\n'; done
-fi
 # A newer tuidev release: one row, its submenu the update (in your terminal,
 # which asks first) and the release notes.
 if [[ -n "$rel_new" ]]; then
@@ -2370,7 +2305,7 @@ bar_secs() {
 #   TOOLS     live commands (act tool rows): BAR_FAST, for their flags (long,
 #             dup, stuck) and for the run ledger, which records a command
 #             shorter than the minute between samples from these readings
-#   UNHOOKED  working sessions nothing reports on (no hooks, not in a Herdr
+#   UNHOOKED  working sessions nothing reports on (no hooks)
 #             pane: Codex, agy, grok): BAR_FAST, to see them finish
 #   ENDS_IN   seconds until a keep-awake or lid countdown ends, -1 for none:
 #             then (the title's cup goes with it), when that is within the
@@ -2455,16 +2390,6 @@ if [[ $n_agents -eq 0 && $n_tools -eq 0 && $n_stale -eq 0 && $n_hogs -eq $n_hogs
     BAR_IDLE="$NOW_S"
     for f in "$BAR_RUN"/runs.feed/*; do [[ ! -e "$f" ]] || BAR_IDLE=""; break; done
 fi
-# Herdr's labels: Herdr's events keep them current, but a pane's title changes
-# with no event; while an agent runs in Herdr, a sync at most every 30 s
-# (`--throttle`; its stamp is read here first, so no process starts to decline).
-if [[ "${SWIFTBAR:-}" == 1 && $n_in_herdr -gt 0 ]]; then
-    t=""; [[ ! -r "$BAR_RUN/herdr-labels.stamp" ]] || read -r t < "$BAR_RUN/herdr-labels.stamp"
-    if ! num "$t" || [[ $((NOW_S - t)) -ge 30 ]]; then
-        ( trap '' HUP; exec "$AGENTS" herdr sync --throttle -q ) </dev/null >/dev/null 2>&1 3>&- &
-    fi
-fi
-
 bar_title
 # The guide opens in your terminal when tuidev is installed beside agents (its
 # own copy of the docs, read with `tuidev docs`); else it is the page on
@@ -2512,25 +2437,6 @@ for section in $REPLY; do
     printf '%s\n' "$OUT"
 done
 echo "---"
-# Herdr's phone app, from the hc row (nothing without herdr-core). A click
-# opens a command that only reports or starts the core; the restart that fixes
-# a core outside the desktop login is never run from here.
-case "$hc_state" in
-    core)
-        echo "Phone: herdr-core is up | size=12 sfimage=iphone $TINT_IDLE $TERM_OPEN param2=--hold param3=hc symbolize=false" ;;
-    up)
-        if [[ $hc_n -gt 0 ]]; then v="Phone: $hc_n agent"; [[ $hc_n -eq 1 ]] || v+="s"; v+=" mirrored"
-        else v="Phone: herdr-core is up, no agent panes"; fi
-        echo "$v | size=12 sfimage=iphone $TINT_IDLE $TERM_OPEN param2=--hold param3=hc param4=mirror symbolize=false" ;;
-    headless)
-        echo "Phone: herdr-core runs outside your desktop login | size=12 sfimage=exclamationmark.triangle $TINT_WARN $VIEW param3=hc symbolize=false"
-        echo "--Its agents cannot reach the Keychain (Claude Code says \"Not logged in\") | size=11"
-        echo "--At the Mac's own terminal, not over SSH: | size=11"
-        echo "--agents hc up --restart | sfimage=terminal symbolize=false"
-        echo "--It ends the core's terminals, so it is not run from here | size=11" ;;
-    down)
-        echo "Phone: herdr-core is not running | size=12 sfimage=iphone $TINT_IDLE $TERM_OPEN param2=--hold param3=hc param4=up symbolize=false" ;;
-esac
 # Maintenance first in the footer: small and gray, everything in its submenu.
 if [[ $n_maint -gt 0 ]]; then
     echo "Maintenance ($n_maint) | size=12 sfimage=wrench.and.screwdriver $TINT_IDLE"

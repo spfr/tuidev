@@ -115,7 +115,7 @@ agents_why() {
         echo "usage: agents why [--copy] [PID[@START]]" >&2; return 2
     fi
     pid="${BASH_REMATCH[1]}" want="${BASH_REMATCH[3]}"
-    recs="$(AGENTS_HERDR_MODE="${copy:+async}" agents_collect)" || return 1
+    recs="$(agents_collect)" || return 1
     now="$(awk -F '\t' -v p="$pid" 'NF >= 14 && $2 == p { print $9; exit }' <<< "$recs")"
     if [[ -n "$want" && -n "$now" && "$now" != "$want" ]]; then
         echo "agents: pid $pid now names another process (not the one listed)" >&2; return 1

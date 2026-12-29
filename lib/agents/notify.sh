@@ -67,7 +67,7 @@ _agents_tn_text() {
 
 # _agents_jump_command TOKEN — the /bin/sh command a click runs to go to the
 # session PID@START TOKEN names: this agents by its absolute path, with this
-# PATH (a click runs it with a minimal one, without tmux, herdr or jq). Only
+# PATH (a click runs it with a minimal one, without tmux or jq). Only
 # the token, checked here, and quoted words: nothing a process or a message
 # controls reaches the shell. The one place that command is built (agents
 # root-of hands it to scripts/notify.sh). Nothing when TOKEN is not a

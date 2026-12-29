@@ -53,15 +53,12 @@ function since_change(t,   a) {
     return a > fresh ? "-" : (a < 0 ? 0 : a)
 }
 # held T P S — seconds session T (pid P) has been S, from waits.now, and only
-# from the latest stretch. Herdr numbers each state change: the number the record
-# holds says for certain whether this is its stretch, however old the record.
-# Without one, a record too old to say what happened since says nothing, and one
-# flagged "~" knows only a lower bound: no use until that alone is past the
-# threshold. "-" unknown: a session never skips To review on a guess.
+# from the latest stretch. A record too old to say what happened since says
+# nothing, and one flagged "~" knows only a lower bound: no use until that
+# alone is past the threshold. "-" unknown: a session never skips To review
+# on a guess.
 function held(t, p, s,   a) {
     if (!(t in WSt)) return "-"
-    if ((p in HQ) && WSq[t] ~ /^[0-9]+$/)
-        return (WSt[t] == s && WSq[t] == HQ[p]) ? now - WSi[t] : since_change(t)
     if (now - WLa[t] > fresh) return "-"
     if (WSt[t] != s) return since_change(t)
     a = now - WSi[t]
@@ -85,7 +82,7 @@ function judge(r,   f, t, h, a) {
     if (h == "done") { rested(f[2], held(t, f[2], "done")); return }
     if (h == "idle") { emit(f[2], "parked", rested_since(t, f[2]), "idle"); return }
     if (h == "working") { emit(f[2], "run", f[4] + 0, doing(f[2])); return }
-    # Outside Herdr: what Claude Code's hooks recorded.
+    # What Claude Code's hooks recorded.
     if (t in HSt) {
         a = now - HSi[t]; if (a < 0) a = 0
         if (HSt[t] == "blocked") emit(f[2], "need", a, blocked_label(t, HSi[t]))
@@ -118,7 +115,6 @@ BEGIN {
     # start status project PID@START
     for (i = 1; i <= n; i++) if (split(hk[i], g, "\t") >= 4 && (g[2] == "blocked" || g[2] == "done")) { HSt[g[4]] = g[2]; HSi[g[4]] = g[1] + 0 }
 }
-$1 == "hstate" { HQ[$2] = $3; next }
 $1 == "agent" && NF >= 14 && $3 != "daemon" { ag[++na] = $0; next }
 $1 == "desk" && NF >= 11 { dk[++nd] = $0; next }
 $1 == "act" && $3 == "tool" { tl[++nt] = $0; tools[$11] = 1; next }

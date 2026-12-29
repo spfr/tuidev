@@ -1,4 +1,4 @@
-# lib/agents/awk/enrich.awk — agents_enrich: cwds, Herdr status, projects,
+# lib/agents/awk/enrich.awk — agents_enrich: cwds, projects,
 # dev-server confirmation, the order of agent rows and the activity flags
 # (classify.sh documents the columns). Needs lib_proc (projname) and
 # lib_activity.
@@ -20,61 +20,6 @@ function rank(kind, status) {
     if (status == "working") return 1
     if (status == "idle" || status == "done") return 2
     return 3
-}
-# htitle(s, kind): a Herdr pane's task title as the menu shows it: printable,
-# spaces collapsed, "-" for none or for only the agent's own name.
-function htitle(s, kind,   l) {
-    s = printable(s); gsub(/  +/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s)
-    l = tolower(s)
-    return (s == "" || l == "-" || l == kind || l == "claude code") ? "-" : s
-}
-# hkind(s): Herdr's name for an agent's CLI as ours (agent_kind): lowercase,
-# with the names Herdr gives Cursor's and Antigravity's CLIs mapped to their
-# commands'; "-" for none.
-function hkind(s) {
-    s = tolower(s)
-    if (s == "cursor") return "cursor-agent"
-    if (s == "antigravity") return "agy"
-    if (s == "claude code" || s == "claude-code") return "claude"
-    return s == "" ? "-" : s
-}
-# builtin(k): a kind both Herdr and agents know by that name (the default
-# AGENTS_NAMES), so a mismatch between two of them is another CLI.
-function builtin(k) { return k == "claude" || k == "codex" || k == "agy" || k == "grok" || k == "cursor-agent" }
-# herdr_match(): which of Herdr's agents (1..nh) each agent row (1..na) is,
-# in hm[] (0: none). By pane first: the Herdr agent in a row's pane (its
-# HERDR_PANE_ID, when Herdr reports pane ids) is the one row there of the
-# kind Herdr names, so another CLI in the same pane (a codex started from
-# the pane's shell beside claude) never takes its status, and two of that
-# kind leave it unmatched. With no row of that kind there, the pane's only
-# row is it unless both kinds are built-in ones that differ: Herdr names no
-# kind, one agents doesn't know, or the row is a kind of your own
-# (AGENTS_NAMES). Else, for a row with no pane to go by, the only unclaimed
-# agent of its kind in its directory, when it is also the only such row.
-# Never the codex daemon.
-function herdr_match(   i, f, k, h, pn) {
-    for (i = 1; i <= na; i++) {
-        split(arow[i], f, "\t"); hm[i] = 0
-        if (f[3] == "daemon") continue
-        if ((f[2] in epane) && npane) {
-            pn = epane[f[2]]; prow[pn]++; prone[pn] = i; pk1[pn] = f[3]
-            pkind[pn, f[3]]++; pkone[pn, f[3]] = i
-            continue
-        }
-        if (f[13] != "-") { pend[i] = 1; acnt[f[3], f[13]]++ }
-    }
-    for (pn in byp) {
-        h = byp[pn]; i = 0
-        if (hk[h] != "-" && pkind[pn, hk[h]] >= 1) { if (pkind[pn, hk[h]] == 1) i = pkone[pn, hk[h]] }
-        else if (prow[pn] == 1 && !(builtin(hk[h]) && builtin(pk1[pn]))) i = prone[pn]
-        if (i) { hm[i] = h; claimed[h] = 1 }
-    }
-    for (i = 1; i <= nh; i++) if (!(i in claimed)) { hcnt[hk[i], hc[i]]++; hone[hk[i], hc[i]] = i }
-    for (i = 1; i <= na; i++) {
-        if (!(i in pend)) continue
-        split(arow[i], f, "\t"); k = f[3] SUBSEP f[13]
-        if (acnt[k] == 1 && hcnt[k] == 1) hm[i] = hone[k]
-    }
 }
 # civil(s): Unix seconds of a UTC "Fri Oct 16 18:13:16 2026" (ctime's
 # layout, Claude Code's procStart), -1 when it is not one. Days from the
@@ -128,33 +73,23 @@ function arg_sid(args,   n, a, i, v, b, u) {
     return (a[i + 1] == "resume" && a[i + 2] ~ u) ? a[i + 2] : ""
 }
 # session_id(i): the CLI session agent row i runs, "-" when unknown: Claude
-# Code's own record, else the session Herdr reports for the row's Herdr
-# agent, else the one its command line resumes (last: a /clear starts
-# another session in the same process).
+# Code's own record, else the one its command line resumes (last: a /clear
+# starts another session in the same process).
 function session_id(i,   f, s) {
     split(arow[i], f, "\t"); s = ""
     if (f[3] == "daemon") return "-"
     if (f[3] == "claude") s = claude_sid(f[2], f[4])
-    if (s == "" && hm[i]) s = hsid[hm[i]]
     if (s == "" && (f[3] == "claude" || f[3] == "codex")) s = arg_sid(f[14])
     return s == "" ? "-" : s
 }
 END {
-    herdr_match()
     for (i = 1; i <= na; i++) {
-        $0 = arow[i]; p = ""
-        if (hm[i]) { $12 = hst[hm[i]]; p = hpn[hm[i]]; arow[i] = $0 }
-        if (p == "" || p == "-") p = ($2 in epane) ? epane[$2] : "-"
-        ti = hm[i] ? hti[hm[i]] : "-"
-        if (p != "-" || ti != "-") hrec[i] = "herdr" OFS $2 OFS p OFS ti
-        irec[i] = "ident" OFS $2 OFS p OFS session_id(i) OFS (($2 in rses) ? rses[$2] : "-") OFS (($2 in rblk) ? rblk[$2] : "-")
-        if (hm[i] in hseq) qrec[i] = "hstate" OFS $2 OFS hseq[hm[i]]
+        $0 = arow[i]
+        irec[i] = "ident" OFS $2 OFS "-" OFS session_id(i) OFS (($2 in rses) ? rses[$2] : "-") OFS (($2 in rblk) ? rblk[$2] : "-")
         ar[i] = rank($3, $12)
     }
     for (r = 0; r <= 4; r++) for (i = 1; i <= na; i++) if (ar[i] == r) print arow[i]
-    for (i = 1; i <= na; i++) if (i in hrec) print hrec[i]
     for (i = 1; i <= na; i++) print irec[i]
-    for (i = 1; i <= na; i++) if (i in qrec) print qrec[i]
     longs = 60 * ENVIRON["AGENTS_TOOL_LONG"]; hot = ENVIRON["AGENTS_HOG_NOW"] + 0
     stuck = 60 * ENVIRON["AGENTS_WAIT_STUCK"]
     for (i = 1; i <= nx; i++) {
@@ -196,20 +131,6 @@ BEGIN {
     nr = split(ENVIRON["AGENTS_CWD_ROOTS"], roots, "\n")
     n = split(ENVIRON["AGENTS_CWDS"], t, "\n")
     for (i = 1; i <= n; i++) if ((m = split(t[i], f, "\t")) >= 2 && (m == 2 || f[3] == "cwd")) cwd[f[1]] = f[2]
-    # Herdr's agents: kind, status, cwd, and (newer caches) pane, title, the
-    # agent's session id and the number of its last state change.
-    n = split(ENVIRON["AGENTS_HERDR"], t, "\n")
-    for (i = 1; i <= n; i++) {
-        if ((m = split(t[i], f, "\t")) < 3) continue
-        nh++; hk[nh] = hkind(f[1]); hst[nh] = f[2]; hc[nh] = f[3]
-        hpn[nh] = (m >= 4 && f[4] ~ /^[A-Za-z0-9:_-]+$/) ? f[4] : "-"
-        hti[nh] = (m >= 5) ? htitle(f[5], f[1]) : "-"
-        hsid[nh] = (m >= 6 && sid_ok(f[6]) && f[6] != "-") ? f[6] : ""
-        if (m >= 7 && f[7] ~ /^[0-9]+$/) hseq[nh] = f[7]
-        if (hpn[nh] != "-" && !(hpn[nh] in byp)) { byp[hpn[nh]] = nh; npane++ }
-    }
-    n = split(ENVIRON["AGENTS_HPANES"], t, "\n")
-    for (i = 1; i <= n; i++) if (split(t[i], f, "\t") >= 2 && f[2] ~ /^[A-Za-z0-9:_-]+$/) epane[f[1]] = f[2]
     n = split(ENVIRON["AGENTS_RPANES"], t, "\n")
     for (i = 1; i <= n; i++) if (split(t[i], f, "\t") >= 3 && f[2] ~ /^session:[A-Za-z0-9-]+$/) { rses[f[1]] = f[2]; rblk[f[1]] = (f[3] ~ /^block:[A-Za-z0-9-]+$/) ? f[3] : "-" }
     n = split(ENVIRON["AGENTS_WATCHED"], t, "\n")

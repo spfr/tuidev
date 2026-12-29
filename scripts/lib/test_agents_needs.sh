@@ -112,8 +112,7 @@ pass "credential files (configs/sandbox/credential-paths.txt) are never read for
 # from the watched files' state relative to the same fixed now.
 cwds="$(for p in 5000 5010 5020 5030 5040 5050 5060 5070 5080 5090; do printf '%s\t%s\n' "$p" "$HOME/work/myapp"; done; printf '6100\t%s\n' "$HOME/work/app")"
 wstate="$(printf '%s\n' 5010 quiet 5020 quiet 5050 fresh 5080 quiet 5090 fresh | paste - -)"
-herdr="$(printf 'claude\tworking\t%s\n' "$HOME/work/myapp")"
-enr="$(printf '%s\n' "$recs" | agents_enrich "$cwds" "$herdr" "$wstate"; printf '%s\n' "$winfo")"
+enr="$(printf '%s\n' "$recs" | agents_enrich "$cwds" "$wstate"; printf '%s\n' "$winfo")"
 flags() { printf '%s\n' "$enr" | awk -F '\t' -v p="$1" '$1 == "act" && $2 == p { print $16 }'; }
 [[ "$(flags 5010)/$(flags 5020)/$(flags 5030)/$(flags 5040)/$(flags 5050)/$(flags 5060)/$(flags 5070)/$(flags 5080)/$(flags 5090)" \
     == "wait,stuck/wait,stuck/wait,stuck/wait,stuck/wait/long/long/wait,stuck/wait" ]] || fail "fixture flags: $(for p in 5010 5020 5030 5040 5050 5060 5070 5080 5090; do printf '%s=%s ' "$p" "$(flags "$p")"; done)"
@@ -231,7 +230,7 @@ pass "stale temp-orphan: only a program that lives in a temp directory (not an o
 [[ "$(nf 5010 9)/$(nf 5010 12)/$(nf 5010 13)" == "5000/claude/myapp" ]] || fail "owner columns: $(nf 5010 9)/$(nf 5010 12)/$(nf 5010 13)"
 [[ "$(nf 5010 18)/$(nf 5010 19)/$(nf 5010 20)" == "18000/[exited with code 0]/1" ]] || fail "quiet/last/marker: $(nf 5010 18)/$(nf 5010 19)/$(nf 5010 20)"
 e="$(ev 5010)"
-[[ "$e" == *"owner: claude 5000 in myapp (working)"* ]] || fail "owner evidence: $e"
+[[ "$e" == *"owner: claude 5000 in myapp"* ]] || fail "owner evidence: $e"
 [[ "$e" == *"waiting 5h10m · 0% CPU"* ]] || fail "age evidence: $e"
 [[ "$e" == *"last line: [exited with code 0] (a completion marker)"* && "$e" == *"file quiet for 5h0m"* ]] || fail "file evidence: $e"
 [[ "$(ev 5010 next)" == *"look at it: tail -5 "*"/done.output"*"stop it: agents kill 5010@Wed_Oct_14_03:50:00_2026"* ]] || fail "next steps: $(ev 5010 next)"
@@ -309,7 +308,7 @@ pwatch="$(printf '%s\n' "$precs" | awk -F '\t' '$1 == "watch" { print $2 "\t" $3
 [[ "$pwatch" == "5500"$'\t'"$W/lock"$'\t'"exists"$'\n'"5510"$'\t'"$W/lock"$'\t'"read" ]] || fail "watch modes: $pwatch"
 pinfo="$(_agents_watch_info "$pwatch")"
 [[ "$(printf '%s\n' "$pinfo" | awk -F '\t' '$2 == 5500 { print $5 "/" $6 }')" == "-/exists" ]] || fail "an exists-only loop's file was read: $pinfo"
-pneeds="$( { printf '%s\n' "$precs" | agents_enrich "" "" "$(printf '5500\tquiet\n5510\tquiet')"; printf '%s\n' "$pinfo"; } | agents_assess)"
+pneeds="$( { printf '%s\n' "$precs" | agents_enrich "" "$(printf '5500\tquiet\n5510\tquiet')"; printf '%s\n' "$pinfo"; } | agents_assess)"
 pv() { printf '%s\n' "$pneeds" | awk -F '\t' -v p="$1" '$1 == "need" && $2 == p { print $4, $5, $6, $7, $8 }'; }
 [[ "$(pv 5500)" == "stuck check medium exists-only 0" ]] || fail "an exists-only stuck loop: $(pv 5500)"
 [[ "$(printf '%s\n' "$pneeds" | awk -F '\t' '$1 == "evid" && $2 == 5500 && $3 == "auto" { print $4 }')" == *"only tests whether its file exists"* ]] \
@@ -446,7 +445,7 @@ why() { ( agents_collect() { printf '%s\n' "$enr"; }; agents_main why "$@" ); }
 out="$(why 5010@Wed_Oct_14_03:50:00_2026)"
 [[ "$out" == "stuck polling loop · pid 5010@Wed_Oct_14_03:50:00_2026"$'\n'"  until tail -1 \$F | grep -qE \"^(ok|FAIL)\"; do sleep 5; done"* ]] || fail "why header: $out"
 [[ "$out" == *$'\n'"verdict: safe to stop — what it waits for already finished ([exited with code 0], 5h0m ago)"$'\n'"confidence: high"$'\n'* ]] || fail "why verdict: $out"
-[[ "$out" == *$'\n'"evidence:"$'\n'"  owner: claude 5000 in myapp (working)"$'\n'* ]] || fail "why evidence: $out"
+[[ "$out" == *$'\n'"evidence:"$'\n'"  owner: claude 5000 in myapp"$'\n'* ]] || fail "why evidence: $out"
 [[ "$out" == *$'\n'"next:"$'\n'*"  stop it: agents kill 5010@Wed_Oct_14_03:50:00_2026"$'\n'"  auto-reap (AGENTS_AUTO_REAP=1) would stop this on its own" ]] || fail "why next: $out"
 [[ "$(why 6100)" == "stale process (its session ended) · pid 6100@"*"verdict: check first"* ]] || fail "why by pid: $(why 6100)"
 rc=0; why 5010@Mon_Jan_01_00:00:00_2024 >/dev/null 2>&1 || rc=$?; [[ $rc -eq 1 ]] || fail "why ignored a changed start time (rc $rc)"
@@ -519,7 +518,7 @@ sub="$(printf '%s\n' "$menu" | awk '/stuck 5h10m · safe to stop/ { on = 1; next
 sub="${sub#*$'\n'}"
 [[ "$sub" == "--Jump to session | bash=\""*"\" terminal=false param1=jump param2=--notify param3=$T5010 sfimage=arrow.up.forward.app"$'\n'"--safe to stop — what it waits for already finished ([exited with code 0], 5h0m ago) | $VIEW param3=why param4=$T5010 sfimage=checkmark.circle symbolize=false"$'\n'* ]] \
     || fail "Jump to session, then the verdict, first in the submenu: $sub"
-[[ "$sub" == *$'\n'"--owner: claude 5000 in myapp (working) | symbolize=false"$'\n'* && "$sub" == *$'\n'"--last line: [exited with code 0] (a completion marker) | symbolize=false"$'\n'* ]] \
+[[ "$sub" == *$'\n'"--owner: claude 5000 in myapp | symbolize=false"$'\n'* && "$sub" == *$'\n'"--last line: [exited with code 0] (a completion marker) | symbolize=false"$'\n'* ]] \
     || fail "evidence in the submenu: $sub"
 [[ "$sub" == *$'\n'"--auto-reap (AGENTS_AUTO_REAP=1) would stop this on its own | symbolize=false"$'\n'"-----"$'\n'* ]] || fail "auto note, then a separator: $sub"
 [[ "$sub" == *$'\n'"--Stop command… | bash=\""*"\" terminal=false refresh=true param1=kill param2=--confirm-gui param3=--notify param4=$T5010 sfimage=xmark.octagon"$'\n'* ]] \

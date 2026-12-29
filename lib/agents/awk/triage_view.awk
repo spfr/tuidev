@@ -145,7 +145,6 @@ BEGIN {
     W = ENVIRON["W"] + 0; L = W > 80 ? 80 : W; narrow = W < 72
 }
 $1 == "triage" { state[$2] = $3; ag[$2] = $4; lb[$2] = $5; next }
-$1 == "herdr" && $4 != "-" { ti[$2] = $4; next }
 $1 == "need" { if ($4 == "stuck" || $4 == "long" || $4 == "dup") if ($9 != "-") needs[++nn] = $0; next }
 $1 == "act" && NF >= 14 { cmd[$2] = $14; if ($17 + 0 > 1) dup[$2] = $17; next }
 $1 == "agent" && NF >= 14 && $3 != "daemon" {

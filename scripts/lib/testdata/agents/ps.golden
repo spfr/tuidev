@@ -1,6 +1,6 @@
 AGENTS (6) + codex daemon
   PID     KIND    STATUS       AGE   CPU%    MEM KIDS  PORTS       PROJECT                CWD
-  90419   claude  working    1h42m  102.4   1.0G    4  41234,41235 app                    ~/work/app
+  90419   claude  -          1h42m  102.4   1.0G    4  41234,41235 app                    ~/work/app
       mcp: 1 server · 2 procs · 200M (chrome-devtools)
       26603   keepawake · caffeinate -i -t 300 · 0% · 1M
       22443   other · /tmp/go-build1/b001/web.test -test.count=1 · 102% · 180M

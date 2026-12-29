@@ -2,8 +2,7 @@
 # lib/agents/tsv.sh — `agents tsv`, what the SwiftBar plugin
 # (configs/swiftbar/agents.10s.sh) reads every refresh.
 #
-# Uses: config.sh, util.sh (_agents_bg), snapshot.sh (agents_collect,
-#   _agents_herdr_health), hcphone.sh (_agents_hc_phone_rows),
+# Uses: config.sh, util.sh (_agents_bg), snapshot.sh (agents_collect),
 #   assess.sh (_agents_with_needs), system.sh, awake.sh, lid.sh, history.sh
 #   (_agents_hist_line), report.sh (_agents_insight_line,
 #   _agents_tokens_line), mcp.sh (_agents_mcp_load, agents_mcp_tsv), cool.sh
@@ -18,7 +17,7 @@
 # (glyph KIND GLYPH: the mark of each kind of session, from glyph.sh's table;
 # none while AGENTS_GLYPHS=off), agents_assess's need/evid rows (so the menu knows an item's verdict when it meets the item),
 # each session's triage row, the records (agent, stale, hog, top,
-# total, act, herdr, ident, watched, job), then:
+# total, act, ident, watched, job), then:
 #   mcpcfg cli scope name source project  each configured MCP server, while
 #     one runs (agents_mcp_tsv: who configured it, for the menu)
 #   sys  cpu_pct load1 cores mem_free_pct mem_pressure battery_pct battery_state
@@ -26,8 +25,6 @@
 #   hist state today_cpu_s top_job top_job_cpu_s  (_agents_hist_line)
 #   insight view text  today's top insight, while current (_agents_insight_line)
 #   tokens total cache_pct  today's tokens and cache hit %, from tokens.today
-#   hc state gui mirrors  herdr-core's phone status: down, headless or up
-#     (_agents_hc_phone_rows; nothing without herdr-core)
 #   waitsum blocked_s fresh_s parked_s  today's waits by class (triage.sh)
 #   limit name window pct resets cli age  each CLI limit window not reset yet
 #     (limits.tsv: _agents_limits_lines), each followed by its
@@ -56,13 +53,12 @@
 #     tuidev, whether SwiftBar starts at login, and what is not working
 #     (doctor.sh: _agents_health_rows)
 #   conf KEY VALUE  for each setting the menu shows or follows ("-" = empty)
-# Built for the menu bar, every few seconds: Herdr is read from its cache
-# (never waited on), the keep-awake state is read once, and the machine's
-# state is read while the processes are collected (_agents_tsv_machine), and
-# the MCP inventory's cache is read once, for the classify pass and the
-# mcpcfg rows. Each refresh also feeds the run ledger (agents_collect with
-# _AGENTS_FEED, runs.sh), so commands shorter than the minute between
-# samples are recorded too.
+# Built for the menu bar, every few seconds: the keep-awake state is read
+# once, the machine's state is read while the processes are collected
+# (_agents_tsv_machine), and the MCP inventory's cache is read once, for the
+# classify pass and the mcpcfg rows. Each refresh also feeds the run ledger
+# (agents_collect with _AGENTS_FEED, runs.sh), so commands shorter than the
+# minute between samples are recorded too.
 agents_tsv() {
     local recs state pid="-" mode="off" until=0 sys thermal power lid cool swap key val cores mach _AGENTS_MCP_HAVE=1
     # One clock for the whole refresh: every _agents_now under it reads this.
@@ -73,7 +69,7 @@ agents_tsv() {
     _agents_glyphs_tsv           # and marks each kind of session
     _agents_awake_prime
     _agents_mcp_load
-    if ! recs="$(AGENTS_HERDR_MODE=async _AGENTS_FEED=1 agents_collect)"; then
+    if ! recs="$(_AGENTS_FEED=1 agents_collect)"; then
         _agents_bg_wait mach 6 || true
         return 1
     fi
@@ -98,15 +94,6 @@ agents_tsv() {
     _agents_mem_tsv_row
     _agents_mem_mute_rows
     [[ -z "$swap" ]] || printf '%s\n' "$swap"
-    # Herdr: "hhealth server stale" and "hhealth outdated NAME…" while
-    # Herdr's server or integrations need an update (an hourly check, never
-    # waited on: _agents_herdr_health). Each session's Herdr pane and task
-    # title came with the records ("herdr PID PANE TITLE", agents_enrich), and
-    # so did each agent row's join key ("ident PID PANE SESSION REXSESSION REXBLOCK").
-    _agents_herdr_health
-    # "hc STATE GUI MIRRORS": herdr-core's phone status (hcphone.sh), from a
-    # cache a background check rewrites; nothing without herdr-core.
-    _agents_hc_phone_rows
     # "release INSTALLED LATEST" while a newer tuidev is out (release.sh).
     _agents_release_row
     # "health version X.Y.Z LOGIN", then a "health problem NAME TEXT" for

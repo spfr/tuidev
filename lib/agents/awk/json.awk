@@ -31,7 +31,7 @@ function jobs_json(   i, j, b, t, out, ss, k, m, r) {
 function ports(s,   n, a, i, o) { if (s == "-") return "[]"; n = split(s, a, ","); o = ""; for (i = 1; i <= n; i++) o = o (i > 1 ? "," : "") (a[i] + 0); return "[" o "]" }
 function obj(r,   f) {
     split(r, f, "\t")
-    return sprintf("{\"pid\":%d,\"kind\":%s,\"age_s\":%d,\"cpu\":%s,\"avg_cpu\":%s,\"rss_kib\":%d,\"children\":%d,\"start\":%s,\"start_epoch\":%d,\"ports\":%s,\"user\":%s,\"herdr\":%s,\"cwd\":%s,\"project\":%s,\"command\":%s",
+    return sprintf("{\"pid\":%d,\"kind\":%s,\"age_s\":%d,\"cpu\":%s,\"avg_cpu\":%s,\"rss_kib\":%d,\"children\":%d,\"start\":%s,\"start_epoch\":%d,\"ports\":%s,\"user\":%s,\"status\":%s,\"cwd\":%s,\"project\":%s,\"command\":%s",
         f[2], js(f[3]), f[4], f[5] + 0, f[6] + 0, f[7], f[8], js(f[9]), ENVIRON["NOW"] - f[4], ports(f[10]), js(f[11]), (f[1] == "hog" ? "null" : opt(f[12])), opt(f[13]), opt(f[15]), js(f[14])) (f[1] == "stale" ? vfields(f[2]) : f[1] == "hog" ? hfields(f[12]) : "") "}"
 }
 # hfields(s) — ",agent_pid:…,quiet:…" for a hog, from its 12th field
@@ -101,7 +101,7 @@ $1 == "evid" {
 }
 $1 == "total" { total = $5; next }
 $1 == "triage" { tri[$2] = sprintf("{\"state\":%s,\"age_s\":%s,\"label\":%s}", js($3), num($4), js($5)); next }
-$1 == "ident" && NF >= 4 { ipane[$2] = $3; isid[$2] = $4; irs[$2] = (NF >= 6) ? $5 : "-"; irb[$2] = (NF >= 6) ? $6 : "-"; next }   # agents_enrich's join key
+$1 == "ident" && NF >= 4 { isid[$2] = $4; irs[$2] = (NF >= 6) ? $5 : "-"; irb[$2] = (NF >= 6) ? $6 : "-"; next }   # agents_enrich's join key
 $1 == "act" { x[++nx] = $0; next }
 $1 == "agent" && NF >= 14 { ag[++na] = $0; next }
 $1 == "desk" && NF >= 11 { dk[++ndk] = $0; next }
@@ -122,7 +122,7 @@ END {
     for (i = 1; i <= na; i++) {
         split(ag[i], f, "\t"); s = obj(ag[i])
         o["agent"] = o["agent"] (i > 1 ? "," : "") substr(s, 1, length(s) - 1) ",\"activity\":" activity(f[2], f[5], f[7]) ",\"job\":\"agent\"" \
-            ",\"herdr_pane\":" opt(ipane[f[2]]) ",\"session_id\":" opt(isid[f[2]]) ",\"rex_session\":" opt(irs[f[2]]) ",\"rex_block\":" opt(irb[f[2]]) ((f[2] in tri) ? ",\"triage\":" tri[f[2]] : "") "}"
+            ",\"session_id\":" opt(isid[f[2]]) ",\"rex_session\":" opt(irs[f[2]]) ",\"rex_block\":" opt(irb[f[2]]) ((f[2] in tri) ? ",\"triage\":" tri[f[2]] : "") "}"
     }
     # Lists are joined, not passed through %s: mawk caps one sprintf/printf at 8 KiB.
     print "{\"schema_version\":1,\"agents\":[" o["agent"] "],\"desktop\":[" desk_json() "],\"stale\":[" o["stale"] "],\"hogs\":[" o["hog"] "],\"top\":[" o["top"] "],\"jobs\":[" jobs_json() "],\"system\":" sys ",\"awake\":" aw ",\"lid\":" ENVIRON["LID"] \

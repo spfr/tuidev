@@ -213,15 +213,12 @@ has cand 4300 || fail "orphaned http.server not a dev-server candidate"
 ! has cand 4200 || fail "an /Applications service treated as a dev server"
 ! has cand 4400 || fail "a Homebrew-packaged daemon (podman gvproxy) treated as a dev server"
 cwds="$(printf '%s\t%s\n' 4100 "$HOME/work/app" 4300 / 90419 "$HOME/work/app")"
-herdr="$(printf '%s\t%s\t%s\n' claude working "$HOME/work/app")"
-enriched="$(printf '%s\n' "$records" | agents_enrich "$cwds" "$herdr")"
+enriched="$(printf '%s\n' "$records" | agents_enrich "$cwds")"
 efield() { printf '%s\n' "$enriched" | awk -F '\t' -v t="$1" -v p="$2" -v c="$3" '$1 == t && $2 == p { print $c }'; }
 [[ "$(efield stale 4100 3)" == server ]]   || fail "dev server under \$HOME not confirmed stale"
 [[ -z "$(efield stale 4300 3)" ]]          || fail "a listener with cwd / flagged as a dev server"
 [[ -z "$(printf '%s\n' "$enriched" | awk -F '\t' '$1 == "cand"')" ]] || fail "unconfirmed candidates leak out"
-[[ "$(efield agent 90419 12)" == working ]] || fail "Herdr status not matched by kind and cwd"
-[[ "$(efield agent 84091 12)" == - ]]       || fail "Herdr status attached to the wrong session"
-pass "orphaned dev servers are stale only with a cwd under \$HOME; Herdr status matches by cwd"
+pass "orphaned dev servers are stale only with a cwd under \$HOME"
 
 # The listener plan: the processes whose ports no record can show (apps,
 # system services, other users' processes) are named for the next lsof to
@@ -267,72 +264,10 @@ plan="$(printf '%s\n' "$fixture" | AGENTS_LISTEN_PLAN=1 AGENTS_LISTEN_SKIP="4100
 ) || exit 1
 pass "listener plan: lsof leaves out what no record shows, asks again about a pid that may matter now"
 
-# Herdr: each session is the agent in its own pane (HERDR_PANE_ID), so two in
-# one directory get their own status and title; by directory only when the
-# pair is unique; never the pane another session claimed.
-hrec() { printf 'agent\t%s\t%s\t60\t1.0\t1.0\t1000\t0\tWed_Oct_14_07:31:08_2026\t-\tme\t-\t-\t%s\n' "$1" "$2" "$2"; }
-hrecs="$(hrec 501 claude; hrec 502 claude; hrec 503 codex)"
-hcwds=$'501\t/w/app\n502\t/w/app\n503\t/w/app'
-hlist=$'claude\tworking\t/w/app\tw1:p1\tFix the login\nclaude\tdone\t/w/app\tw2:p1\tWrite \033[1mdocs\033[0m\ncodex\tidle\t/w/app\tw3:p1\tcodex'
-henr() { printf '%s\n' "$hrecs" | agents_enrich "$hcwds" "$hlist" "" "$1"; }
-hf() { printf '%s\n' "$2" | awk -F '\t' -v t="$1" -v p="$3" -v c="$4" '$1 == t && $2 == p { print $c }'; }
-out="$(henr $'501\tw2:p1\n502\tw1:p1')"
-[[ "$(hf agent "$out" 501 12)/$(hf agent "$out" 502 12)/$(hf agent "$out" 503 12)" == done/working/idle ]] \
-    || fail "Herdr status by pane: $(printf '%s\n' "$out" | cut -f1-3,12)"
-[[ "$(printf '%s\n' "$out" | grep '^herdr')" == $'herdr\t501\tw2:p1\tWrite [1mdocs[0m\nherdr\t502\tw1:p1\tFix the login\nherdr\t503\tw3:p1\t-' ]] \
-    || fail "herdr records (pane, printable title, '-' for the agent's own name): $(printf '%s\n' "$out" | grep '^herdr' | cat -v)"
-[[ "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "agent" { printf "%s ", $2 }')" == "502 501 503 " ]] || fail "agent order after Herdr status: working first"
-out="$(henr "")"
-[[ "$(hf agent "$out" 501 12)/$(hf agent "$out" 502 12)/$(hf agent "$out" 503 12)" == -/-/idle ]] \
-    || fail "two claude sessions in one directory and no panes: a guess: $(printf '%s\n' "$out" | cut -f1-3,12)"
-[[ -z "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "herdr" && $2 != 503')" ]] || fail "herdr records for unmatched sessions"
-hrecs="$(hrec 501 claude)"
-[[ "$(hf agent "$(henr "")" 501 12)" == - ]] || fail "one session, two Herdr agents in its directory: a guess"
-[[ "$(hf agent "$(henr $'501\tw9:p9')" 501 12)" == - ]] || fail "a pane Herdr no longer lists fell back to the directory"
-hrecs="$(hrec 501 claude; hrec 502 claude)"
-hlist=$'claude\tworking\t/w/app\tw1:p1\tFix the login'
-out="$(henr $'501\tw1:p1')"
-[[ "$(hf agent "$out" 501 12)/$(hf agent "$out" 502 12)" == working/- ]] || fail "a pane claimed by one session went to another: $(printf '%s\n' "$out" | cut -f1-3,12)"
-pass "Herdr: status and task title by the session's own pane; by directory only when unique and unclaimed"
-
-# Kind-aware panes: a second CLI in a session's pane (a codex run from the
-# shell claude's pane holds) never takes the status of the agent Herdr sees
-# there, whichever row comes first; two of Herdr's kind in one pane leave it
-# unmatched; with no kind from Herdr, the pane's only row is it; Herdr's
-# names for Cursor's and Antigravity's CLIs count as ours.
-hrecs="$(hrec 501 codex; hrec 502 claude)"
-hlist=$'claude\tblocked\t/w/app\tw1:p1\tFix the login'
-out="$(henr $'501\tw1:p1\n502\tw1:p1')"
-[[ "$(hf agent "$out" 501 12)/$(hf agent "$out" 502 12)" == -/blocked ]] \
-    || fail "a codex sharing claude's pane took its status: $(printf '%s\n' "$out" | cut -f1-3,12)"
-[[ "$(printf '%s\n' "$out" | grep '^herdr')" == $'herdr\t501\tw1:p1\t-\nherdr\t502\tw1:p1\tFix the login' ]] \
-    || fail "the pane's title went to the other CLI: $(printf '%s\n' "$out" | grep '^herdr')"
-hrecs="$(hrec 502 claude)"; hlist=$'codex\tworking\t/w/app\tw1:p1\tcodex'
-[[ "$(hf agent "$(henr $'502\tw1:p1')" 502 12)" == - ]] || fail "a claude took the status of the codex Herdr sees in its pane"
-hrecs="$(hrec 501 claude; hrec 502 claude)"; hlist=$'claude\tworking\t/w/app\tw1:p1\tx'
-out="$(henr $'501\tw1:p1\n502\tw1:p1')"
-[[ "$(hf agent "$out" 501 12)/$(hf agent "$out" 502 12)" == -/- ]] || fail "two claudes in one pane: a guess: $(printf '%s\n' "$out" | cut -f1-3,12)"
-hrecs="$(hrec 502 claude)"; hlist=$'-\tidle\t/w/app\tw1:p1\tx'
-[[ "$(hf agent "$(henr $'502\tw1:p1')" 502 12)" == idle ]] || fail "no kind from Herdr: the pane's only session not matched"
-hrecs="$(hrec 503 cursor-agent; hrec 504 agy)"; hlist=$'Cursor\tworking\t/w/app\tw3:p1\tx\nantigravity\tdone\t/w/app\tw4:p1\tx'
-out="$(henr $'503\tw3:p1\n504\tw4:p1')"
-[[ "$(hf agent "$out" 503 12)/$(hf agent "$out" 504 12)" == working/done ]] || fail "Herdr's names for Cursor and Antigravity: $(printf '%s\n' "$out" | cut -f1-3,12)"
-# A kind Herdr names that agents doesn't know, or a kind of your own
-# (AGENTS_NAMES): the pane's only row, as before kinds were compared; not
-# when the pane holds two rows.
-hrecs="$(hrec 505 claude-dev)"; hlist=$'Claude Code\tblocked\t/w/app\tw5:p1\tx'
-[[ "$(hf agent "$(henr $'505\tw5:p1')" 505 12)" == blocked ]] || fail "a kind of your own: the pane's only session not matched"
-hrecs="$(hrec 506 claude)"; hlist=$'Letta\tworking\t/w/app\tw6:p1\tx'
-[[ "$(hf agent "$(henr $'506\tw6:p1')" 506 12)" == working ]] || fail "a kind agents doesn't know: the pane's only session not matched"
-hrecs="$(hrec 505 claude-dev; hrec 506 codex)"; hlist=$'Letta\tworking\t/w/app\tw5:p1\tx'
-out="$(henr $'505\tw5:p1\n506\tw5:p1')"
-[[ "$(hf agent "$out" 505 12)/$(hf agent "$out" 506 12)" == -/- ]] || fail "an unknown kind in a pane of two: a guess: $(printf '%s\n' "$out" | cut -f1-3,12)"
-pass "Herdr by pane is kind-aware: another CLI in the pane never takes the status; two of a kind match neither; an unknown or custom kind falls back to the pane's only row"
-
-# The join key: one "ident PID PANE SESSION" per agent row. The session is
-# Claude Code's own record (sessions/PID.json, only for the process that
-# started at its procStart), else the one Herdr reports, else a --resume or
-# resume UUID on the command line; never the daemon's, never an unsafe id.
+# The join key: one "ident PID - SESSION REXSESSION REXBLOCK" per agent row.
+# The session is Claude Code's own record (sessions/PID.json, only for the
+# process that started at its procStart), else a --resume or resume UUID on
+# the command line; never the daemon's, never an unsafe id.
 ccd="$tmp/ccdir"; mkdir -p "$ccd/sessions"
 irec() { printf 'agent\t%s\t%s\t%s\t1.0\t1.0\t1000\t0\ts\t-\tme\t-\t-\t%s\n' "$@"; }
 cc_rec() { printf '{"pid":%s,"sessionId":"%s","cwd":"/w","procStart":"Fri Oct 16 18:13:16 2026","status":"busy"}\n' "$1" "$2" > "$ccd/sessions/$1.json"; }
@@ -343,21 +278,20 @@ irecs="$(irec 601 claude 60 claude; irec 602 claude 3600 'claude --resume bbbbbb
     irec 603 codex 60 'node /x/@openai/codex/bin/codex resume cccccccc-3333-4333-8333-000000000603'
     irec 604 codex 60 'codex resume dddddddd-4444-4444-8444-000000000604'; irec 605 claude 60 'claude -r my-name'
     irec 606 daemon 60 'codex app-server --resume eeeeeeee-5555-4555-8555-000000000606'; irec 607 codex 60 codex)"
-ilist=$'codex\tworking\t/w\tw3:p1\tx\tcodex-thread-603\ncodex\tidle\t/w\tw7:p1\tx\tbad id'
 # procStart is UTC: Fri Oct 16 18:13:16 2026 is 1792174396, so 601, 60s
 # old at 1792174456, is the process that wrote its record; 602 is not.
-out="$(printf '%s\n' "$irecs" | AGENTS_TESTING=1 AGENTS_NOW=1792174456 CLAUDE_CONFIG_DIR="$ccd" agents_enrich "" "$ilist" "" $'603\tw3:p1\n607\tw7:p1' \
+out="$(printf '%s\n' "$irecs" | AGENTS_TESTING=1 AGENTS_NOW=1792174456 CLAUDE_CONFIG_DIR="$ccd" agents_enrich "" "" \
     $'601\tsession:0a1-b2\tblock:0c3-d4\tunix:///h/rex.sock\n604\tsession:0a1-b2\t-\t-\n605\tsession:x;y\tblock:0c3\t-')"
 # A Rex terminal's session and block (RPANES) follow: never an unsafe id.
 [[ "$(printf '%s\n' "$out" | grep '^ident' | sort)" == "$(printf 'ident\t%s\t%s\t%s\t%s\t%s\n' \
-        601 - aaaaaaaa-1111-4111-8111-000000000601 session:0a1-b2 block:0c3-d4 602 - bbbbbbbb-2222-4222-8222-000000000602 - - 603 w3:p1 codex-thread-603 - - \
-        604 - dddddddd-4444-4444-8444-000000000604 session:0a1-b2 - 605 - - - - 606 - - - - 607 w7:p1 - - -)" ]] \
+        601 - aaaaaaaa-1111-4111-8111-000000000601 session:0a1-b2 block:0c3-d4 602 - bbbbbbbb-2222-4222-8222-000000000602 - - 603 - cccccccc-3333-4333-8333-000000000603 - - \
+        604 - dddddddd-4444-4444-8444-000000000604 session:0a1-b2 - 605 - - - - 606 - - - - 607 - - - -)" ]] \
     || fail "ident records: $(printf '%s\n' "$out" | grep '^ident')"
 [[ "$(printf '%s\n' "$out" | awk -F '\t' '$1 == "agent"' | wc -l | tr -d ' ')" == 7 ]] || fail "ident changed the agent rows"
 if command -v jq >/dev/null 2>&1; then
     j="$(printf '%s\n' "$out" | agents_json)"
-    [[ "$(printf '%s' "$j" | jq -r '[.agents[] | select(.pid == 603 or .pid == 605) | "\(.pid) \(.herdr_pane) \(.session_id)"] | join(",")')" == "603 w3:p1 codex-thread-603,605 null null" ]] \
-        || fail "json herdr_pane and session_id: $(printf '%s' "$j" | jq -c '[.agents[] | {pid, herdr_pane, session_id}]')"
+    [[ "$(printf '%s' "$j" | jq -r '[.agents[] | select(.pid == 603 or .pid == 605) | "\(.pid) \(.session_id)"] | join(",")')" == "603 cccccccc-3333-4333-8333-000000000603,605 null" ]] \
+        || fail "json session_id: $(printf '%s' "$j" | jq -c '[.agents[] | {pid, session_id}]')"
     [[ "$(printf '%s' "$j" | jq -r '[.agents[] | select(.pid == 601 or .pid == 604 or .pid == 605) | "\(.pid) \(.rex_session) \(.rex_block)"] | join(",")')" == "601 session:0a1-b2 block:0c3-d4,604 session:0a1-b2 null,605 null null" ]] \
         || fail "json rex_session and rex_block: $(printf '%s' "$j" | jq -c '[.agents[] | {pid, rex_session, rex_block}]')"
 fi
@@ -366,7 +300,7 @@ fi
 rx="$(printf '%s\n' '701 claude --x REX_SESSION=session:fake TERM=x REX_SESSION=session:0a1-b2 REX_BLOCK=block:0c3-d4 REX_SERVER=unix:///h/Application%20Support/rex.sock REX_BIN_DIR=/h/Rex Server.app/x' \
     '702 codex HOME=/h' '703 claude REX_SESSION=session:0a1-b2 REX_BLOCK=bad;id REX_SERVER=not_a_url' 'x y' | _agents_rex_env_parse all)"
 [[ "$rx" == $'701\tsession:0a1-b2\tblock:0c3-d4\tunix:///h/Application%20Support/rex.sock\n702\t-\t-\t-\n703\tsession:0a1-b2\t-\t-' ]] || fail "_agents_rex_env_parse: $rx"
-pass "join key: ident PID PANE SESSION REXSESSION REXBLOCK per agent row (Claude Code's record, Herdr's, a resume on the command line; Rex's ids from the environment); herdr_pane, session_id, rex_session and rex_block in json"
+pass "join key: ident PID - SESSION REXSESSION REXBLOCK per agent row (Claude Code's record, a resume on the command line; Rex's ids from the environment); session_id, rex_session and rex_block in json"
 
 # A record whose procStart is missing or doesn't parse can't say it is this
 # process's: a reused pid would take a dead session's id.
@@ -382,59 +316,11 @@ irecs="$(irec 608 claude 60 claude; irec 609 claude 60 claude; irec 610 claude 6
     irec 613 claude 60 "claude --model x --resume=${u6}13"; irec 614 claude 60 "claude -r ${u6}14 --model x"
     irec 615 codex 60 "node /x/@openai/codex/bin/codex.js resume ${u6}15"; irec 616 claude 60 "claude -p fix-it-r ${u6}16"
     irec 617 claude 60 "claude --session-id ${u6}17"; irec 618 codex 60 "/opt/codex/codex resume --last ${u6}18")"
-out="$(printf '%s\n' "$irecs" | AGENTS_TESTING=1 AGENTS_NOW=1792174456 CLAUDE_CONFIG_DIR="$ccd" agents_enrich "" "" "" "")"
+out="$(printf '%s\n' "$irecs" | AGENTS_TESTING=1 AGENTS_NOW=1792174456 CLAUDE_CONFIG_DIR="$ccd" agents_enrich "" "")"
 [[ "$(printf '%s\n' "$out" | grep '^ident' | sort)" == "$(printf 'ident\t%s\t-\t%s\t-\t-\n' 608 - 609 - 610 - 611 - 612 - \
         613 "${u6}13" 614 "${u6}14" 615 "${u6}15" 616 - 617 "${u6}17" 618 -)" ]] \
     || fail "ident: an unverifiable record or a resume in a prompt: $(printf '%s\n' "$out" | grep '^ident')"
 pass "join key: a record without a procStart that parses is not trusted; a resume id only from its option or codex's subcommand"
-
-# Herdr's answer: its agent's session id is the sixth column (agent_session,
-# an object in Herdr's API, read as a plain string too), the number of its last
-# state change the seventh.
-if command -v jq >/dev/null 2>&1; then
-    # shellcheck disable=SC2329  # the stub herdr _agents_herdr_query runs
-    # shellcheck disable=SC2317,SC2329  # stub herdr, called by the query
-    hq_out="$( herdr() { printf '%s\n' '{"result":{"agents":[{"agent":"claude","agent_status":"idle","cwd":"/w","pane_id":"w1:p1","terminal_title_stripped":"T","agent_session":{"value":"s-1"},"state_change_seq":42},{"agent":"codex","pane_id":"w2:p1","agent_session":"s-2"},{"agent":"pi"}]}}'; }
-        _agents_herdr_query )"
-    [[ "$hq_out" == $'claude\tidle\t/w\tw1:p1\tT\ts-1\t42\ncodex\t-\t-\tw2:p1\t-\ts-2\t-\npi\t-\t-\t-\t-\t-\t-' ]] || fail "Herdr query columns: $(printf "%s" "$hq_out" | cat -vet)"
-    pass "Herdr's query: kind, status, cwd, pane, title and the agent's session id"
-else
-    echo "SKIP: no jq: the Herdr query test not run"
-fi
-
-# HERDR_PANE_ID from a process's environment (one ps -E, or /proc on Linux).
-[[ "$(printf '%s\n' "  42 /usr/bin/claude --x HERDR_PANE_ID=fake HOME=/h HERDR_PANE_ID=w1R:p1 TERM=x" "43 claude" "44 node HERDR_PANE_ID=bad\$id" | _agents_pane_env_parse)" == $'42\tw1R:p1' ]] \
-    || fail "pane id parse: $(printf '%s\n' "  42 claude HERDR_PANE_ID=w1R:p1" | _agents_pane_env_parse)"
-# Asked only for the sessions running in Herdr, and only when Herdr lists agents.
-hp_recs=$'agent\t501\tclaude\nwhere\t501\therdr\t-\nwhere\t502\ttmux\tw:1.0\nwhere\t503\therdr\tGhostty'
-# shellcheck disable=SC2317,SC2329  # replaces the real lookup, called by _agents_herdr_panes
-hp_ask() { ( _agents_pane_env() { echo "asked: $*"; }; _agents_herdr_panes "$@" ); }
-[[ "$(hp_ask $'claude\tworking\t/w' "$hp_recs")" == "asked: 501 503" ]] || fail "_agents_herdr_panes asks about the wrong sessions"
-[[ -z "$(hp_ask "" "$hp_recs")" ]] || fail "_agents_herdr_panes asked with no Herdr agents"
-[[ -z "$(AGENTS_TESTING=1 _agents_pane_env $$)" ]] || fail "_agents_pane_env read this machine's processes under AGENTS_TESTING"
-if ps -o pid= -p $$ >/dev/null 2>&1; then
-    HERDR_PANE_ID=wT:p9 bash -c 'sleep 30; :' &
-    hp=$!
-    sleep 0.3
-    got="$(_agents_pane_env "$hp" 1)"
-    # Kept per PID@START: a known token is answered from the cache, a token
-    # for another start (a reused pid) is asked about again.
-    if [[ ! -r /proc/self/environ ]]; then
-        ( AGENTS_RUN_DIR="$tmp/panes"; mkdir -p "$AGENTS_RUN_DIR"
-          hs="$(_agents_start "$hp")"
-          [[ "$(_AGENTS_PANE_TOKENS=" $hp@$hs" _agents_pane_env "$hp" 1)" == "$hp"$'\t'"wT:p9" ]] || fail "pane id with a token"
-          [[ "$(<"$AGENTS_RUN_DIR/pane.env")" == "$hp@$hs"$'\t'"wT:p9" ]] || fail "pane cache: $(<"$AGENTS_RUN_DIR/pane.env")"
-          printf '%s\t%s\n%s\t-\n' "$hp@$hs" wT:p7 "1@x" > "$AGENTS_RUN_DIR/pane.env"
-          [[ "$(_AGENTS_PANE_TOKENS="1@x $hp@$hs" _agents_pane_env 1 "$hp")" == "$hp"$'\t'"wT:p7" ]] || fail "the pane cache was not used"
-          [[ "$(_AGENTS_PANE_TOKENS=" $hp@Mon_Jan__1_00:00:00_2024" _agents_pane_env "$hp")" == "$hp"$'\t'"wT:p9" ]] \
-              || fail "a cached pane served for another start" ) || exit 1
-    fi
-    kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null || true
-    [[ "$got" == "$hp"$'\t'"wT:p9" ]] || fail "pane id of a live process: '$got'"
-    pass "HERDR_PANE_ID is read from a process's environment, for the processes asked about only; kept per PID@START"
-else
-    echo "SKIP: ps unavailable here (sandbox?): the live pane-id test not run"
-fi
 
 # Hogs: lifetime average (Messages, any owner), current CPU outside agent
 # trees; never a busy test inside an agent tree, never this process.
@@ -581,7 +467,7 @@ sfield() { printf '%s\n' "$sup_recs" | awk -F '\t' -v t="$1" -v p="$2" '$1 == t 
 dev_snap="$sup_fixture"$'\n'"  600     1   501 me    0.0   3000  0:00.10 05:00:00 Wed Oct 14 04:00:00 2026     zsh -c npm run dev"
 dev_snap+=$'\n'"  601   600   501 me    0.0  90000  0:05.00 05:00:00 Wed Oct 14 04:00:00 2026     node /Users/NAME/proj/node_modules/.bin/vite"
 dev_recs="$(printf '%s\n' "$dev_snap" | AGENTS_SELF=9999 agents_classify "$sup_listen"$'\n601 5174' "" \
-    | agents_enrich "$(printf '600\t%s/proj\n' "$HOME")" "")"
+    | agents_enrich "$(printf '600\t%s/proj\n' "$HOME")")"
 [[ "$(printf '%s\n' "$dev_recs" | awk -F '\t' '$1 == "stale" && $2 == 600 { print $3 "/" $10 }')" == server/5174 ]] \
     || fail "orphaned npm run dev (vite child on 5174) not stale"
 pass "tmux/screen/shell/agent hosts are never stale; an orphaned npm run dev is"
@@ -616,11 +502,11 @@ printf '1:name=systemd:/system.slice/nginx.service\n' | _agents_cgroup_service |
 pass "launchd jobs (launchctl list) and systemd .service units are kept out of stale"
 
 # Dev servers left in $TMPDIR or a Claude scratchpad count too.
-tmp_recs="$(printf '%s\n' "$sup_recs" | agents_enrich $'400\t/private/tmp/claude-501/scratch/app' "")"
+tmp_recs="$(printf '%s\n' "$sup_recs" | agents_enrich $'400\t/private/tmp/claude-501/scratch/app')"
 [[ "$(printf '%s\n' "$tmp_recs" | awk -F '\t' '$1 == "stale" && $2 == 400 { print $3 }')" == server ]] || fail "dev server in a Claude scratchpad missed"
-tmp_recs="$(printf '%s\n' "$sup_recs" | TMPDIR=/var/folders/xx/T/ agents_enrich $'400\t/private/var/folders/xx/T/build' "")"
+tmp_recs="$(printf '%s\n' "$sup_recs" | TMPDIR=/var/folders/xx/T/ agents_enrich $'400\t/private/var/folders/xx/T/build')"
 [[ "$(printf '%s\n' "$tmp_recs" | awk -F '\t' '$1 == "stale" && $2 == 400 { print $3 }')" == server ]] || fail "dev server under \$TMPDIR missed"
-tmp_recs="$(printf '%s\n' "$sup_recs" | agents_enrich $'400\t/var/empty' "")"
+tmp_recs="$(printf '%s\n' "$sup_recs" | agents_enrich $'400\t/var/empty')"
 [[ -z "$(printf '%s\n' "$tmp_recs" | awk -F '\t' '$2 == 400 && $1 != "hog"')" ]] || fail "a listener in /var/empty flagged"
 pass "dev-server cwd scope: \$HOME, \$TMPDIR and /private/tmp/claude-UID"
 
@@ -1087,7 +973,7 @@ pass "the table: sessions counted without the daemon, project column, empty sect
 # Project names (bash and awk agree) and the needs-you ordering.
 for c in "$HOME/work/app" "$HOME/code/shop/.claude/worktrees/fix-cart" "$HOME/code/shop/.claude/worktrees/fix-cart/sub" "$HOME" "/opt/x/" -; do
     want="$(agents_project "$c")"
-    got="$(printf 'agent\t1\tclaude\t0\t0\t0\t0\t0\ts\t-\tme\t-\t%s\targs\n' "$c" | agents_enrich "" "" | cut -f15)"
+    got="$(printf 'agent\t1\tclaude\t0\t0\t0\t0\t0\ts\t-\tme\t-\t%s\targs\n' "$c" | agents_enrich "" | cut -f15)"
     [[ "$want" == "$got" ]] || fail "project name for $c: bash '$want', awk '$got'"
 done
 [[ "$(agents_project "$HOME/code/shop/.claude/worktrees/fix-cart/sub")" == shop/fix-cart ]] || fail "worktree project name"
@@ -1096,16 +982,16 @@ done
 c=$'/Users/NAME/code/ev\033[2Jil\007' w=$'/Users/NAME/re\033po/.claude/worktrees/agent-\tab1'
 [[ "$(agents_project "$c")" == "ev[2Jil" && "$(agents_project "$w")" == repo/agent-ab1 && "$(agents_project $'/x/\033')" == - ]] \
     || fail "control characters in project names: $(agents_project "$c" | od -c | head -2)"
-got="$(printf 'agent\t1\tclaude\t0\t0\t0\t0\t0\ts\t-\tme\t-\t%s\targs\n' "$c" | agents_enrich "" "" | cut -f15)"
+got="$(printf 'agent\t1\tclaude\t0\t0\t0\t0\t0\ts\t-\tme\t-\t%s\targs\n' "$c" | agents_enrich "" | cut -f15)"
 [[ "$got" == "ev[2Jil" ]] || fail "control characters in enrich's project name: $(printf '%s' "$got" | od -c | head -2)"
-got="$(printf 'act\t5\ttool\t1\t0\t0\t0\t0\ts\t-\t1\t-\t%s/x\tmake\n' "${w//$'\t'/$'\001'}" | agents_enrich "" "" | cut -f15)"
+got="$(printf 'act\t5\ttool\t1\t0\t0\t0\t0\ts\t-\t1\t-\t%s/x\tmake\n' "${w//$'\t'/$'\001'}" | agents_enrich "" | cut -f15)"
 [[ "$got" == agent-ab1 ]] || fail "control characters in an origin: $(printf '%s' "$got" | od -c | head -2)"
 order="$(printf '%s\n' \
     $'agent\t1\tdaemon\t0\t0\t0\t0\t0\ts\t-\tme\t-\t-\ta' \
     $'agent\t2\tclaude\t0\t0\t0\t0\t0\ts\t-\tme\tidle\t/p/a\ta' \
     $'agent\t3\tclaude\t0\t0\t0\t0\t0\ts\t-\tme\t-\t/p/b\ta' \
     $'agent\t4\tcodex\t0\t0\t0\t0\t0\ts\t-\tme\tworking\t/p/c\ta' \
-    $'agent\t5\tclaude\t0\t0\t0\t0\t0\ts\t-\tme\tblocked\t/p/d\ta' | agents_enrich "" "" | awk -F '\t' '$1 == "agent" { printf "%s ", $2 }')"
+    $'agent\t5\tclaude\t0\t0\t0\t0\t0\ts\t-\tme\tblocked\t/p/d\ta' | agents_enrich "" | awk -F '\t' '$1 == "agent" { printf "%s ", $2 }')"
 [[ "$order" == "5 4 2 3 1 " ]] || fail "agent order (blocked, working, idle, unknown, daemon): $order"
 pass "project names (worktrees as repo/name) agree in bash and awk; blocked sessions sort first"
 
@@ -1117,10 +1003,10 @@ if command -v jq >/dev/null 2>&1; then
     printf '%s' "$json" | jq -e '.hogs[0].command | contains("Messages")' >/dev/null || fail "json hogs"
     # A hog says where it runs: agent_pid (the session whose tree it is in,
     # null outside every one) and quiet (listed only for the memory it holds
-    # out there). Added fields: herdr stays null for a hog, whatever its
+    # out there). Added fields: status stays null for a hog, whatever its
     # 12th column carries.
-    printf '%s' "$json" | jq -e '.hogs | length == 2 and all(.agent_pid == null and .quiet == false and .herdr == null and .children == 0)' >/dev/null || fail "json hogs, two CPU hogs outside every agent tree: $(printf '%s' "$json" | jq -c .hogs)"
-    hj="$(printf '%s\n' "$hog_rows" | agents_json | jq -c '[.hogs[] | [.pid, .agent_pid, .quiet, .herdr, .rss_kib]]')"
+    printf '%s' "$json" | jq -e '.hogs | length == 2 and all(.agent_pid == null and .quiet == false and .status == null and .children == 0)' >/dev/null || fail "json hogs, two CPU hogs outside every agent tree: $(printf '%s' "$json" | jq -c .hogs)"
+    hj="$(printf '%s\n' "$hog_rows" | agents_json | jq -c '[.hogs[] | [.pid, .agent_pid, .quiet, .status, .rss_kib]]')"
     [[ "$hj" == '[[620,600,false,null,9437184],[720,null,false,null,12582912],[700,null,true,null,12582912],[701,null,false,null,9437184]]' ]] || fail "json hogs, agent_pid and quiet: $hj"
     printf '%s' "$json" | jq -e '.awake.active == false' >/dev/null || fail "json awake"
     pass "agents json is valid JSON (checked with jq)"
@@ -1188,7 +1074,7 @@ pass "a system service among the hogs: told what it is, no way to kill offered; 
 pass "agents why: memory in an agent tree is check first; held outside every one it is informational; a CPU hog there is judged by its CPU"
 
 # The plugin offers Terminate only for hogs owned by the user running it.
-mine_recs="$(printf '%s\n' "$enriched" | awk -F '\t' -v OFS='\t' -v u="$(id -un)" '$11 == "me" { $11 = u } { print }')"
+mine_recs="$(printf '%s\n' "$enriched" | awk -F '\t' -v OFS='\t' -v u="$(id -un)" '$11 == "me" { $11 = u } $1 == "agent" && $2 == 90419 { $12 = "working" } { print }')"
 menu="$(plugin "$mine_recs" "$sys_line"$'\nawake\tagents\t8800\t0\nthermal\t2\theavy\npower\tautomatic')"
 title="$(printf '%s\n' "$menu" | head -1)"
 [[ "$title" == ":terminal: :cup.and.saucer.fill: | sfcolor=#FF453A sfcolor1=#1D1D1F,#F2F2F5" ]] || fail "default title, heavy thermal: $title"
@@ -1385,7 +1271,7 @@ printf '%s\n' "$menu_evil" | grep -q '^Hogs (1) · evil | ' || fail "leading das
 
 # Needs you: a blocked session leads the title and the menu.
 blocked_recs="$(printf '%s\n' "$records" | agents_enrich "$(printf '84091\t%s/code/shop/.claude/worktrees/fix-cart\n90419\t%s/work/app\n' "$HOME" "$HOME")" \
-    "$(printf 'claude\tworking\t%s/work/app\nclaude\tblocked\t%s/code/shop/.claude/worktrees/fix-cart\n' "$HOME" "$HOME")" | awk -F '\t' '$1 == "agent"')"
+    | awk -F '\t' -v OFS='\t' '$1 == "agent" { if ($2 == 90419) $12 = "working"; else if ($2 == 84091) $12 = "blocked"; print }')"
 menu="$(plugin "$blocked_recs" $'awake\toff\t-\t0\nthermal\t0\tnominal')"
 title="$(printf '%s\n' "$menu" | head -1)"
 [[ "$title" == ":exclamationmark.circle.fill: 1 | sfcolor=#FF453A" ]] || fail "blocked title: $title"
@@ -1396,16 +1282,14 @@ title="$(printf '%s\n' "$menu" | head -1)"
 check_actions "$(plugin "$blocked_recs" "$sys_line"$'\nawake\ttimed\t8800\t9999999999')"
 pass "SwiftBar: blocked sessions lead (title count, Needs you section)"
 
-# Finished sessions (Herdr's done, not yet looked at): To review, after the
-# blocked ones, counted in the title in their own calm tint; Herdr's task title
-# names the session.
+# Finished sessions (done, not yet looked at): To review, after the blocked
+# ones, counted in the title in their own calm tint.
 done_recs="$(printf '%s\n' "$records" | agents_enrich "$(printf '84091\t%s/code/shop\n90419\t%s/work/app\n' "$HOME" "$HOME")" \
-    "$(printf 'claude\tdone\t%s/work/app\tw1:p1\tFix login redirect\nclaude\tblocked\t%s/code/shop\tw2:p1\t-\n' "$HOME" "$HOME")" \
-    "" $'90419\tw1:p1\n84091\tw2:p1' | awk -F '\t' '$1 == "agent" || $1 == "herdr"')"
+    | awk -F '\t' -v OFS='\t' '$1 == "agent" { if ($2 == 90419) $12 = "done"; else if ($2 == 84091) $12 = "blocked"; print }')"
 menu="$(plugin "$done_recs" $'awake\toff\t-\t0\nthermal\t0\tnominal')"
 [[ "$(printf '%s\n' "$menu" | head -1)" == ":exclamationmark.circle.fill: 1 :checkmark.circle: 1 | sfcolor=#FF453A sfcolor1=#0A84FF" ]] || fail "title with done: $(printf '%s\n' "$menu" | head -1)"
 [[ "$menu" == *$'\n'"Needs you (1) | size=12"$'\n'"shop · blocked | "* ]] || fail "Needs you counts only the blocked session"
-[[ "$menu" == *$'\n'"To review (1) | size=12"$'\n'"Fix login redirect · done | sfimage=checkmark.circle sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMEE4NEZGIl19 bash="*" param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false"$'\n'"--Jump to session | "* ]] \
+[[ "$menu" == *$'\n'"To review (1) | size=12"$'\n'"app · done | sfimage=checkmark.circle sfconfig=eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjMEE4NEZGIl19 bash="*" param1=jump param2=--notify param3=90419@Wed_Oct_14_07:31:08_2026 symbolize=false"$'\n'"--Jump to session | "* ]] \
     || fail "done item: $(printf '%s\n' "$menu" | grep -A1 'To review')"
 [[ $(line_no '^Needs you') -lt $(line_no '^To review') ]] || fail "To review before Needs you"
 [[ "$(printf '%s\n' "$menu" | grep -c '^---$')" -ge 1 && "$(printf '%s\n' "$menu" | awk '/^Needs you/ { on = 1 } /^To review/ { exit } on' | grep -c '^---$')" == 0 ]] || fail "a separator between the session sections"
@@ -1413,64 +1297,8 @@ check_actions "$menu"
 done_only="$(printf '%s\n' "$done_recs" | awk -F '\t' -v OFS='\t' '$1 == "agent" && $12 == "blocked" { $12 = "working" } { print }')"
 menu="$(plugin "$done_only" $'awake\toff\t-\t0\nthermal\t0\tnominal')"
 [[ "$(printf '%s\n' "$menu" | head -1)" == ":checkmark.circle: 1 | sfcolor=#0A84FF" ]] || fail "title with only a done session: $(printf '%s\n' "$menu" | head -1)"
-[[ "$menu" != *"Needs you"* && "$menu" == *$'\n'"To review (1) | size=12"$'\n'"Fix login redirect · done | "* ]] || fail "only a done session"
-# Herdr's health is maintenance: a version mismatch is fine and a server
-# restart restarts every Herdr session, so never Needs you, the tint or the
-# title; one gray line at the bottom, its submenu holding the rest. The
-# restart commands only while no Herdr session works or waits for you.
-idle_calm="$(printf '%s\n' "$calm" | awk -F '\t' -v OFS='\t' '$12 == "working" { $12 = "idle" } { print }')"
-menu="$(plugin "$idle_calm" $'awake\toff\t-\t0\nthermal\t0\tnominal\nhhealth\tserver\tstale\t0.9.4\t0.9.5\nhhealth\toutdated\tclaude letta bad$(x)')"
-[[ "$(printf '%s\n' "$menu" | head -1)" == ":terminal:" ]] || fail "Herdr's health tinted the icon: $(printf '%s\n' "$menu" | head -1)"
-[[ "$menu" != *"Needs you"* ]] || fail "Herdr's health in Needs you"
-[[ "$menu" == *$'\n'"---"$'\n'"Maintenance (2) | size=12 sfimage=wrench.and.screwdriver $GRAY_DOT"$'\n'"--Herdr server 0.9.4 → 0.9.5 on next restart | sfimage=arrow.triangle.2.circlepath $GRAY_DOT symbolize=false"$'\n'"----The version difference is fine; restarting the server restarts every Herdr session | size=11"$'\n'"----Its agents are idle: restart now (it also stops shells and servers in its panes) | "*$'\n'"------In a terminal outside Herdr: | size=11"$'\n'"------herdr server stop | "*$'\n'"------then: herdr | "*$'\n'"--Herdr integrations outdated: claude letta | "*$'\n'"----Reinstall each, in a terminal: | size=11"$'\n'"----herdr integration install claude | "*$'\n'"----herdr integration install letta | "*$'\n'"Open agents watch | "* ]] \
-    || fail "Maintenance: $(printf '%s\n' "$menu" | awk '/^Maintenance/ { on = 1 } on && /^Open agents/ { exit } on')"
-# Maintenance is text to read: its rows open their submenus and click nothing.
-bad="$(printf '%s\n' "$menu" | awk '/^Maintenance/ { on = 1 } on && /^Open agents/ { exit } on' | grep -e 'bash=' -e 'refresh=' -e 'href=' || true)"
-[[ -z "$bad" ]] || fail "a Maintenance row has a click: $bad"
-[[ "$menu" != *"restart when idle"* && "$menu" != *'$(x)'* ]] || fail "a nag, or an odd integration name reached the menu"
-[[ "$menu" != *"eyJyZW5kZXJpbmdNb2RlIjoiUGFsZXR0ZSIsImNvbG9ycyI6WyIjRkY5RjBBIl19"* ]] || fail "Herdr's health shown in orange"
-check_actions "$menu"
-# A Herdr session working: no restart commands; without versions, no numbers.
-menu="$(plugin "$done_only" $'awake\toff\t-\t0\nthermal\t0\tnominal\nhhealth\tserver\tstale')"
-[[ "$menu" == *$'\n'"Maintenance (1) | "*$'\n'"--Herdr server update on next restart | "*$'\n'"----The version difference is fine; "*" | size=11"$'\n'"Open agents watch | "* ]] \
-    || fail "Maintenance with a Herdr session working: $(printf '%s\n' "$menu" | awk '/^Maintenance/ { on = 1 } on && /^Open agents/ { exit } on')"
-[[ "$menu" != *"restart now"* && "$menu" != *"Needs you"* ]] || fail "restart offered while a Herdr session works, or Herdr counted in Needs you"
-# No Herdr session at all: safe, and says so.
-menu="$(plugin "" $'hhealth\tserver\tstale')"
-[[ "$menu" == *$'\n'"----No agents running: restart now (it also stops shells and servers in its panes) | "* ]] || fail "no Herdr session: $(printf '%s\n' "$menu" | grep 'restart now')"
-pass "SwiftBar: finished sessions are To review, calm in the title; Herdr's health is a gray Maintenance line at the bottom, the restart commands only while no Herdr session works; Herdr's title names a session"
-
-# Herdr's phone app (the hc row, from herdr-core): a quiet line at the bottom;
-# a warning when the core runs outside the desktop login, which names the fix
-# and never runs it; a click on the others only reports or starts the core.
-hc_menu() { plugin "$idle_calm" $'awake\toff\t-\t0\nthermal\t0\tnominal\n'"$1"; }
-menu="$(hc_menu $'hc\tup\tyes\t5')"
-[[ "$menu" == *$'\n'"Phone: 5 agents mirrored | size=12 sfimage=iphone $GRAY_DOT bash="*" param1=open-term terminal=false param2=--hold param3=hc param4=mirror symbolize=false"$'\n'* ]] \
-    || fail "phone, mirrors: $(printf '%s\n' "$menu" | grep Phone)"
-[[ "$(printf '%s\n' "$menu" | head -1)" == ":terminal:" && "$menu" != *"Needs you"* ]] || fail "the phone line changed the title or Needs you"
-check_actions "$menu"
-menu="$(hc_menu $'hc\tup\tyes\t1')"; [[ "$menu" == *"Phone: 1 agent mirrored | "* ]] || fail "one mirror: $(printf '%s\n' "$menu" | grep Phone)"
-menu="$(hc_menu $'hc\tup\tunknown\t0')"; [[ "$menu" == *"Phone: herdr-core is up, no agent panes | "*"param4=mirror"* ]] || fail "no mirrors: $(printf '%s\n' "$menu" | grep Phone)"
-menu="$(hc_menu $'hc\tcore\tyes\t0')"
-[[ "$menu" == *$'\n'"Phone: herdr-core is up | size=12 sfimage=iphone $GRAY_DOT bash="*" param1=open-term terminal=false param2=--hold param3=hc symbolize=false"$'\n'* ]] \
-    || fail "a core with mirrors off: $(printf '%s\n' "$menu" | grep Phone)"
-check_actions "$menu"
-menu="$(hc_menu $'hc\tdown\t-\t0')"
-[[ "$menu" == *$'\n'"Phone: herdr-core is not running | size=12 sfimage=iphone $GRAY_DOT bash="*" param1=open-term terminal=false param2=--hold param3=hc param4=up symbolize=false"$'\n'* ]] \
-    || fail "phone, down: $(printf '%s\n' "$menu" | grep Phone)"
-check_actions "$menu"
-menu="$(hc_menu $'hc\theadless\tno\t0')"
-# The warning opens agents hc (the status); the command to type is plain text.
-[[ "$menu" == *$'\n'"Phone: herdr-core runs outside your desktop login | size=12 sfimage=exclamationmark.triangle "*" $VIEW param3=hc symbolize=false"$'\n'"--Its agents cannot reach the Keychain"* \
-   && "$menu" == *$'\n'"--agents hc up --restart | sfimage=terminal symbolize=false"$'\n'* ]] || fail "phone, headless: $(printf '%s\n' "$menu" | grep -A5 Phone)"
-[[ "$(printf '%s\n' "$menu" | grep -c 'restart')" == 1 && "$(printf '%s\n' "$menu" | grep 'up --restart')" != *"bash="* ]] || fail "the restart is run from the menu"
-[[ "$(printf '%s\n' "$menu" | head -1)" == ":terminal:" && "$menu" != *"Needs you"* ]] || fail "the phone warning changed the title or Needs you"
-check_actions "$menu"
-for odd in $'hc\tup\tyes\tx' $'hc\tbogus\tyes\t1' $'hc\tup\tyes\t1;x'; do
-    [[ "$(hc_menu "$odd")" != *"Phone:"* ]] || fail "a bad hc row reached the menu: $odd"
-done
-[[ "$(hc_menu "")" != *"Phone:"* ]] || fail "a phone row without an hc record"
-pass "SwiftBar: Herdr's phone app is a quiet line (mirror count, not running) or, outside the desktop login, a warning that names agents hc up --restart and never runs it; nothing without the record"
+[[ "$menu" != *"Needs you"* && "$menu" == *$'\n'"To review (1) | size=12"$'\n'"app · done | "* ]] || fail "only a done session"
+pass "SwiftBar: finished sessions are To review, calm in the title"
 
 # An MCP server in several sessions, every copy an mcp-lazy proxy whose
 # server never started: proxies, not copies.
@@ -1506,7 +1334,8 @@ title="$(plugin "$calm" $'conf\tAGENTS_BAR_TITLE\t-' | head -1)"
 pass "SwiftBar title follows AGENTS_BAR_TITLE and AGENTS_BAR_ICON"
 
 # AGENTS_BAR_SECTIONS picks and orders the sections.
-menu="$(plugin "$enriched" $'conf\tAGENTS_BAR_SECTIONS\thogs agents')"
+enr_work="$(printf '%s\n' "$enriched" | awk -F '\t' -v OFS='\t' '$1 == "agent" && $2 == 90419 { $12 = "working" } { print }')"
+menu="$(plugin "$enr_work" $'conf\tAGENTS_BAR_SECTIONS\thogs agents')"
 [[ "$menu" != *"Awake:"* && "$menu" != *"CPU "* && "$menu" != *"Stale ("* ]] || fail "unlisted sections shown"
 [[ $(line_no '^Hogs (') -lt $(line_no '^app · working') ]] || fail "sections not in AGENTS_BAR_SECTIONS order"
 menu="$(plugin "$enriched" "$sys_line")"
@@ -1680,7 +1509,7 @@ pass "activity: MCP servers by name, tool commands (Claude eval, Codex -lc and s
 
 act_cwds="$(printf '%s\t%s\n' 1000 /Users/NAME/repo 1010 /Users/NAME/repo/.claude/worktrees/feat-a 1020 /Users/NAME/repo \
     1030 /Users/NAME/repo 2000 /Users/NAME/repo 2010 /Users/NAME/repo/.claude/worktrees/feat-a)"
-act_enr="$(printf '%s\n' "$act_recs" | AGENTS_TOOL_LONG=20 AGENTS_HOG_NOW=90 agents_enrich "$act_cwds" "")"
+act_enr="$(printf '%s\n' "$act_recs" | AGENTS_TOOL_LONG=20 AGENTS_HOG_NOW=90 agents_enrich "$act_cwds")"
 efld() { printf '%s\n' "$act_enr" | awk -F '\t' -v p="$1" -v c="$2" '$1 == "act" && $2 == p { print $c }'; }
 [[ "$(efld 1010 15)/$(efld 1020 15)/$(efld 1030 15)" == "feat-a/feat-a/main" ]] || fail "worktree origin (a cd target beats the shell's cwd): $(efld 1010 15)/$(efld 1020 15)/$(efld 1030 15)"
 [[ "$(efld 1010 16)" == "dup,hot" && "$(efld 1010 17)" == 3 ]] || fail "1010 flags: $(efld 1010 16) x$(efld 1010 17)"
@@ -1704,16 +1533,16 @@ wt_fixture="$(cat <<'EOF'
 EOF
 )"
 wt_enr="$(printf '%s\n' "$wt_fixture" | AGENTS_SELF=9999 agents_classify "" "" \
-    | agents_enrich "$(printf '%s\t%s\n' 3000 /Users/NAME/r 3010 /Users/NAME/r 3020 /Users/NAME/r 3030 /Users/NAME/r 3040 /Users/NAME/r)" "")"
+    | agents_enrich "$(printf '%s\t%s\n' 3000 /Users/NAME/r 3010 /Users/NAME/r 3020 /Users/NAME/r 3030 /Users/NAME/r 3040 /Users/NAME/r)")"
 wflags() { printf '%s\n' "$wt_enr" | awk -F '\t' -v p="$1" '$1 == "act" && $2 == p { print $16 "/" $15 }'; }
 [[ "$(wflags 3010)" == "-/a" && "$(wflags 3020)" == "-/b" ]] || fail "worktree subagents flagged dup: $(wflags 3010) $(wflags 3020)"
 [[ "$(wflags 3030)" == "dup/main" && "$(wflags 3040)" == "dup/main" ]] || fail "same command, same directory not dup: $(wflags 3030) $(wflags 3040)"
 young_enr="$(printf '%s\n' "$wt_fixture" | sed 's/01:30 Wed/00:30 Wed/' | AGENTS_SELF=9999 agents_classify "" "" \
-    | agents_enrich "$(printf '%s\t%s\n' 3000 /Users/NAME/r 3010 /Users/NAME/r 3020 /Users/NAME/r 3030 /Users/NAME/r 3040 /Users/NAME/r)" "")"
+    | agents_enrich "$(printf '%s\t%s\n' 3000 /Users/NAME/r 3010 /Users/NAME/r 3020 /Users/NAME/r 3030 /Users/NAME/r 3040 /Users/NAME/r)")"
 [[ "$(printf '%s\n' "$young_enr" | awk -F '\t' '$1 == "act" && ($2 == 3030 || $2 == 3040) { print $16 $17 }' | tr '\n' ' ')" == "-1 -1 " ]] \
     || fail "a copy younger than a minute counts as a duplicate"
 third_enr="$(printf '%s\n%s\n' "$wt_fixture" " 3050  3000   501 me    0.0   3000  0:00.10 00:30 Wed Oct 14 08:59:30 2026     $(printf '%s\n' "$wt_fixture" | awk '$1 == 3040 { sub(/^.*2026 +/, ""); print }')" | AGENTS_SELF=9999 agents_classify "" "" \
-    | agents_enrich "$(printf '%s\t%s\n' 3000 /Users/NAME/r 3010 /Users/NAME/r 3020 /Users/NAME/r 3030 /Users/NAME/r 3040 /Users/NAME/r 3050 /Users/NAME/r)" "")"
+    | agents_enrich "$(printf '%s\t%s\n' 3000 /Users/NAME/r 3010 /Users/NAME/r 3020 /Users/NAME/r 3030 /Users/NAME/r 3040 /Users/NAME/r 3050 /Users/NAME/r)")"
 [[ "$(printf '%s\n' "$third_enr" | awk -F '\t' '$1 == "act" && $2 == 3050 { print $16 $17 }')" == dup3 ]] || fail "a young third copy is not counted with two lasting ones"
 pass "parallel worktree subagents running the same command are not duplicates; the same command twice in one directory is"
 
@@ -1747,7 +1576,7 @@ st_watch="$(printf '%s\n' "$st_recs" | awk -F '\t' '$1 == "watch" { print $2 "\t
     || fail "watched files: quiet or fresh; a missing one says nothing: $(_agents_watched "$st_watch")"
 [[ -z "$(AGENTS_WAIT_STUCK=0 _agents_watched "$st_watch")" ]] || fail "AGENTS_WAIT_STUCK=0 still checks files"
 st_cwds="$(for p in 5000 5010 5020 5030 5040 5050 5060 5070; do printf "%s\t/Users/NAME/myapp\n" "$p"; done)"
-st_enr="$(printf '%s\n' "$st_recs" | agents_enrich "$st_cwds" "" "$(_agents_watched "$st_watch")")"
+st_enr="$(printf '%s\n' "$st_recs" | agents_enrich "$st_cwds" "$(_agents_watched "$st_watch")")"
 [[ -z "$(printf '%s\n' "$st_enr" | awk -F '\t' '$1 == "watch"')" ]] || fail "watch records leak out of agents_enrich"
 stflags() { printf '%s\n' "$st_enr" | awk -F '\t' -v p="$1" '$1 == "act" && $2 == p { print $16 }'; }
 [[ "$(stflags 5010)" == wait,stuck ]] || fail "a 3h27m polling loop is not stuck: $(stflags 5010)"
@@ -1757,11 +1586,11 @@ stflags() { printf '%s\n' "$st_enr" | awk -F '\t' -v p="$1" '$1 == "act" && $2 =
 [[ "$(stflags 5040)" == wait ]] || fail "a young loop without a file flagged: $(stflags 5040)"
 [[ "$(stflags 5050)" == long ]] || fail "an ordinary long command: $(stflags 5050)"
 [[ "$(stflags 5060)" == wait ]] || fail "a 2h loop on a log still being written flagged: $(stflags 5060)"
-[[ "$(printf '%s\n' "$st_recs" | agents_enrich "$st_cwds" "" "" | awk -F '\t' '$1 == "act" && $2 == 5060 { print $16 }')" == wait,stuck ]] \
+[[ "$(printf '%s\n' "$st_recs" | agents_enrich "$st_cwds" "" | awk -F '\t' '$1 == "act" && $2 == 5060 { print $16 }')" == wait,stuck ]] \
     || fail "a 2h loop whose file was not checked is not stuck by age"
-st_late="$(printf '%s\n' "$st_recs" | AGENTS_WAIT_STUCK=300 agents_enrich "$st_cwds" "" "")"
+st_late="$(printf '%s\n' "$st_recs" | AGENTS_WAIT_STUCK=300 agents_enrich "$st_cwds" "")"
 [[ "$(printf '%s\n' "$st_late" | awk -F '\t' '$1 == "act" && $2 == 5010 { print $16 }')" == wait ]] || fail "AGENTS_WAIT_STUCK=300 not honored"
-[[ -z "$(printf '%s\n' "$st_recs" | AGENTS_WAIT_STUCK=0 agents_enrich "$st_cwds" "" "5020"$'\t'"quiet" | awk -F '\t' '$16 ~ /stuck/')" ]] \
+[[ -z "$(printf '%s\n' "$st_recs" | AGENTS_WAIT_STUCK=0 agents_enrich "$st_cwds" "5020"$'\t'"quiet" | awk -F '\t' '$16 ~ /stuck/')" ]] \
     || fail "AGENTS_WAIT_STUCK=0 still flags stuck loops"
 [[ "$(cd "$tmp" && unset AGENTS_WAIT_STUCK && printf 'AGENTS_WAIT_STUCK=90\n' > "$tmp/stuck.conf" \
     && AGENTS_CONF="$tmp/stuck.conf" bash "$REPO_DIR/bin/agents" config | grep '^AGENTS_WAIT_STUCK=')" == AGENTS_WAIT_STUCK=90 ]] \
@@ -2212,124 +2041,6 @@ if ps -o lstart= -p $$ >/dev/null 2>&1; then
 else
     echo "SKIP: ps unavailable here (sandbox?): live dialog test not run"
 fi
-
-# The Herdr cache: fresh answers are reused; a stale one is refreshed first
-# (the menu, async, waits at most a second for it), and only when Herdr is
-# slow does the menu get the cache (under a minute old) while a background
-# refresh catches up. $tmp/herdr.sleep is how slow the stub Herdr is.
-cache_dir="$tmp/hrun"; mkdir -p "$cache_dir"
-# shellcheck disable=SC2317,SC2329  # replaces the real query, called by the cache
-_agents_herdr_query() {
-    echo "query" >> "$tmp/herdr.calls"; sleep "$(cat "$tmp/herdr.sleep")"
-    printf 'claude\tworking\t/p\tw1:p1\tFix it\n'
-}
-echo 0 > "$tmp/herdr.sleep"
-printf '%s\nclaude\tblocked\t/p\n' "$(date +%s)" > "$cache_dir/herdr.tsv"
-[[ "$(AGENTS_RUN_DIR="$cache_dir" _agents_herdr_cached sync)" == $'claude\tblocked\t/p' && ! -e "$tmp/herdr.calls" ]] \
-    || fail "a fresh cache was not reused"
-# A 30s-old cache and a quick Herdr: the menu shows Herdr's answer now.
-printf '%s\nclaude\tblocked\t/p\n' "$(( $(date +%s) - 30 ))" > "$cache_dir/herdr.tsv"
-got="$(AGENTS_RUN_DIR="$cache_dir" _agents_herdr_cached async)"
-[[ "$got" == $'claude\tworking\t/p\tw1:p1\tFix it' ]] || fail "async served a 30s-old cache although Herdr answers at once: $got"
-grep -q working "$cache_dir/herdr.tsv" || fail "the synchronous refresh did not rewrite the cache"
-# A slow Herdr: the menu waits at most about a second, serves the cache,
-# and a background refresh (2s to answer) updates it.
-echo 1.5 > "$tmp/herdr.sleep"
-printf '%s\nclaude\tblocked\t/p\n' "$(( $(date +%s) - 30 ))" > "$cache_dir/herdr.tsv"
-t0=$SECONDS
-got="$(AGENTS_RUN_DIR="$cache_dir" _agents_herdr_cached async)"
-[[ $((SECONDS - t0)) -lt 3 ]] || fail "the async (menu) path waited for a slow Herdr"
-[[ "$got" == $'claude\tblocked\t/p' ]] || fail "async did not serve the recent cache when Herdr was slow: $got"
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
-    grep -q working "$cache_dir/herdr.tsv" 2>/dev/null && break; sleep 0.2
-done
-grep -q working "$cache_dir/herdr.tsv" || fail "the background refresh did not update the cache"
-# Over a minute old and Herdr slow: nothing rather than an old answer.
-printf '%s\nclaude\tblocked\t/p\n' "$(( $(date +%s) - 90 ))" > "$cache_dir/herdr.tsv"
-echo 5 > "$tmp/herdr.sleep"
-[[ -z "$(AGENTS_RUN_DIR="$cache_dir" _agents_herdr_cached async)" ]] || fail "async served a cache over a minute old"
-# One refresh at a time: with the lock held, the menu serves the cache.
-# (First the background refresh the last call started gives up: 2s.)
-sleep 0.3
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
-    [[ -d "$cache_dir/herdr.lock" ]] || break; sleep 0.2
-done
-echo 0 > "$tmp/herdr.sleep"
-printf '%s\nclaude\tblocked\t/p\n' "$(( $(date +%s) - 30 ))" > "$cache_dir/herdr.tsv"
-mkdir "$cache_dir/herdr.lock"; printf '%s %s\n' "$$" "$(_agents_start $$)" > "$cache_dir/herdr.lock/holder"
-[[ "$(AGENTS_RUN_DIR="$cache_dir" _agents_herdr_cached async)" == $'claude\tblocked\t/p' ]] || fail "a held refresh lock was not respected"
-rm -rf "$cache_dir/herdr.lock"
-unset -f _agents_herdr_query
-pass "Herdr cache: reused for 10s; a stale one is refreshed first (the menu waits at most 1s), else served under a minute old"
-
-# Herdr's health: an hourly background check (herdr status, herdr
-# integration status) into a cache the menu reads, never waited on.
-hh_dir="$tmp/hhealth"; mkdir -p "$hh_dir/bin"
-cat > "$hh_dir/bin/herdr" <<'EOF'
-#!/bin/sh
-echo "herdr $*" >> "${HH_LOG:?}"
-case "$1 $2" in
-    "status ") printf 'client:\n  version: 0.9.5\n  channel: stable\n\nserver:\n  status: running\n  version: 0.9.4\n  socket: /h/herdr.sock\n\nupdate:\n  restart_needed: no\n  server_binary_stale: yes\n' ;;
-    "integration status")
-        printf 'pi: not installed (/h/.pi/x.ts)\nclaude: outdated (v10 < v11) (/h/.claude/hooks/x.sh)\ncodex: current (v10) (/h/.codex/x.sh)\n'
-        printf 'letta (experimental): outdated (v1 < v2) (/h/.letta/x.sh)\n' ;;
-esac
-EOF
-chmod +x "$hh_dir/bin/herdr"
-export HH_LOG="$hh_dir/log"
-recs="$(PATH="$hh_dir/bin:$PATH" _agents_herdr_health_check)"
-[[ "$recs" == $'hhealth\tserver\tstale\t0.9.4\t0.9.5\nhhealth\toutdated\tclaude letta' ]] || fail "health check records: $recs"
-# No versions, or one that is not a plain version: "-" in its place.
-# shellcheck disable=SC2329  # the stub herdr _agents_herdr_health_check runs
-# shellcheck disable=SC2317,SC2329  # stub herdr, called by the health check
-hh_status() { ( herdr() { [[ "$1" == status ]] && printf '%b' "$HH_STATUS"; }; _agents_herdr_health_check ); }
-[[ "$(HH_STATUS='server:\n  status: running\n\nupdate:\n  server_binary_stale: yes\n' hh_status)" == $'hhealth\tserver\tstale\t-\t-' ]] \
-    || fail "stale server without versions: $(HH_STATUS='server:\n  server_binary_stale: yes\n' hh_status)"
-[[ "$(HH_STATUS='client:\n  version: 1.0\n\nserver:\n  version: $(id)\n\nupdate:\n  server_binary_stale: yes\n' hh_status)" == $'hhealth\tserver\tstale\t-\t1.0' ]] \
-    || fail "a server version that is not one passed through"
-[[ -z "$(HH_STATUS='client:\n  version: 1.0\n\nserver:\n  version: 0.9\n\nupdate:\n  server_binary_stale: no\n' hh_status)" ]] || fail "a current server reported stale"
-# Under the harness the menu path is silent and asks nobody.
-[[ -z "$(AGENTS_TESTING=1 AGENTS_RUN_DIR="$hh_dir/run" PATH="$hh_dir/bin:$PATH" _agents_herdr_health)" && ! -e "$hh_dir/run" ]] \
-    || fail "Herdr's health was checked under AGENTS_TESTING"
-# Outside it: the first call answers nothing and starts the check; the
-# next serves its records; within the minute no check runs again.
-( unset AGENTS_TESTING
-  export AGENTS_RUN_DIR="$hh_dir/run" PATH="$hh_dir/bin:$PATH" HERDR_SOCKET_PATH="$hh_dir/herdr.sock"
-  [[ -z "$(_agents_herdr_health)" ]] || fail "the first health call waited for the check"
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
-      [[ -s "$AGENTS_RUN_DIR/herdr.health" ]] && break; sleep 0.2
-  done
-  [[ "$(_agents_herdr_health)" == $'hhealth\tserver\tstale\t0.9.4\t0.9.5\nhhealth\toutdated\tclaude letta' ]] || fail "health records from the cache: $(_agents_herdr_health)"
-  : > "$HH_LOG"; _agents_herdr_health >/dev/null; sleep 0.5
-  [[ ! -s "$HH_LOG" ]] || fail "Herdr's health was checked again within the minute: $(cat "$HH_LOG")"
-  # Self-healing: a problem is checked again after a minute, a clean cache
-  # only after an hour, and either at once when the server restarted (its
-  # socket is newer than the cache).
-  hh_cache="$AGENTS_RUN_DIR/herdr.health" hh_now="$(date +%s)"
-  hh_wait() {   # the check ran (or, with "none", did not) in the background
-      local _
-      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
-          [[ -s "$HH_LOG" ]] && break; [[ "${1:-}" == none && $_ -ge 3 ]] && break; sleep 0.2
-      done
-  }
-  : > "$HH_LOG"; printf '%s\nhhealth\tserver\tstale\n' "$((hh_now - 120))" > "$hh_cache"
-  [[ "$(_agents_herdr_health)" == $'hhealth\tserver\tstale' ]] || fail "a problem row not served while it is rechecked"
-  hh_wait; [[ -s "$HH_LOG" ]] || fail "a 2-minute-old problem row was not checked again"
-  for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -d "$AGENTS_RUN_DIR/herdr-health.lock" ]] || break; sleep 0.2; done
-  : > "$HH_LOG"; printf '%s\n' "$((hh_now - 120))" > "$hh_cache"
-  [[ -z "$(_agents_herdr_health)" ]] || fail "a clean cache served a row"
-  hh_wait none; [[ ! -s "$HH_LOG" ]] || fail "a 2-minute-old clean cache was checked again within the hour"
-  touch -t 202001010000 "$hh_cache"; : > "$HERDR_SOCKET_PATH"
-  _agents_herdr_health >/dev/null
-  hh_wait; [[ -s "$HH_LOG" ]] || fail "a server restarted after the last check (newer socket) did not trigger a check"
-  # The check writes its log, then the cache: a loaded machine takes a moment.
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do [[ "$(head -1 "$hh_cache")" -ge "$hh_now" ]] && break; sleep 0.2; done
-  [[ "$(head -1 "$hh_cache")" -ge "$hh_now" ]] || fail "the restart's check did not rewrite the cache"
-  : > "$HH_LOG"; _agents_herdr_health >/dev/null; hh_wait none
-  [[ ! -s "$HH_LOG" ]] || fail "checked again although the cache is newer than the socket now"
-  [[ -z "$(AGENTS_NO_HERDR=1 _agents_herdr_health)" ]] || fail "AGENTS_NO_HERDR=1 still reports Herdr's health"
-  [[ -z "$(PATH=/usr/bin:/bin _agents_herdr_health)" ]] || fail "Herdr's health reported without herdr installed" ) || exit 1
-pass "Herdr health: server_binary_stale (with server and client versions) and outdated integrations, from a background check (hourly; every minute while it reports a problem; at once after a server restart); silent without herdr"
 
 # Probe parsers (one sysctl, memory_pressure, pmset -g batt), without forks.
 cores="" level="" load=""

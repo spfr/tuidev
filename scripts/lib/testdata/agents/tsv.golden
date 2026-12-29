@@ -162,14 +162,14 @@ triage	1000	run	3600	tests 2m00s
 triage	2000	run	1800	tests 1m00s
 triage	5000	run	21600	tests 25m00s
 triage	100	run	3600	tests 2m00s
-agent	90419	claude	6173	102.4	4.4	1080416	4	Wed_Oct_14_07:31:08_2026	41234,41235	me	working	@HOME@/work/app	claude --continue	app
+agent	90419	claude	6173	102.4	4.4	1080416	4	Wed_Oct_14_07:31:08_2026	41234,41235	me	-	@HOME@/work/app	claude --continue	app
 agent	84091	claude	2019	6.8	3.0	647704	1	Wed_Oct_14_08:40:22_2026	-	me	-	@HOME@/work/shop/.claude/worktrees/fix-cart	claude	shop/fix-cart
 agent	1000	claude	3600	107.0	1.7	1505900	16	Wed_Oct_14_08:00:00_2026	-	me	-	/Users/NAME/repo	claude	repo
 agent	2000	codex	1800	1.0	1.7	306000	2	Wed_Oct_14_08:30:00_2026	-	me	-	/Users/NAME/repo	codex	repo
 agent	5000	claude	21600	13.6	0.1	524900	11	Wed_Oct_14_03:00:00_2026	3000	me	-	@HOME@/work/myapp	claude	myapp
 agent	100	codex	3600	146.0	1.7	1112000	9	Wed_Oct_14_08:00:00_2026	-	me	-	/Users/NAME/repo	codex	repo
 agent	61904	daemon	66043	0.0	0.0	71888	1	Tue_Oct_13_14:53:18_2026	-	me	-	-	/Users/NAME/.codex/packages/app-server-daemon/releases/0.1/bin/codex app-server daemon pid-update-loop	-
-ident	90419	-	sess-90419-herdr	-	-
+ident	90419	-	-	-	-
 ident	61904	-	-	-	-
 ident	84091	-	-	-	-
 ident	1000	-	-	-	-

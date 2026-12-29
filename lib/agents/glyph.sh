@@ -1,14 +1,11 @@
 # shellcheck shell=bash
 # lib/agents/glyph.sh — one mark for each kind of thing that runs in a
-# terminal, the same mark wherever it is shown: Herdr's tabs and sidebar, the
-# map, the menu bar. A reader learns five shapes once and then sees what is a
-# Claude session, a Codex one or a plain shell without reading a word.
+# terminal, the same mark wherever it is shown: the map, the menu bar. A
+# reader learns five shapes once and then sees what is a Claude session, a
+# Codex one or a plain shell without reading a word.
 #
 # Plain Unicode on purpose: no icon font to install, and no vendor's logo.
 # AGENTS_GLYPHS changes one ("codex=C"), several, or turns them off ("off").
-# The board's mark for a session Herdr's phone app reaches is no kind (its
-# default, with an ASCII one, is awk/lib_fmt.awk's gl("phone")), but a
-# "phone=" word here replaces it too (awk/board_view.awk).
 #
 # Owns: the glyph table and its setting.
 # Uses: config.sh (AGENTS_GLYPHS).

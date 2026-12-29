@@ -51,8 +51,8 @@ page="$work/page"
 mkdir -p "$page"
 cp "$TEMPLATE/menu.html" "$page/"
 
-# 1. The plugin's output over the fixtures. The first run starts the Herdr
-#    status cache; the second shows it (as SwiftBar's second refresh would).
+# 1. The plugin's output over the fixtures. The first run primes the cache;
+#    the second shows it (as SwiftBar's second refresh would).
 (
     export DEMO_HOME="$work/home/NAME"
     # shellcheck source=../docs/assets/tapes/demo-env.sh disable=SC1091

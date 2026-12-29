@@ -1,4 +1,4 @@
-# lib/agents/awk/lib_where.awk — where a process lives: the tmux pane, Herdr,
+# lib/agents/awk/lib_where.awk — where a process lives: the tmux pane,
 # ssh session or terminal app it runs under, found by walking up its
 # ancestors in the program's tables (pp, av). where_of(p).
 # Reads ENVIRON AGENTS_PANES: "pane_pid<TAB>session:window.pane<TAB>pane_id"
@@ -21,19 +21,17 @@ function appname(a,   s, b) {
     if (b ~ /^(gnome-terminal-server|konsole|xterm|alacritty|kitty|wezterm-gui|foot|tilix|terminator|xfce4-terminal|lxterminal|st|urxvt)$/) return b
     return ""
 }
-# where_of(p): "tmux<TAB>session:window.pane", "herdr<TAB>APP", "ssh<TAB>-",
-# "app<TAB>APP", or "-<TAB>-": the first of these found from p up. Herdr
-# goes on up to the app it runs in ("-" when none). Sets wtarget: the tmux
-# pane's id (%N, what a tmux command targets; its place when the map has no
-# id), else "-".
-function where_of(p,   q, d, h, a) {
-    paneinit(); q = p + 0; d = 0; h = 0; wtarget = "-"
+# where_of(p): "tmux<TAB>session:window.pane", "ssh<TAB>-",
+# "app<TAB>APP", or "-<TAB>-": the first of these found from p up. Sets
+# wtarget: the tmux pane's id (%N, what a tmux command targets; its place
+# when the map has no id), else "-".
+function where_of(p,   q, d, a) {
+    paneinit(); q = p + 0; d = 0; wtarget = "-"
     while (q > 1 && (q in pp) && d++ < 64) {
-        if (!h && (q in pane)) { wtarget = paneid[q]; return "tmux\t" pane[q] }
-        if (!h && base(av[q]) == "herdr") h = 1
-        else if (!h && base(av[q]) ~ /^sshd(-session)?:?$/) return "ssh\t-"
-        else if ((a = appname(av[q])) != "") return (h ? "herdr" : "app") "\t" a
+        if (q in pane) { wtarget = paneid[q]; return "tmux\t" pane[q] }
+        else if (base(av[q]) ~ /^sshd(-session)?:?$/) return "ssh\t-"
+        else if ((a = appname(av[q])) != "") return "app\t" a
         q = pp[q]
     }
-    return h ? "herdr\t-" : "-\t-"
+    return "-\t-"
 }
