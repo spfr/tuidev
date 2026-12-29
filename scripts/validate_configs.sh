@@ -69,6 +69,7 @@ fi
 for script in "$REPO_DIR"/*.sh \
               "$REPO_DIR"/scripts/*.sh \
               "$REPO_DIR"/scripts/lib/*.sh \
+              "$REPO_DIR"/scripts/migrations/*.sh \
               "$REPO_DIR"/scripts/install/packs/*.sh \
               "$REPO_DIR"/bin/agents \
               "$REPO_DIR"/bin/secret \

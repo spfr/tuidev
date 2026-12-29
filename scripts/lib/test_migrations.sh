@@ -1,6 +1,7 @@
 #!/bin/bash
 # Unit tests for scripts/lib/migrate.sh and scripts/lib/manifest.sh.
-# Uses synthetic temporary migration directories (v4 ships no historical migrations).
+# Uses synthetic temporary migration directories for runner tests and validates
+# shipped migrations in scripts/migrations/.
 # Run: bash scripts/lib/test_migrations.sh  -> exit 0 on pass (also /bin/bash).
 
 set -eo pipefail
@@ -170,7 +171,7 @@ touch "$TUIDEV_MIGRATIONS_DIR/notes.md" "$TUIDEV_MIGRATIONS_DIR/helper.sh"
 [[ "$(tuidev_migrations_pending)" == "202802010000_newest" ]] || fail "non-migration files picked up"
 pass "only NNNNNNNNNNNN_slug.sh files are migrations"
 
-# 12. Repo ships zero historical migrations in v4 (only README.md).
+# 12. Validate all shipped migrations in scripts/migrations/.
 shipped=0
 for f in "$SCRIPT_DIR/../migrations/"*.sh; do
     [[ -e "$f" ]] || continue
@@ -181,6 +182,136 @@ for f in "$SCRIPT_DIR/../migrations/"*.sh; do
 done
 [[ -f "$SCRIPT_DIR/../migrations/README.md" ]] || fail "scripts/migrations/README.md missing"
 pass "$shipped shipped migration(s) validated (README.md present)"
+
+# 12b. Test 202612280000_v4_cleanup_retired.sh in a throwaway HOME (idempotent).
+if [[ -f "$SCRIPT_DIR/../migrations/202612280000_v4_cleanup_retired.sh" ]]; then
+    c_home="$tmp/v4clean"
+    c_bin="$tmp/v4clean-bin"
+    c_log="$tmp/v4clean-launchctl.log"
+    c_manifest="$c_home/.config/tuidev/manifest"
+    mkdir -p "$c_bin" \
+        "$c_home/Library/LaunchAgents" \
+        "$c_home/.local/lib/tuidev/agents/awk" \
+        "$c_home/.local/lib/tuidev/herdr-plugins/tuidev-link" \
+        "$c_home/.config/tuidev/shell.d" \
+        "$c_home/.config/herdr" \
+        "$c_home/.vim"
+
+    # Stub launchctl so tests never touch the host's launchd domain.
+    cat > "$c_bin/launchctl" <<EOF
+#!/bin/bash
+echo "\$*" >> "$c_log"
+exit 0
+EOF
+    chmod +x "$c_bin/launchctl"
+
+    # Retired artifacts
+    touch "$c_home/Library/LaunchAgents/dev.tuidev.link.plist" \
+          "$c_home/Library/LaunchAgents/dev.tuidev.hc.plist" \
+          "$c_home/.local/lib/tuidev/agents/board.sh" \
+          "$c_home/.local/lib/tuidev/agents/hc.sh" \
+          "$c_home/.local/lib/tuidev/agents/hcmirror.sh" \
+          "$c_home/.local/lib/tuidev/agents/hcphone.sh" \
+          "$c_home/.local/lib/tuidev/agents/herdrlabel.sh" \
+          "$c_home/.local/lib/tuidev/agents/link.sh" \
+          "$c_home/.local/lib/tuidev/agents/awk/board_pane.awk" \
+          "$c_home/.local/lib/tuidev/agents/awk/board_rows.awk" \
+          "$c_home/.local/lib/tuidev/agents/awk/board_trace.awk" \
+          "$c_home/.local/lib/tuidev/agents/awk/board_view.awk" \
+          "$c_home/.local/lib/tuidev/herdr-plugins/tuidev-link/herdr-plugin.toml" \
+          "$c_home/.local/lib/tuidev/herdr-plugins/tuidev-link/run.sh" \
+          "$c_home/.config/tuidev/shell.d/hc-auto.zsh" \
+          "$c_home/.config/tuidev/shell.d/nvim.zsh"
+
+    # Active & user-owned files that must survive untouched
+    touch "$c_home/Library/LaunchAgents/dev.tuidev.sample.plist" \
+          "$c_home/.local/lib/tuidev/agents/cli.sh" \
+          "$c_home/.config/herdr/config.toml" \
+          "$c_home/.vim/vimrc"
+
+    cat > "$c_manifest" <<EOF
+# test manifest
+file $c_home/Library/LaunchAgents/dev.tuidev.link.plist
+file $c_home/Library/LaunchAgents/dev.tuidev.hc.plist
+file $c_home/Library/LaunchAgents/dev.tuidev.sample.plist
+file $c_home/.local/lib/tuidev/agents/board.sh
+file $c_home/.local/lib/tuidev/agents/hc.sh
+file $c_home/.local/lib/tuidev/agents/hcmirror.sh
+file $c_home/.local/lib/tuidev/agents/hcphone.sh
+file $c_home/.local/lib/tuidev/agents/herdrlabel.sh
+file $c_home/.local/lib/tuidev/agents/link.sh
+file $c_home/.local/lib/tuidev/agents/awk/board_pane.awk
+file $c_home/.local/lib/tuidev/agents/awk/board_rows.awk
+file $c_home/.local/lib/tuidev/agents/awk/board_trace.awk
+file $c_home/.local/lib/tuidev/agents/awk/board_view.awk
+file $c_home/.local/lib/tuidev/herdr-plugins/tuidev-link/herdr-plugin.toml
+file $c_home/.local/lib/tuidev/herdr-plugins/tuidev-link/run.sh
+file $c_home/.config/tuidev/shell.d/hc-auto.zsh
+file $c_home/.config/tuidev/shell.d/nvim.zsh
+file $c_home/.local/lib/tuidev/agents/cli.sh
+file $c_home/.vim/vimrc
+EOF
+
+    env HOME="$c_home" \
+        PATH="$c_bin:$PATH" \
+        TUIDEV_STATE_DIR="$c_home/.config/tuidev" \
+        TUIDEV_LIB_DIR="$c_home/.local/lib/tuidev" \
+        TUIDEV_MANIFEST_FILE="$c_manifest" \
+        TUIDEV_NO_COLOR=1 \
+        bash "$SCRIPT_DIR/../migrations/202612280000_v4_cleanup_retired.sh" >/dev/null \
+        || fail "v4 cleanup migration failed"
+
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+        [[ ! -e "$c_home/Library/LaunchAgents/dev.tuidev.link.plist" ]] || fail "dev.tuidev.link.plist not removed"
+        [[ ! -e "$c_home/Library/LaunchAgents/dev.tuidev.hc.plist" ]] || fail "dev.tuidev.hc.plist not removed"
+        grep -q "bootout gui/$(id -u)/dev.tuidev.link" "$c_log" || fail "dev.tuidev.link not booted out"
+        grep -q "bootout gui/$(id -u)/dev.tuidev.hc" "$c_log" || fail "dev.tuidev.hc not booted out"
+        grep -qF "dev.tuidev.link.plist" "$c_manifest" && fail "dev.tuidev.link.plist still in manifest"
+        grep -qF "dev.tuidev.hc.plist" "$c_manifest" && fail "dev.tuidev.hc.plist still in manifest"
+    fi
+    [[ -f "$c_home/Library/LaunchAgents/dev.tuidev.sample.plist" ]] || fail "active sample plist removed"
+    grep -qF "dev.tuidev.sample.plist" "$c_manifest" || fail "active sample plist dropped from manifest"
+
+    for gone in \
+        "$c_home/.local/lib/tuidev/agents/board.sh" \
+        "$c_home/.local/lib/tuidev/agents/hc.sh" \
+        "$c_home/.local/lib/tuidev/agents/hcmirror.sh" \
+        "$c_home/.local/lib/tuidev/agents/hcphone.sh" \
+        "$c_home/.local/lib/tuidev/agents/herdrlabel.sh" \
+        "$c_home/.local/lib/tuidev/agents/link.sh" \
+        "$c_home/.local/lib/tuidev/agents/awk/board_pane.awk" \
+        "$c_home/.local/lib/tuidev/agents/awk/board_rows.awk" \
+        "$c_home/.local/lib/tuidev/agents/awk/board_trace.awk" \
+        "$c_home/.local/lib/tuidev/agents/awk/board_view.awk" \
+        "$c_home/.local/lib/tuidev/herdr-plugins/tuidev-link/herdr-plugin.toml" \
+        "$c_home/.local/lib/tuidev/herdr-plugins/tuidev-link/run.sh" \
+        "$c_home/.config/tuidev/shell.d/hc-auto.zsh" \
+        "$c_home/.config/tuidev/shell.d/nvim.zsh"; do
+        [[ ! -e "$gone" ]] || fail "retired file not removed: $gone"
+        grep -qF "$gone" "$c_manifest" && fail "retired file still in manifest: $gone"
+    done
+    [[ ! -d "$c_home/.local/lib/tuidev/herdr-plugins" ]] || fail "empty herdr-plugins dir not removed"
+
+    for kept in \
+        "$c_home/.local/lib/tuidev/agents/cli.sh" \
+        "$c_home/.config/herdr/config.toml" \
+        "$c_home/.vim/vimrc"; do
+        [[ -f "$kept" ]] || fail "kept file was removed: $kept"
+    done
+    grep -qF "$c_home/.local/lib/tuidev/agents/cli.sh" "$c_manifest" || fail "cli.sh dropped from manifest"
+    grep -qF "$c_home/.vim/vimrc" "$c_manifest" || fail "vimrc dropped from manifest"
+
+    # Second run must be a clean no-op (exit 0).
+    env HOME="$c_home" \
+        PATH="$c_bin:$PATH" \
+        TUIDEV_STATE_DIR="$c_home/.config/tuidev" \
+        TUIDEV_LIB_DIR="$c_home/.local/lib/tuidev" \
+        TUIDEV_MANIFEST_FILE="$c_manifest" \
+        TUIDEV_NO_COLOR=1 \
+        bash "$SCRIPT_DIR/../migrations/202612280000_v4_cleanup_retired.sh" >/dev/null \
+        || fail "v4 cleanup migration second run failed"
+    pass "202612280000_v4_cleanup_retired cleans retired v3 jobs/files and is idempotent"
+fi
 
 # ---------------------------------------------------------------------------
 # manifest.sh
