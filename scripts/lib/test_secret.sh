@@ -532,13 +532,13 @@ unset TUIDEV_SECRET_BACKEND
 export PATH="$REAL_PATH" TUIDEV_NO_COLOR=1 NO_COLOR=1 DRY_RUN=false
 export TUIDEV_STATE_DIR="$HOME/.config/tuidev" TUIDEV_MANIFEST_ENABLED=1
 (
-    # shellcheck source=../install/core.sh disable=SC1091
-    . "$REPO_DIR/scripts/install/core.sh"
+    # shellcheck source=../install/packs/core.sh disable=SC1091
+    . "$REPO_DIR/scripts/install/packs/core.sh"
     _core_install_secret
 ) > "$tmp/install.log" 2>&1 || fail "install: $(cat "$tmp/install.log")"
 [[ -x "$HOME/.local/bin/secret" ]] && cmp -s "$HOME/.local/bin/secret" "$SECRET" || fail "secret not installed"
 grep -qF "$HOME/.local/bin/secret" "$TUIDEV_STATE_DIR/manifest" || fail "the install is not in the manifest"
-grep -q '_core_install_secret$' "$REPO_DIR/scripts/install/core.sh" || fail "core_install does not call _core_install_secret"
+grep -q '_core_install_secret$' "$REPO_DIR/scripts/install/packs/core.sh" || fail "core_install does not call _core_install_secret"
 grep -qF '"secret:bin/secret"' "$REPO_DIR/uninstall.sh" || fail "uninstall.sh's helper list lacks secret"
 pass "the core pack installs ~/.local/bin/secret and records it"
 

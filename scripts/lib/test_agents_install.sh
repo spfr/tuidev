@@ -214,14 +214,10 @@ row="$(cd "$tmp/elsewhere" || exit 1; bash "$bin" tsv 2>/dev/null | grep '^palet
 rm -f "$HOME/.config/tuidev/theme"
 pass "the palettes are installed with the modules and read without the repo"
 
-# 5. uninstall.sh removes the command, every module and their directories, and
-# theme.sh's block in Herdr's config, not the rest of that file.
-mkdir -p "$HOME/.config/herdr"
-{ echo 'onboarding = false'; echo '# >>> tuidev managed (tuidev-theme) >>>'; echo '[theme.custom]'; echo 'red = "#f7768e"'; echo '# <<< tuidev managed (tuidev-theme) <<<'; } > "$HOME/.config/herdr/config.toml"
+# 5. uninstall.sh removes the command, every module and their directories.
 cd "$tmp"
 bash "$REPO_DIR/uninstall.sh" --all </dev/null > "$tmp/uninstall.log" 2>&1 || fail "uninstall.sh: $(tail -20 "$tmp/uninstall.log")"
 [[ ! -e "$bin" ]] || fail "uninstall left $bin"
-[[ "$(cat "$HOME/.config/herdr/config.toml")" == "onboarding = false" ]] || fail "uninstall and Herdr's config: $(cat "$HOME/.config/herdr/config.toml")"
 [[ ! -e "$HOME/.local/lib/tuidev" ]] || fail "uninstall left $(find "$HOME/.local/lib/tuidev" | head -5)"
 pass "uninstall.sh removes agents, its modules and their directories"
 

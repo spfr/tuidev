@@ -593,7 +593,7 @@ _tuidev_shell_say() {
                 zdotdir-ok) REPLY="zsh reads this file (ZDOTDIR), and it sources ~/.zshrc, so tuidev's block loads" ;;
                 zdotdir-unknown) REPLY="sets ZDOTDIR to a value tuidev does not work out (it never runs your files). zsh then reads \$ZDOTDIR/.zshrc, not ~/.zshrc, where tuidev's block is: that file needs the line: source ~/.zshrc" ;;
                 chezmoi)  REPLY="is managed by chezmoi ($d): its next 'chezmoi apply' writes its own copy back, without tuidev's block. After this run: chezmoi re-add ~/.zshrc" ;;
-                noblock)  REPLY="has no tuidev block, though tuidev wrote one into it before, so new shells do not load tuidev's setup. To put it back: tuidev install --core" ;;
+                noblock)  REPLY="has no tuidev block, though tuidev wrote one into it before, so new shells do not load tuidev's setup. To put it back: tuidev install --pack core" ;;
                 *)        REPLY="$s" ;;
             esac ;;
         framework:before) REPLY="$s loads before tuidev's block. Both run; where both set the same thing (prompt, aliases, keys), tuidev's comes later and wins" ;;

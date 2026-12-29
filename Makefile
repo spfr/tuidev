@@ -152,7 +152,7 @@ check: ## Health check for the active install
 # One file list for `make lint` and CI.
 SHELL_FILES := install.sh uninstall.sh scripts/*.sh scripts/lib/*.sh \
                scripts/install/packs/*.sh \
-               scripts/migrations/*.sh get.sh bin/tuidev bin/sbx bin/secret bin/agents lib/agents/*.sh configs/swiftbar/*.sh \
+               $(wildcard scripts/migrations/*.sh) get.sh bin/tuidev bin/sbx bin/secret bin/agents lib/agents/*.sh configs/swiftbar/*.sh \
                docs/assets/tapes/*.sh docs/assets/tapes/bin/agents docs/assets/tapes/offline/curl
 
 lint: ## Shellcheck every shell script (install, scripts, libs, packs, migrations, sbx)

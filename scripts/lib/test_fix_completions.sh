@@ -238,7 +238,7 @@ pass "fix_completions.sh: --dry-run, the repair, a clean run, a bad argument"
 # --- tuidev check: the Fix line, --fix ------------------------------------------------
 hc() {
     local rc=0
-    env -u XDG_STATE_HOME -u HOMEBREW_PREFIX "$BASH" "$REPO/scripts/health_check.sh" --profile minimal "$@" < /dev/null 2>&1 || rc=$?
+    env -u XDG_STATE_HOME -u HOMEBREW_PREFIX "$BASH" "$REPO/scripts/health_check.sh" --bundle shell "$@" < /dev/null 2>&1 || rc=$?
     echo "rc=$rc"
 }
 mkd 0775 "$D/c"; audit "$D/c"; reset_logs

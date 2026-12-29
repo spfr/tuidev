@@ -23,7 +23,7 @@
 #   shell     → core + ui + fnm
 #
 # Packs (all 13 live in scripts/install/packs/<name>.sh; repeatable --pack):
-#   monitoring         agents CLI/board/reports, memory guard, sampler, bottom, SwiftBar (macOS)
+#   monitoring         agents CLI/reports, memory guard, sampler, bottom, SwiftBar (macOS)
 #   cooling            Apple Silicon fan daemon (asks for sudo once)
 #   sandbox            Seatbelt profiles + sbx wrapper (macOS only)
 #   secret             OS secret-store CLI (~/.local/bin/secret)
@@ -55,6 +55,7 @@
 #   --adopt-existing       leave existing config files untouched entirely
 #   --agent-merge          after installing core, write a prompt listing what in
 #                          your own zsh startup files clashes with tuidev's block
+#                          and print the command for Claude Code or Codex (tuidev starts nothing)
 #   --dry-run, -d          preview the changes without mutating anything
 #   -h, --help             show this help
 # ============================================================================
